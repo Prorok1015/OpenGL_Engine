@@ -37,8 +37,8 @@ namespace scn
 	//   entity destroyed) the kept values are written back and animated_trs comes off, so a preview never changes the
 	//   level. Play ignores the flag.
 	// - `wrap` (#1474): once, loop or ping_pong for every clip this player plays, whatever the clip's file says; as_clip
-	//   (the default) follows the clip. Played once, `time` is first brought into
-	//   [0, duration]: a loop at 2.5 s of a 1 s clip that becomes once ends on the next frame, or goes back from the end.
+	//   (the default) follows the clip. Played once, `time` is first brought into [0, duration]: a loop at 2.5 s of a 1 s
+	//   clip that becomes once ends on the next frame, or goes back from the end.
 	// A copy does not share the binding (EPIC-83 section 6.5): it binds by itself on its first frame, so the copy of a world
 	// (Play) never writes into the entities of the original. A move takes the binding along.
 	struct timeline_player
