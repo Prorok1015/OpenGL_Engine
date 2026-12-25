@@ -2,6 +2,7 @@
 #include "null_engine_fixture.hpp"
 #include "ui_image_scene.hpp"
 #include "rnd_test_fonts.hpp"
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
@@ -436,6 +437,21 @@ BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersRe
 	BOOST_TEST_CONTEXT("the cutout") {
 		check_at(k_top_right, { 0.25f, 0.5f }, cell_color(1, 2, 120));
 		check_at(k_top_right, { 0.75f, 0.5f }, { 0, 255, 0 });
+	}
+}
+
+// #1935: the passes are debug groups of the GL, whose messages filled the Console with the names of the passes.
+BOOST_AUTO_TEST_CASE(ADrawnFrame_WritesNoPassNamesToTheLog, * tt::disabled())
+{
+	add_quad(k_bottom_left, material({}));
+	std::vector<std::string> lines;
+	const engine::log_sink_handle sink = engine::add_log_sink([&lines](std::string_view category, engine::log_level, std::string_view message) {
+		if (category == "opengl/debug") lines.emplace_back(message);
+	});
+	draw();
+	for (const std::string& line : lines) {
+		BOOST_TEST(line.find("opaque") == std::string::npos, line);
+		BOOST_TEST(line.find("prepass") == std::string::npos, line);
 	}
 }
 
