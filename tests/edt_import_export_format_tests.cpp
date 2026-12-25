@@ -1,10 +1,14 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include "test_manual_tasks.hpp"
+#include "edt_asset_database.h"
 #include "edt_asset_exporter.h"
 #include "edt_async_import_task.h"
 #include "edt_model_import_meta.h"
 #include "edt_model_importer.h"
 #include <snk/common/logger/engine_log_sinks.h>
+#include <snk/editor/edt_editor_events.h>
+#include <snk/editor/edt_job_service.h>
 #include <snk/desc/desc_pretty_json.h>
 #include <snk/project_migration/pmg_scan.h>
 #include <snk/render/rnd_render_service_init.h>
@@ -344,16 +348,50 @@ BOOST_AUTO_TEST_CASE(AFreshImport_LeavesNothingForTheMigrationScan)
 	engine::render::unregister_render_descs(*descs);
 }
 
-BOOST_AUTO_TEST_CASE(AFreshImport_WritesItsReferencesWithIds)
+BOOST_AUTO_TEST_CASE(AFreshImportOfATexturedGlb_LeavesNothingToMigrate)
 {
 	engine::render::register_render_descs(*descs);
-	export_textured();
+	model = dir / "gen_robot.glb";
+	std::filesystem::copy_file(std::filesystem::path(SNK_TEST_PROJECT_DIR) / "res" / "objects" / "robot" / "gen_robot.glb", model);
+	std::vector<res::tag> written;
+	import_and_export(written);
+	BOOST_TEST((std::ranges::any_of(exported, [](const res::tag& tag) { return tag.view().ends_with(".txm.desc"); })));
 	for (const std::string& file : files_with_references_to_migrate()) BOOST_ERROR("left to migrate: " + file);
 	engine::render::unregister_render_descs(*descs);
 }
 
-// An import made before references carried IDs, the same after the project's migration, and a person's real edit.
-BOOST_AUTO_TEST_CASE(AReimport_TakesAChangeOfTheReferenceFormAloneForNoEdit)
+// A crash between a `.resource` and its file: the next export takes the ID the `.resource` has.
+BOOST_AUTO_TEST_CASE(AResourceLeftWithoutItsFile_GivesItsIdToTheNextExport)
+{
+	engine::render::register_render_descs(*descs);
+	const auto [result, remap] = export_textured();
+	std::map<std::filesystem::path, std::string> left;
+	for (const res::tag& tag : exported) {
+		const std::filesystem::path file = std::filesystem::path{ "res" } / std::string(tag.relative());
+		const std::filesystem::path sidecar = file.string() + ".resource";
+		if (!std::filesystem::exists(sidecar) || file.string().ends_with(".prefab.desc")) continue;
+		left[sidecar] = read(sidecar);
+		std::filesystem::remove(file);
+	}
+	BOOST_REQUIRE(!left.empty());
+
+	edt::asset_exporter exporter(*rs, descs.get());
+	BOOST_REQUIRE(exporter.export_to_project(result, remap, nullptr, nullptr, nullptr, true));
+	for (const auto& [sidecar, bytes] : left) BOOST_TEST(read(sidecar) == bytes, sidecar.string());
+	for (const std::string& file : files_with_references_to_migrate()) BOOST_ERROR("left to migrate: " + file);
+
+	ds::task_system tasks{ test_util::manual_tasks() };
+	edt::editor_events events;
+	edt::job_service jobs{ tasks };
+	edt::asset_database database(jobs, &events, std::vector<std::filesystem::path>{ dir / "project" / "res" });
+	database.rebuild();
+	test_util::pump(tasks);
+	BOOST_TEST(database.orphans().empty());
+	engine::render::unregister_render_descs(*descs);
+}
+
+// An import made before references carried IDs: untouched it is no edit; migrated or edited, a person is asked.
+BOOST_AUTO_TEST_CASE(AReimportOverAnImportWithPaths_AsksAboutWhatWasChangedSince)
 {
 	engine::render::register_render_descs(*descs);
 	const auto [result, remap] = export_textured();
@@ -393,19 +431,18 @@ BOOST_AUTO_TEST_CASE(AReimport_TakesAChangeOfTheReferenceFormAloneForNoEdit)
 		BOOST_REQUIRE(rs->store_sync(tag, test_util::to_bytes(text)));
 	};
 
-	// The project's migration: the files with IDs. Then the old import: the files with paths.
-	for (const auto& [tag, text] : with_ids) BOOST_TEST((state_of(tag) == edt::edit_state::unchanged), tag.string());
+	// The project's migration wrote the IDs: the files changed since the import.
+	BOOST_TEST((state_of(texture->first) == edt::edit_state::changed));
 	for (const auto& [tag, text] : with_paths) write(tag, text);
 	for (const auto& [tag, text] : with_paths) BOOST_TEST((state_of(tag) == edt::edit_state::unchanged), tag.string());
 	BOOST_TEST(!files_with_references_to_migrate().empty());
 
-	// The same path with another file's ID is an edit.
 	json::value edited = json::parse(texture->second);
 	edited.as_object().at("data").as_object()["guid"] = "11111111-2222-4333-8444-555555555555";
 	write(texture->first, text_of(desc::pretty_json_bytes(edited)));
 	BOOST_TEST((state_of(texture->first) == edt::edit_state::changed));
 
-	// So is another picture.
+	// A person picked another picture.
 	edited = json::parse(with_paths.at(texture->first));
 	edited.as_object()["data"] = "res://textures/another.png";
 	write(texture->first, text_of(desc::pretty_json_bytes(edited)));

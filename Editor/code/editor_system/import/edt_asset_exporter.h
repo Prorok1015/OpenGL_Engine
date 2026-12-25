@@ -184,9 +184,6 @@ namespace edt {
 			const std::function<void()>& begin_write, bool must_be_new) const;
 
 		// The slots of the material file at `to` (an earlier export) that named an embedded texture other than `desc` names.
-		// Whether the desc on disk is the recorded one with its path strings turned into {guid, path} (a migration).
-		bool same_but_for_reference_ids(const res::tag& file, std::string_view recorded_sha256,
-			const std::unordered_map<res::tag, res::asset_id>& ids) const;
 		std::vector<std::string> replaced_embedded_textures(const res::tag& to, const boost::json::value& desc) const;
 
 		// Remap all string values in a JSON tree that match memory:// tags

@@ -52,8 +52,12 @@ std::optional<std::string> prefab_text(const std::filesystem::path& top, const r
 }
 
 // What a failed export leaves in the project, for the person to keep or delete.
-std::string written_before_text(const std::vector<res::tag>& written)
+std::string written_before_text(std::vector<res::tag> written)
 {
+	// The `.resource` files of an asset's parts are not told to a person, only the prefab's.
+	std::erase_if(written, [](const res::tag& tag) {
+		return tag.view().ends_with(res::asset_meta_suffix) && !tag.view().ends_with(".prefab.desc.resource");
+	});
 	if (written.empty()) return "\nNo file was written.";
 	constexpr std::size_t shown = 8;
 	std::string text = std::format("\n{} file(s) were written before and stay in the project:", written.size());

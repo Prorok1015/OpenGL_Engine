@@ -31,23 +31,19 @@ std::string appeared_text(const res::tag& tag)
 	return std::format("'{}' appeared after the check: nothing more was written", tag.view());
 }
 
-using reference_filter = std::function<bool(std::string_view path, std::string_view guid)>;
-
-// Every {guid, path} under `value` that `takes` back to its path string: the form an import wrote before it wrote IDs.
-void paths_for_references(json::value& value, const reference_filter& takes, int depth = 0)
+// Every {guid, path} under `value` as its path alone: an old import's string and the new form name a slot alike.
+void paths_for_references(json::value& value, int depth = 0)
 {
 	if (depth > 128) return;
 	if (json::object* object = value.if_object()) {
-		const json::value* guid = object->if_contains("guid");
-		const json::value* path = object->if_contains("path");
-		if (object->size() == 2 && guid && guid->is_string() && path && path->is_string()
-			&& takes(path->as_string(), guid->as_string())) {
+		if (const json::value* path = object->if_contains("path");
+			object->size() == 2 && object->contains("guid") && path && path->is_string()) {
 			value = json::value(json::string(path->as_string()));
 			return;
 		}
-		for (auto& member : *object) paths_for_references(member.value(), takes, depth + 1);
+		for (auto& member : *object) paths_for_references(member.value(), depth + 1);
 	} else if (json::array* array = value.if_array()) {
-		for (json::value& item : *array) paths_for_references(item, takes, depth + 1);
+		for (json::value& item : *array) paths_for_references(item, depth + 1);
 	}
 }
 
@@ -424,28 +420,6 @@ bool edt::asset_exporter::unchanged_on_disk(const res::tag& tag, const std::vect
 	return !current->has_error() && on_disk == bytes;
 }
 
-bool edt::asset_exporter::same_but_for_reference_ids(const res::tag& file, std::string_view recorded_sha256,
-	const std::unordered_map<res::tag, res::asset_id>& ids) const
-{
-	if (!file.relative().ends_with(".desc") || is_geometry_desc(file.relative()) || !m_res.exists(file)) return false;
-	const auto current = m_res.fetch_data(file);
-	if (!current) return false;
-	const std::vector<std::byte>& bytes = current->get();
-	if (current->has_error()) return false;
-	json::parse_options opts;
-	opts.max_depth = 128;
-	boost::system::error_code ec;
-	json::value val = json::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), ec, {}, opts);
-	if (ec) return false;
-	// Only an ID that names the file of its path: a path with another file's ID is the person's edit.
-	const desc::reference_ids known = export_ids(m_res, ids);
-	paths_for_references(val, [&known](std::string_view path, std::string_view guid) {
-		const std::optional<res::asset_id> id = known.id_of(res::tag{ path });
-		return id && res::to_text(*id) == guid;
-	});
-	return sha256_hex(desc::pretty_json_bytes(val)) == recorded_sha256;
-}
-
 std::vector<std::string> edt::asset_exporter::replaced_embedded_textures(const res::tag& to, const json::value& desc) const
 {
 	if (!to.relative().ends_with(".mat.desc") || !m_res.exists(to)) return {};
@@ -460,10 +434,9 @@ std::vector<std::string> edt::asset_exporter::replaced_embedded_textures(const r
 	} catch (const std::exception&) {
 		return {};
 	}
-	const reference_filter any = [](std::string_view, std::string_view) { return true; };
-	paths_for_references(old, any);
+	paths_for_references(old);
 	json::value now_written = desc;
-	paths_for_references(now_written, any);
+	paths_for_references(now_written);
 	std::map<std::string, std::string> before;
 	std::map<std::string, std::string> after;
 	embedded_texture_slots(old, "", before);
@@ -598,7 +571,7 @@ edt::reimport_scan edt::asset_exporter::scan_reimport(const std::unordered_map<r
 			if (file == to) sha256 = hash.sha256;
 			const std::string* was = recorded(file);
 			check.state = worse(check.state, !was ? edit_state::unknown
-				: *was == hash.sha256 || same_but_for_reference_ids(file, *was, ids) ? edit_state::unchanged : edit_state::changed);
+				: *was == hash.sha256 ? edit_state::unchanged : edit_state::changed);
 		}
 		if (check.exists && !sha256.empty()) {
 			std::string why;
