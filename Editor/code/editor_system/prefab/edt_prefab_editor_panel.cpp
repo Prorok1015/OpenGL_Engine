@@ -270,7 +270,7 @@ namespace edt
 		const std::vector<loading_item> items = m_loadings;
 		// Many loads scroll in a region of a capped height instead of squeezing the tree and the viewport.
 		const float rows_height = static_cast<float>(items.size()) * ImGui::GetFrameHeightWithSpacing();
-		if (ImGui::BeginChild("##prefab_loadings", ImVec2(0.f, std::min(rows_height, em(8.f))), ImGuiChildFlags_None)) {
+		if (ImGui::BeginChild("##prefab_loadings", ImVec2(0.f, std::min(rows_height, em(104.f))), ImGuiChildFlags_None)) {
 			for (const loading_item& item : items) {
 				ImGui::PushID(static_cast<int>(item.id));
 				ImGui::PushStyleColor(ImGuiCol_Text, colors().text_secondary);

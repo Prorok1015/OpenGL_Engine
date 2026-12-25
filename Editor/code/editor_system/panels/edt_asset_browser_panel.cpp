@@ -804,7 +804,7 @@ namespace edt
 				bool picked = false;
 				if (picture_row) {
 					const ImVec2 row_min = ImGui::GetCursorScreenPos();
-					const float row_height = em(2.5f);
+					const float row_height = em(32.5f);
 					// The name is drawn over the row below, next to the thumbnail: the selectable only holds the place and the id.
 					picked = ImGui::Selectable(("##" + e.label).c_str(), selected_row, ImGuiSelectableFlags_None, ImVec2(0.f, row_height));
 					draw_picture_row(e.src, e.label, row_min.x, row_min.y, row_height, no_preview);
