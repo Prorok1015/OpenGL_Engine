@@ -870,6 +870,11 @@ edt::image_reimport_plan edt::image_importer::resolve_reimport(const image_reimp
 	}
 	json::object& desc_object = desc.as_object();
 	const json::value* picture = desc_object.if_contains("data");
+	if (const json::object* reference = picture ? picture->if_object() : nullptr) {
+		const json::value* guid = reference->if_contains("guid");
+		const bool another = guid && (!guid->is_string() || guid->as_string() != res::to_text(plan.recorded.guid));
+		picture = another ? nullptr : reference->if_contains("path");
+	}
 	if (picture == nullptr || !picture->is_string() || picture->as_string() != plan.image.view()) {
 		return refuse(cmd::codes::invalid_args, std::format("{} refers to another picture: nothing was re-imported",
 			texture_tag));
@@ -1016,8 +1021,9 @@ edt::image_import_written edt::image_importer::write_files(const fs::path& top, 
 	res::asset_meta texture_meta;
 	texture_meta.guid = out.texture_guid;
 	const std::string texture_meta_text = res::write_asset_meta(texture_meta);
-	const std::vector<std::byte> texture_bytes =
-		res::pretty_json_bytes(image_texture_desc_json(plan.image, plan.name, plan.settings));
+	json::object texture_desc = image_texture_desc_json(plan.image, plan.name, plan.settings);
+	texture_desc["data"] = json::object{ { "guid", res::to_text(out.guid) }, { "path", std::string(plan.image.view()) } };
+	const std::vector<std::byte> texture_bytes = res::pretty_json_bytes(texture_desc);
 
 	const std::vector<fs::path> roots{ top };
 	const auto private_text = [&](std::string text) {
