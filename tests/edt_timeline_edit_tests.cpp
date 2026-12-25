@@ -51,7 +51,7 @@ BOOST_AUTO_TEST_CASE(ANewKeySplitsItsSegmentAndTheOtherTracksStayAsWritten)
 	BOOST_TEST(numbers(file, 0, "times") == (std::vector<double>{ 0, 1, 1.5, 2 }), boost::test_tools::per_element());
 	BOOST_TEST(numbers(file, 0, "values") == (std::vector<double>{ 0, 0, 0, 1, 0, 0, 5, 6, 7, 2, 0, 0 }), boost::test_tools::per_element());
 	BOOST_TEST(interp(file, 0) == (std::vector<std::string>{ "step", "ease_in", "ease_in" }), boost::test_tools::per_element());
-	BOOST_TEST(other_track(file) == untouched);
+	BOOST_TEST((other_track(file) == untouched));
 
 	const te::result replaced = te::set_key(file, 0, 1.5f, json::array{ 8, 8, 8 });
 	BOOST_REQUIRE_MESSAGE(replaced, replaced.error);
@@ -100,7 +100,7 @@ BOOST_AUTO_TEST_CASE(SelectedKeysMoveTogetherUpToTheNearestKeyThatStays)
 
 	const json::object before = two;
 	BOOST_TEST(!te::move_keys(two, std::vector<te::key_ref>{ { 0, 1 }, { 1, 4 } }, 0.1f));
-	BOOST_TEST(two == before);
+	BOOST_TEST((two == before));
 }
 
 BOOST_AUTO_TEST_CASE(AKeySetBetweenTwoCloseKeysTakesTheNearest)
@@ -123,17 +123,17 @@ BOOST_AUTO_TEST_CASE(AnEditedEventKeepsAFieldNobodyKnows_AndUntouchedTracksKeepT
 	const std::string second = other_track(file);
 	BOOST_REQUIRE(te::set_event(file, 0, 0.5f, "turn", nullptr));
 	const json::object& event = file.at("events").as_array()[0].as_object();
-	BOOST_TEST(event.at("note").as_string() == "keep me");
-	BOOST_TEST(event.at("name").as_string() == "turn");
-	BOOST_TEST(json::serialize(file.at("tracks").as_array()[0]) == first);
-	BOOST_TEST(other_track(file) == second);
+	BOOST_TEST((event.at("note").as_string() == "keep me"));
+	BOOST_TEST((event.at("name").as_string() == "turn"));
+	BOOST_TEST((json::serialize(file.at("tracks").as_array()[0]) == first));
+	BOOST_TEST((other_track(file) == second));
 
 	BOOST_REQUIRE(te::set_key(file, 0, 1.5f, json::array{ 1, 1, 1 }));
 	BOOST_REQUIRE(te::move_key(file, 0, 1, 0.75f));
 	BOOST_REQUIRE(te::set_interp(file, 0, 0, "linear"));
 	BOOST_REQUIRE(te::remove_key(file, 0, 2));
 	BOOST_REQUIRE(te::set_duration(file, 3.0f));
-	BOOST_TEST(other_track(file) == second);
+	BOOST_TEST((other_track(file) == second));
 }
 
 BOOST_AUTO_TEST_CASE(ARemovedKeyJoinsItsSegments_TheLastOneStays)
@@ -148,7 +148,7 @@ BOOST_AUTO_TEST_CASE(ARemovedKeyJoinsItsSegments_TheLastOneStays)
 	const te::result refused = te::remove_key(file, 1, 0);
 	BOOST_TEST(!refused);
 	BOOST_TEST(refused.pointer == "/tracks/1/times");
-	BOOST_TEST(file == before);
+	BOOST_TEST((file == before));
 }
 
 // A track that is already broken does not stop the edits of the others, and is named by its own index.
@@ -175,7 +175,7 @@ BOOST_AUTO_TEST_CASE(WhatDoesNotFitIsRefusedAndTheFileIsLeftAlone)
 	BOOST_TEST(!te::set_duration(file, 1.5f));
 	BOOST_TEST(!te::add_event(file, 3.0f, "late", nullptr));
 	BOOST_TEST(!te::add_event(file, 1.0f, "", nullptr));
-	BOOST_TEST(file == before);
+	BOOST_TEST((file == before));
 }
 
 BOOST_AUTO_TEST_CASE(TracksInterpolationAndEventsAreAddedAndRemoved)
@@ -186,7 +186,7 @@ BOOST_AUTO_TEST_CASE(TracksInterpolationAndEventsAreAddedAndRemoved)
 	BOOST_REQUIRE_MESSAGE(track, track.error);
 	BOOST_TEST(track.index == 2u);
 	BOOST_REQUIRE(te::remove_track(file, 2));
-	BOOST_TEST(file == timeline());
+	BOOST_TEST((file == timeline()));
 
 	BOOST_REQUIRE(te::set_interp(file, 0, 1, json::object{ { "bezier", json::array{ 0.25, 0, 0.75, 1 } } }));
 	BOOST_TEST(file.at("tracks").as_array()[0].as_object().at("interp").as_array()[1].is_object());
@@ -200,7 +200,7 @@ BOOST_AUTO_TEST_CASE(TracksInterpolationAndEventsAreAddedAndRemoved)
 
 	BOOST_REQUIRE(te::set_duration(file, 4.0f));
 	BOOST_REQUIRE(te::set_wrap(file, scn::timeline_wrap::ping_pong));
-	BOOST_TEST(file.at("wrap").as_string() == "ping_pong");
+	BOOST_TEST((file.at("wrap").as_string() == "ping_pong"));
 }
 
 BOOST_AUTO_TEST_CASE(ATimelineWithAParentIsNotEdited)
@@ -211,7 +211,7 @@ BOOST_AUTO_TEST_CASE(ATimelineWithAParentIsNotEdited)
 	BOOST_TEST(!te::set_key(file, 0, 0.5f, json::array{ 1, 1, 1 }));
 	BOOST_TEST(!te::remove_track(file, 0));
 	BOOST_TEST(!te::set_wrap(file, scn::timeline_wrap::loop));
-	BOOST_TEST(file == before);
+	BOOST_TEST((file == before));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

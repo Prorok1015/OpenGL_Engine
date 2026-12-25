@@ -381,7 +381,8 @@ edt::timeline_edit::result edt::timeline_edit::set_interp(json::object& timeline
 	const std::vector<float> times = times_of(*held);
 	if (segment + 1 >= times.size()) return failure("no such segment", at);
 	scn::timeline_interp_list parsed;
-	if (interp.is_array() || interp.is_null() || !desc::json_codec<scn::timeline_interp_list>::from_json(parsed, interp)) {
+	// Read as one entry of a list: a bezier object is no whole "interp", only a segment of one.
+	if (!desc::json_codec<scn::timeline_interp_list>::from_json(parsed, json::array{ interp })) {
 		return failure("an interpolation is a name or {\"bezier\": [x1, y1, x2, y2]}", at);
 	}
 
