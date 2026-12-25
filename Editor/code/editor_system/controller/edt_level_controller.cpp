@@ -409,12 +409,14 @@ void edt::level_controller::attach_to_game_layer()
 	}
 	m_services.writable_resources()->store(m_state.editor_tag, m_services.descs()->serialize_to_bytes(boost::json::value{ level_json }));
 	resources.signal_changed(m_state.editor_tag);
-	if (!ctx_mgr->load_level(m_state.editor_tag)) {
+	const bool rebuilt = ctx_mgr->load_level(m_state.editor_tag);
+	auto level_res = resources.require_sync<scn::level_desc>(m_state.editor_tag);
+	if (on_level_rebuilt) on_level_rebuilt(level_res);
+	if (!rebuilt) {
 		egLOG_ERROR("Editor/GameLayer", "Level '{}' could not be rebuilt in the new game layer", m_state.editor_tag.view());
 		return;
 	}
 	watch_level();
-	auto level_res = resources.require_sync<scn::level_desc>(m_state.editor_tag);
 	if (!level_res.is_ready()) {
 		egLOG_ERROR("Editor/GameLayer", "Level desc '{}' failed to load in the new game layer", m_state.editor_tag.view());
 		return;

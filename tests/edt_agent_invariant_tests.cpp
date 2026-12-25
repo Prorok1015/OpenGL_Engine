@@ -39,6 +39,7 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_scene_layer.h>
 #include "edt_inspector_panel.h"
 #include "edt_prefab_editor_panel.h"
 #include "edt_prefab_document.h"
@@ -64,6 +65,7 @@
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/desc/desc_node_id.h>
+#include <snk/desc/desc_system.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_text_problems.h>
@@ -1315,6 +1317,38 @@ BOOST_FIXTURE_TEST_CASE(AHotReloadOfTheWorkingCopy_IsReportedAsTheLevelsFile, de
 		contexts.update(std::chrono::duration<float>(0.001f));
 	}
 	BOOST_TEST(desc_rows().empty());
+}
+
+namespace {
+
+struct late_component_desc : desc::desc_base
+{
+	void deserialize(desc::desc_system&, const boost::json::object&) override {}
+	void serialize(boost::json::object&) const override {}
+};
+
+}
+
+// #1936: a game module that brings the type replaces the game layer, and the level is built again in the new one.
+BOOST_FIXTURE_TEST_CASE(AGameLayerThatKnowsTheComponent_TakesItsRows_AndTheyComeBackWithoutIt, desc_problems_fixture)
+{
+	open_level(k_level_with_unknown);
+	BOOST_REQUIRE(has_unknown_component_of("levels/desc_problems.desc"));
+	BOOST_REQUIRE(invoke_as_agent("play.start", boost::json::object{}).code == cmd::codes::failed);
+	BOOST_REQUIRE(!rows_of("play").empty());
+
+	auto& contexts = storage.require<scn::context_manager>();
+	auto* without = contexts.game_layer();
+	BOOST_REQUIRE(without);
+	auto& with = contexts.create_layer(&tasks);
+	with.descs().register_component_desc<late_component_desc>("no_such_component_desc");
+	gui().run_without_drawing([&] { contexts.set_game_layer(&with); });
+	BOOST_TEST(desc_rows().empty());
+	BOOST_TEST(rows_of("play").empty());
+
+	gui().run_without_drawing([&] { contexts.set_game_layer(without); });
+	BOOST_TEST(has_unknown_component_of("levels/desc_problems.desc"));
+	contexts.destroy_layer(with);
 }
 
 BOOST_FIXTURE_TEST_CASE(GoingToARow_SelectsItsNode, desc_problems_fixture)
