@@ -100,6 +100,11 @@ std::string node_id_of(const json::object& prefab, std::string_view name)
 	return {};
 }
 
+const json::array& collection_clips(const json::object& prefab)
+{
+	return prefab.at("components").as_object().at("animation_collection_desc").as_object().at("clips").as_array();
+}
+
 }
 
 BOOST_FIXTURE_TEST_SUITE(MdlClipTimelineImportTests, test_util::scene_env)
@@ -156,6 +161,36 @@ BOOST_AUTO_TEST_CASE(ClipFileNames_AreSafe_Unique_AndShort)
 		BOOST_TEST(name.find('/') == std::string_view::npos, name);
 		BOOST_TEST(name.find('\\') == std::string_view::npos, name);
 	}
+}
+
+// The collection of a new import is of version 2 already: the editor stamps it as current, so no migration would look at it.
+BOOST_AUTO_TEST_CASE(TheCollection_RefersToTheTimelines_InTheOrderOfTheModel)
+{
+	keeping_sink sink;
+	const mdl::import_result out = import(with_animations(animation("Walk") + "," + animation("Attack") + "," + animation("walk")), sink);
+	BOOST_REQUIRE_MESSAGE(out.error.empty(), out.error);
+	const json::array expected{
+		json::object{ { "name", "Walk" }, { "timeline", "memory://clips/m.Walk.anim.desc" } },
+		json::object{ { "name", "Attack" }, { "timeline", "memory://clips/m.Attack.anim.desc" } },
+		json::object{ { "name", "walk" }, { "timeline", "memory://clips/m.walk_2.anim.desc" } },
+	};
+	BOOST_TEST((collection_clips(out.prefab) == expected), json::serialize(collection_clips(out.prefab)));
+	BOOST_TEST(timelines(sink).size() == expected.size());
+}
+
+// Here the prefab's own name leaves no room for a clip's file.
+BOOST_AUTO_TEST_CASE(AClipWithoutAFile_IsKeptInTheCollection)
+{
+	keeping_sink sink;
+	const mdl::import_result out = import(with_animations(animation("Move")), sink, std::string(250, 'm'));
+	BOOST_REQUIRE_MESSAGE(out.error.empty(), out.error);
+	BOOST_TEST(timelines(sink).empty());
+	const json::array& clips = collection_clips(out.prefab);
+	BOOST_REQUIRE_EQUAL(clips.size(), 1u);
+	const json::object& entry = clips[0].as_object();
+	BOOST_TEST(entry.at("name").as_string() == "Move");
+	BOOST_TEST(!entry.contains("timeline"));
+	BOOST_TEST(entry.at("inline").as_object().at("channels").as_object().contains("Parent"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

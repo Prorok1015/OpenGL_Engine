@@ -237,57 +237,11 @@
 				},
 				"animation_collection_desc": {
 					"__type": "animation_collection_desc",
-					"__version": 1,
+					"__version": 2,
 					"clips": [
 						{
-							"__type": "animation_clip_desc",
-							"__version": 1,
 							"name": "Move",
-							"duration": 2E3,
-							"ticks_per_second": 1E3,
-							"channels": {
-								"Parent": {
-									"position": [
-										{
-											"value": [
-												0E0,
-												0E0,
-												0E0
-											],
-											"time": 0E0
-										},
-										{
-											"value": [
-												1E1,
-												0E0,
-												0E0
-											],
-											"time": 2E3
-										}
-									],
-									"rotation": [
-										{
-											"value": [
-												7.071068286895752E-1,
-												0E0,
-												7.071068286895752E-1,
-												0E0
-											],
-											"time": 0E0
-										}
-									],
-									"scale": [
-										{
-											"value": [
-												2E0,
-												2E0,
-												2E0
-											],
-											"time": 0E0
-										}
-									]
-								}
-							}
+							"timeline": "memory://tri/tri.Move.anim.desc"
 						}
 					]
 				}
@@ -369,57 +323,11 @@
 				},
 				"animation_collection_desc": {
 					"__type": "animation_collection_desc",
-					"__version": 1,
+					"__version": 2,
 					"clips": [
 						{
-							"__type": "animation_clip_desc",
-							"__version": 1,
 							"name": "Move",
-							"duration": 2E3,
-							"ticks_per_second": 1E3,
-							"channels": {
-								"Parent": {
-									"position": [
-										{
-											"value": [
-												0E0,
-												0E0,
-												0E0
-											],
-											"time": 0E0
-										},
-										{
-											"value": [
-												1E1,
-												0E0,
-												0E0
-											],
-											"time": 2E3
-										}
-									],
-									"rotation": [
-										{
-											"value": [
-												7.071068286895752E-1,
-												0E0,
-												7.071068286895752E-1,
-												0E0
-											],
-											"time": 0E0
-										}
-									],
-									"scale": [
-										{
-											"value": [
-												2E0,
-												2E0,
-												2E0
-											],
-											"time": 0E0
-										}
-									]
-								}
-							}
+							"timeline": "memory://tri/tri.Move.anim.desc"
 						}
 					]
 				}
