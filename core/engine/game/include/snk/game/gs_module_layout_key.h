@@ -175,7 +175,7 @@ namespace gs
 			// module_context::input_stack hands the module an input_stack_handle by value; the module builds the layers it
 			// passes (stack_layer_desc), and a system that takes input_stack_control& gets it made in module code by
 			// ecs_invoker's reg.ctx().emplace<T>(), so the module allocates and destroys it.
-			gs::input_stack_handle, inp::stack_layer_desc, inp::input_stack_control, inp::stack_command, inp::action_binding,
+			gs::input_stack_handle, inp::stack_layer_desc, inp::input_stack_control, inp::stack_command, inp::action, inp::action_binding,
 			// game_module::add_command takes the command a module describes.
 			cmd::command_desc,
 			// A module's systems walk view<T>/storage<T> of the engine's components inline, a step of sizeof(T) each.
