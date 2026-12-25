@@ -656,6 +656,53 @@ BOOST_FIXTURE_TEST_CASE(DeleteAndDuplicateOfAChildFromItsMenu_RunAfterTheTreeIsD
 	BOOST_TEST(edits_after_the_tree == 3);
 }
 
+// #1931: the rename began while the tree was drawn and was dropped at the end of the same frame.
+BOOST_FIXTURE_TEST_CASE(RenameFromTheMenuOrByADoubleClick_OpensAField_AndEnterTakesTheName, hierarchy_window_fixture)
+{
+	std::vector<std::pair<std::string, std::string>> renames;
+	hierarchy.set_on_rename_node([&renames](const std::string& from, const std::string& to) { renames.emplace_back(from, to); });
+	const auto press = [this](ImGuiKey key) {
+		ImGui::GetIO().AddKeyEvent(key, true);
+		frames(1);
+		ImGui::GetIO().AddKeyEvent(key, false);
+		frames(2);
+	};
+	// In two parts: the field must not select its text again between them.
+	const auto type = [this](const char* first, const char* second) {
+		ImGui::GetIO().AddInputCharactersUTF8(first);
+		frames(2);
+		ImGui::GetIO().AddInputCharactersUTF8(second);
+		frames(2);
+	};
+
+	choose("n10", "Rename");
+	BOOST_REQUIRE(hierarchy.renaming() == 10u);
+	type("la", "mp");
+	press(ImGuiKey_Enter);
+	BOOST_TEST(hierarchy.renaming() == 0u);
+	BOOST_TEST(nodes()[0].children[0].name == "lamp");
+
+	move_to("item hierarchy 'n11'");
+	for (const bool down : { true, false, true, false }) {
+		ImGui::GetIO().AddMouseButtonEvent(0, down);
+		frames(2);
+	}
+	BOOST_REQUIRE(hierarchy.renaming() == 11u);
+	type("do", "or");
+	press(ImGuiKey_Enter);
+	BOOST_TEST(nodes()[0].children[1].name == "door");
+	BOOST_REQUIRE(renames.size() == 2u);
+	BOOST_TEST(renames[0].first == "n10");
+	BOOST_TEST(renames[1].second == "door");
+
+	choose("lamp", "Rename");
+	BOOST_REQUIRE(hierarchy.renaming() == 10u);
+	type("no", "pe");
+	press(ImGuiKey_Escape);
+	BOOST_TEST(hierarchy.renaming() == 0u);
+	BOOST_TEST(nodes()[0].children[0].name == "lamp");
+}
+
 BOOST_FIXTURE_TEST_CASE(DeleteSelectionFromAChildsMenu_TakesItsParentToo, hierarchy_window_fixture)
 {
 	hierarchy.select_paths({ { 1 }, { 1, 10 }, { 1, 11 } }, edt::pick_op::replace);

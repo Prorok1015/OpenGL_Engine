@@ -1458,13 +1458,20 @@ void edt::editor_system::wire_controller_callbacks()
 		item.reason = "the file changed on disk and does not load as a level, the editor keeps the level it has: " + reason;
 		m_problems->desc().report(m_context->problems(), std::string(k_level_disk_scope), { item }, {}, m_state.level_tag);
 	};
+	const auto report_level = [this](const res::res_handle<scn::level_desc>& handle) {
+		m_problems->desc().report(m_context->problems(), "level", diagnostics_of(handle), m_state.editor_tag, m_state.level_tag,
+			level_locator(handle, m_state.editor_tag, m_state.level_tag));
+	};
+	m_level_ctrl.on_level_rebuilt = [this, report_level](const res::res_handle<scn::level_desc>& handle) {
+		if (!m_problems) return;
+		report_level(handle);
+		// The last check before Play judged the level by the types of the layer that went (#1936).
+		m_problems->play_preflight().publish(m_context->problems(), {});
+	};
 	if (auto ctx_mgr = m_services.ctx_manager.lock()) {
 		ctx_mgr->set_on_reload([this] { m_level_ctrl.resync_worlds_after_reload(); });
 		// Also a reload that failed: its errors stay in Problems until a clean one replaces them.
-		ctx_mgr->set_on_reload_result([this](const res::tag&, const res::res_handle<scn::level_desc>& handle) {
-			m_problems->desc().report(m_context->problems(), "level", diagnostics_of(handle), m_state.editor_tag, m_state.level_tag,
-				level_locator(handle, m_state.editor_tag, m_state.level_tag));
-		});
+		ctx_mgr->set_on_reload_result([report_level](const res::tag&, const res::res_handle<scn::level_desc>& handle) { report_level(handle); });
 		// The set "level" is the edited document: a game's request_level only ever replaces the worlds of Play (#564).
 		ctx_mgr->set_level_set_switchable(false);
 		ctx_mgr->set_on_level_switched([this](scn::context_set& set) {

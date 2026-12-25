@@ -794,9 +794,20 @@ BOOST_AUTO_TEST_CASE(shape_add_base_creates_a_node_with_the_mesh_of_a_ready_made
 	BOOST_TEST(mesh.at("vx_begin").to_number<int>() == 0);
 	BOOST_TEST(mesh.at("vx_end").to_number<int>() == 24);
 	BOOST_TEST(mesh.at("ind_end").to_number<int>() == 36);
+	BOOST_TEST(std::string(mesh.at("material").as_string()) == "res://materials/default_lit.mat.desc");
 	BOOST_TEST(last_record().label == "Add shape");
 	BOOST_REQUIRE(scene.undo());
 	BOOST_TEST(root().children.size() == 3u);
+}
+
+BOOST_AUTO_TEST_CASE(shape_add_base_keeps_the_material_it_is_given)
+{
+	const auto created = call("shape.add_base", R"({"parent":)" + ref({}) + R"(,"shape":"box","material":"res://base_material.desc"})");
+	BOOST_REQUIRE_MESSAGE(created.ok, created.error);
+	const auto& path = created.value.at("ref").as_object().at("path").as_array();
+	const prefab_node* node = child(root(), *desc::parse_node_id(std::string_view(path[0].as_string())));
+	BOOST_REQUIRE(node != nullptr);
+	BOOST_TEST(std::string(node->components.at("mesh").overrides.at("material").as_string()) == "res://base_material.desc");
 }
 
 BOOST_AUTO_TEST_CASE(shape_add_base_refuses_an_unknown_shape_a_bad_scale_and_a_bad_parent_and_changes_nothing)
