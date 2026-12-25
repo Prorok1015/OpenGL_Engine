@@ -135,6 +135,7 @@ struct actions_fixture : test_util::scene_env
 	{
 		gs::route_input(router, mgr, map);
 		mgr.update(std::chrono::duration<float>(dt));
+		source->reset_frame_deltas();
 	}
 
 	// A world whose fixed step is 10 ms, with the probe in fixed_update.
@@ -233,6 +234,24 @@ BOOST_AUTO_TEST_CASE(OnlyTheBoundWorldIsMarked_TheFirstInTheFileReadsTheActions)
 	BOOST_TEST(map_of(a).map == map);
 	BOOST_TEST(bound_of(b).bound);
 	BOOST_TEST(!map_of(b).map);
+}
+
+// #1896
+BOOST_AUTO_TEST_CASE(AKeyTappedWithinOneFrame_IsPressedAndThenReleased)
+{
+	auto& game = world("game", 0);
+	const auto map = jump_on_space();
+	frame(map);
+
+	key(KB::SPACE, KEY_ACTION::DOWN);
+	key(KB::SPACE, KEY_ACTION::UP);
+	frame(map);
+	BOOST_TEST(pressed(game, "Jump"));
+	BOOST_TEST(held(game, "Jump"));
+	frame(map);
+	BOOST_TEST(!held(game, "Jump"));
+	BOOST_TEST(count(inp::action_edge::pressed) == 1u);
+	BOOST_TEST(count(inp::action_edge::released) == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(TwoWorldsWithTheSystem_TheFirstInTheLevelFileGetsTheActions)
@@ -1367,8 +1386,27 @@ BOOST_AUTO_TEST_CASE(ANewerFileOfTheBindings_IsNeverWrittenOver)
 	BOOST_TEST(!outcome.saved);
 	BOOST_TEST((actions.map()->find(jump)->bindings == std::vector<inp::action_binding>{ KB::K }));
 	actions.reset_all_bindings();
+	BOOST_TEST(actions.user_file_saved());
 	BOOST_TEST(read_file() == newer);
+
+	BOOST_TEST(!actions.rebind("Jump", 0, KB::K).saved);
+	actions.update(tag.view(), "Game");
+	actions.update(std::string_view{});
+	BOOST_TEST(actions.user_file_saved());
 	std::filesystem::remove_all(folder);
+}
+
+BOOST_AUTO_TEST_CASE(AnotherProject_DoesNotInheritTheUnsavedChangeOfTheOneBefore)
+{
+	gs::input_actions actions(*rs);
+	BOOST_TEST(!actions.has_user_folder());
+	const auto tag = put("actions.desc", ACTIONS_SPACE);
+	const auto other = put("other.desc", ACTIONS_J);
+	load(actions, tag);
+	BOOST_TEST(!actions.rebind("Jump", 0, KB::K).saved);
+	BOOST_TEST(!actions.user_file_saved());
+	load(actions, other);
+	BOOST_TEST(actions.user_file_saved());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

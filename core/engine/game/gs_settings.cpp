@@ -8,6 +8,7 @@
 #include <cstring>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -19,6 +20,10 @@
 
 namespace {
 	constexpr std::string_view k_prefix = "game/";
+
+	// The switches of the game host under game/ (game_host_module.cpp): a player's file that set them would close the game or
+	// change its first level (#1902). --set and the config files still do.
+	constexpr std::string_view k_host_names[] = { "start_level", "exit_after_level_loaded" };
 
 	// The kinds of the variable alternatives, in their order.
 	cfg::user_setting_kind kind_of(std::size_t index)
@@ -369,6 +374,7 @@ std::string gs::game_settings::name_problem(std::string_view name)
 		part_start = false;
 	}
 	if (part_start) return "the name ends with '/'";
+	if (std::ranges::find(k_host_names, name) != std::end(k_host_names)) return "the name is a switch of the game host";
 	return {};
 }
 

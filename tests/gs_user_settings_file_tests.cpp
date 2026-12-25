@@ -377,4 +377,16 @@ BOOST_AUTO_TEST_CASE(TheGameSavesItsSettingsThroughItsHandle)
 	BOOST_TEST(!without_file.save());
 }
 
+// #1910: a host that names no file must not tell the game that the player's change is on disk.
+BOOST_AUTO_TEST_CASE(WithoutAFile_ASaveWithAChangeIsFalse_AndNothingToSaveIsTrue)
+{
+	gs::user_settings service;
+	gs::game_settings settings(&service);
+	const gs::setting_int volume = settings.declare_int("unsaved_volume", 10);
+	BOOST_TEST(settings.save());
+	BOOST_TEST(settings.set(volume, 60));
+	BOOST_TEST(!settings.save());
+	BOOST_TEST(!settings.save());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

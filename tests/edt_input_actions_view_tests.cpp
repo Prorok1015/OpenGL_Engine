@@ -135,4 +135,12 @@ BOOST_AUTO_TEST_CASE(AnAnswer_IsTold_OnlyWhenThereIsSomethingToTell)
 	BOOST_TEST(view::outcome_text(gone, "Jump", nullptr) == "'Jump' is not an action of the project any more");
 }
 
+BOOST_AUTO_TEST_CASE(BindingsThatAreNotOnDisk_AreToldWithTheReason)
+{
+	BOOST_TEST(view::unsaved_text(true, true).empty());
+	BOOST_TEST(view::unsaved_text(true, false) == "The player's bindings could not be saved");
+	BOOST_TEST(view::unsaved_text(false, true) == "The player's bindings are not saved: there is no user folder");
+	BOOST_TEST(view::unsaved_text(false, false) == "The player's bindings are not saved: there is no user folder");
+}
+
 BOOST_AUTO_TEST_SUITE_END()
