@@ -37,6 +37,8 @@ namespace edt
 		std::string text() const { return m_editor.GetText(); }
 		int line_count() const { return m_editor.GetLineCount(); }
 		bool has_markers() const { return m_editor.HasMarkers(); }
+		// Of the face the last render drew with.
+		float line_height() const { return m_editor.GetLineHeight(); }
 		bool read_only() const { return m_read_only; }
 
 	private:
