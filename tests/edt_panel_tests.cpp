@@ -6,6 +6,7 @@
 #include <snk/scene/level/scn_world_desc.h>
 #include "edt_editor_layer.h"
 #include "edt_ui_metrics.h"
+#include "edt_window_footer.h"
 #include <snk/gui/gui_debug_layer.h>
 #include <snk/gui/gui_theme.h>
 #include <imgui.h>
@@ -451,6 +452,63 @@ BOOST_AUTO_TEST_CASE(TheRegistry_HandsItsColorsToEveryPanel_AndTakesThemBackOnRe
 	auto after = std::make_shared<colored_panel>();
 	const edt::registration second = registry.add({ .id = "colored", .title = "Colored", .panel = after });
 	BOOST_TEST(&after->colors() == &colors);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// #1957: at 1366x768 and 150 % a settings window was taller than the screen, its Apply below the edge.
+BOOST_AUTO_TEST_SUITE(EditorPanelFitTests)
+
+namespace {
+	struct tall_settings_panel : public edt::panel_base
+	{
+		tall_settings_panel() : panel_base("tall", "Tall") {}
+
+		ImVec2 pos{};
+		ImVec2 size{};
+		float button_bottom = 0.f;
+
+	protected:
+		void on_before_begin() override
+		{
+			ImGui::SetNextWindowPos(ImVec2(60.f, 80.f), ImGuiCond_FirstUseEver);
+			ImGui::SetNextWindowSize(ImVec2(900.f, 1200.f), ImGuiCond_FirstUseEver);
+		}
+		void on_render() override
+		{
+			pos = ImGui::GetWindowPos();
+			size = ImGui::GetWindowSize();
+			edt::window_footer footer;
+			for (int i = 0; i < 80; ++i) ImGui::TextUnformatted("row");
+			footer.begin();
+			ImGui::Button("Apply");
+			button_bottom = ImGui::GetItemRectMax().y;
+		}
+	};
+}
+
+BOOST_AUTO_TEST_CASE(ATallWindowStaysOnTheScreenWithItsButtons)
+{
+	ImGuiContext* ctx = ImGui::CreateContext();
+	ImGuiIO& io = ImGui::GetIO();
+	io.IniFilename = nullptr;
+	io.DisplaySize = ImVec2(1366.f, 768.f);
+	io.FontGlobalScale = 1.5f;
+	ImGui::GetStyle().ScaleAllSizes(1.5f);
+	unsigned char* pixels = nullptr;
+	int width = 0, height = 0;
+	io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+
+	tall_settings_panel panel;
+	for (int i = 0; i < 4; ++i) {
+		ImGui::NewFrame();
+		panel.render();
+		ImGui::EndFrame();
+	}
+	BOOST_TEST(panel.size.y <= 768.f);
+	BOOST_TEST(panel.pos.y + panel.size.y <= 768.f);
+	BOOST_TEST(panel.button_bottom <= panel.pos.y + panel.size.y);
+	ImGui::DestroyContext(ctx);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

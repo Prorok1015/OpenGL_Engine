@@ -1,4 +1,5 @@
 #include "edt_editor_settings_panel.h"
+#include "edt_window_footer.h"
 #include "edt_theme_settings.h"
 #include "edt_ui_fonts.h"
 #include "edt_ui_metrics.h"
@@ -43,6 +44,7 @@ void edt::editor_settings_panel::on_before_begin()
 // A field drawn here is also listed in editor_settings_search_entries (below, same labels): add it there too.
 void edt::editor_settings_panel::on_render()
 {
+	window_footer footer;
 	if (!m_model.available()) {
 		ImGui::TextDisabled("There is no renderer (headless): the theme cannot be changed.");
 	} else {
@@ -59,6 +61,23 @@ void edt::editor_settings_panel::on_render()
 	draw_modeller();
 	m_scroll_to_target = false;
 	m_open_sections = false;
+	footer.begin();
+	draw_save_bar();
+}
+
+void edt::editor_settings_panel::draw_save_bar()
+{
+	if (!m_model.available() || !m_model.working() || !m_model.editable()) return;
+	ImGui::Separator();
+	ImGui::BeginDisabled(!m_model.dirty());
+	if (ImGui::Button("Save")) {
+		m_model.save();
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Revert")) {
+		m_model.revert();
+	}
+	ImGui::EndDisabled();
 }
 
 void edt::editor_settings_panel::reveal_field(const std::string& label)
@@ -256,16 +275,6 @@ void edt::editor_settings_panel::draw_preset_editor()
 		m_model.edited();
 	}
 
-	ImGui::Spacing();
-	ImGui::BeginDisabled(!m_model.dirty());
-	if (ImGui::Button("Save")) {
-		m_model.save();
-	}
-	ImGui::SameLine();
-	if (ImGui::Button("Revert")) {
-		m_model.revert();
-	}
-	ImGui::EndDisabled();
 	draw_duplicate();
 }
 

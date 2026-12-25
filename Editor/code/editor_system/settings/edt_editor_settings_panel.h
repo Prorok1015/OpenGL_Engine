@@ -61,6 +61,7 @@ namespace edt
 	private:
 		void draw_theme_list();
 		void draw_preset_editor();
+		void draw_save_bar();
 		void draw_duplicate();
 		void draw_autosave();
 		void draw_modeller();
