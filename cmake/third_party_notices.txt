@@ -14,7 +14,7 @@
 # Syntax: fields are split at `|` (none inside a field), ids are [a-z0-9-], licence files are split at `,` (no commas or spaces in a
 # path), a path of a submodule is checked only by jobs that have it (--sources), every folder of lib3dparty/assimp/contrib/ and
 # every FetchContent_Declare name must be an entry or an exclude.
-# Assimp builds the formats of SNK_ASSIMP_FORMATS (MINIMAL: glTF, OBJ, FBX; the release builds: ALL): both sets are listed, a
+# Assimp builds the formats of SNK_ASSIMP_FORMATS (MINIMAL: glTF, OBJ, FBX, what the release ships; ALL): both sets are listed, a
 # MINIMAL package carries a few texts more than it needs.
 entt | submodule | lib3dparty/entt | always | lib3dparty/entt/LICENSE
 glm | submodule | lib3dparty/glm | always | lib3dparty/glm/copying.txt

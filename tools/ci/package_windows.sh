@@ -10,7 +10,7 @@
 #            Release package and overwrites nothing.
 #
 # Run from the repository root in an MSVC developer shell (cl, ninja and 7z on PATH). Extra configure
-# arguments come from SNK_PACKAGE_CMAKE_ARGS (release.yml: -DSNK_ASSIMP_FORMATS=ALL), the FetchContent cache
+# arguments come from SNK_PACKAGE_CMAKE_ARGS (the cmake-args of windows-package.yml), the FetchContent cache
 # from FC_DIR. Uses the presets ci-windows-msvc-{static-,}{release,debug}, with ENGINE_PROFILE_MODE=NONE in both
 # configurations: the Debug package reuses the Release package's configuration-independent targets files, so every
 # PUBLIC definition must be the same (the check job compares the files, <out>/debug-targets/).
