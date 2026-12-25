@@ -34,6 +34,12 @@ namespace edt
 		const std::vector<group>& groups() const { return m_groups; }
 		// The first problem of the clip as timeline_problems finds it; nullopt: none.
 		const std::optional<scn::timeline_problem>& problem() const { return m_problem; }
+		// False: the file has a shape no track can be read from.
+		bool readable() const { return m_readable; }
+		// The track has no problem and a value for every key: only such a track is sampled or has its values shown.
+		bool usable(std::size_t track) const { return track < m_usable.size() && m_usable[track]; }
+		// The duration as a range the cursor and the view can live in.
+		float length() const { return m_clip.duration > 0.0f ? m_clip.duration : 0.0f; }
 
 		bool is_expanded(const std::string& group) const { return m_expanded.contains(group); }
 		void toggle_expanded(const std::string& group);
@@ -82,6 +88,8 @@ namespace edt
 		scn::timeline_desc m_clip;
 		std::vector<group> m_groups;
 		std::optional<scn::timeline_problem> m_problem;
+		std::vector<bool> m_usable;
+		bool m_readable = true;
 		std::set<std::string> m_expanded;
 		std::set<key_id> m_selection;
 		std::optional<std::size_t> m_track;

@@ -24,6 +24,15 @@ namespace
 		}
 		return out;
 	}
+
+	bool holds_every_value(const scn::timeline_track& track)
+	{
+		const std::size_t keys = track.times.size();
+		if (keys == 0) return false;
+		if (track.type == scn::timeline_value_type::enum_) return track.enums.size() == keys;
+		if (track.type == scn::timeline_value_type::tag) return track.tags.size() == keys;
+		return track.values.size() == keys * scn::stride_of(track.type);
+	}
 }
 
 void edt::timeline_window_model::refresh(const json::object& timeline)
@@ -45,13 +54,20 @@ void edt::timeline_window_model::refresh(const json::object& timeline)
 		found->tracks.push_back(i);
 	}
 	const std::vector<scn::timeline_problem> problems = scn::timeline_problems(m_clip);
+	m_readable = unreadable.empty();
+	m_usable.assign(m_clip.tracks.size(), false);
+	// Checked here as well: a problem of the whole file may stop timeline_problems before it reaches a track.
+	for (std::size_t i = 0; i < m_clip.tracks.size(); ++i) m_usable[i] = holds_every_value(m_clip.tracks[i]);
+	for (const scn::timeline_problem& problem : problems) {
+		if (problem.track < m_usable.size()) m_usable[problem.track] = false;
+	}
 	m_problem = problems.empty() ? std::nullopt : std::optional{ problems.front() };
 	if (!unreadable.empty()) m_problem = scn::timeline_problem{ "/", std::move(unreadable) };
 	std::erase_if(m_selection, [this](const key_id& key) {
 		return key.first >= m_clip.tracks.size() || key.second >= m_clip.tracks[key.first].times.size();
 	});
 	if (m_track && *m_track >= m_clip.tracks.size()) m_track.reset();
-	m_cursor = std::clamp(m_cursor, 0.0f, m_clip.duration);
+	m_cursor = std::clamp(m_cursor, 0.0f, length());
 }
 
 void edt::timeline_window_model::toggle_expanded(const std::string& group)
@@ -103,7 +119,7 @@ void edt::timeline_window_model::select_all()
 
 void edt::timeline_window_model::set_cursor(float time)
 {
-	m_cursor = std::clamp(time, 0.0f, m_clip.duration);
+	m_cursor = std::clamp(time, 0.0f, length());
 }
 
 float edt::timeline_window_model::snapped(float time) const
@@ -139,7 +155,7 @@ void edt::timeline_window_model::zoom(float factor, float x)
 
 void edt::timeline_window_model::pan(float pixels)
 {
-	m_scroll = std::clamp(m_scroll + pixels / m_pixels_per_second, 0.0f, m_clip.duration);
+	m_scroll = std::clamp(m_scroll + pixels / m_pixels_per_second, 0.0f, length());
 }
 
 void edt::timeline_window_model::fit(float width)
@@ -170,7 +186,7 @@ json::value edt::timeline_window_model::value_at(std::size_t track, float time) 
 
 edt::timeline_edit::result edt::timeline_window_model::add_key(json::object& timeline, std::size_t track, float time) const
 {
-	if (track >= m_clip.tracks.size() || (m_problem && m_problem->track == track)) {
+	if (!usable(track)) {
 		return { std::format("track {} cannot take a key: fix its problem first", track), std::format("/tracks/{}", track) };
 	}
 	return timeline_edit::set_key(timeline, track, time, value_at(track, time));
@@ -178,22 +194,18 @@ edt::timeline_edit::result edt::timeline_window_model::add_key(json::object& tim
 
 edt::timeline_edit::result edt::timeline_window_model::remove_selected(json::object& timeline) const
 {
+	std::vector<timeline_edit::key_ref> keys;
+	keys.reserve(m_selection.size());
 	for (auto it = m_selection.begin(); it != m_selection.end();) {
 		const std::size_t track = it->first;
 		std::size_t count = 0;
-		for (; it != m_selection.end() && it->first == track; ++it) ++count;
+		for (; it != m_selection.end() && it->first == track; ++it, ++count) keys.push_back({ it->first, it->second });
 		if (count >= m_clip.tracks[track].times.size()) {
 			return { std::format("nothing was deleted: the selection holds every key of track {}, and a track keeps at least one", track),
 				std::format("/tracks/{}", track) };
 		}
 	}
-	json::object edited = timeline;
-	// From the last key on, so the indices still to be removed stay what they were.
-	for (auto it = m_selection.rbegin(); it != m_selection.rend(); ++it) {
-		if (timeline_edit::result removed = timeline_edit::remove_key(edited, it->first, it->second); !removed) return removed;
-	}
-	timeline = std::move(edited);
-	return {};
+	return timeline_edit::remove_keys(timeline, keys);
 }
 
 edt::timeline_edit::result edt::timeline_window_model::move_selected(json::object& timeline, float shift) const

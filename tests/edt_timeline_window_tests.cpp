@@ -7,6 +7,7 @@
 #include <snk/editor/edt_editor_services.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <boost/json.hpp>
+#include <chrono>
 #include <imgui.h>
 #include <filesystem>
 #include <fstream>
@@ -39,7 +40,12 @@ struct clip_fixture : test_util::scene_env
 			res::mount_access::read_write, res::write_policy::allow_all());
 		services.base_descs = descs.get();
 		services.base_resources = rs.get();
-		std::ofstream(res_root / "clip.anim.desc", std::ios::binary) << k_clip;
+		write("clip.anim.desc", k_clip);
+	}
+
+	void write(std::string_view name, std::string_view content) const
+	{
+		std::ofstream(res_root / std::string(name), std::ios::binary) << content;
 	}
 
 	~clip_fixture() { rs->unregistrate_resolver(res::tag::default_protocol()); }
@@ -68,8 +74,17 @@ struct clip_fixture : test_util::scene_env
 
 struct window_fixture : clip_fixture
 {
-	window_fixture()
+	window_fixture() { start(k_clip); }
+	// A second clip content needs a fixture of its own, never one inside another: they would share the ImGui context.
+	explicit window_fixture(std::string_view content, std::string_view base = {})
 	{
+		if (!base.empty()) write("base.anim.desc", base);
+		start(content);
+	}
+
+	void start(std::string_view content)
+	{
+		write("clip.anim.desc", content);
 		open(document);
 		context = ImGui::CreateContext();
 		ImGuiIO& io = ImGui::GetIO();
@@ -246,25 +261,201 @@ BOOST_FIXTURE_TEST_CASE(TheRulerAndTheKeys_MoveTheCursor, window_fixture)
 	BOOST_TEST(document.history().size() == 0u);
 }
 
-// The draft an autosave keeps of an edited clip comes back into the file opened again.
-BOOST_FIXTURE_TEST_CASE(AnAutosavedDraft_IsRestoredIntoTheClip, clip_fixture)
+BOOST_AUTO_TEST_CASE(AKeyOfATrackThatIsShortOfValues_IsSelectedWithoutReadingPastThem)
+{
+	window_fixture broken(R"({"__type":"timeline_desc","duration":1.0,"tracks":[
+		{"target":["arm"],"component":"light_desc","path":"/power","type":"float","times":[0,1],"values":[1]},
+		{"target":["arm"],"component":"light_desc","path":"/name","type":"enum","times":[0,1],"enums":["a"]}]})");
+	BOOST_TEST(!broken.panel.model().usable(0));
+	BOOST_TEST(!broken.panel.model().usable(1));
+	broken.panel.model().select({ 0, 1 });
+	broken.frames(3);
+	broken.panel.model().select({ 1, 1 });
+	broken.frames(3);
+	const auto at = broken.panel.lane_position(0, 0.5f);
+	BOOST_REQUIRE(at.has_value());
+	broken.click(*at);
+	broken.click(*at);
+	BOOST_TEST(broken.times(0).size() == 2u);
+	BOOST_TEST(!broken.panel.refusal().empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(AnUndoDuringADrag_EndsTheGesture_AndKeepsTheRedo, window_fixture)
+{
+	const auto from = key(0, 1);
+	move_to(from);
+	button(true);
+	move_to({ from.x + 60.f, from.y });
+	BOOST_REQUIRE(document.undo());
+	frames(2);
+	move_to({ from.x + 90.f, from.y });
+	button(false);
+
+	BOOST_TEST(times(0)[1] == 0.5f);
+	BOOST_TEST(document.next_redo_entry().has_value());
+}
+
+BOOST_FIXTURE_TEST_CASE(ABox_TakesOnlyTheKeysInView, window_fixture)
+{
+	panel.model().pan(panel.model().pixels_per_second() * 0.6f);
+	frames(2);
+	BOOST_TEST(!panel.key_position({ 0, 0 }).has_value());
+	BOOST_TEST(!panel.key_position({ 0, 1 }).has_value());
+	const auto from = panel.lane_position(0, 0.8f);
+	BOOST_REQUIRE(from.has_value());
+	move_to(*from);
+	button(true);
+	move_to({ 1.f, from->y + 4.f });
+	move_to({ 990.f, from->y + 4.f });
+	button(false);
+
+	BOOST_TEST(panel.model().selection().size() == 1u);
+	BOOST_TEST(panel.model().is_selected({ 0, 2 }));
+}
+
+BOOST_FIXTURE_TEST_CASE(AnUndo_DropsTheSelection_SoDeleteTakesNoOtherKey, window_fixture)
+{
+	const auto at = panel.lane_position(0, 0.2f);
+	BOOST_REQUIRE(at.has_value());
+	click(*at);
+	click(*at);
+	BOOST_REQUIRE(panel.model().is_selected({ 0, 1 }));
+	BOOST_REQUIRE(document.undo());
+	frames(2);
+	BOOST_TEST(panel.model().selection().empty());
+	press(ImGuiKey_Delete);
+	BOOST_TEST(times(0).size() == 3u);
+}
+
+BOOST_AUTO_TEST_CASE(ANegativeDuration_KeepsTheCursorAndTheViewAtTheStart)
+{
+	edt::timeline_window_model model;
+	model.refresh(json::parse(R"({"duration":-1.0,"tracks":[]})").as_object());
+	model.set_cursor(1.0f);
+	model.pan(100.0f);
+	BOOST_TEST(model.cursor() == 0.0f);
+	BOOST_TEST(model.scroll() == 0.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AClipWithAParent_IsNotEditedByTheMouseOrTheKeys)
+{
+	window_fixture child(R"({"__type":"timeline_desc","__parent":"res://base.anim.desc"})", k_clip);
+	const std::string opened = json::serialize(child.document.own());
+	const auto from = child.key(0, 1);
+	child.move_to(from);
+	child.button(true);
+	child.move_to({ from.x + 80.f, from.y });
+	child.button(false);
+	child.press(ImGuiKey_Delete);
+	child.wait();
+	const auto at = child.panel.lane_position(0, 0.7f);
+	BOOST_REQUIRE(at.has_value());
+	child.click(*at);
+	child.click(*at);
+
+	BOOST_TEST(child.times(0).size() == 3u);
+	BOOST_TEST(json::serialize(child.document.own()) == opened);
+}
+
+BOOST_AUTO_TEST_CASE(ANewKeyOfASteppedTrack_TakesTheValueThatHoldsThere)
+{
+	window_fixture stepped(R"({"__type":"timeline_desc","duration":1.0,"tracks":[
+		{"target":["arm"],"component":"light_desc","path":"/on","type":"bool","times":[0,0.8],"values":[1,0]}]})");
+	const auto at = stepped.panel.lane_position(0, 0.4f);
+	BOOST_REQUIRE(at.has_value());
+	stepped.click(*at);
+	stepped.click(*at);
+	BOOST_REQUIRE(stepped.times(0).size() == 3u);
+	BOOST_TEST(stepped.panel.model().clip().tracks[0].values[1] == 1.0f);
+}
+
+BOOST_AUTO_TEST_CASE(Delete_AcrossTracks_IsOneRecord)
+{
+	window_fixture two(R"({"__type":"timeline_desc","duration":1.0,"tracks":[
+		{"target":["arm"],"component":"light_desc","path":"/a","type":"float","times":[0,0.5,1],"values":[1,2,3]},
+		{"target":["arm"],"component":"light_desc","path":"/b","type":"float","times":[0,0.5],"values":[4,5]}]})");
+	two.click(two.key(0, 1));
+	two.panel.model().toggle({ 0, 2 });
+	two.panel.model().toggle({ 1, 0 });
+	two.press(ImGuiKey_Delete);
+	BOOST_TEST(two.times(0).size() == 1u);
+	BOOST_TEST(two.times(1).size() == 1u);
+	BOOST_TEST(two.document.history().size() == 1u);
+}
+
+BOOST_FIXTURE_TEST_CASE(AClickOnOneOfSeveralSelectedKeys_LeavesOnlyIt, window_fixture)
+{
+	click(key(0, 0));
+	panel.model().toggle({ 0, 2 });
+	wait();
+	click(key(0, 2));
+	BOOST_TEST(panel.model().selection().size() == 1u);
+	BOOST_TEST(panel.model().is_selected({ 0, 2 }));
+}
+
+BOOST_FIXTURE_TEST_CASE(ADraggedKey_IsInTheSavedFile, window_fixture)
+{
+	const auto from = key(0, 1);
+	const auto to = panel.lane_position(0, 0.7f);
+	BOOST_REQUIRE(to.has_value());
+	move_to(from);
+	button(true);
+	move_to(*to);
+	button(false);
+	BOOST_REQUIRE(document.save().saved);
+
+	edt::data_document again = make();
+	open(again);
+	BOOST_TEST(again.own().at("tracks").as_array()[0].as_object().at("times").as_array()[1].to_number<double>() == 0.7,
+		boost::test_tools::tolerance(1e-3));
+}
+
+BOOST_FIXTURE_TEST_CASE(AWindowTooSmallForItsCanvas_StillDraws, window_fixture)
+{
+	ImGui::SetWindowSize(panel.get_title().c_str(), ImVec2(1.f, 1.f));
+	frames(5);
+	BOOST_TEST(document.history().size() == 0u);
+}
+
+// A report, not a limit: what a frame of a large clip costs.
+BOOST_AUTO_TEST_CASE(ALargeClip_DrawsAFrame)
+{
+	std::string tracks;
+	for (int track = 0; track < 195; ++track) {
+		std::string times, values;
+		for (int i = 0; i < 300; ++i) {
+			times += (i ? "," : "") + std::to_string(i / 300.0);
+			values += i ? ",1" : "1";
+		}
+		tracks += std::string(track ? "," : "") + R"({"target":["bone)" + std::to_string(track / 3) + R"("],"component":"light_desc","path":"/p)"
+			+ std::to_string(track % 3) + R"(","type":"float","times":[)" + times + R"(],"values":[)" + values + "]}";
+	}
+	window_fixture large(R"({"__type":"timeline_desc","duration":1.0,"tracks":[)" + tracks + "]}");
+	for (const auto& group : large.panel.model().groups()) large.panel.model().toggle_expanded(group.label);
+	large.frames(2);
+	const auto before = std::chrono::steady_clock::now();
+	large.frames(10);
+	const std::chrono::duration<double, std::milli> spent = std::chrono::steady_clock::now() - before;
+	BOOST_TEST_MESSAGE("timeline window, 195 tracks of 300 keys: " << spent.count() / 10.0 << " ms a frame");
+	BOOST_TEST(large.panel.model().clip().tracks.size() == 195u);
+}
+
+// The draft an autosave keeps of an edited clip comes back into the file opened again, and into its window.
+BOOST_FIXTURE_TEST_CASE(AnAutosavedDraft_IsShownByTheWindowOfTheClip, window_fixture)
 {
 	std::vector<std::byte> draft;
-	std::string edited;
 	{
-		edt::data_document document = make();
-		open(document);
-		BOOST_REQUIRE(document.edit([](json::value& shown) {
+		edt::data_document edited = make();
+		open(edited);
+		BOOST_REQUIRE(edited.edit([](json::value& shown) {
 			shown.as_object()["duration"] = 2.0;
 			return true;
 		}));
-		edited = json::serialize(document.own());
-		draft = document.autosave_capture().bytes;
+		draft = edited.autosave_capture().bytes;
 	}
-	edt::data_document document = make();
-	open(document);
 	BOOST_TEST(edt::restore_data_bytes(document, draft, document.disk_version()) == "");
-	BOOST_TEST(json::serialize(document.own()) == edited);
+	frames(2);
+	BOOST_TEST(panel.model().clip().duration == 2.0f);
 	BOOST_TEST(document.is_dirty());
 }
 

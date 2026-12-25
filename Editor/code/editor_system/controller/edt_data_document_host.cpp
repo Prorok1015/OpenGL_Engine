@@ -399,7 +399,9 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 		font->set_text_services(m_text_services);
 		panel = std::move(font);
 	} else if (kind == data_window_kind::by_type && data.type() == k_timeline_type) {
-		panel = std::make_shared<timeline_window_panel>(data, m_services, id, quiet);
+		auto timeline = std::make_shared<timeline_window_panel>(data, m_services, id, quiet);
+		timeline->set_snap_port({ m_timeline_snap, m_set_timeline_snap });
+		panel = std::move(timeline);
 	} else if (kind == data_window_kind::by_type && has_window_of_its_own(data.type())) {
 		auto material = std::make_shared<material_window_panel>(data, m_services, id, quiet, view);
 		material->set_picture_texture(m_picture_texture);

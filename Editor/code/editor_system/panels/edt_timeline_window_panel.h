@@ -1,9 +1,11 @@
 #pragma once
 #include "edt_data_document_panel.h"
+#include "edt_timeline_settings.h"
 #include "edt_timeline_window_model.h"
 #include <boost/json/object.hpp>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -27,6 +29,13 @@ namespace edt
 		timeline_window_panel(data_document& document, editor_services& services, document_id id, bool quiet = false);
 
 		timeline_window_model& model() { return m_model; }
+		// The snap step shared by every timeline window and Editor Settings; unset: the window keeps its own.
+		struct snap_port
+		{
+			std::function<float()> get;
+			std::function<void(float)> set;
+		};
+		void set_snap_port(snap_port port) { m_snap = std::move(port); }
 		// Why the last edit was refused; empty: it was not.
 		const std::string& refusal() const { return m_refusal; }
 		// Where the last frame drew them, in screen coordinates; nullopt: not drawn.
@@ -36,6 +45,7 @@ namespace edt
 
 	protected:
 		void draw_body() override;
+		void on_hidden() override;
 
 	private:
 		struct lane
@@ -54,9 +64,16 @@ namespace edt
 			float start_x = 0.0f;
 			float grabbed_time = 0.0f;
 			bool moved = false;
+			// The document as this gesture left it: anything else changed it, and the gesture is over.
+			std::uint64_t generation = 0;
+			std::optional<float> shift{};
+			// A press on one of several selected keys that moves nothing selects that one.
+			std::optional<key_id> only{};
 		};
 
-		void refresh_model();
+		// `own_edit`: the change since the last read is this window's, so the selection still names the same keys.
+		void refresh_model(bool own_edit = false);
+		bool drag_is_stale() const;
 		std::string read_only_note() const;
 		void draw_clip_header(bool read_only);
 		void draw_ruler(float names_width, float width);
@@ -73,11 +90,8 @@ namespace edt
 		template<typename Operation>
 		bool apply(Operation&& operation);
 		bool put_tracks(const boost::json::object& timeline);
-		void load_snap();
-		void store_snap() const;
 
 		data_document& m_timeline;
-		editor_services& m_editor;
 		timeline_window_model m_model;
 		std::uint64_t m_read_generation = 0;
 		bool m_read = false;
@@ -88,6 +102,7 @@ namespace edt
 		float m_lanes_left = 0.0f;
 		float m_lanes_width = 0.0f;
 		float m_ruler_y = 0.0f;
+		snap_port m_snap;
 		std::optional<key_drag> m_drag;
 		bool m_drag_cancelled = false;
 		std::optional<point> m_box_from;
