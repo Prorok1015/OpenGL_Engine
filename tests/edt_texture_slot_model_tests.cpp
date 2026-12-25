@@ -6,6 +6,7 @@
 #include "edt_asset_picker.h"
 #include "edt_data_document.h"
 #include "edt_document_creator.h"
+#include "edt_material_window_model.h"
 #include "edt_texture_slot_model.h"
 #include "edt_texture_viewer_host.h"
 #include <snk/render/rnd_shader_desc.h>
@@ -15,6 +16,7 @@
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <boost/json.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -28,6 +30,10 @@
 // The texture slots of the material window (#1205): Diffuse / Specular / Normal are /samplers/0..2 of a material_desc data
 // document, each change one record of its history, the list saved as material_desc reads it; a picture dropped on a slot
 // stands for the texture desc Create Texture made for it.
+
+#ifndef SNK_CORE_RES_DIR
+#error "SNK_CORE_RES_DIR must point at core/res"
+#endif
 
 namespace {
 
@@ -100,6 +106,18 @@ struct slot_fixture : test_util::scene_env
 		return field ? *field : json::value{};
 	}
 
+	static json::value own_defines(const edt::data_document& data)
+	{
+		const json::value* field = data.own().if_contains("defines");
+		return field ? *field : json::value{};
+	}
+
+	// The shaders as the engine ships them, so a define renamed there is seen here.
+	void use_engine_shaders() const
+	{
+		fs::copy(fs::path(SNK_CORE_RES_DIR) / "shaders", lower / "shaders", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+	}
+
 	static const edt::texture_slot& slot(std::size_t index) { return edt::material_texture_slots()[index]; }
 
 	res::tag texture_of(const res::tag& picture) const
@@ -113,6 +131,22 @@ struct slot_fixture : test_util::scene_env
 	edt::editor_services services;
 	std::unique_ptr<edt::document_creator> creator;
 	std::optional<edt::data_document> document;
+};
+
+constexpr const char* k_scene_material = R"({"__type":"material_desc","__version":3,"shader":"res://shaders/scene.shader.desc"})";
+
+// The slots as the material window wires them.
+struct window_slots
+{
+	window_slots(edt::data_document& data, edt::editor_services& services)
+		: window(data, services)
+		, slots(data, [this](std::string_view define) { return window.shader_tests(define); })
+	{
+		BOOST_REQUIRE_MESSAGE(window.shader().error.empty(), window.shader().error);
+	}
+
+	edt::material_window_model window;
+	edt::texture_slot_model slots;
 };
 
 constexpr const char* k_plain_material = R"({"__type":"material_desc","__version":3,"queue":"opaque"})";
@@ -487,6 +521,118 @@ BOOST_AUTO_TEST_CASE(ClearingAnInheritedSlot_TakesTheParentsUvRectsAway_AndTheMa
 	BOOST_REQUIRE(data.undo());
 	BOOST_TEST(!data.own().contains("sampler_uv_rects"));
 	BOOST_TEST(!data.own().contains("samplers"));
+}
+
+// #1441: without the define the scene shader does not read the map, and the texture "is there but not drawn".
+BOOST_AUTO_TEST_CASE(ATextureSetIntoASlot_TurnsItsDefineOnOnce_AndAnUndoTakesBothBack)
+{
+	use_engine_shaders();
+	edt::data_document& data = open(put("lit.desc", k_scene_material));
+	window_slots material(data, services);
+
+	BOOST_REQUIRE(material.slots.set(slot(0), json::string("res://d.txm.desc")));
+	BOOST_TEST((own_defines(data) == list({ "USE_TXM_AS_DIFFUSE" })));
+	BOOST_REQUIRE(data.next_undo_entry().has_value());
+	BOOST_TEST(data.next_undo_entry()->label == "Set Diffuse texture");
+	BOOST_REQUIRE(data.undo());
+	BOOST_TEST(own_defines(data).is_null());
+	BOOST_TEST(own_samplers(data).is_null());
+	BOOST_TEST(!data.is_dirty());
+	BOOST_REQUIRE(data.redo());
+
+	// Another texture in the slot: the define is there once.
+	BOOST_REQUIRE(material.slots.set(slot(0), json::string("res://other.txm.desc")));
+	BOOST_TEST((own_defines(data) == list({ "USE_TXM_AS_DIFFUSE" })));
+	BOOST_REQUIRE(material.slots.set(slot(1), json::string("res://s.txm.desc")));
+	BOOST_TEST((own_defines(data) == list({ "USE_TXM_AS_DIFFUSE", "USE_SPECULAR_MAP" })));
+
+	BOOST_REQUIRE(material.slots.clear(slot(0)));
+	BOOST_TEST((own_defines(data) == list({ "USE_SPECULAR_MAP" })));
+	BOOST_REQUIRE(data.undo());
+	BOOST_TEST((own_defines(data) == list({ "USE_TXM_AS_DIFFUSE", "USE_SPECULAR_MAP" })));
+	BOOST_TEST((own_samplers(data) == list({ "res://other.txm.desc", "res://s.txm.desc" })));
+
+	BOOST_REQUIRE(material.slots.clear(slot(0)));
+	BOOST_REQUIRE(material.slots.clear(slot(1)));
+	BOOST_TEST(own_defines(data).is_null());
+}
+
+// A material made before, or by hand: the texture is in the slot and the define is off. Picking the texture again shows it.
+BOOST_AUTO_TEST_CASE(TheSameTexturePickedAgain_TurnsAMissingDefineOn)
+{
+	use_engine_shaders();
+	edt::data_document& data = open(put("lit.desc",
+		R"({"__type":"material_desc","__version":3,"shader":"res://shaders/scene.shader.desc","samplers":["res://d.txm.desc"],"defines":["LIGHTS_ENABLED"]})"));
+	window_slots material(data, services);
+
+	BOOST_REQUIRE(material.slots.set(slot(0), json::string("res://d.txm.desc")));
+	BOOST_TEST((own_defines(data) == list({ "LIGHTS_ENABLED", "USE_TXM_AS_DIFFUSE" })));
+	BOOST_TEST(!material.slots.set(slot(0), json::string("res://d.txm.desc")));
+}
+
+// A mesh without tangents has no normal under USE_NORMAL_MAP, and the material does not know its meshes.
+BOOST_AUTO_TEST_CASE(TheNormalSlot_LeavesItsDefineToThePerson)
+{
+	use_engine_shaders();
+	edt::data_document& data = open(put("lit.desc", k_scene_material));
+	window_slots material(data, services);
+	BOOST_REQUIRE(material.window.shader_tests("USE_NORMAL_MAP"));
+
+	BOOST_REQUIRE(material.slots.set(slot(2), json::string("res://n.txm.desc")));
+	BOOST_TEST(own_defines(data).is_null());
+	BOOST_REQUIRE(material.window.toggle("USE_NORMAL_MAP"));
+	BOOST_REQUIRE(material.slots.clear(slot(2)));
+	BOOST_TEST((own_defines(data) == list({ "USE_NORMAL_MAP" })));
+}
+
+BOOST_AUTO_TEST_CASE(ADefineOfTheParent_IsNotWrittenAgain_AndAClearedSlotOverridesIt)
+{
+	use_engine_shaders();
+	write(lower, "parent.desc", R"({"__type":"material_desc","__version":3,"shader":"res://shaders/scene.shader.desc",
+		"samplers":["res://p.txm.desc"],"defines":["USE_TXM_AS_DIFFUSE","LIGHTS_ENABLED"]})");
+	const res::tag tag = put("child.desc", R"({"__type":"material_desc","__version":3,"__parent":"res://parent.desc"})");
+	edt::data_document& data = open(tag);
+	window_slots material(data, services);
+
+	BOOST_REQUIRE(material.slots.set(slot(0), json::string("res://own.txm.desc")));
+	BOOST_TEST(!data.own().contains("defines"));
+
+	// The empty slot would be drawn as a placeholder: the child's own list leaves the parent's define out, as the Defines table does.
+	BOOST_REQUIRE(material.slots.clear(slot(0)));
+	BOOST_TEST((own_defines(data) == list({ "LIGHTS_ENABLED" })));
+	const std::vector<edt::define_row> rows = material.window.rows();
+	const auto row = std::ranges::find(rows, std::string{ "USE_TXM_AS_DIFFUSE" }, &edt::define_row::name);
+	BOOST_REQUIRE(row != rows.end());
+	BOOST_TEST((row->state == edt::define_state::off));
+	BOOST_TEST(row->inherited);
+
+	// A texture again: the define comes from the parent again.
+	BOOST_REQUIRE(material.slots.set(slot(0), json::string("res://own.txm.desc")));
+	BOOST_TEST(!data.own().contains("defines"));
+	const edt::save_result saved = data.save();
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	const std::shared_ptr<scn::material_desc> loaded = load<scn::material_desc>(tag);
+	BOOST_REQUIRE(loaded);
+	BOOST_TEST((loaded->defines == std::vector<std::string>{ "USE_TXM_AS_DIFFUSE", "LIGHTS_ENABLED" }));
+}
+
+BOOST_AUTO_TEST_CASE(AShaderThatDoesNotTestTheDefines_GetsNone)
+{
+	put("shaders/own.vert", "#version 450\nvoid main() {}\n");
+	put("shaders/own.frag", "#version 450\n// #ifdef USE_TXM_AS_DIFFUSE\nvoid main() {}\n");
+	put("shaders/own.shader.desc", R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/own.vert",
+		"fragment":"res://shaders/own.frag","samplers":[{"slot":0,"name":"mask"}]})");
+	edt::data_document& data = open(put("own.desc",
+		R"({"__type":"material_desc","__version":3,"shader":"res://shaders/own.shader.desc","defines":["USE_SPECULAR_MAP"]})"));
+	window_slots material(data, services);
+	const std::vector<edt::texture_slot> slots = material.slots.slots(material.window.program().get());
+	BOOST_REQUIRE(slots.size() == 1u);
+	BOOST_TEST(slots.front().name == "mask");
+
+	BOOST_REQUIRE(material.slots.set(slots.front(), json::string("res://m.txm.desc")));
+	BOOST_TEST((own_defines(data) == list({ "USE_SPECULAR_MAP" })));
+	BOOST_REQUIRE(material.slots.clear(slots.front()));
+	BOOST_TEST((own_defines(data) == list({ "USE_SPECULAR_MAP" })));
 }
 
 // A field edit still pending (a widget let go of later) is a record of its own, before the slot's.

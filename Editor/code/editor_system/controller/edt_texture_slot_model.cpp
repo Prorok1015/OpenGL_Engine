@@ -1,5 +1,6 @@
 #include "edt_texture_slot_model.h"
 #include "edt_data_document.h"
+#include "edt_material_window_model.h"
 #include "edt_reference.h"
 #include <snk/render/rnd_bindings.h>
 #include <snk/render/rnd_shader_desc.h>
@@ -20,6 +21,17 @@ namespace
 		{ .index = 1, .name = "Specular" },
 		{ .index = 2, .name = "Normal" },
 	} };
+
+	// By slot; empty: none that a filled slot turns on.
+	std::string_view define_of(const edt::texture_slot& slot)
+	{
+		if (slot.type != rnd::sampler_type::texture_2d) return {};
+		switch (slot.index) {
+		case 0: return "USE_TXM_AS_DIFFUSE";
+		case 1: return "USE_SPECULAR_MAP";
+		default: return {};
+		}
+	}
 
 	const json::value* samplers_of(const json::value& shown)
 	{
@@ -138,11 +150,15 @@ bool edt::texture_slot_model::write(const texture_slot& slot, json::value value,
 {
 	// A click, not a drag: a record of its own, apart from an edit of a field still pending.
 	m_document.commit_pending();
+	std::string_view define = define_of(slot);
+	if (!define.empty() && !(m_shader_tests && m_shader_tests(define))) define = {};
 	const bool changed = m_document.edit([&](json::value& shown) {
 		if (!shown.is_object()) return false;
 		json::object& root = shown.as_object();
 		const bool clears = value.is_null();
 		const json::value* current = root.if_contains("samplers");
+		const bool was_filled = current && current->is_array() && slot.index < current->as_array().size()
+			&& !current->as_array()[slot.index].is_null();
 		json::array next = with_slot(current ? *current : json::value{}, slot.index, std::move(value));
 		bool changes = false;
 		// Before the list itself: an empty slot can hold a rect written by hand, which the next texture there would take.
@@ -158,9 +174,14 @@ bool edt::texture_slot_model::write(const texture_slot& slot, json::value value,
 		}
 		const bool same = current && current->is_array() ? current->as_array() == next
 			: (!current || current->is_null()) && next.empty();
-		if (same) return changes;
-		root["samplers"] = std::move(next);
-		return true;
+		if (!same) {
+			root["samplers"] = std::move(next);
+			changes = true;
+		}
+		if (!define.empty() && (!clears || was_filled)) {
+			changes = switch_define(m_document, shown, define, !clears) || changes;
+		}
+		return changes;
 	});
 	m_document.commit_pending(std::move(label));
 	return changed;
