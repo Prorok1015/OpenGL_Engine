@@ -464,6 +464,30 @@ BOOST_FIXTURE_TEST_CASE(Anim_BoneMatrixIsWorldTimesOffsetAtItsIndex, anim_fixtur
 	BOOST_TEST(m[0][3][3] == 0.0f);                           // index 0 has no bone: untouched
 }
 
+BOOST_FIXTURE_TEST_CASE(Anim_BonesOfAChainFillTheirOwnSkeleton_AlsoAfterTheChainMoved, anim_fixture)
+{
+	const entt::entity tip = node(*reg, node(*reg, bone, {}), {});
+	reg->emplace<scn::bone_component>(tip, scn::bone_component{ glm::mat4(1.0f), 0 });
+	const entt::entity other = node(*reg, entt::null, {});
+	reg->emplace<scn::bone_matrices_component>(other).matrices.resize(2, glm::mat4(0.0f));
+	step(0.1f);
+	const auto written = [this](entt::entity skeleton, std::size_t index) {
+		return reg->get<scn::bone_matrices_component>(skeleton).matrices[index][3][3] == 1.0f;
+	};
+	BOOST_TEST(written(root, 0));
+	BOOST_TEST(written(root, 1));
+	BOOST_TEST(!written(other, 0));
+	BOOST_TEST(!written(other, 1));
+
+	reg->get<scn::bone_matrices_component>(root).matrices.assign(2, glm::mat4(0.0f));
+	reg->get<scn::parent_component>(bone).parent = other;
+	step(0.1f);
+	BOOST_TEST(!written(root, 0));
+	BOOST_TEST(!written(root, 1));
+	BOOST_TEST(written(other, 0));
+	BOOST_TEST(written(other, 1));
+}
+
 BOOST_FIXTURE_TEST_CASE(Anim_BoneWithOutOfRangeIndexIsIgnored, anim_fixture)
 {
 	reg->get<scn::bone_component>(bone).index = 7;

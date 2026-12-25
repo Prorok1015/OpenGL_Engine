@@ -369,7 +369,7 @@ jobs:
             --run_test=AppEngineNullBackendBench/ExtractRenderDataOnHundredMeshes --log_level=message \
             2>&1 | tee "$BENCH_DIR/bench_extract.log"
 
-      # The baseline of today's skeleton systems for US-83-C (EPIC-83 section 10); report-only too.
+      # A skeleton played by the controller and by a timeline (US-83-C, EPIC-83 section 10); report-only too.
       - name: Run skeleton benchmark
         continue-on-error: true
         working-directory: build/ci-linux-gcc-release

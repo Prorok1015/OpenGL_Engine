@@ -337,6 +337,57 @@ BOOST_AUTO_TEST_CASE(ALoop_CarriesTheRest_AndTheSameHistoryOfTimeGivesTheSameVal
 	BOOST_TEST(whole.get<gauge>(single).value == 3.75f);
 }
 
+BOOST_AUTO_TEST_CASE(ThePlayersOwnWrap_WinsOverTheClips_InTimeEventsAndEnd)
+{
+	const entt::entity looped = node(reg, { 1 });
+	const entt::entity ended = node(reg, { 2 });
+	const entt::entity turned = node(reg, { 3 });
+	BOOST_REQUIRE(scn::play_timeline(reg, looped, once));
+	BOOST_REQUIRE(scn::play_timeline(reg, ended, loop));
+	BOOST_REQUIRE(scn::play_timeline(reg, turned, once));
+	reg.get<scn::timeline_player>(looped).wrap = scn::timeline_player_wrap::loop;
+	reg.get<scn::timeline_player>(ended).wrap = scn::timeline_player_wrap::once;
+	reg.get<scn::timeline_player>(turned).wrap = scn::timeline_player_wrap::ping_pong;
+	step(0.75f);
+	const auto out = step(0.75f);
+
+	BOOST_TEST(reg.get<gauge>(looped).value == 5.0f);
+	BOOST_TEST(reg.get<scn::timeline_player>(looped).playing);
+	BOOST_TEST(reg.get<gauge>(ended).value == 10.0f);
+	BOOST_TEST(!reg.get<scn::timeline_player>(ended).playing);
+	BOOST_TEST(reg.get<gauge>(turned).value == 5.0f);
+	BOOST_REQUIRE(out.finished.size() == 1u);
+	BOOST_TEST((out.finished[0].entity == ended));
+	const auto names_from = [&out](entt::entity player) {
+		std::vector<std::string> names;
+		for (const auto& event : out.events) {
+			if (event.entity == player) names.push_back(event.name);
+		}
+		return names;
+	};
+	BOOST_TEST((names_from(looped) == std::vector<std::string>{ "end", "start", "half" }));
+	BOOST_TEST((names_from(ended) == std::vector<std::string>{ "end" }));
+	BOOST_TEST((names_from(turned) == std::vector<std::string>{ "end", "half" }));
+}
+
+BOOST_AUTO_TEST_CASE(ThePlayersOwnWrap_StaysInACopy_AndForTheNextClip)
+{
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, loop));
+	reg.get<scn::timeline_player>(card).wrap = scn::timeline_player_wrap::once;
+	const scn::timeline_player copy = reg.get<scn::timeline_player>(card);
+	BOOST_TEST((copy.wrap == scn::timeline_player_wrap::once));
+	scn::timeline_player assigned;
+	assigned = copy;
+	BOOST_TEST((assigned.wrap == scn::timeline_player_wrap::once));
+
+	BOOST_REQUIRE(scn::play_timeline(reg, card, ping_pong));
+	step(0.75f);
+	step(0.5f);
+	BOOST_TEST(reg.get<gauge>(card).value == 10.0f);
+	BOOST_TEST(!reg.get<scn::timeline_player>(card).playing);
+}
+
 BOOST_AUTO_TEST_CASE(SeekSendsNoEvent_AndANegativeSpeedPlaysOnceFromTheEnd)
 {
 	const entt::entity card = node(reg, { 1 });

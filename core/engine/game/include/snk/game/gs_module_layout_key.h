@@ -270,7 +270,7 @@ namespace gs
 			scn::input_action_entry, scn::input_binding_entry, scn::input_gamepad_settings, scn::input_stack_desc,
 			// A material's sampler list and their uv rects (the types of their json_codecs); a timeline's tracks, events and the parts of their codecs.
 			rnd::material_texture_list, rnd::material_uv_rect_list, scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
-			scn::timeline_event_data, scn::timeline_wrap, scn::timeline_value_type, scn::timeline_interp_kind,
+			scn::timeline_event_data, scn::timeline_wrap, scn::timeline_player_wrap, scn::timeline_value_type, scn::timeline_interp_kind,
 			// scn::timeline_problems returns a vector of them; the timeline binding's exports take the context by reference and
 			// hand out the errors.
 			scn::timeline_problem, scn::timeline_bind_context, scn::timeline_bind_error,

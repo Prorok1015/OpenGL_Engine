@@ -42,6 +42,7 @@ struct scn::timeline_player_runtime
 		double time = 0.0;
 		float speed = 1.0f;
 		bool previewing = false;
+		timeline_player_wrap wrap = timeline_player_wrap::as_clip;
 	};
 
 	// A tween (scn_tween.h): its one-track timeline, made in memory, and its binding.
@@ -429,7 +430,7 @@ namespace
 			scn::keep_originals(*out.bound, true);
 			out.previewing = true;
 		}
-		scn::apply_timeline(*out.bound, ctx, static_cast<float>(scn::timeline_local_time(timeline->wrap, timeline->duration, out.time)),
+		scn::apply_timeline(*out.bound, ctx, static_cast<float>(scn::timeline_local_time(scn::wrap_of(out.wrap, timeline->wrap), timeline->duration, out.time)),
 			1.0f, weight < 0.5f);
 		return weight;
 	}
@@ -441,7 +442,8 @@ namespace
 	{
 		scn::timeline_player_runtime::pending_clip next = std::move(*runtime.pending);
 		runtime.pending.reset();
-		scn::timeline_player_runtime::outgoing_clip current{ player.clip, runtime.handle, runtime.bound, player.time, player.speed, runtime.previewing };
+		scn::timeline_player_runtime::outgoing_clip current{ player.clip, runtime.handle, runtime.bound, player.time, player.speed, runtime.previewing,
+			player.wrap };
 		std::shared_ptr<const scn::bound_timeline> against;
 		if (runtime.blending) {
 			if (runtime.outgoing) {
@@ -479,6 +481,97 @@ namespace
 		runtime.bases_against = std::move(against);
 		runtime.bases_due = true;
 		problems_changed(runtime);
+	}
+
+	struct marker_instance
+	{
+		double at = 0.0;
+		std::int64_t pass = 0;
+		std::size_t marker = 0;
+	};
+
+	bool odd(std::int64_t pass)
+	{
+		return (pass % 2) != 0;
+	}
+
+	scn::timeline_crossings crossings_of(const scn::timeline_desc& timeline, scn::timeline_wrap wrap, double from, double to, bool from_included)
+	{
+		scn::timeline_crossings out;
+		const double length = timeline.duration;
+		if (!(length > 0.0) || timeline.events.empty() || !std::isfinite(from) || !std::isfinite(to)) {
+			return out;
+		}
+		if (wrap == scn::timeline_wrap::once) {
+			from = std::clamp(from, 0.0, length);
+			to = std::clamp(to, 0.0, length);
+		}
+		if (from == to && !from_included) {
+			return out;
+		}
+		const bool forward = to >= from;
+		// The cap counts the distance played, in whole runs: 0.9 -> 4.1 of a 1 s loop is 3.2 runs, under the cap, though it
+		// touches five of them. What lies past the cap is dropped, counted in whole runs.
+		const double reach = static_cast<double>(scn::k_timeline_max_passes) * length;
+		if (std::abs(to - from) > reach) {
+			out.skipped_passes = static_cast<std::size_t>(std::ceil((std::abs(to - from) - reach) / length));
+			to = forward ? from + reach : from - reach;
+		}
+		const double low = std::min(from, to);
+		const double high = std::max(from, to);
+		std::int64_t first_pass = static_cast<std::int64_t>(std::floor(low / length));
+		std::int64_t last_pass = static_cast<std::int64_t>(std::floor(high / length));
+		if (wrap == scn::timeline_wrap::once) {
+			first_pass = 0;
+			last_pass = 0;
+		}
+		const std::size_t taken = static_cast<std::size_t>(last_pass - first_pass) + 1;
+
+		const auto crossed = [&](double at) {
+			if (from_included && at == from) {
+				return true;
+			}
+			return forward ? (at > from && at <= to) : (at < from && at >= to);
+		};
+		std::vector<marker_instance> instances;
+		for (std::size_t step = 0; step < taken; ++step) {
+			const std::int64_t pass = forward ? first_pass + static_cast<std::int64_t>(step) : last_pass - static_cast<std::int64_t>(step);
+			const std::size_t begin = instances.size();
+			for (std::size_t i = 0; i < timeline.events.size(); ++i) {
+				const scn::timeline_marker& marker = timeline.events[i];
+				if (marker.invalid) {
+					continue;
+				}
+				const double local = marker.time;
+				const bool mirrored = wrap == scn::timeline_wrap::ping_pong && odd(pass);
+				const double at = static_cast<double>(pass) * length + (mirrored ? length - local : local);
+				if (crossed(at)) {
+					instances.push_back({ at, pass, i });
+				}
+			}
+			std::sort(instances.begin() + static_cast<std::ptrdiff_t>(begin), instances.end(),
+				[forward](const marker_instance& a, const marker_instance& b) {
+					if (a.at != b.at) {
+						return forward ? a.at < b.at : a.at > b.at;
+					}
+					return a.marker < b.marker;
+				});
+		}
+		out.crossed.reserve(instances.size());
+		// The turn of a ping_pong is the end of one run and the start of the next: each marker there fires once. Instances at
+		// one time follow each other (the passes go in order, each sorted), whatever the number of markers there.
+		std::vector<std::size_t> at_this_time;
+		for (std::size_t i = 0; i < instances.size(); ++i) {
+			if (i == 0 || instances[i].at != instances[i - 1].at) {
+				at_this_time.clear();
+			}
+			if (std::ranges::find(at_this_time, instances[i].marker) != at_this_time.end()) {
+				continue;
+			}
+			at_this_time.push_back(instances[i].marker);
+			out.crossed.push_back({ instances[i].pass, instances[i].marker });
+		}
+		return out;
 	}
 
 	void advance(entt::registry& reg, timeline_world& world, entt::entity entity, scn::timeline_player& player,
@@ -562,18 +655,19 @@ namespace
 		set_load_error(runtime, {});
 
 		const float dt = player.unscaled ? frame.unscaled_dt : frame.dt;
+		const scn::timeline_wrap wrap = scn::wrap_of(player.wrap, timeline->wrap);
 		bool finished = false;
 		if (moving) {
 			const double duration = timeline->duration;
 			if (runtime.start_at_end) {
 				runtime.start_at_end = false;
-				if (timeline->wrap == scn::timeline_wrap::once) {
+				if (wrap == scn::timeline_wrap::once) {
 					player.time = duration;
 				}
 			}
 			const double from = player.time;
 			double to = from + static_cast<double>(dt) * static_cast<double>(player.speed);
-			if (timeline->wrap == scn::timeline_wrap::once) {
+			if (wrap == scn::timeline_wrap::once) {
 				if (player.speed >= 0.0f && to >= duration) {
 					to = duration;
 					finished = true;
@@ -585,7 +679,7 @@ namespace
 			if (to != from) {
 				// In Pause the bus delivers nothing until Play: what an unscaled player crosses there is dropped, as on a seek.
 				if (!frame.editing && !frame.paused && !timeline->events.empty()) {
-					const scn::timeline_crossings crossings = scn::crossed_markers(*timeline, from, to, runtime.fresh);
+					const scn::timeline_crossings crossings = crossings_of(*timeline, wrap, from, to, runtime.fresh);
 					if (crossings.skipped_passes > 0 && !runtime.warned_passes) {
 						runtime.warned_passes = true;
 						egLOG_WARN("timeline", "'{}': a frame went over more than {} runs of the clip, the events of {} more were dropped",
@@ -626,7 +720,7 @@ namespace
 		}
 		runtime.writing = true;
 		const float weight = runtime.blending ? transition_step(runtime, ctx, frame, player.paused ? 0.0f : dt) : 1.0f;
-		scn::apply_timeline(*runtime.bound, ctx, static_cast<float>(scn::timeline_local_time(timeline->wrap, timeline->duration, player.time)),
+		scn::apply_timeline(*runtime.bound, ctx, static_cast<float>(scn::timeline_local_time(wrap, timeline->duration, player.time)),
 			weight, weight >= 0.5f);
 		// The new clip wrote first, so what it writes too stays held by it when the clips it leaves let go.
 		release_retiring(reg, world, entity, runtime, true);
@@ -696,18 +790,6 @@ namespace
 			tween.done = tween.time >= duration;
 			++i;
 		}
-	}
-
-	struct marker_instance
-	{
-		double at = 0.0;
-		std::int64_t pass = 0;
-		std::size_t marker = 0;
-	};
-
-	bool odd(std::int64_t pass)
-	{
-		return (pass % 2) != 0;
 	}
 
 	void timeline_system(entt::registry& reg, const scn::delta_time& dt, const scn::unscaled_delta_time& unscaled,
@@ -796,81 +878,7 @@ double scn::timeline_local_time(timeline_wrap wrap, float duration, double time)
 
 scn::timeline_crossings scn::crossed_markers(const timeline_desc& timeline, double from, double to, bool from_included)
 {
-	timeline_crossings out;
-	const double length = timeline.duration;
-	if (!(length > 0.0) || timeline.events.empty() || !std::isfinite(from) || !std::isfinite(to)) {
-		return out;
-	}
-	if (timeline.wrap == timeline_wrap::once) {
-		from = std::clamp(from, 0.0, length);
-		to = std::clamp(to, 0.0, length);
-	}
-	if (from == to && !from_included) {
-		return out;
-	}
-	const bool forward = to >= from;
-	// The cap counts the distance played, in whole runs: 0.9 -> 4.1 of a 1 s loop is 3.2 runs, under the cap, though it
-	// touches five of them. What lies past the cap is dropped, counted in whole runs.
-	const double reach = static_cast<double>(k_timeline_max_passes) * length;
-	if (std::abs(to - from) > reach) {
-		out.skipped_passes = static_cast<std::size_t>(std::ceil((std::abs(to - from) - reach) / length));
-		to = forward ? from + reach : from - reach;
-	}
-	const double low = std::min(from, to);
-	const double high = std::max(from, to);
-	std::int64_t first_pass = static_cast<std::int64_t>(std::floor(low / length));
-	std::int64_t last_pass = static_cast<std::int64_t>(std::floor(high / length));
-	if (timeline.wrap == timeline_wrap::once) {
-		first_pass = 0;
-		last_pass = 0;
-	}
-	const std::size_t taken = static_cast<std::size_t>(last_pass - first_pass) + 1;
-
-	const auto crossed = [&](double at) {
-		if (from_included && at == from) {
-			return true;
-		}
-		return forward ? (at > from && at <= to) : (at < from && at >= to);
-	};
-	std::vector<marker_instance> instances;
-	for (std::size_t step = 0; step < taken; ++step) {
-		const std::int64_t pass = forward ? first_pass + static_cast<std::int64_t>(step) : last_pass - static_cast<std::int64_t>(step);
-		const std::size_t begin = instances.size();
-		for (std::size_t i = 0; i < timeline.events.size(); ++i) {
-			const timeline_marker& marker = timeline.events[i];
-			if (marker.invalid) {
-				continue;
-			}
-			const double local = marker.time;
-			const bool mirrored = timeline.wrap == timeline_wrap::ping_pong && odd(pass);
-			const double at = static_cast<double>(pass) * length + (mirrored ? length - local : local);
-			if (crossed(at)) {
-				instances.push_back({ at, pass, i });
-			}
-		}
-		std::sort(instances.begin() + static_cast<std::ptrdiff_t>(begin), instances.end(),
-			[forward](const marker_instance& a, const marker_instance& b) {
-				if (a.at != b.at) {
-					return forward ? a.at < b.at : a.at > b.at;
-				}
-				return a.marker < b.marker;
-			});
-	}
-	out.crossed.reserve(instances.size());
-	// The turn of a ping_pong is the end of one run and the start of the next: each marker there fires once. Instances at
-	// one time follow each other (the passes go in order, each sorted), whatever the number of markers there.
-	std::vector<std::size_t> at_this_time;
-	for (std::size_t i = 0; i < instances.size(); ++i) {
-		if (i == 0 || instances[i].at != instances[i - 1].at) {
-			at_this_time.clear();
-		}
-		if (std::ranges::find(at_this_time, instances[i].marker) != at_this_time.end()) {
-			continue;
-		}
-		at_this_time.push_back(instances[i].marker);
-		out.crossed.push_back({ instances[i].pass, instances[i].marker });
-	}
-	return out;
+	return crossings_of(timeline, timeline.wrap, from, to, from_included);
 }
 
 bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed)
