@@ -28,7 +28,7 @@ mat3 getTBNMatrix(mat4 worldMesh)
 {
     vec3 T = normalize(vec3(worldMesh * vec4(aTangent,   0.0)));
     vec3 B = normalize(vec3(worldMesh * vec4(aBitangent, 0.0)));
-    vec3 N = normalize(vec3(worldMesh * vec4(aNormal,    0.0)));
+    vec3 N = snk_worldNormal(worldMesh, aNormal);
     return mat3(T, B, N);
 }
 
@@ -43,7 +43,7 @@ void main()
 #ifdef USE_NORMAL_MAP
     PS.TBN = getTBNMatrix(worldMesh);
 #else
-    PS.Normal = (normalize(mat3(worldMesh) * aNormal));
+    PS.Normal = snk_worldNormal(worldMesh, aNormal);
 #endif
 
     gl_Position = projection * view * worldMesh * vec4(aPos, 1.0);

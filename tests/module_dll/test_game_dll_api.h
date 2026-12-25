@@ -124,6 +124,9 @@ namespace dll_game {
 	// (never stored, fails) through res_handle::then (#416): blocks of the BASE's cache, requested from the library.
 	inline constexpr std::string_view base_tag = "memory://t/dll_base.txt";
 	inline constexpr std::string_view base_missing_tag = "memory://t/dll_base_missing.txt";
+	// When the host stored it, the module also registers what the engine keeps outside its layer: a log sink and a command.
+	inline constexpr std::string_view keeps_tag = "memory://t/dll_keeps.txt";
+	inline constexpr std::string_view command_id = "dll.ping";
 	// The demo's snake on the public API (#551): every frame a segment (the prefab segment_tag, stored by the host) is
 	// spawned at the head with scn::spawn_prefab, and once there are snake_length the oldest goes with scn::despawn.
 	inline constexpr std::string_view snake_system_name = "dll::snake";

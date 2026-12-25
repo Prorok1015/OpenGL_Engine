@@ -40,6 +40,7 @@
 #include <snk/game/gs_saves.h>
 #include <snk/gui/gui_theme_desc.h>
 #include <snk/input/inp_action_state.h>
+#include <snk/input/inp_ecs_input_manager.h>
 #include <snk/input/inp_events.hpp>
 #include <snk/input/inp_input_stack.h>
 #include <snk/input/inp_user_bindings.h>
@@ -175,7 +176,9 @@ namespace gs
 			// module_context::input_stack hands the module an input_stack_handle by value; the module builds the layers it
 			// passes (stack_layer_desc), and a system that takes input_stack_control& gets it made in module code by
 			// ecs_invoker's reg.ctx().emplace<T>(), so the module allocates and destroys it.
-			gs::input_stack_handle, inp::stack_layer_desc, inp::input_stack_control, inp::stack_command, inp::action_binding,
+			gs::input_stack_handle, inp::stack_layer_desc, inp::input_stack_control, inp::stack_command, inp::action, inp::action_binding,
+			// Its constructor is inline: a module that makes one allocates it.
+			inp::ecs_input_manager,
 			// game_module::add_command takes the command a module describes.
 			cmd::command_desc,
 			// A module's systems walk view<T>/storage<T> of the engine's components inline, a step of sizeof(T) each.
@@ -270,7 +273,7 @@ namespace gs
 			scn::input_action_entry, scn::input_binding_entry, scn::input_gamepad_settings, scn::input_stack_desc,
 			// A material's sampler list and their uv rects (the types of their json_codecs); a timeline's tracks, events and the parts of their codecs.
 			rnd::material_texture_list, rnd::material_uv_rect_list, scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
-			scn::timeline_event_data, scn::timeline_wrap, scn::timeline_value_type, scn::timeline_interp_kind,
+			scn::timeline_event_data, scn::timeline_wrap, scn::timeline_player_wrap, scn::timeline_value_type, scn::timeline_interp_kind,
 			// scn::timeline_problems returns a vector of them; the timeline binding's exports take the context by reference and
 			// hand out the errors.
 			scn::timeline_problem, scn::timeline_bind_context, scn::timeline_bind_error,
