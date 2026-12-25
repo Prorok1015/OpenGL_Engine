@@ -1,0 +1,262 @@
+#include <snk/scene/scn_localization.h>
+
+#include <snk/common/logger/engine_log.h>
+#include <snk/common/text_escape.h>
+#include <snk/config/cfg_variables.h>
+#include <snk/resource/res_system.h>
+#include <snk/scene/scn_strings_desc.h>
+
+#include <algorithm>
+#include <cstdlib>
+#include <utility>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+namespace
+{
+	CFG_VAR_DEF_STRING(cfg_language, std::string{ loc::k_language_setting }, "");
+
+	constexpr std::size_t k_logged_text_bytes = 120;
+
+	std::string lower(std::string_view code)
+	{
+		std::string out{ code };
+		std::ranges::transform(out, out.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+		return out;
+	}
+
+	struct requested_table
+	{
+		std::string language;
+		res::tag tag;
+		res::res_handle<loc::string_table_desc> handle;
+	};
+}
+
+std::string loc::language_of_posix_locale(std::string_view locale)
+{
+	locale = locale.substr(0, locale.find_first_of(".@"));
+	if (locale.empty() || locale == "C" || locale == "POSIX") return {};
+	std::string code{ locale };
+	std::ranges::replace(code, '_', '-');
+	return code;
+}
+
+std::string loc::system_language()
+{
+#ifdef _WIN32
+	wchar_t name[LOCALE_NAME_MAX_LENGTH];
+	const int length = ::GetUserDefaultLocaleName(name, LOCALE_NAME_MAX_LENGTH);
+	std::string code;
+	for (int i = 0; i + 1 < length; ++i) code += static_cast<char>(name[i]);
+	return code;
+#else
+	for (const char* variable : { "LC_ALL", "LC_MESSAGES", "LANG" }) {
+		const char* value = std::getenv(variable);
+		if (value && *value) return language_of_posix_locale(value);
+	}
+	return {};
+#endif
+}
+
+std::optional<std::string> loc::match_language(std::string_view wanted, std::span<const std::string> available)
+{
+	const std::string code = lower(wanted);
+	for (const std::string_view sought : { std::string_view{ code }, primary_language(code) }) {
+		const auto found = std::ranges::find_if(available, [sought](const std::string& have) { return lower(have) == sought; });
+		if (found != available.end()) return *found;
+	}
+	return std::nullopt;
+}
+
+void loc::open_language_setting()
+{
+	if (!cfg::user_setting_kind_of(k_language_setting)) {
+		cfg::allow_user_setting(k_language_setting, cfg::user_setting_kind::text);
+	}
+}
+
+struct loc::localization::impl {
+	res::resource_system& resources;
+	res::tag manifest_tag;
+	std::string system_language;
+
+	res::res_handle<localization_desc> manifest{};
+	std::vector<requested_table> requested;
+	std::vector<language_info> languages;
+	string_catalog catalog;
+	std::string language;
+	// The language of the tables being loaded.
+	std::string next_language;
+	std::string setting_seen;
+	std::uint64_t generation = 0;
+	bool manifest_changed = true;
+	bool choose = false;
+	bool loading = false;
+
+	const localization_language* entry_of(std::string_view code) const
+	{
+		const auto& all = manifest.get()->languages;
+		const auto found = std::ranges::find(all, code, &localization_language::code);
+		return found != all.end() ? &*found : nullptr;
+	}
+
+	void drop_tables()
+	{
+		for (const requested_table& table : requested) resources.unwatch(table.tag, &requested);
+		requested.clear();
+		loading = false;
+	}
+
+	void show_nothing()
+	{
+		drop_tables();
+		if (language.empty() && languages.empty()) return;
+		languages.clear();
+		catalog.clear();
+		language.clear();
+		++generation;
+	}
+
+	void request_manifest()
+	{
+		manifest_changed = false;
+		if (!resources.exists(manifest_tag)) {
+			manifest = {};
+			show_nothing();
+			return;
+		}
+		manifest = resources.require<localization_desc>(manifest_tag);
+		choose = true;
+	}
+
+	std::string chosen_language() const
+	{
+		const std::string& setting = *cfg_language;
+		std::vector<std::string> codes;
+		for (const language_info& info : languages) codes.push_back(info.code);
+		if (auto match = match_language(setting.empty() ? system_language : setting, codes)) return std::move(*match);
+		if (!setting.empty()) {
+			egLOG_WARN("loc", "{}: the project has no language '{}', the base one is shown", k_language_setting,
+				text_escape::escaped_text(setting, k_logged_text_bytes));
+		}
+		return manifest.get()->base;
+	}
+
+	// The tables of the language, of its primary language and of the base: all a lookup can fall back to.
+	void request_tables()
+	{
+		choose = false;
+		languages.clear();
+		for (const localization_language& entry : manifest.get()->languages) languages.push_back({ entry.code, entry.name });
+		next_language = chosen_language();
+
+		drop_tables();
+		std::vector<std::string_view> codes;
+		for (const std::string_view code : { std::string_view{ next_language }, primary_language(next_language),
+			std::string_view{ manifest.get()->base } }) {
+			if (std::ranges::find(codes, code) == codes.end()) codes.push_back(code);
+		}
+		for (const std::string_view code : codes) {
+			const localization_language* entry = entry_of(code);
+			if (!entry) continue;
+			for (const res::tag& tag : entry->tables) {
+				requested.push_back({ std::string{ code }, tag, resources.require<string_table_desc>(tag) });
+				resources.watch(tag, &requested, [this](const res::tag&) { choose = true; });
+			}
+		}
+		loading = true;
+	}
+
+	void show_loaded_tables()
+	{
+		const bool waiting = std::ranges::any_of(requested, [](const requested_table& table) {
+			return !table.handle.is_ready() && !table.handle.has_error();
+		});
+		if (waiting) return;
+
+		loading = false;
+		catalog.clear();
+		catalog.set_base(manifest.get()->base);
+		for (const requested_table& table : requested) {
+			if (table.handle.has_error()) {
+				egLOG_ERROR("loc", "string table {} did not load: {}", table.tag.string(), table.handle.error_text());
+				continue;
+			}
+			const string_table repeated = catalog.add(table.language, table.handle.get()->strings.entries);
+			for (const auto& [key, entry] : repeated) {
+				egLOG_WARN("loc", "{}: the key '{}' is already in an earlier table of '{}'", table.tag.string(),
+					text_escape::escaped_text(key, k_logged_text_bytes), table.language);
+			}
+		}
+		language = next_language;
+		++generation;
+	}
+};
+
+loc::localization::localization(res::resource_system& resources, const res::tag& manifest, std::string system_language)
+	: m_impl(std::make_unique<impl>(resources, manifest, std::move(system_language)))
+{
+	impl* state = m_impl.get();
+	resources.watch(manifest, state, [state](const res::tag&) { state->manifest_changed = true; });
+}
+
+loc::localization::~localization()
+{
+	m_impl->drop_tables();
+	m_impl->resources.unwatch(m_impl->manifest_tag, m_impl.get());
+}
+
+void loc::localization::update()
+{
+	impl& state = *m_impl;
+	if (state.manifest_changed) state.request_manifest();
+	if (!state.manifest.is_valid()) return;
+	if (state.setting_seen != *cfg_language) {
+		state.setting_seen = *cfg_language;
+		state.choose = true;
+	}
+	if (state.manifest.has_error()) {
+		egLOG_ERROR("loc", "{} did not load: {}", state.manifest_tag.string(), state.manifest.error_text());
+		state.manifest = {};
+		state.show_nothing();
+		return;
+	}
+	if (!state.manifest.is_ready()) return;
+	if (state.choose) state.request_tables();
+	if (state.loading) state.show_loaded_tables();
+}
+
+std::uint64_t loc::localization::generation() const
+{
+	return m_impl->generation;
+}
+
+const std::string& loc::localization::language() const
+{
+	return m_impl->language;
+}
+
+const std::vector<loc::language_info>& loc::localization::languages() const
+{
+	return m_impl->languages;
+}
+
+bool loc::localization::set_language(std::string_view code)
+{
+	if (!code.empty() && std::ranges::find(m_impl->languages, code, &language_info::code) == m_impl->languages.end()) {
+		return false;
+	}
+	// The player's layer exists once the setting is open to the player; without it the choice lasts this run.
+	if (!cfg::set_layer_value(cfg::value_layer::user, k_language_setting, code)) {
+		cfg::set_variable(k_language_setting, code);
+	}
+	return true;
+}
+
+bool loc::localization::format(std::string& out, std::string_view key, std::span<const argument> arguments) const
+{
+	return m_impl->catalog.format(out, m_impl->language, key, arguments);
+}

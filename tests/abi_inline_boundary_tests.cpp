@@ -37,6 +37,7 @@ const std::vector<std::pair<std::string, std::string>> k_headers = {
 	{ "core/engine/render/render_system/include/snk/render/rnd_material_instance_cache.h", "material_instance_cache" },
 	{ "core/engine/render/render_system/include/snk/render/skinning/rnd_skinning_manager.h", "skinning_manager" },
 	{ "core/engine/scene/include/snk/scene/scn_strings.h", "string_catalog" },
+	{ "core/engine/scene/include/snk/scene/scn_localization.h", "localization" },
 };
 
 std::string read_all(const fs::path& path)
@@ -197,7 +198,7 @@ std::vector<std::string> inline_special_members(std::string_view header, std::st
 std::vector<std::string> layout_queries(std::string_view header, std::string_view source)
 {
 	static const std::regex query{ R"(\b(?:sizeof|alignof|offsetof)\s*\(?\s*(?:(?:const|volatile)\s+)*(?:decltype\s*\(\s*)?)"
-		R"((?:\*\s*this\b|(?:[\w:]*::)?(?:scene_layer|input_actions|player_bindings|app_data_storage|window_system|render_system|texture_manager|material_instance_cache|skinning_manager|string_catalog|entry)\b))" };
+		R"((?:\*\s*this\b|(?:[\w:]*::)?(?:scene_layer|input_actions|player_bindings|app_data_storage|window_system|render_system|texture_manager|material_instance_cache|skinning_manager|string_catalog|localization|entry)\b))" };
 	const std::string text = strip_comments(source);
 	std::vector<std::string> out;
 	for (auto it = std::sregex_iterator(text.begin(), text.end(), query); it != std::sregex_iterator(); ++it) {

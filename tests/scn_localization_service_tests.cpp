@@ -1,0 +1,117 @@
+#include <boost/test/unit_test.hpp>
+#include "test_scene_env.hpp"
+
+#include <snk/config/cfg_variables.h>
+#include <snk/scene/scn_localization.h>
+
+namespace
+{
+	struct localization_fixture : test_util::scene_env
+	{
+		~localization_fixture()
+		{
+			cfg::clear_layer_value(cfg::value_layer::user, loc::k_language_setting);
+			cfg::set_variable(loc::k_language_setting, "");
+		}
+
+		void put_table(std::string_view name, std::string_view language, std::string_view strings)
+		{
+			std::string text = R"({ "__type": "string_table_desc", "language": ")";
+			text.append(language).append(R"(", "strings": )").append(strings).append(" }");
+			put(name, text);
+		}
+
+		res::tag put_project()
+		{
+			put_table("ui.en.strings.desc", "en", R"({ "play": "Play", "quit": "Quit" })");
+			put_table("ui.ru.strings.desc", "ru", R"({ "play": "Играть" })");
+			return put("localization.desc", R"({ "__type": "localization_desc", "base": "en", "languages": [
+				{ "code": "en", "name": "English", "tables": ["memory://t/ui.en.strings.desc"] },
+				{ "code": "ru", "name": "Русский", "tables": ["memory://t/ui.ru.strings.desc"] } ] })");
+		}
+
+		void settle(loc::localization& service)
+		{
+			for (int frame = 0; frame < 5; ++frame) {
+				service.update();
+				pump();
+			}
+		}
+
+		static std::string text_of(const loc::localization& service, std::string_view key)
+		{
+			std::string out;
+			service.format(out, key);
+			return out;
+		}
+	};
+}
+
+BOOST_AUTO_TEST_SUITE(ScnLocalizationServiceTests)
+
+BOOST_AUTO_TEST_CASE(ASystemLocaleIsReadAsACode_AndMatchedWithTheLanguagesOfTheProject)
+{
+	BOOST_CHECK_EQUAL(loc::language_of_posix_locale("ru_RU.UTF-8"), "ru-RU");
+	BOOST_CHECK_EQUAL(loc::language_of_posix_locale("de_DE@euro"), "de-DE");
+	BOOST_CHECK_EQUAL(loc::language_of_posix_locale("C.UTF-8"), "");
+	BOOST_CHECK_EQUAL(loc::language_of_posix_locale("POSIX"), "");
+
+	const std::vector<std::string> available{ "en", "pt-BR", "ru" };
+	BOOST_CHECK(loc::match_language("ru-RU", available) == "ru");
+	BOOST_CHECK(loc::match_language("PT-br", available) == "pt-BR");
+	BOOST_CHECK(!loc::match_language("fr-FR", available));
+	BOOST_CHECK(!loc::match_language("", available));
+}
+
+BOOST_FIXTURE_TEST_CASE(TheSystemLanguageIsShown_AndALanguageThatWasSetTakesItsPlace, localization_fixture)
+{
+	loc::localization service(*rs, put_project(), "ru-RU");
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "ru");
+	BOOST_CHECK_EQUAL(service.languages().size(), 2u);
+	BOOST_CHECK_EQUAL(text_of(service, "play"), "Играть");
+	BOOST_CHECK_EQUAL(text_of(service, "quit"), "Quit");
+
+	const std::uint64_t shown = service.generation();
+	settle(service);
+	BOOST_CHECK_EQUAL(service.generation(), shown);
+
+	BOOST_CHECK(!service.set_language("tlh"));
+	BOOST_REQUIRE(service.set_language("en"));
+	BOOST_CHECK_EQUAL(service.language(), "ru");
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "en");
+	BOOST_CHECK_EQUAL(text_of(service, "play"), "Play");
+	BOOST_CHECK_GT(service.generation(), shown);
+}
+
+BOOST_FIXTURE_TEST_CASE(ALanguageTheProjectDoesNotHave_ShowsTheBase, localization_fixture)
+{
+	loc::localization service(*rs, put_project(), "fr-FR");
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "en");
+}
+
+BOOST_FIXTURE_TEST_CASE(AChangedTableIsReadAgain, localization_fixture)
+{
+	loc::localization service(*rs, put_project(), "en");
+	settle(service);
+	const std::uint64_t shown = service.generation();
+
+	put_table("ui.en.strings.desc", "en", R"({ "play": "Start" })");
+	rs->signal_changed(tag_of("ui.en.strings.desc"));
+	settle(service);
+	BOOST_CHECK_EQUAL(text_of(service, "play"), "Start");
+	BOOST_CHECK_GT(service.generation(), shown);
+}
+
+BOOST_FIXTURE_TEST_CASE(AProjectWithoutAManifestHasNoLanguage, localization_fixture)
+{
+	loc::localization service(*rs, tag_of("localization.desc"), "en");
+	settle(service);
+	BOOST_CHECK(service.language().empty());
+	BOOST_CHECK(service.languages().empty());
+	BOOST_CHECK_EQUAL(text_of(service, "play"), "play");
+}
+
+BOOST_AUTO_TEST_SUITE_END()

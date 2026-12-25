@@ -1,0 +1,72 @@
+#pragma once
+#include <snk/common/snk_api.h>
+#include <snk/model_codec/res_tag.h>
+#include <snk/scene/scn_strings.h>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The localization of the running project (EPIC-76 3.3, 3.4). The language is what `engine/language` says (--set over the
+// player over the project), the system's when it says nothing, matched with the languages of the manifest: the code, its
+// primary language, else the base. Main thread only.
+namespace res
+{
+	class resource_system;
+}
+
+namespace loc
+{
+	inline constexpr std::string_view k_language_setting = "engine/language";
+	inline constexpr std::string_view k_manifest = "res://locale/localization.desc";
+
+	// "ru_RU.UTF-8" -> "ru-RU"; empty for "C", "POSIX" and what names no language.
+	SNK_API std::string language_of_posix_locale(std::string_view locale);
+	// The language of the user's system, as a BCP-47 code; empty when the system names none.
+	SNK_API std::string system_language();
+	// The code of `available` that `wanted` asks for (compared without case): itself, else its primary language.
+	SNK_API std::optional<std::string> match_language(std::string_view wanted, std::span<const std::string> available);
+	// Lets the player's settings keep `engine/language`. While the engine starts, before a game module is loaded.
+	SNK_API void open_language_setting();
+
+	struct language_info
+	{
+		std::string code;
+		// As a language menu shows it.
+		std::string name;
+
+		bool operator==(const language_info&) const = default;
+	};
+
+	class SNK_API localization
+	{
+	public:
+		localization(res::resource_system& resources, const res::tag& manifest, std::string system_language);
+		~localization();
+		localization(const localization&) = delete;
+		localization& operator=(const localization&) = delete;
+
+		// Once a frame, before anything that shows text: takes a language that was set and files that changed. A new
+		// language is shown when all its tables are loaded; until then the previous one stays.
+		void update();
+
+		// Goes up when a string may differ from what it was: the language changed, or a table or the manifest.
+		std::uint64_t generation() const;
+		// The language shown; empty while there is none.
+		const std::string& language() const;
+		const std::vector<language_info>& languages() const;
+		// The player's choice, taken by the next update(); "" is the system's language. False, and nothing set, for a
+		// language the project does not have.
+		bool set_language(std::string_view code);
+
+		// Replaces `out` with the string of `key`; the key itself when nothing has it (false).
+		bool format(std::string& out, std::string_view key, std::span<const argument> arguments = {}) const;
+
+	private:
+		struct impl;
+		std::unique_ptr<impl> m_impl;
+	};
+}
