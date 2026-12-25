@@ -73,7 +73,7 @@ BOOST_AUTO_TEST_CASE(TheMigrationWritesTheRenderedPoseIntoTheNodeAndDropsTheCame
 	auto world = migrated(R"({"__type":"world_desc","__version":3,"name":"w","children":[
 		{"__id":"00000000000000c1","name":"Cam","components":{"camera":{"__type":"camera_desc","__version":1,
 			"fov":50,"transform":{"position":[0,1,3],"rotation":[-5,0,0]}}}}]})");
-	BOOST_TEST(world.at("__version").as_int64() == 5);
+	BOOST_TEST(world.at("__version").as_int64() == 6);
 
 	const auto& node = world.at("children").as_array()[0].as_object();
 	const auto& position = node.at("transform").at("position");

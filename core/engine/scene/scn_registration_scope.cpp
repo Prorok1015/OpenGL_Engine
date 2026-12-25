@@ -1,5 +1,8 @@
 #include <snk/scene/scn_registration_scope.h>
 #include "level/scn_prefab_spawning.h"
+#include <algorithm>
+#include <string_view>
+#include <utility>
 #include <snk/desc/desc_describe.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -117,6 +120,36 @@ void simple_spawner(scn::registration_scope& scope, std::string_view type, Fn as
 	});
 }
 
+// The systems of the old skeleton player are gone (#1474): the timeline pair takes the place of the first of them.
+void migrate_world_v5(json::object& world)
+{
+	constexpr std::string_view old_systems[] = { "scn::animation_controller_update", "scn::animation_system_node" };
+	constexpr std::string_view timeline_systems[] = { "scn::timeline", "scn::timeline_trs" };
+	json::value* value = world.if_contains("systems");
+	if (!value || !value->is_array()) return;
+	const json::array& listed = value->as_array();
+	const auto names = [](const json::value& item, std::string_view system) {
+		return item.is_string() && std::string_view{ item.as_string() } == system;
+	};
+	const auto is_old = [&](const json::value& item) {
+		return std::ranges::any_of(old_systems, [&](std::string_view system) { return names(item, system); });
+	};
+
+	json::array systems;
+	bool replaced = false;
+	for (const json::value& item : listed) {
+		if (!is_old(item)) {
+			systems.push_back(item);
+			continue;
+		}
+		if (std::exchange(replaced, true)) continue;
+		for (const std::string_view system : timeline_systems) {
+			if (std::ranges::none_of(listed, [&](const json::value& other) { return names(other, system); })) systems.emplace_back(system);
+		}
+	}
+	if (replaced) *value = std::move(systems);
+}
+
 }
 
 scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, ecs_assembler& assembler, rnd::skinning_manager& skinning)
@@ -195,6 +228,8 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	const auto v4 = [](json::object&, desc::migration_context&) {};
 	scope.migration("prefab_desc", 4, v4_summary, v4);
 	scope.migration(world_desc::__type, 4, v4_summary, v4);
+	scope.migration(world_desc::__type, 5, "the systems of the old skeleton player become scn::timeline and scn::timeline_trs",
+		[](json::object& obj, desc::migration_context&) { migrate_world_v5(obj); });
 	scope.migration(camera_desc::__type, 1, "a camera outside a node drops its pose (the node's transform is the pose)",
 		[](json::object& obj, desc::migration_context& context) { migrate_camera_v1(obj, context); });
 	scope.migration("level_desc", 1, "nothing: the worlds are typed objects and migrate on their own",
