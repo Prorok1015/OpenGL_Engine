@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <format>
@@ -484,6 +485,40 @@ BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt
 	BOOST_TEST_CONTEXT("the face to the light") { check_point({ 0.f, 0.f }, { 191, 191, 191 }); }
 	read_picture(back);
 	BOOST_TEST_CONTEXT("the face away from it") { check_point({ 0.f, 0.f }, { 64, 64, 64 }); }
+}
+
+// #1880: a sloping plane squeezed along the view faces the light more than it did, and is lit so, mirrored or not and by a
+// normal map too; flattened to nothing along the view it faces the light whole.
+BOOST_AUTO_TEST_CASE(ASlopingFace_ScaledUnevenly_IsLitByItsRealDirection, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	scn::material_desc mapped = material({ "LIGHTS_ENABLED", "USE_NORMAL_MAP" });
+	mapped.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	const res::tag straight = one_colour("gl_picture/straight_normal", { 128, 128, 255, 255 });
+	for (int slot = 0; slot < 3; ++slot) mapped.samplers_textures.push_back(straight);
+	const auto slope = [&](const glm::vec3& at, const glm::vec3& scale, const scn::material_desc& look) {
+		const entt::entity e = add_quad(at, look);
+		glm::mat4 placed = glm::scale(glm::translate(glm::mat4{ 1.f }, at), scale);
+		placed = glm::rotate(placed, glm::radians(45.f), glm::vec3{ 1.f, 0.f, 0.f });
+		reg.get<scn::local_transform>(e).local = placed;
+		reg.get<scn::world_transform>(e).world = placed;
+	};
+	slope(k_bottom_left, { 1.f, 1.f, 0.25f }, white);
+	slope(k_bottom_right, { 1.f, -1.f, 0.25f }, white);
+	slope(k_top_left, { 1.f, 1.f, 0.25f }, mapped);
+	slope(k_top_right, { 1.f, 1.f, 0.f }, white);
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f } });
+
+	draw();
+	// The plane's slope is 1 : 4 after the squeeze, so its normal is (0, 1, 4) / sqrt(17).
+	const int sloping = static_cast<int>(std::lround(255.f * (0.25f + 0.5f * 4.f / std::sqrt(17.f))));
+	BOOST_TEST_CONTEXT("squeezed") { check_point(glm::vec2{ k_bottom_left }, { sloping, sloping, sloping }); }
+	BOOST_TEST_CONTEXT("squeezed and mirrored") { check_point(glm::vec2{ k_bottom_right }, { sloping, sloping, sloping }); }
+	BOOST_TEST_CONTEXT("with a normal map") { check_point(glm::vec2{ k_top_left }, { sloping, sloping, sloping }); }
+	BOOST_TEST_CONTEXT("flattened") { check_point(glm::vec2{ k_top_right }, { 191, 191, 191 }); }
 }
 
 // #1888: a camera as it is made by default tells a plate from one half a centimetre behind it, four units away. The pairs are mirrored:
