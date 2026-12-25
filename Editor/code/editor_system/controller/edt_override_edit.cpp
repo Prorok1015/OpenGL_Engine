@@ -318,7 +318,8 @@ namespace
 	{
 		for (const auto& [key, comp] : node.components) {
 			const bool may_be_prefab = comp.type_name.empty() || comp.type_name == "prefab_desc" || comp.type_name == "world_desc";
-			if (!may_be_prefab || !comp.parent_desc.is_valid()) continue;
+			// A refused reference (a prefab that instantiates itself) names no file: no load failed, the path leads nowhere.
+			if (!may_be_prefab || !comp.parent_desc.is_valid() || !comp.parent_desc.get_tag().is_valid()) continue;
 			const bool failed = comp.parent_desc.has_error();
 			if (failed || !comp.parent_desc.is_ready()) {
 				return edt::override_edit::missing_prefab{ std::string(comp.parent_desc.get_tag().view()), !failed };
@@ -376,14 +377,10 @@ std::optional<edt::override_edit::missing_prefab> edt::override_edit::missing_pr
 {
 	std::vector<std::unique_ptr<prefab_node>> keep;
 	const prefab_node* raw = &owner;
-	std::vector<std::string> inside;
 	for (const uint64_t id : target) {
 		// Asked before expanding: expand_instance would wait for a prefab that is still loading.
-		if (const scn::prefab_desc* prefab = referenced_prefab(*raw)) {
-			inside.emplace_back(prefab->get_tag().view());
-		} else if (std::optional<missing_prefab> missing = unloaded_reference(*raw)) {
-			// A prefab refused because it instantiates itself is no load that failed: the path just leads nowhere.
-			if (std::ranges::find(inside, missing->file) == inside.end()) return missing;
+		if (!referenced_prefab(*raw)) {
+			if (std::optional<missing_prefab> missing = unloaded_reference(*raw)) return missing;
 		}
 		const prefab_node* composed = expand_node(assembler, *raw, keep, raw == &owner ? file : res::tag{});
 		const auto child = std::ranges::find(composed->children, id, &prefab_node::node_id);
