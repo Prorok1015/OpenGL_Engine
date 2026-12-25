@@ -44,7 +44,7 @@ namespace edt
 	// Inside a prefab instance only component.set and transform.set work: they write override records.
 	// prefab.create_from_node {ref, folder?, name} writes the node into a new prefab file and leaves an instance of it in its
 	// place, under the same ids (#1824); an undo brings the node back and the file stays in the project.
-	// timeline.preview {ref, on} sets the live player's preview in Edit and changes nothing of the document.
+	// timeline.preview {ref, on, time?, clip?} sets the live player's preview in Edit and changes nothing of the document.
 	[[nodiscard]] std::vector<registration> register_scene_commands(cmd::command_registry& commands, scene_command_sources sources);
 
 	// The player of the node at `path` (node ids from the world root) in the level's live world `world`; `player` null: no
