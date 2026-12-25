@@ -872,8 +872,8 @@ edt::image_reimport_plan edt::image_importer::resolve_reimport(const image_reimp
 	const json::value* picture = desc_object.if_contains("data");
 	if (const json::object* reference = picture ? picture->if_object() : nullptr) {
 		const json::value* guid = reference->if_contains("guid");
-		const bool this_picture = guid && guid->is_string() && guid->as_string() == res::to_text(plan.recorded.guid);
-		picture = this_picture ? reference->if_contains("path") : nullptr;
+		const bool another = guid && (!guid->is_string() || guid->as_string() != res::to_text(plan.recorded.guid));
+		picture = another ? nullptr : reference->if_contains("path");
 	}
 	if (picture == nullptr || !picture->is_string() || picture->as_string() != plan.image.view()) {
 		return refuse(cmd::codes::invalid_args, std::format("{} refers to another picture: nothing was re-imported",
