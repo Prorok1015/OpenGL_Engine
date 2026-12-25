@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "../test_scene_env.hpp"
 #include <snk/game/gs_input_actions.h>
+#include <snk/game/gs_player_bindings.h>
 #include <snk/input/inp_actions.h>
 #include <snk/input/inp_events.hpp>
 #include <filesystem>
@@ -39,6 +40,8 @@ struct input_module
 	using count_fn = int (*)(const inp::action_map*, const char*);
 	using rebind_fn = int (*)(gs::input_actions*, const char*, int, int, int);
 	using remove_fn = int (*)(gs::input_actions*, const char*, int);
+	using player_bindings_fn = int (*)(gs::player_bindings*, const char*, int);
+	using player_conflict_fn = int (*)(gs::player_bindings*, const char*, const char*);
 
 	input_module()
 	{
@@ -55,7 +58,9 @@ struct input_module
 		count = reinterpret_cast<count_fn>(symbol("snk_test_binding_count"));
 		rebind = reinterpret_cast<rebind_fn>(symbol("snk_test_rebind"));
 		remove = reinterpret_cast<remove_fn>(symbol("snk_test_remove"));
-		BOOST_REQUIRE(key_at && count && rebind && remove);
+		player_bindings = reinterpret_cast<player_bindings_fn>(symbol("snk_test_player_bindings"));
+		player_conflict = reinterpret_cast<player_conflict_fn>(symbol("snk_test_player_conflict"));
+		BOOST_REQUIRE(key_at && count && rebind && remove && player_bindings && player_conflict);
 	}
 
 	~input_module()
@@ -73,6 +78,8 @@ struct input_module
 	count_fn count = nullptr;
 	rebind_fn rebind = nullptr;
 	remove_fn remove = nullptr;
+	player_bindings_fn player_bindings = nullptr;
+	player_conflict_fn player_conflict = nullptr;
 };
 
 struct input_dll_fixture : test_util::scene_env
@@ -117,6 +124,29 @@ BOOST_AUTO_TEST_CASE(AModuleReadsTheMapInlineAndRebindsThroughTheExports)
 	BOOST_TEST(module.count(actions.map().get(), "Fire") == 0);
 	BOOST_TEST(module.remove(&actions, "Fire", 0) == BAD_SLOT);
 	BOOST_TEST(actions.conflicts().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AModuleChangesThePlayersBindingsThroughTheFacadesExports)
+{
+	input_module module;
+	gs::input_actions actions(*rs);
+	gs::player_bindings bindings(actions);
+	load(actions, put("actions.desc", ACTIONS));
+	BOOST_REQUIRE(actions.map());
+	BOOST_TEST(module.player_bindings(&bindings, "Jump", static_cast<int>(KB::K)) == 0);
+}
+
+// The names are longer than a string keeps in itself, so their memory comes from the engine's heap.
+BOOST_AUTO_TEST_CASE(TheNamesOfAConflict_AreAllocatedByTheEngine_AndFreedByTheModule)
+{
+	input_module module;
+	gs::input_actions actions(*rs);
+	gs::player_bindings bindings(actions);
+	load(actions, put("actions.desc", R"json({"__type":"input_actions_desc","__version":1,"actions":[
+		{"name":"OpenTheInventoryOfThePlayer","bindings":[{"key":"I"}]},
+		{"name":"OpenTheJournalOfThePlayer","bindings":[{"key":"J"}]}]})json"));
+	BOOST_REQUIRE(actions.map());
+	BOOST_TEST(module.player_conflict(&bindings, "OpenTheInventoryOfThePlayer", "OpenTheJournalOfThePlayer") == 0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

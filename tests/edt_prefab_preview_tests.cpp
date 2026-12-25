@@ -172,6 +172,7 @@ BOOST_AUTO_TEST_CASE(PreviewDrag_KeepsWindowStillAndRoutesOnlyToPreview_TitleDra
 		ImGui::NewFrame();
 		panel.render();
 		ImGui::EndFrame();
+		source->reset_frame_deltas();
 	};
 	ImGui::NewFrame();
 	ImGui::SetNextWindowPos(ImVec2(80.f, 80.f));

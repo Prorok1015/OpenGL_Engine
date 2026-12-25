@@ -312,6 +312,49 @@ BOOST_AUTO_TEST_CASE(AClickOnAButtonOfTheHud_DoesNotReachTheWorldBelow)
 	BOOST_TEST(!cursor("room"));
 }
 
+// #1896
+BOOST_AUTO_TEST_CASE(AClickWithinOneFrame_IsAPressAndThenAReleaseWithAClick)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	hud("hud", &button);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	heard_in("hud");
+
+	left(KEY_ACTION::DOWN);
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::press) }));
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::release), said(button, kind::click) }));
+}
+
+BOOST_AUTO_TEST_CASE(AFlickWithinOneFrame_PressesWhereItStartedAndReleasesWhereItEnded)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	hud("hud", &button);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	heard_in("hud");
+
+	left(KEY_ACTION::DOWN);
+	move_to({ 300.f, 170.f });
+	left(KEY_ACTION::UP);
+	frame();
+	BOOST_TEST((heard_in("hud") == std::vector{ said(button, kind::press) }));
+	BOOST_TEST(input("hud").mouse_pos == glm::vec2(40.f, 22.5f));
+
+	frame();
+	const auto heard_now = heard_in("hud");
+	BOOST_TEST((std::ranges::find(heard_now, said(button, kind::release)) != heard_now.end()));
+	BOOST_TEST((std::ranges::find(heard_now, said(button, kind::click)) == heard_now.end()));
+	BOOST_TEST(input("room").mouse_pos == glm::vec2(300.f, 170.f));
+}
+
 BOOST_AUTO_TEST_CASE(BesideTheButton_AndBesideTheDisplay_TheClickGoesOn)
 {
 	hud("hud");

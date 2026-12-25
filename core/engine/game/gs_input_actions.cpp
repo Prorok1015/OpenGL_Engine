@@ -92,6 +92,8 @@ void gs::input_actions::drop()
 	m_conflicts.clear();
 	++m_revision;
 	m_user = {};
+	m_on_disk.clear();
+	m_saved = true;
 	m_user_file.clear();
 	m_user_file_kept = false;
 	m_project_name.clear();
@@ -126,6 +128,11 @@ void gs::input_actions::set_desc_system(const desc::desc_system* descs)
 	m_descs = descs;
 }
 
+bool gs::input_actions::has_user_folder() const
+{
+	return !m_user_folder.empty();
+}
+
 bool gs::input_actions::user_file_kept() const
 {
 	return m_user_file_kept;
@@ -135,9 +142,15 @@ void gs::input_actions::load_user()
 {
 	m_user_file.clear();
 	m_user_file_kept = false;
-	if (m_user_folder.empty() || m_project_name.empty()) return;
+	if (m_user_folder.empty() || m_project_name.empty()) {
+		m_on_disk.clear();
+		m_saved = m_user.empty();
+		return;
+	}
 	m_user_file = m_user_folder / (file_stem(m_project_name) + ".json");
 	m_user = load_user_bindings(m_user_file, m_descs, m_user_file_kept);
+	m_on_disk = m_user.overrides();
+	m_saved = true;
 	if (m_project) rebuild_effective();
 }
 
@@ -166,11 +179,10 @@ void gs::input_actions::rebuild_effective()
 void gs::input_actions::save_user()
 {
 	// A newer build's file, or one that did not read, is the player's all the same: this build never writes over it.
-	if (m_user_file_kept) {
-		m_saved = false;
-		return;
+	if (!m_user_file_kept && !m_user_file.empty() && save_user_bindings(m_user_file, m_user)) {
+		m_on_disk = m_user.overrides();
 	}
-	m_saved = m_user_file.empty() || save_user_bindings(m_user_file, m_user);
+	m_saved = m_user.overrides() == m_on_disk;
 }
 
 gs::rebind_outcome gs::input_actions::rebind(std::string_view action, std::size_t slot, inp::action_binding binding, bool allow_conflict)

@@ -84,8 +84,8 @@ namespace edt
 		} else {
 			ImGui::TextDisabled("Click a binding to change it");
 		}
-		if (!actions->user_file_saved()) {
-			ImGui::TextColored(colors().warning, "The player's bindings could not be saved");
+		if (const auto why = input_actions_view::unsaved_text(actions->has_user_folder(), actions->user_file_saved()); !why.empty()) {
+			ImGui::TextColored(colors().warning, "%.*s", static_cast<int>(why.size()), why.data());
 		}
 		ImGui::Separator();
 
