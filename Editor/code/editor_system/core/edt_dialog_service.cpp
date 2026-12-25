@@ -79,6 +79,15 @@ using request = edt::dialog_service::request;
 constexpr ImGuiWindowFlags MODAL_FLAGS = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar;
 
 // The answer of a dialog that asks for a path: the path, or a cancel.
+// A modal is as wide as its widest line: unwrapped, a long message runs off the screen.
+void wrapped_text(const std::string& text)
+{
+	const float screen = ImGui::GetMainViewport()->WorkSize.x - ImGui::GetStyle().WindowPadding.x * 4.f;
+	ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::min(edt::em(600.f), screen));
+	ImGui::TextUnformatted(text.c_str());
+	ImGui::PopTextWrapPos();
+}
+
 struct path_answer
 {
 	bool cancel = false;
@@ -238,7 +247,7 @@ public:
 		bool save = false;
 		bool from_answer = false;
 		if (begin_modal(label, MODAL_FLAGS)) {
-			ImGui::TextUnformatted(m_prompt.prompt.c_str());
+			wrapped_text(m_prompt.prompt);
 			ImGui::SetNextItemWidth(edt::em(480.f));
 			ImGui::InputText("##sp", m_buffer, sizeof(m_buffer));
 
@@ -394,7 +403,7 @@ public:
 
 		bool is_open = true;
 		if (begin_modal(label, MODAL_FLAGS)) {
-			ImGui::TextUnformatted(m_text.c_str());
+			wrapped_text(m_text);
 			ImGui::Spacing();
 			// An answer from outside (dialog_service::answer) is a click on OK.
 			if (ImGui::Button("OK", {edt::em(120.f), 0.f}) || m_acknowledged) {
@@ -462,7 +471,7 @@ public:
 
 		std::optional<std::optional<std::size_t>> picked;
 		if (begin_modal(label, MODAL_FLAGS)) {
-			ImGui::TextUnformatted(m_text.c_str());
+			wrapped_text(m_text);
 			ImGui::Spacing();
 			ImGui::Separator();
 			ImGui::Spacing();
