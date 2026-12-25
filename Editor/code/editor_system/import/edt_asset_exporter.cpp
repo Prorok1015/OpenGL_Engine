@@ -7,6 +7,7 @@
 #include <snk/common/fs_paths.h>
 #include <snk/desc/desc_pretty_json.h>
 #include <snk/render/geom/rnd_geometry_files.h>
+#include <snk/resource/res_asset_meta.h>
 #include <snk/resource/res_desc_binary.h>
 #include <snk/resource/res_pretty_json.h>
 #include <boost/json.hpp>
@@ -27,6 +28,53 @@ namespace {
 std::string appeared_text(const res::tag& tag)
 {
 	return std::format("'{}' appeared after the check: nothing more was written", tag.view());
+}
+
+// Every {guid, path} under `value` back to its path string: the form an import wrote before it wrote IDs.
+void paths_for_references(json::value& value, int depth = 0)
+{
+	if (depth > 128) return;
+	if (json::object* object = value.if_object()) {
+		if (object->size() == 2 && object->contains("guid")) {
+			if (const json::value* path = object->if_contains("path"); path && path->is_string()) {
+				value = json::value(json::string(path->as_string()));
+				return;
+			}
+		}
+		for (auto& member : *object) paths_for_references(member.value(), depth + 1);
+	} else if (json::array* array = value.if_array()) {
+		for (json::value& item : *array) paths_for_references(item, depth + 1);
+	}
+}
+
+std::string meta_path_of(const res::tag& file)
+{
+	return std::string(file.view()) + std::string(res::asset_meta_suffix);
+}
+
+std::optional<res::asset_id> sidecar_id(res::resource_system& res, const res::tag& file)
+{
+	const res::tag meta{ meta_path_of(file) };
+	if (!res.exists(meta)) return std::nullopt;
+	const auto data = res.fetch_data(meta);
+	if (!data) return std::nullopt;
+	const std::vector<std::byte>& bytes = data->get();
+	if (data->has_error()) return std::nullopt;
+	const res::asset_meta_result read = res::read_asset_meta(
+		std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+	if (!read) return std::nullopt;
+	return read.meta->guid;
+}
+
+// `own` holds the files of this export, whose sidecars the asset database may not have indexed yet.
+desc::reference_ids export_ids(const res::resource_system& res, const std::unordered_map<res::tag, res::asset_id>& own)
+{
+	desc::reference_ids ids;
+	ids.id_of = [&res, &own](const res::tag& tag) -> std::optional<res::asset_id> {
+		if (const auto found = own.find(tag); found != own.end()) return found->second;
+		return res.asset_id_of(tag);
+	};
+	return ids;
 }
 
 // Every string of `value` that names a file of an embedded texture, by its JSON pointer.
@@ -334,6 +382,22 @@ bool edt::asset_exporter::unchanged_on_disk(const res::tag& tag, const std::vect
 	return !current->has_error() && on_disk == bytes;
 }
 
+bool edt::asset_exporter::same_but_for_reference_ids(const res::tag& file, std::string_view recorded_sha256) const
+{
+	if (!file.relative().ends_with(".desc") || is_geometry_desc(file.relative()) || !m_res.exists(file)) return false;
+	const auto current = m_res.fetch_data(file);
+	if (!current) return false;
+	const std::vector<std::byte>& bytes = current->get();
+	if (current->has_error()) return false;
+	json::parse_options opts;
+	opts.max_depth = 128;
+	boost::system::error_code ec;
+	json::value val = json::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), ec, {}, opts);
+	if (ec) return false;
+	paths_for_references(val);
+	return sha256_hex(desc::pretty_json_bytes(val)) == recorded_sha256;
+}
+
 std::vector<std::string> edt::asset_exporter::replaced_embedded_textures(const res::tag& to, const json::value& desc) const
 {
 	if (!to.relative().ends_with(".mat.desc") || !m_res.exists(to)) return {};
@@ -348,10 +412,13 @@ std::vector<std::string> edt::asset_exporter::replaced_embedded_textures(const r
 	} catch (const std::exception&) {
 		return {};
 	}
+	paths_for_references(old);
+	json::value now_written = desc;
+	paths_for_references(now_written);
 	std::map<std::string, std::string> before;
 	std::map<std::string, std::string> after;
 	embedded_texture_slots(old, "", before);
-	embedded_texture_slots(desc, "", after);
+	embedded_texture_slots(now_written, "", after);
 	std::vector<std::string> out;
 	for (const auto& [slot, name] : before) {
 		const auto now = after.find(slot);
@@ -386,7 +453,8 @@ void edt::asset_exporter::remap_json_strings(
 }
 
 std::optional<std::vector<std::byte>> edt::asset_exporter::planned_bytes(const res::tag& mem_tag,
-	const std::unordered_map<res::tag, res::tag>& remap, std::string& error) const
+	const std::unordered_map<res::tag, res::tag>& remap, std::string& error,
+	const std::unordered_map<res::tag, res::asset_id>& ids) const
 {
 	error.clear();
 	const std::string_view rel = mem_tag.relative();
@@ -408,7 +476,10 @@ std::optional<std::vector<std::byte>> edt::asset_exporter::planned_bytes(const r
 		const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 		json::value val = json::parse(text, {}, opts);
 		remap_json_strings(val, remap);
-		if (m_descs) m_descs->stamp_tree(val);
+		if (m_descs) {
+			m_descs->stamp_tree(val);
+			m_descs->write_references_with(val, export_ids(m_res, ids));
+		}
 		return desc::pretty_json_bytes(val);
 	} catch (const res::non_finite_number& e) {
 		error = std::format("'{}' cannot be exported: {}", mem_tag.view(), e.what());
@@ -447,6 +518,10 @@ edt::reimport_scan edt::asset_exporter::scan_reimport(const std::unordered_map<r
 	std::vector<std::pair<res::tag, res::tag>> sorted(remap.begin(), remap.end());
 	std::ranges::sort(sorted, [](const auto& a, const auto& b) { return a.second.view() < b.second.view(); });
 	out.files.reserve(sorted.size());
+	std::unordered_map<res::tag, res::asset_id> ids;
+	for (const auto& [from, to] : sorted) {
+		if (const std::optional<res::asset_id> id = sidecar_id(m_res, to)) ids.emplace(to, *id);
+	}
 	for (const auto& [from, to] : sorted) {
 		if (ctx) ctx->throw_if_stopped();
 		reimport_file_check check;
@@ -474,12 +549,12 @@ edt::reimport_scan edt::asset_exporter::scan_reimport(const std::unordered_map<r
 			if (file == to) sha256 = hash.sha256;
 			const std::string* was = recorded(file);
 			check.state = worse(check.state, !was ? edit_state::unknown
-				: *was == hash.sha256 ? edit_state::unchanged : edit_state::changed);
+				: *was == hash.sha256 || same_but_for_reference_ids(file, *was) ? edit_state::unchanged : edit_state::changed);
 		}
 		if (check.exists && !sha256.empty()) {
 			std::string why;
 			// A geometry pair is written by rnd::write_geometry_files: its bytes are not compared here.
-			if (const std::optional<std::vector<std::byte>> planned = planned_bytes(from, remap, why)) {
+			if (const std::optional<std::vector<std::byte>> planned = planned_bytes(from, remap, why, ids)) {
 				check.same_as_new = sha256_hex(*planned) == sha256;
 			}
 		}
@@ -576,6 +651,35 @@ bool edt::asset_exporter::export_to_project(
 
 	const auto must_be_new = [create_only](const res::tag& tag) { return create_only && create_only->contains(tag); };
 
+	// A reference is written as {guid, path}, so a file another one names has its ID before either is written.
+	std::unordered_map<res::tag, res::asset_id> ids;
+	std::unordered_set<res::tag> new_sidecars;
+	if (m_descs) {
+		std::set<std::string> named;
+		for (const res::tag& tag : ordered_tags) {
+			if (!tag.relative().ends_with(".desc") || !m_res.exists(tag)) continue;
+			const auto data = m_res.fetch_data(tag);
+			if (!data) continue;
+			const std::vector<std::byte>& bytes = data->get();
+			if (data->has_error()) continue;
+			json::parse_options opts;
+			opts.max_depth = 128;
+			boost::system::error_code ec;
+			const json::value val = json::parse(
+				std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), ec, {}, opts);
+			if (!ec) references_below(val, "memory://", named);
+		}
+		for (const auto& [from, to] : remap) {
+			if (from == result.root_tag || !named.contains(std::string(from.view())) || !m_res.exists(from)) continue;
+			if (const std::optional<res::asset_id> id = sidecar_id(m_res, to)) {
+				ids.emplace(to, *id);
+			} else {
+				ids.emplace(to, res::generate_asset_id());
+				new_sidecars.insert(to);
+			}
+		}
+	}
+
 	// Once a re-import writes, a stop would leave a half-new asset: it is heeded only before (finish_once_writing).
 	bool writing = false;
 	const std::function<void()> begin_write = [&writing, progress] {
@@ -593,6 +697,19 @@ bool edt::asset_exporter::export_to_project(
 		}
 
 		const res::tag& res_tag = remap_it->second;
+
+		// Before the file: the asset database, seeing it, finds the ID and makes none.
+		if (new_sidecars.contains(res_tag)) {
+			const res::tag meta_tag{ meta_path_of(res_tag) };
+			const res::asset_meta sidecar{ ids.at(res_tag), {}, {}, {} };
+			const std::string text = res::write_asset_meta(sidecar);
+			begin_write();
+			const std::span<const std::byte> data = std::as_bytes(std::span(text));
+			if (const res::file_operation created = m_res.create_in_top_sync(meta_tag, { data.begin(), data.end() }); !created) {
+				return fail(m_res.exists_in_top(meta_tag) ? appeared_text(meta_tag) : created.error);
+			}
+			if (written) written->push_back(meta_tag);
+		}
 
 		if (mem_tag != result.root_tag && !m_res.exists(mem_tag)) {
 			egLOG_WARN("edt/export", "'{}' is not in the import (the importer did not find it): left out", mem_tag.view());
@@ -620,7 +737,10 @@ bool edt::asset_exporter::export_to_project(
 				opts.max_depth = 128;
 				val = json::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), {}, opts);
 				remap_json_strings(val, remap);
-				if (m_descs) m_descs->stamp_tree(val);
+				if (m_descs) {
+					m_descs->stamp_tree(val);
+					m_descs->write_references_with(val, export_ids(m_res, ids));
+				}
 			} catch (const std::exception& e) {
 				return fail(std::format("'{}' is not valid JSON: {}", mem_tag.view(), e.what()));
 			}
@@ -664,7 +784,7 @@ bool edt::asset_exporter::export_to_project(
 		}
 
 		std::string unreadable;
-		std::optional<std::vector<std::byte>> planned = planned_bytes(mem_tag, remap, unreadable);
+		std::optional<std::vector<std::byte>> planned = planned_bytes(mem_tag, remap, unreadable, ids);
 		if (!planned) return fail(std::move(unreadable));
 		const std::vector<std::byte>& output_bytes = *planned;
 		if (res_tag.relative().ends_with(".mat.desc")) {
