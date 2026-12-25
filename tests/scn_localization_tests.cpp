@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "test_scene_env.hpp"
 
 #include <snk/scene/scn_strings.h>
 #include <snk/scene/scn_strings_desc.h>
@@ -125,6 +126,23 @@ BOOST_AUTO_TEST_CASE(ATableKeepsItsStringsAndWhatItCannotRead_InKeyOrder)
 	const json::value out = desc::json_codec<loc::string_table_entries>::to_json(strings);
 	BOOST_CHECK(out == in);
 	BOOST_CHECK_EQUAL(std::string_view(out.as_object().begin()->key()), "a");
+}
+
+BOOST_FIXTURE_TEST_CASE(TheManifestSavesWhatItRead, test_util::scene_env)
+{
+	const json::object in = json::parse(R"({ "__type": "localization_desc", "base": "en", "languages": [
+		{ "code": "ru", "name": "Russian", "tables": ["res://locale/ui.ru.strings.desc"], "fonts": [] } ] })").as_object();
+
+	loc::localization_desc manifest;
+	manifest.deserialize(*descs, in);
+	BOOST_REQUIRE_EQUAL(manifest.languages.size(), 1u);
+	BOOST_REQUIRE_EQUAL(manifest.languages.front().tables.size(), 1u);
+	BOOST_CHECK_EQUAL(manifest.languages.front().code, "ru");
+
+	json::object saved;
+	manifest.serialize(saved);
+	BOOST_CHECK(saved.at("base") == in.at("base"));
+	BOOST_CHECK(saved.at("languages") == in.at("languages"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
