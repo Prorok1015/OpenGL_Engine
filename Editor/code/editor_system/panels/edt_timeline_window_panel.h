@@ -1,0 +1,97 @@
+#pragma once
+#include "edt_data_document_panel.h"
+#include "edt_timeline_window_model.h"
+#include <boost/json/object.hpp>
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace edt
+{
+	// The window of a .anim.desc (#1989, EPIC-83 US-83-E): a ruler, the tracks grouped by node with their keys, and the
+	// selected key. Every edit goes through timeline_edit into the data document, so Save and undo are the document's.
+	class timeline_window_panel final : public data_document_panel
+	{
+	public:
+		using key_id = timeline_window_model::key_id;
+
+		struct point
+		{
+			float x = 0.0f;
+			float y = 0.0f;
+		};
+
+		timeline_window_panel(data_document& document, editor_services& services, document_id id, bool quiet = false);
+
+		timeline_window_model& model() { return m_model; }
+		// Why the last edit was refused; empty: it was not.
+		const std::string& refusal() const { return m_refusal; }
+		// Where the last frame drew them, in screen coordinates; nullopt: not drawn.
+		std::optional<point> key_position(key_id key) const;
+		std::optional<point> lane_position(std::size_t track, float time) const;
+		std::optional<point> ruler_position(float time) const;
+
+	protected:
+		void draw_body() override;
+
+	private:
+		struct lane
+		{
+			std::size_t track = 0;
+			float y = 0.0f;
+		};
+		struct key_mark
+		{
+			key_id key;
+			point at;
+		};
+		struct key_drag
+		{
+			boost::json::object before;
+			float start_x = 0.0f;
+			float grabbed_time = 0.0f;
+			bool moved = false;
+		};
+
+		void refresh_model();
+		std::string read_only_note() const;
+		void draw_clip_header(bool read_only);
+		void draw_ruler(float names_width, float width);
+		void draw_rows(float names_width, bool read_only);
+		void handle_canvas(bool read_only);
+		void handle_keys(bool read_only);
+		void draw_key_panel(bool read_only);
+		void draw_value(key_id key);
+		void delete_selected();
+		void end_drag(bool cancel);
+		const key_mark* mark_at(point at) const;
+		const lane* lane_at(float y) const;
+
+		template<typename Operation>
+		bool apply(Operation&& operation);
+		bool put_tracks(const boost::json::object& timeline);
+		void load_snap();
+		void store_snap() const;
+
+		data_document& m_timeline;
+		editor_services& m_editor;
+		timeline_window_model m_model;
+		std::uint64_t m_read_generation = 0;
+		bool m_read = false;
+		bool m_fit = true;
+		std::string m_refusal;
+		std::vector<lane> m_lanes;
+		std::vector<key_mark> m_marks;
+		float m_lanes_left = 0.0f;
+		float m_lanes_width = 0.0f;
+		float m_ruler_y = 0.0f;
+		std::optional<key_drag> m_drag;
+		bool m_drag_cancelled = false;
+		std::optional<point> m_box_from;
+		std::array<float, 3> m_euler{};
+		bool m_euler_edited = false;
+	};
+}

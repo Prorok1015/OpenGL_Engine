@@ -1,0 +1,205 @@
+#include "edt_timeline_window_model.h"
+#include <snk/desc/desc_describe.h>
+#include <snk/desc/desc_schema_ops.h>
+#include <snk/scene/scn_timeline_sample.h>
+#include <boost/json/array.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <exception>
+#include <format>
+#include <iterator>
+
+namespace json = boost::json;
+
+namespace
+{
+	std::string group_label(const std::vector<std::string>& target)
+	{
+		if (target.empty()) return "(owner)";
+		std::string out;
+		for (const std::string& id : target) {
+			if (!out.empty()) out += '/';
+			out += id;
+		}
+		return out;
+	}
+}
+
+void edt::timeline_window_model::refresh(const json::object& timeline)
+{
+	m_clip = {};
+	std::string unreadable;
+	try {
+		desc::deserialize(scn::timeline_desc::binding(), &m_clip, timeline);
+	} catch (const std::exception& error) {
+		// A file of a wrong shape still opens as a data document: the window shows why instead of its tracks.
+		m_clip = {};
+		unreadable = error.what();
+	}
+	m_groups.clear();
+	for (std::size_t i = 0; i < m_clip.tracks.size(); ++i) {
+		const std::string label = group_label(m_clip.tracks[i].target);
+		auto found = std::ranges::find(m_groups, label, &group::label);
+		if (found == m_groups.end()) found = m_groups.insert(m_groups.end(), group{ label, {} });
+		found->tracks.push_back(i);
+	}
+	const std::vector<scn::timeline_problem> problems = scn::timeline_problems(m_clip);
+	m_problem = problems.empty() ? std::nullopt : std::optional{ problems.front() };
+	if (!unreadable.empty()) m_problem = scn::timeline_problem{ "/", std::move(unreadable) };
+	std::erase_if(m_selection, [this](const key_id& key) {
+		return key.first >= m_clip.tracks.size() || key.second >= m_clip.tracks[key.first].times.size();
+	});
+	if (m_track && *m_track >= m_clip.tracks.size()) m_track.reset();
+	m_cursor = std::clamp(m_cursor, 0.0f, m_clip.duration);
+}
+
+void edt::timeline_window_model::toggle_expanded(const std::string& group)
+{
+	if (!m_expanded.erase(group)) m_expanded.insert(group);
+}
+
+void edt::timeline_window_model::expand_group_of(std::size_t track)
+{
+	if (track < m_clip.tracks.size()) m_expanded.insert(group_label(m_clip.tracks[track].target));
+}
+
+void edt::timeline_window_model::select(key_id key)
+{
+	m_selection = { key };
+	m_track = key.first;
+}
+
+void edt::timeline_window_model::toggle(key_id key)
+{
+	if (!m_selection.erase(key)) m_selection.insert(key);
+	m_track = key.first;
+}
+
+void edt::timeline_window_model::select_range(key_id key)
+{
+	auto last = m_selection.upper_bound({ key.first, static_cast<std::size_t>(-1) });
+	if (last == m_selection.begin() || std::prev(last)->first != key.first) {
+		select(key);
+		return;
+	}
+	const std::size_t from = std::prev(last)->second;
+	for (std::size_t i = std::min(from, key.second); i <= std::max(from, key.second); ++i) m_selection.insert({ key.first, i });
+	m_track = key.first;
+}
+
+void edt::timeline_window_model::select_all()
+{
+	const auto whole = [this](std::size_t track) {
+		for (std::size_t i = 0; i < m_clip.tracks[track].times.size(); ++i) m_selection.insert({ track, i });
+	};
+	if (m_track) {
+		const std::size_t before = m_selection.size();
+		whole(*m_track);
+		if (m_selection.size() != before) return;
+	}
+	for (std::size_t i = 0; i < m_clip.tracks.size(); ++i) whole(i);
+}
+
+void edt::timeline_window_model::set_cursor(float time)
+{
+	m_cursor = std::clamp(time, 0.0f, m_clip.duration);
+}
+
+float edt::timeline_window_model::snapped(float time) const
+{
+	return m_snap > 0.0f ? std::round(time / m_snap) * m_snap : time;
+}
+
+void edt::timeline_window_model::step_cursor(int steps)
+{
+	const float step = m_snap > 0.0f ? m_snap : 1.0f / 30.0f;
+	set_cursor((std::round(m_cursor / step) + static_cast<float>(steps)) * step);
+}
+
+void edt::timeline_window_model::jump_to_key(int direction)
+{
+	if (!m_track || *m_track >= m_clip.tracks.size()) return;
+	const std::vector<float>& times = m_clip.tracks[*m_track].times;
+	if (direction > 0) {
+		const auto next = std::ranges::upper_bound(times, m_cursor + timeline_edit::k_min_key_gap);
+		if (next != times.end()) set_cursor(*next);
+	} else {
+		const auto here = std::ranges::lower_bound(times, m_cursor - timeline_edit::k_min_key_gap);
+		if (here != times.begin()) set_cursor(*std::prev(here));
+	}
+}
+
+void edt::timeline_window_model::zoom(float factor, float x)
+{
+	const float anchor = time_at(x);
+	m_pixels_per_second = std::clamp(m_pixels_per_second * factor, k_min_pixels_per_second, k_max_pixels_per_second);
+	m_scroll = std::max(0.0f, anchor - x / m_pixels_per_second);
+}
+
+void edt::timeline_window_model::pan(float pixels)
+{
+	m_scroll = std::clamp(m_scroll + pixels / m_pixels_per_second, 0.0f, m_clip.duration);
+}
+
+void edt::timeline_window_model::fit(float width)
+{
+	if (width <= 0.0f || !(m_clip.duration > 0.0f)) return;
+	m_pixels_per_second = std::clamp(width / m_clip.duration, k_min_pixels_per_second, k_max_pixels_per_second);
+	m_scroll = 0.0f;
+}
+
+json::value edt::timeline_window_model::value_at(std::size_t track, float time) const
+{
+	const scn::timeline_track& held = m_clip.tracks[track];
+	std::size_t hint = 0;
+	if (held.type == scn::timeline_value_type::enum_) return json::value(held.enums[scn::step_index(held, time, hint)]);
+	if (held.type == scn::timeline_value_type::tag) return json::value(held.tags[scn::step_index(held, time, hint)].view());
+	std::array<float, 4> out{};
+	const std::size_t stride = scn::stride_of(held.type);
+	if (held.type == scn::timeline_value_type::bool_) {
+		out[0] = held.values[scn::step_index(held, time, hint)];
+	} else {
+		scn::sample(held, time, { out.data(), stride }, hint);
+	}
+	if (stride == 1) return json::value(out[0]);
+	json::array list;
+	for (std::size_t i = 0; i < stride; ++i) list.emplace_back(out[i]);
+	return list;
+}
+
+edt::timeline_edit::result edt::timeline_window_model::add_key(json::object& timeline, std::size_t track, float time) const
+{
+	if (track >= m_clip.tracks.size() || (m_problem && m_problem->track == track)) {
+		return { std::format("track {} cannot take a key: fix its problem first", track), std::format("/tracks/{}", track) };
+	}
+	return timeline_edit::set_key(timeline, track, time, value_at(track, time));
+}
+
+edt::timeline_edit::result edt::timeline_window_model::remove_selected(json::object& timeline) const
+{
+	for (auto it = m_selection.begin(); it != m_selection.end();) {
+		const std::size_t track = it->first;
+		std::size_t count = 0;
+		for (; it != m_selection.end() && it->first == track; ++it) ++count;
+		if (count >= m_clip.tracks[track].times.size()) {
+			return { std::format("nothing was deleted: the selection holds every key of track {}, and a track keeps at least one", track),
+				std::format("/tracks/{}", track) };
+		}
+	}
+	json::object edited = timeline;
+	// From the last key on, so the indices still to be removed stay what they were.
+	for (auto it = m_selection.rbegin(); it != m_selection.rend(); ++it) {
+		if (timeline_edit::result removed = timeline_edit::remove_key(edited, it->first, it->second); !removed) return removed;
+	}
+	timeline = std::move(edited);
+	return {};
+}
+
+edt::timeline_edit::result edt::timeline_window_model::move_selected(json::object& timeline, float shift) const
+{
+	std::vector<timeline_edit::key_ref> keys;
+	keys.reserve(m_selection.size());
+	for (const key_id& key : m_selection) keys.push_back({ key.first, key.second });
+	return timeline_edit::move_keys(timeline, keys, shift);
+}
