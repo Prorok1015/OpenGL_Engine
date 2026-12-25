@@ -13,13 +13,14 @@
 namespace rnd::driver
 {
 	namespace {
-		struct usage_name
+		template<class T>
+		struct named
 		{
-			texture_usage flag;
+			T value;
 			std::string_view name;
 		};
 
-		constexpr usage_name k_usage_names[] = {
+		constexpr named<texture_usage> k_usage_names[] = {
 			{texture_usage::sampled, "sampled"},
 			{texture_usage::storage, "storage"},
 			{texture_usage::color_target, "color_target"},
@@ -27,17 +28,62 @@ namespace rnd::driver
 			{texture_usage::stencil_target, "stencil_target"},
 		};
 
+		constexpr named<texture_header::WRAPPING> k_wrap_names[] = {
+			{texture_header::WRAPPING::CLAMP_TO_EDGE, "clamp_to_edge"},
+			{texture_header::WRAPPING::REPEAT, "repeat"},
+			{texture_header::WRAPPING::CLAMP_TO_BORDER, "clamp_to_border"},
+			{texture_header::WRAPPING::REPEAT_MIRROR, "repeat_mirror"},
+		};
+
+		constexpr named<texture_header::FILTERING> k_filtering_names[] = {
+			{texture_header::FILTERING::NEAREST, "nearest"},
+			{texture_header::FILTERING::LINEAR, "linear"},
+			{texture_header::FILTERING::LINEAR_MIPMAP, "linear_mipmap_nearest"},
+		};
+
+		// How a usage without flags is written.
+		constexpr std::string_view k_no_usage = "unknown";
+
+		template<class T, std::size_t N>
+		std::string name_of(const named<T> (&names)[N], T value)
+		{
+			for (const auto& entry : names) {
+				if (entry.value == value) return std::string{entry.name};
+			}
+			return "unknown";
+		}
+
+		// The value of `name`, else `fallback` and a row in Problems: the file keeps loading, as it did before the names
+		// were checked (#1802).
+		template<class T, std::size_t N>
+		T value_of(const named<T> (&names)[N], std::string_view name, T fallback, std::string_view json_path, std::string_view what)
+		{
+			for (const auto& entry : names) {
+				if (entry.name == name) return entry.value;
+			}
+			std::string known;
+			for (const auto& entry : names) {
+				if (!known.empty()) known += ", ";
+				known += entry.name;
+			}
+			const bool has_fallback = std::ranges::any_of(names, [&](const auto& entry) { return entry.value == fallback; });
+			const std::string replaced = has_fallback ? std::format("'{}' is used", name_of(names, fallback)) : std::string{"it is ignored"};
+			res::report_load_warning(res::diagnostic_kind::schema, json_path,
+				std::format("unknown texture {} '{}': {}. Known: {}", what, text_escape::escaped_text(name, 64), replaced, known));
+			return fallback;
+		}
+
 		// A single flag is written as a string (the original format), several as an array of strings.
 		json::value txm_usage_to_json(texture_usage usage)
 		{
 			json::array names;
 			for (const auto& entry : k_usage_names) {
-				if (has_usage(usage, entry.flag)) {
+				if (has_usage(usage, entry.value)) {
 					names.emplace_back(json::string{entry.name});
 				}
 			}
 			if (names.empty()) {
-				return json::string{"unknown"};
+				return json::string{k_no_usage};
 			}
 			if (names.size() == 1) {
 				return names.front();
@@ -45,70 +91,32 @@ namespace rnd::driver
 			return names;
 		}
 
-		texture_usage txm_usage_from_string(const std::string_view& usage)
+		texture_usage txm_usage_from_string(std::string_view usage, std::string_view json_path)
 		{
-			for (const auto& entry : k_usage_names) {
-				if (usage == entry.name) {
-					return entry.flag;
-				}
-			}
-			return texture_usage::none;
+			return value_of(k_usage_names, usage, texture_usage::none, json_path, "usage");
 		}
 
 		texture_usage txm_usage_from_json(const json::value& usage)
 		{
 			if (usage.is_string()) {
-				return txm_usage_from_string(usage.as_string());
+				const std::string_view name = usage.as_string();
+				return name == k_no_usage ? texture_usage::none : txm_usage_from_string(name, "/header/usage");
 			}
 			texture_usage result = texture_usage::none;
 			if (usage.is_array()) {
-				for (const auto& item : usage.as_array()) {
-					if (item.is_string()) {
-						result |= txm_usage_from_string(item.as_string());
+				const json::array& names = usage.as_array();
+				for (std::size_t i = 0; i < names.size(); ++i) {
+					if (names[i].is_string()) {
+						result |= txm_usage_from_string(names[i].as_string(), std::format("/header/usage/{}", i));
 					}
 				}
 			}
 			return result;
 		}
 
-		std::string txm_wrap_to_string(texture_header::WRAPPING wrap)
+		texture_header::FILTERING txm_filtering_from_string(std::string_view filtering, std::string_view json_path, std::string_view what)
 		{
-			switch (wrap)
-			{
-			case texture_header::WRAPPING::CLAMP_TO_EDGE: return "clamp_to_edge";
-			case texture_header::WRAPPING::REPEAT: return "repeat";
-			case texture_header::WRAPPING::CLAMP_TO_BORDER: return "clamp_to_border";
-			case texture_header::WRAPPING::REPEAT_MIRROR: return "repeat_mirror";
-			}
-			return "unknown";
-		}
-
-		texture_header::WRAPPING txm_wrap_from_string(const std::string_view& wrap)
-		{
-			if (wrap == "clamp_to_edge") return texture_header::WRAPPING::CLAMP_TO_EDGE;
-			if (wrap == "repeat") return texture_header::WRAPPING::REPEAT;
-			if (wrap == "clamp_to_border") return texture_header::WRAPPING::CLAMP_TO_BORDER;
-			if (wrap == "repeat_mirror") return texture_header::WRAPPING::REPEAT_MIRROR;
-			return texture_header::WRAPPING::CLAMP_TO_EDGE;
-		}
-
-		std::string txm_filtering_to_string(texture_header::FILTERING filtering)
-		{
-			switch (filtering)
-			{
-			case texture_header::FILTERING::NEAREST: return "nearest";
-			case texture_header::FILTERING::LINEAR: return "linear";
-			case texture_header::FILTERING::LINEAR_MIPMAP: return "linear_mipmap_nearest";
-			}
-			return "unknown";
-		}
-
-		texture_header::FILTERING txm_filtering_from_string(const std::string_view& filtering)
-		{
-			if (filtering == "nearest") return texture_header::FILTERING::NEAREST;
-			if (filtering == "linear") return texture_header::FILTERING::LINEAR;
-			if (filtering == "linear_mipmap_nearest") return texture_header::FILTERING::LINEAR_MIPMAP;
-			return texture_header::FILTERING::NEAREST;
+			return value_of(k_filtering_names, filtering, texture_header::FILTERING::NEAREST, json_path, what);
 		}
 
 		std::string txm_data_type_to_string(texture_header::TYPE type)
@@ -203,9 +211,9 @@ namespace rnd::driver
 		out = {
 			{"type", txm_type_to_string(c.type)},
 			{"usage", txm_usage_to_json(c.usage)},
-			{"wrap", txm_wrap_to_string(c.wrap)},
-			{"mag", txm_filtering_to_string(c.mag)},
-			{"min", txm_filtering_to_string(c.min)},
+			{"wrap", name_of(k_wrap_names, c.wrap)},
+			{"mag", name_of(k_filtering_names, c.mag)},
+			{"min", name_of(k_filtering_names, c.min)},
 			{"data", 
 				{
 					{"extent", {
@@ -236,11 +244,12 @@ namespace rnd::driver
 		if (obj.contains("usage"))
 			c.usage = txm_usage_from_json(obj.at("usage"));
 		if (obj.contains("wrap"))
-			c.wrap = txm_wrap_from_string(obj.at("wrap").as_string());
+			c.wrap = value_of(k_wrap_names, std::string_view{obj.at("wrap").as_string()}, texture_header::WRAPPING::CLAMP_TO_EDGE,
+				"/header/wrap", "wrap");
 		if (obj.contains("mag"))
-			c.mag = txm_filtering_from_string(obj.at("mag").as_string());
+			c.mag = txm_filtering_from_string(obj.at("mag").as_string(), "/header/mag", "mag filter");
 		if (obj.contains("min"))
-			c.min = txm_filtering_from_string(obj.at("min").as_string());
+			c.min = txm_filtering_from_string(obj.at("min").as_string(), "/header/min", "min filter");
 
 		if (!obj.contains("data")) {
 			return c;
