@@ -3,9 +3,10 @@
 #
 #   tools/ci/check_linux_package.sh <prefix> <work dir> <out dir> [<folder to hide>...]
 #
-# <prefix> holds the editor and both engines of the SDK (components editor and snake_sdk); <work dir> must not exist; logs and
-# pictures go to <out dir>. The game is the project template with tests/package_game laid over it.
+# <prefix> holds the editor and both engines of the SDK (components editor and snake_sdk), all Release, as they ship; <work dir>
+# must not exist; logs and pictures go to <out dir>. The game is the project template with tests/package_game laid over it.
 #
+# 0. The modules of the template and of the sandbox, built in the default configuration (DebugGame), load into that editor (#1920).
 # 1. `editor --headless --package` makes the package, finding the SDK by itself.
 # 2. The folder holds the executable, its pack and the notices, nothing else, and needs no library but the system's.
 # 3. A copy of it runs from an empty folder with an environment of its own, while the project, the prefix and the folders to
@@ -31,6 +32,10 @@ gl_limit=300
 fail() { echo "::error::$*"; exit 1; }
 
 [[ ! -e "$work" ]] || fail "$work exists already"
+# A Debug engine takes a DebugGame module that a player's Release one refuses.
+sdk_cmake="$prefix/lib/cmake/snake_sdk"
+[[ -f "$sdk_cmake/snake_sdk_sharedTargets-release.cmake" && ! -e "$sdk_cmake/snake_sdk_sharedTargets-debug.cmake" ]] \
+	|| fail "the shared engine in $prefix is not a Release one"
 mkdir -p "$work" "$out"
 
 xvfb_pid=""
@@ -54,18 +59,37 @@ cp -r "$repo/tests/package_game/." "$project/"
 
 # New Project stamps the engine's version and the editor gives the files their IDs; a copy of the template gets both from the
 # migration, which reads the types of the built module.
-(cd "$project/code" && export SNAKE_SDK_DIR="$prefix/lib/cmake/snake_sdk" \
-	&& cmake --preset debuggame && cmake --build --preset debuggame)
+build_module() {
+	(cd "$1/code" && export SNAKE_SDK_DIR="$sdk_cmake" && cmake --preset debuggame && cmake --build --preset debuggame)
+}
+build_module "$project"
 
-run_editor() {
-	local log="$1" limit="$2" rc=0
-	shift 2
+run_editor_on() {
+	local project="$1" log="$2" limit="$3" rc=0
+	shift 3
 	(cd "$work" && env -u SNAKE_SDK_DIR -u DISPLAY -u WAYLAND_DISPLAY timeout --kill-after=10 "$limit" "$prefix/bin/editor" \
 		--headless --project "$project" --trust-project "$@" > "$out/$log.stdout" 2> "$out/$log.log") || rc=$?
 	tail -40 "$out/$log.log"
 	[[ $rc -eq 0 ]] || fail "editor --headless $* exited with $rc (124 = timed out)"
 }
+run_editor() { run_editor_on "$project" "$@"; }
 run_editor migrate 300 --migrate
+
+# ---- the modules in the editor ----
+opens_with_module() {
+	local folder="$1" module="$2" level="$3" log="editor_$2"
+	run_editor_on "$folder" "$log" 180 --set editor/startup_level "$level" editor/exit_after_level_loaded true \
+		app/exit_after_frames 20000 app/headless_target_fps 1000
+	grep -q "module '$module' loaded" "$out/$log.log" || fail "the editor did not load the DebugGame module '$module'"
+	grep -q "level loaded: .*$level" "$out/$log.log" || fail "the editor did not load $level"
+	if grep -E '\[(error|critical)\]' "$out/$log.log"; then fail "errors in the editor with the module '$module'"; fi
+}
+opens_with_module "$project" game levels/main.desc
+sandbox="$work/sandbox"
+cp -r "$prefix/projects/sandbox" "$sandbox"
+build_module "$sandbox"
+opens_with_module "$sandbox" sandbox_ui_scene levels/ui_scene.desc
+
 run_editor package 1800 --package
 
 cp "$project/build/package/report.json" "$project/build/package/report.md" "$out/"
