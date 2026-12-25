@@ -170,6 +170,9 @@ BOOST_AUTO_TEST_CASE(WhatDoesNotFitIsRefusedAndTheFileIsLeftAlone)
 	BOOST_TEST(!te::set_key(file, 0, 3.0f, json::array{ 1, 2, 3 }));
 	BOOST_TEST(!te::set_key(file, 7, 0.5f, 1.0));
 	BOOST_TEST(!te::set_interp(file, 0, 0, "hermite"));
+	BOOST_TEST(!te::set_interp(file, 0, 0, nullptr));
+	BOOST_TEST(!te::set_interp(file, 0, 0, json::array{}));
+	BOOST_TEST(!te::set_interp(file, 0, 0, json::array{ "linear" }));
 	BOOST_TEST(!te::set_interp(file, 0, 2, "linear"));
 	BOOST_TEST(!te::add_track(file, { {}, "transform", "/position" }, scn::timeline_value_type::vec3, 0.0f, json::array{ 0, 0, 0 }));
 	BOOST_TEST(!te::set_duration(file, 1.5f));
