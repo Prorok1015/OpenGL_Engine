@@ -14,6 +14,7 @@
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include <snk/render/geom/rnd_geometry_files.h>
+#include <snk/resource/res_asset_index.h>
 #include <snk/resource/res_asset_meta.h>
 #include <snk/resource/res_desc_binary.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
@@ -360,8 +361,8 @@ BOOST_AUTO_TEST_CASE(AFreshImportOfATexturedGlb_LeavesNothingToMigrate)
 	engine::render::unregister_render_descs(*descs);
 }
 
-// A crash between a `.resource` and its file: the next export takes the ID the `.resource` has.
-BOOST_AUTO_TEST_CASE(AResourceLeftWithoutItsFile_GivesItsIdToTheNextExport)
+// A crash between a `.resource` and its file: an export over the same names takes the ID the `.resource` has.
+BOOST_AUTO_TEST_CASE(AResourceLeftWithoutItsFile_GivesItsIdToAReimport)
 {
 	engine::render::register_render_descs(*descs);
 	const auto [result, remap] = export_textured();
@@ -456,6 +457,63 @@ BOOST_AUTO_TEST_CASE(AReimportOverAnImportWithPaths_AsksAboutWhatWasChangedSince
 	engine::render::unregister_render_descs(*descs);
 }
 
+BOOST_AUTO_TEST_CASE(AResourceThatCannotBeRead_StopsTheExportBeforeAnyFile)
+{
+	engine::render::register_render_descs(*descs);
+	const auto [result, remap] = export_textured();
+	const auto texture = std::ranges::find_if(exported, [](const res::tag& tag) { return tag.view().ends_with(".txm.desc"); });
+	BOOST_REQUIRE(texture != exported.end());
+	const std::filesystem::path sidecar = std::filesystem::path{ "res" } / (std::string(texture->relative()) + ".resource");
+	std::ofstream(sidecar, std::ios::binary) << "<<<<<<< HEAD";
+	std::map<std::filesystem::path, std::string> before;
+	for (const auto& entry : std::filesystem::recursive_directory_iterator(folder_on_disk())) {
+		if (entry.is_regular_file()) before[entry.path()] = read(entry.path());
+	}
+
+	edt::asset_exporter exporter(*rs, descs.get());
+	edt::export_progress progress;
+	std::vector<res::tag> written;
+	BOOST_CHECK(!exporter.export_to_project(result, remap, &progress, nullptr, &written, true));
+	BOOST_TEST(progress.error.find(sidecar.filename().string()) != std::string::npos, progress.error);
+	BOOST_TEST(written.empty());
+	for (const auto& [path, bytes] : before) BOOST_TEST(read(path) == bytes, path.string());
+	engine::render::unregister_render_descs(*descs);
+}
+
+BOOST_AUTO_TEST_CASE(AnIdCopiedWithItsResource_IsNotWrittenIntoAReferenceToTheCopy)
+{
+	engine::render::register_render_descs(*descs);
+	const auto [result, remap] = export_textured();
+	const auto picture = std::ranges::find_if(exported, [](const res::tag& tag) { return tag.view().ends_with(".png"); });
+	const auto texture = std::ranges::find_if(exported, [](const res::tag& tag) { return tag.view().ends_with(".txm.desc"); });
+	BOOST_REQUIRE(picture != exported.end() && texture != exported.end());
+	const std::filesystem::path sidecar = std::filesystem::path{ "res" } / (std::string(picture->relative()) + ".resource");
+	const auto meta = res::read_asset_meta(read(sidecar));
+	BOOST_REQUIRE(meta);
+
+	// The index gives the ID to another file, as it does for the original of a copy.
+	struct original_holds : res::asset_index
+	{
+		res::asset_id guid;
+		std::optional<res::asset_id> id_of(const res::tag&) const override { return std::nullopt; }
+		std::optional<res::tag> path_of(const res::asset_id& id) const override
+		{
+			if (id == guid) return res::tag::make("original/dot.png");
+			return std::nullopt;
+		}
+	};
+	auto index = std::make_shared<original_holds>();
+	index->guid = meta.meta->guid;
+	rs->set_asset_index(index);
+	edt::asset_exporter exporter(*rs, descs.get());
+	BOOST_CHECK(exporter.export_to_project(result, remap, nullptr, nullptr, nullptr, true));
+	rs->set_asset_index(nullptr);
+
+	const json::value data = json::parse(read(std::filesystem::path{ "res" } / std::string(texture->relative()))).as_object().at("data");
+	BOOST_TEST(data.is_string());
+	engine::render::unregister_render_descs(*descs);
+}
+
 BOOST_AUTO_TEST_CASE(AnExportStoppedHalfWay_LeavesNoResourceWithoutItsFile)
 {
 	engine::render::register_render_descs(*descs);
@@ -492,11 +550,18 @@ BOOST_AUTO_TEST_CASE(AnExportStoppedHalfWay_LeavesNoResourceWithoutItsFile)
 
 	// A refused write of a file takes its new `.resource` back.
 	std::filesystem::remove_all(folder_on_disk());
+	const std::filesystem::path refused = folder_on_disk() / "materials" / "paint.mat.desc.resource";
+	BOOST_REQUIRE(exporter.export_to_project(result, remap, nullptr, nullptr, nullptr, true));
+	BOOST_REQUIRE(std::filesystem::exists(refused));
+	std::filesystem::remove_all(folder_on_disk());
 	rs->unregistrate_resolver(res::tag::default_protocol());
 	rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(),
 		std::vector<std::filesystem::path>{ std::filesystem::path{ "res" } }, res::mount_access::read_write,
 		res::write_policy(res::tag::default_protocol(), { "res://**", "!res://" + folder + "/materials/paint.mat.desc" }));
-	BOOST_CHECK(!exporter.export_to_project(result, remap, nullptr, nullptr, nullptr, true));
+	std::vector<res::tag> written;
+	BOOST_CHECK(!exporter.export_to_project(result, remap, nullptr, nullptr, &written, true));
+	BOOST_TEST(!std::filesystem::exists(refused));
+	BOOST_TEST((std::ranges::none_of(written, [](const res::tag& tag) { return tag.view().ends_with("paint.mat.desc.resource"); })));
 	expect_no_lone_sidecar();
 	engine::render::unregister_render_descs(*descs);
 }

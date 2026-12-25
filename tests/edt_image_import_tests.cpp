@@ -1149,6 +1149,14 @@ BOOST_AUTO_TEST_CASE(APictureImportedWithItsPathAlone_IsReimported_AndAnotherIdI
 	dir.write("project/res/textures/rock.png.txm.desc", json::serialize(desc));
 	reimported(reimport());
 
+	desc["data"] = json::object{ { "path", reference.at("path") } };
+	dir.write("project/res/textures/rock.png.txm.desc", json::serialize(desc));
+	reimported(reimport());
+
+	desc["data"] = json::object{ { "guid", 7 }, { "path", reference.at("path") } };
+	dir.write("project/res/textures/rock.png.txm.desc", json::serialize(desc));
+	BOOST_CHECK_EQUAL(refused(reimport()), cmd::codes::invalid_args);
+
 	json::object other = reference;
 	other["guid"] = "11111111-2222-4333-8444-555555555555";
 	desc["data"] = other;
