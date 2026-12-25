@@ -72,6 +72,10 @@ namespace edt
 
 		~asset_browser_panel() override;
 
+		// The list is read again when `revision` moves (asset_database::paths_revision). Without it only what the panel does itself
+		// refreshes the list.
+		void set_paths_revision(std::function<std::uint64_t()> revision) { m_paths_revision = std::move(revision); }
+
 		// Shows the file of `tag`: opens its folder and picks its row (the search goes here). False for a tag that is not below
 		// res:// or names no file.
 		bool reveal(const res::tag& tag);
@@ -171,6 +175,8 @@ namespace edt
 		};
 		std::vector<entry> m_entries;
 		bool m_needs_refresh = true;
+		std::function<std::uint64_t()> m_paths_revision;
+		std::uint64_t m_seen_paths_revision = 0;
 		// The labels were built with icon glyphs; a theme that loads or drops the icon font rebuilds them.
 		bool m_labels_have_icons = false;
 		std::function<void(const std::filesystem::path&)> m_on_file_double_clicked;
