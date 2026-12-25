@@ -5,8 +5,8 @@
 
 namespace rnd::driver
 {
-	// Module code calls this vtable through render_system::get_driver() (#1298): raised with any change of its bases or
-	// virtual functions (check_vtable_pins.py).
+	// A code pass of a module gets one from rnd::render_context::geometry or the driver (#1627): raised with any
+	// change of its bases or virtual functions (check_vtable_pins.py).
 	inline constexpr std::uint32_t vertex_array_interface_abi_revision = 1;
 
 	class vertex_array_interface
