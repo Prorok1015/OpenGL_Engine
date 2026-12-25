@@ -418,11 +418,12 @@ BOOST_AUTO_TEST_CASE(a_click_on_a_menu_reaches_the_module_and_again_after_a_relo
 		e.construct_payload<decltype(payload)>(payload);
 		source->on_handle_event(nullptr, e);
 	};
-	const auto frame = [this, &router] {
+	const auto frame = [this, &router, &source] {
 		router.clear_bindings();
 		router.bind_game_view({ std::string{ edt::k_play_set }, "w0" }, { 0, 0, 640, 360 });
 		gs::route_input(router, contexts());
 		run_frame();
+		source->reset_frame_deltas();
 		pump();
 	};
 	const auto click = [&] {
@@ -497,11 +498,12 @@ BOOST_AUTO_TEST_CASE(a_click_on_a_monitor_reaches_the_module)
 		e.construct_payload<decltype(payload)>(payload);
 		source->on_handle_event(nullptr, e);
 	};
-	const auto frame = [this, &router] {
+	const auto frame = [this, &router, &source] {
 		router.clear_bindings();
 		router.bind_game_view({ std::string{ edt::k_play_set }, "w0" }, { 0, 0, 640, 360 });
 		gs::route_input(router, contexts());
 		run_frame();
+		source->reset_frame_deltas();
 		pump();
 	};
 	const auto heard = [this] {

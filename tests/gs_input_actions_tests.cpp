@@ -135,6 +135,7 @@ struct actions_fixture : test_util::scene_env
 	{
 		gs::route_input(router, mgr, map);
 		mgr.update(std::chrono::duration<float>(dt));
+		source->reset_frame_deltas();
 	}
 
 	// A world whose fixed step is 10 ms, with the probe in fixed_update.
@@ -233,6 +234,24 @@ BOOST_AUTO_TEST_CASE(OnlyTheBoundWorldIsMarked_TheFirstInTheFileReadsTheActions)
 	BOOST_TEST(map_of(a).map == map);
 	BOOST_TEST(bound_of(b).bound);
 	BOOST_TEST(!map_of(b).map);
+}
+
+// #1896
+BOOST_AUTO_TEST_CASE(AKeyTappedWithinOneFrame_IsPressedAndThenReleased)
+{
+	auto& game = world("game", 0);
+	const auto map = jump_on_space();
+	frame(map);
+
+	key(KB::SPACE, KEY_ACTION::DOWN);
+	key(KB::SPACE, KEY_ACTION::UP);
+	frame(map);
+	BOOST_TEST(pressed(game, "Jump"));
+	BOOST_TEST(held(game, "Jump"));
+	frame(map);
+	BOOST_TEST(!held(game, "Jump"));
+	BOOST_TEST(count(inp::action_edge::pressed) == 1u);
+	BOOST_TEST(count(inp::action_edge::released) == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(TwoWorldsWithTheSystem_TheFirstInTheLevelFileGetsTheActions)
