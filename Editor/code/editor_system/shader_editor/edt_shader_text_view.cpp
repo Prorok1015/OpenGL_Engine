@@ -1,4 +1,5 @@
 #include "edt_shader_text_view.h"
+#include "edt_ui_fonts.h"
 #include <imgui.h>
 
 namespace edt
@@ -72,6 +73,8 @@ namespace edt
 
 	bool shader_text_view::render(const char* id, const ImVec2& size)
 	{
+		// The widget lays glyphs on a grid of one width: a proportional face would leave gaps in the words.
+		const font_scope mono(ui_font::mono);
 		m_editor.Render(id, size);
 		const size_t undo_index = m_editor.GetUndoIndex();
 		if (undo_index == m_undo_index) return false;
