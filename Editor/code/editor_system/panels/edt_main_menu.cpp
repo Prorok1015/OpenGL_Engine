@@ -1,5 +1,6 @@
 #include "edt_main_menu.h"
 #include "edt_ui_probe_imgui.h"
+#include <snk/common/logger/engine_log.h>
 #include <imgui.h>
 #include <cmath>
 #include <optional>
@@ -75,6 +76,23 @@ std::vector<edt::registration> edt::register_builtin_menus(action_registry& acti
 	out.push_back(actions.add_menu("Help"));
 	out.push_back(actions.add({ .id = "help.about", .label = "About", .menu_path = "Help", .execute = no_args([] {}), .expose_as_tool = false }));
 	return out;
+}
+
+void edt::log_ignored_chord(std::string_view why)
+{
+	const ImGuiIO& io = ImGui::GetIO();
+	const bool modified = io.KeyCtrl || io.KeyAlt;
+	for (int code = ImGuiKey_NamedKey_BEGIN; code < ImGuiKey_GamepadStart; ++code) {
+		const ImGuiKey key = static_cast<ImGuiKey>(code);
+		const bool function_key = key >= ImGuiKey_F1 && key <= ImGuiKey_F12;
+		const bool modifier = key >= ImGuiKey_LeftCtrl && key <= ImGuiKey_RightSuper;
+		// In a text field a chord with Ctrl or Alt edits the text; a function key still means a command.
+		const bool typed = io.WantTextInput && !function_key;
+		if (modifier || typed || (!modified && !function_key) || !ImGui::IsKeyPressed(key, false)) continue;
+		egLOG_INFO("editor/keys", "{}{}{}{}: {}{}", io.KeyCtrl ? "Ctrl+" : "", io.KeyShift ? "Shift+" : "", io.KeyAlt ? "Alt+" : "",
+			ImGui::GetKeyName(key), why, io.WantTextInput ? " (a text field has the keyboard)" : "");
+		return;
+	}
 }
 
 bool edt::fire_shortcuts(action_registry& actions, const std::function<bool(std::string_view)>& allowed)

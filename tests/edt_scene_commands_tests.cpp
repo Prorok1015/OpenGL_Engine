@@ -126,6 +126,11 @@ struct commands_fixture : test_util::scene_env
 		return nullptr;
 	}
 
+	static prefab_node& child_of(prefab_node& parent, std::uint64_t id)
+	{
+		return const_cast<prefab_node&>(*child(parent, id));
+	}
+
 	const edt::history_record& last_record() const
 	{
 		BOOST_REQUIRE(scene.history().next_undo());
@@ -435,6 +440,79 @@ BOOST_AUTO_TEST_CASE(the_text_and_the_font_of_a_text_component_are_set_and_undon
 	BOOST_REQUIRE(scene.redo());
 	BOOST_TEST(std::string(child(root(), 0xa4)->components.at("label").overrides.at("font").as_string()) == "res://fonts/Other.font.desc");
 	BOOST_TEST(!scene.history().can_redo());
+}
+
+// #1842: a path into an instance whose prefab is not there is not a wrong path.
+BOOST_AUTO_TEST_CASE(a_path_into_an_instance_still_loading_is_busy_and_passes_once_loaded)
+{
+	const res::tag late = put("late.prefab.desc", PREFAB);
+	child_of(root(1), 0xe1).components.at("inst").parent_desc = rs->require<desc::desc_base>(late);
+	const std::string eye = ref({ "00000000000000e1", "00000000000000c1" }, "w1");
+	const std::string args = R"({"ref":)" + eye + R"(,"key":"camera_desc","patch":{"fov":55}})";
+	const auto before = scene.generation();
+
+	const cmd::result waiting = call("component.set", args);
+	BOOST_TEST(waiting.code == cmd::codes::busy, waiting.error);
+	BOOST_TEST(scene.generation() == before);
+	BOOST_TEST(!scene.history().can_undo());
+
+	pump();
+	const cmd::result loaded = call("component.set", args);
+	BOOST_TEST(loaded.ok, loaded.error);
+}
+
+BOOST_AUTO_TEST_CASE(a_path_into_an_instance_whose_prefab_did_not_load_names_the_file)
+{
+	const res::tag broken = put("broken.prefab.desc", "{broken");
+	child_of(root(1), 0xe1).components.at("inst").parent_desc = rs->require<desc::desc_base>(broken);
+	pump();
+	const auto before = scene.generation();
+
+	const cmd::result refused = call("component.set", R"({"ref":)" + ref({ "00000000000000e1", "00000000000000c1" }, "w1")
+		+ R"(,"key":"camera_desc","patch":{"fov":55}})");
+	BOOST_TEST(refused.code == cmd::codes::failed, refused.error);
+	BOOST_TEST(refused.error.find("broken.prefab.desc") != std::string::npos, refused.error);
+	BOOST_TEST(scene.generation() == before);
+	BOOST_TEST(!scene.history().can_undo());
+}
+
+BOOST_AUTO_TEST_CASE(a_path_through_a_nested_instance_without_its_file_names_it_and_a_wrong_path_is_not_found)
+{
+	const res::tag outer = put("outer.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000f1","name":"nest","components":{"inst":{"__type":"prefab_desc","__parent":"memory://t/gone.prefab.desc"}}}]})");
+	child_of(root(1), 0xe1).components.at("inst").parent_desc = rs->require<desc::desc_base>(outer);
+	pump();
+	const auto set = [this](std::vector<std::string> ids) {
+		return call("component.set", R"({"ref":)" + ref(std::move(ids), "w1") + R"(,"key":"camera_desc","patch":{"fov":55}})");
+	};
+
+	const cmd::result nested = set({ "00000000000000e1", "00000000000000f1", "00000000000000c1" });
+	BOOST_TEST(nested.code == cmd::codes::failed, nested.error);
+	BOOST_TEST(nested.error.find("gone.prefab.desc") != std::string::npos, nested.error);
+	BOOST_TEST(set({ "00000000000000e1", "00000000000000ff" }).code == cmd::codes::not_found);
+	BOOST_TEST(set({ "00000000000000e2", "00000000000000c1" }).code == cmd::codes::not_found);
+	BOOST_TEST(!scene.history().can_undo());
+}
+
+BOOST_AUTO_TEST_CASE(a_path_through_a_nested_instance_still_loading_is_busy_and_passes_once_loaded)
+{
+	const res::tag outer = put("outer.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000f1","name":"nest","components":{"inst":{"__type":"prefab_desc","__parent":"memory://t/rig.prefab.desc"}}}]})");
+	auto loaded = load<scn::prefab_desc>(outer);
+	BOOST_REQUIRE(loaded);
+	const res::tag late = put("late.prefab.desc", PREFAB);
+	child_of(loaded->get_root(), 0xf1).components.at("inst").parent_desc = rs->require<desc::desc_base>(late);
+	child_of(root(1), 0xe1).components.at("inst").parent_desc = rs->require<desc::desc_base>(outer);
+	const std::string args = R"({"ref":)" + ref({ "00000000000000e1", "00000000000000f1", "00000000000000c1" }, "w1")
+		+ R"(,"key":"camera_desc","patch":{"fov":55}})";
+
+	const cmd::result waiting = call("component.set", args);
+	BOOST_TEST(waiting.code == cmd::codes::busy, waiting.error);
+	BOOST_TEST(!scene.history().can_undo());
+
+	pump();
+	const cmd::result passed = call("component.set", args);
+	BOOST_TEST(passed.ok, passed.error);
 }
 
 BOOST_AUTO_TEST_CASE(a_nested_patch_inside_a_prefab_instance_becomes_override_records)

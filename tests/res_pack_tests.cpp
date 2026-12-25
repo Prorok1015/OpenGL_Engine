@@ -6,6 +6,7 @@
 #include <snk/core/core_packed_game.h>
 #include <snk/model_codec/res_reference.h>
 #include <snk/project/prj_packed_project.h>
+#include <snk/project/prj_version.h>
 #include <snk/render/shader/rnd_shader_includes.h>
 #include <snk/resource/res_desc_binary.h>
 #include <snk/resource/res_pack_writer.h>
@@ -20,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -37,7 +39,16 @@ namespace json = boost::json;
 
 constexpr std::string_view k_level_id = "11111111-1111-4111-8111-111111111111";
 constexpr std::string_view k_shader_id = "22222222-2222-4222-8222-222222222222";
-constexpr const char* k_project = R"({ "format_version": 2, "name": "Packed", "engine_version": "0.2.0", "start_scene": "res://levels/main.desc" })";
+
+std::string this_engine()
+{
+	return prj::to_string(prj::current_engine_version());
+}
+
+std::string project_json()
+{
+	return std::format(R"({{ "format_version": 2, "name": "Packed", "engine_version": "{}", "start_scene": "res://levels/main.desc" }})", this_engine());
+}
 
 std::span<const std::byte> bytes_of(std::string_view text)
 {
@@ -80,7 +91,7 @@ void write_sample(const fs::path& target)
 	BOOST_REQUIRE_EQUAL(writer.add(entry({ "engine://shaders/lib.glsl" }), bytes_of("// engine-lib\n")), "");
 	BOOST_REQUIRE_EQUAL(writer.add(entry({ "res://shaders/lib.glsl" }), bytes_of("// project-lib\n")), "");
 	BOOST_REQUIRE_EQUAL(writer.add(entry({ "res://empty.txt" }), {}), "");
-	BOOST_REQUIRE_EQUAL(writer.finish("0.2.0", k_project), "");
+	BOOST_REQUIRE_EQUAL(writer.finish(this_engine(), project_json()), "");
 }
 
 std::uint64_t u64_at(const std::string& file, std::size_t at)
@@ -178,8 +189,8 @@ BOOST_AUTO_TEST_CASE(WhatIsWrittenIsReadBack)
 	BOOST_REQUIRE_MESSAGE(opened.file, opened.error);
 	const res::pack_file& pack = *opened.file;
 
-	BOOST_TEST(pack.manifest().engine == "0.2.0");
-	BOOST_TEST((json::parse(pack.manifest().project) == json::parse(k_project)));
+	BOOST_TEST(pack.manifest().engine == this_engine());
+	BOOST_TEST((json::parse(pack.manifest().project) == json::parse(project_json())));
 	BOOST_REQUIRE(pack.manifest().entries.size() == 5u);
 
 	const res::pack_entry* level = pack.find(res::tag{ "res://levels/main.desc" });
@@ -361,11 +372,11 @@ BOOST_AUTO_TEST_CASE(AFailedOrAbandonedWriteLeavesTheOldPack)
 		res::pack_writer writer(path);
 		BOOST_TEST(writer.add(entry({ "res://a" }), bytes_of("a")) == "");
 		BOOST_TEST(writer.add(entry({ "res://a" }), bytes_of("b")) == "");
-		BOOST_TEST(writer.finish("0.2.0", k_project).find("letter case aside") != std::string::npos);
+		BOOST_TEST(writer.finish(this_engine(), project_json()).find("letter case aside") != std::string::npos);
 	}
 	{
 		res::pack_writer writer(path);
-		BOOST_TEST(writer.finish("0.2.0", "[]").find("not a JSON object") != std::string::npos);
+		BOOST_TEST(writer.finish(this_engine(), "[]").find("not a JSON object") != std::string::npos);
 	}
 	BOOST_TEST((read_file(path) == before));
 	BOOST_TEST(files_in(dir.path()) == 1);
@@ -379,7 +390,7 @@ BOOST_AUTO_TEST_CASE(TwoWritersOfOnePackDoNotTouchEachOther)
 		res::pack_writer second(path);
 		BOOST_TEST(second.add(entry({ "res://a" }), bytes_of("second")) == "");
 	}
-	BOOST_TEST(first.finish("0.2.0", k_project) == "");
+	BOOST_TEST(first.finish(this_engine(), project_json()) == "");
 	const auto pack = res::pack_file::open(path).file;
 	BOOST_REQUIRE(pack);
 	std::vector<std::byte> bytes;
@@ -388,7 +399,7 @@ BOOST_AUTO_TEST_CASE(TwoWritersOfOnePackDoNotTouchEachOther)
 	BOOST_TEST(files_in(dir.path()) == 1);
 
 	res::pack_writer nowhere(dir.path() / "missing" / "game.pak");
-	BOOST_TEST(nowhere.finish("0.2.0", k_project).find("cannot create") != std::string::npos);
+	BOOST_TEST(nowhere.finish(this_engine(), project_json()).find("cannot create") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(AFolderWithANameOutsideTheCodePage)
@@ -458,7 +469,7 @@ BOOST_AUTO_TEST_CASE(TheBinaryFileOfAGeometryIsReadFromThePack)
 		res::pack_writer writer(packed);
 		BOOST_REQUIRE_EQUAL(writer.add(entry({ "engine://shapes/box.geom.desc" }), bytes_of(desc_text)), "");
 		BOOST_REQUIRE_EQUAL(writer.add(entry({ "engine://shapes/box.geom.bin" }), bytes_of(read_file(shapes / "box.geom.bin"))), "");
-		BOOST_REQUIRE_EQUAL(writer.finish("0.2.0", k_project), "");
+		BOOST_REQUIRE_EQUAL(writer.finish(this_engine(), project_json()), "");
 	}
 	ds::task_system tasks{ test_util::manual_tasks() };
 	res::resource_system sys{ tasks, res::mount_table{} };

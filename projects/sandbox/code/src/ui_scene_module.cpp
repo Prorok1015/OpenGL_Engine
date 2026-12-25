@@ -1,4 +1,5 @@
 // The game module of the sandbox's levels: loaded with the project, it adds their systems.
+#include "card_pictures.h"
 #include "field_debug.h"
 #include "generator.h"
 #include "ui_scene.h"
@@ -21,6 +22,7 @@ namespace
 		void register_content(scn::scene_layer& layer, ds::app_data_storage& data) override
 		{
 			sandbox::register_ui_systems(layer.systems());
+			sandbox::register_card_pictures_system(layer.systems(), data.require<gs::module_context>());
 			sandbox::register_field_debug_system(layer.systems());
 			sandbox::register_generator_system(layer.systems(), data.require<gs::module_context>(),
 				[](const sandbox::picture_request& request, ds::task_context& task) {

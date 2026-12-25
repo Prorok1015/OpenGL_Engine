@@ -1,5 +1,7 @@
 #pragma once
+#include "edt_desc_location.h"
 #include <snk/editor/edt_problem_list.h>
+#include <snk/model_codec/res_tag.h>
 #include <optional>
 #include <string>
 #include <vector>
@@ -12,6 +14,9 @@ namespace scn
 namespace edt
 {
 	class scene_document;
+
+	// The node of the open level whose embedded_world_desc has `content` (#1807): where a row of that file leads.
+	std::optional<desc_target> embedding_node(const scene_document& scene, const res::tag& content);
 
 	// What is wrong with the systems of the level's worlds (a name that is not registered, the same system twice, a phase
 	// that was never added, an ordering that cannot hold), read from the plans of the contexts, as the problems of the

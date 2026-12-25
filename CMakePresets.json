@@ -106,8 +106,8 @@
       "name": "ci-linux-static",
       "inherits": "ci-linux",
       "displayName": "CI Linux GCC static engine (SDK)",
-      "description": "The static half of the SDK package (snk::engine_static); no editor executable",
-      "cacheVariables": { "SNK_ENGINE_SHARED": "OFF" }
+      "description": "The static half of the SDK package (snk::engine_static); no editor executable. Release, as the shipping preset of a project: a game host refuses a module of the other build type (#1821)",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "SNK_ENGINE_SHARED": "OFF" }
     },
     {
       "name": "ci-linux-no-assimp",

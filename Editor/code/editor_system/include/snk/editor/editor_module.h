@@ -28,6 +28,10 @@ namespace editor
 	// Without the editor in `data`, nothing.
 	void leave_application(ds::app_data_storage& data);
 
+	// What a run with --replay (#567) exits with once the loop has ended: 0 the replay matched the recording, 1 it went another
+	// way, 2 it did not run to its end. 0 in any other run.
+	int replay_exit_code(ds::app_data_storage& data);
+
 	class editor_module : public app::modules::module_interface
 	{
 	public:

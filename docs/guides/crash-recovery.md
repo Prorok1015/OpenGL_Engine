@@ -59,6 +59,9 @@
 | Редактор с проектом | `<проект>/.cache/logs/engine.log` |
 | Редактор без проекта | `%LOCALAPPDATA%\Snake\logs\engine.log`, на Linux `~/.local/state/snake/logs/engine.log` |
 | Редактор с `--headless` | туда же и в stderr. Команды `--migrate` и `--package` пишут только в stderr |
+| Готовая игра (`shipping` или упакованная) | `logs/engine.log` в папке игрока |
+| Она же, если упала | причина — в `crash.log` рядом с `engine.log` |
+| Она же, если не смогла запуститься | `%LOCALAPPDATA%\Snake\startup.log`, на Linux `~/.local/state/snake/startup.log`. На Windows окно с ошибкой покажет причину и путь к логу |
 
 Логи делятся на файлы по 5 МБ, старые удаляются. Скопируйте нужный до следующих запусков и приложите к сообщению об ошибке.
 

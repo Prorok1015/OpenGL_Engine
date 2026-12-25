@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "test_module_env.hpp"
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include <snk/game/gs_saves.h>
@@ -75,6 +76,43 @@ struct saves_fixture : test_util::ram_res_env
 	test_util::temp_dir dir{ "gs_saves" };
 	res::save_service service{ tasks, *rs };
 	gs::saves api{ service };
+};
+
+// What the module below found in its own storage.
+struct module_view
+{
+	gs::saves* saves = nullptr;
+	bool sees_service = false;
+};
+
+class saving_module final : public gs::game_module
+{
+public:
+	explicit saving_module(module_view& view) : m_view(view) {}
+	std::string_view name() const override { return "saving_game"; }
+	std::vector<std::string_view> depends_on() const override { return {}; }
+
+protected:
+	void register_content(scn::scene_layer&, ds::app_data_storage& data) override
+	{
+		m_view.saves = &data.require<gs::saves>();
+		m_view.sees_service = data.has_value<res::save_service>();
+	}
+
+private:
+	module_view& m_view;
+};
+
+struct module_saves_fixture : test_util::module_env
+{
+	module_saves_fixture()
+	{
+		BOOST_REQUIRE(rs->add_mount(res::mount{ res::tag::user, { dir.path() }, res::mount_access::read_write }));
+		root.construct<res::save_service>(tasks, *rs);
+		root.construct<gs::saves>(root.require<res::save_service>());
+	}
+
+	test_util::temp_dir dir{ "gs_module_saves" };
 };
 
 }
@@ -292,6 +330,31 @@ BOOST_FIXTURE_TEST_CASE(ADamagedSlot_ReportsWhatWasSetAside, saves_fixture)
 	BOOST_TEST(loaded.status == gs::load_state::corrupt);
 	BOOST_TEST(loaded.set_aside == 1u);
 	BOOST_TEST(fs::exists(saves_dir() / "slot.sav.corrupt"));
+}
+
+// #1901: the tests above hand gs::saves over; a game has only the storage of its layer to take it from.
+BOOST_FIXTURE_TEST_CASE(ALoadedGameModule_TakesTheSavesFromItsOwnStorage_AndNotTheServiceUnderThem, module_saves_fixture)
+{
+	module_view view;
+	loader.load(std::make_unique<saving_module>(view), root);
+	BOOST_REQUIRE(view.saves == &root.require<gs::saves>());
+	BOOST_TEST(!view.sees_service);
+
+	const gs::save_ticket writing = view.saves->save("slot", "five", 4, 1);
+	pump();
+	gs::save_outcome saved;
+	BOOST_REQUIRE(view.saves->poll_save(writing, saved));
+	BOOST_TEST(saved.status == gs::save_state::ok);
+
+	const gs::save_ticket reading = view.saves->load("slot");
+	pump();
+	gs::load_outcome loaded;
+	BOOST_REQUIRE(view.saves->poll_load(reading, loaded));
+	BOOST_REQUIRE(loaded.size == 4u);
+	std::string text(4, '\0');
+	BOOST_TEST(view.saves->take_loaded(reading, text.data(), text.size()) == 4u);
+	BOOST_TEST(text == "five");
+	loader.unload("saving_game", root);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

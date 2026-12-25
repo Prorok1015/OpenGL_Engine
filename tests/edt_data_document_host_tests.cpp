@@ -184,6 +184,21 @@ BOOST_AUTO_TEST_CASE(Open_OfAFileThatIsOpen_FocusesItAndMakesNoSecondDocument)
 	BOOST_TEST(context->documents().active() == &first);
 }
 
+// #1807: a file the editor does not edit is said to the person, not only to the log.
+BOOST_AUTO_TEST_CASE(Open_OfAFileThatIsNoDataDocument_TellsThePerson_AndAQuietOpenSaysNo)
+{
+	const res::tag plain = put("plain.desc", R"({"__type":"test.plain","speed":1.0})");
+
+	BOOST_TEST(!host->open(plain, true));
+	BOOST_TEST(context->dialogs().list().empty());
+
+	BOOST_TEST(host->open(plain, false));
+	const auto pending = context->dialogs().list();
+	BOOST_REQUIRE(pending.size() == 1u);
+	BOOST_TEST(pending.front().text.find("plain.desc") != std::string::npos);
+	BOOST_TEST(open_documents() == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(Open_OfAFreshlyCreatedDocument_MakesItTheActiveOneWithAnEmptyHistory)
 {
 	auto& descs = storage.require<desc::desc_system>();
@@ -203,16 +218,6 @@ BOOST_AUTO_TEST_CASE(Open_OfAFreshlyCreatedDocument_MakesItTheActiveOneWithAnEmp
 	BOOST_TEST(!data.history().can_undo());
 	BOOST_TEST(!data.history().can_redo());
 	BOOST_TEST(!active->is_dirty());
-}
-
-BOOST_AUTO_TEST_CASE(Open_OfAFileThatIsNoDataDocument_OpensNothingAndOnlyLogsIt)
-{
-	const res::tag plain = put("plain.desc", R"({"__type":"test.plain","speed":2.0})");
-
-	host->open(plain, true);
-	host->open(plain, false);
-	BOOST_TEST(open_documents() == 1u);
-	BOOST_TEST(context->dialogs().pending() == 0u);
 }
 
 BOOST_AUTO_TEST_CASE(Open_OfADocumentThatIsBroken_ShowsAMessageUnlessQuiet)
