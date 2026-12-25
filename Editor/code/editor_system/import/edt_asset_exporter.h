@@ -128,7 +128,8 @@ namespace edt {
 		// The bytes the export writes for `mem_tag` (a desc remapped and pretty-printed, else as it is); nullopt for a
 		// geometry desc (written with its binary file), and with `error` set when it cannot be read.
 		std::optional<std::vector<std::byte>> planned_bytes(const res::tag& mem_tag,
-			const std::unordered_map<res::tag, res::tag>& remap, std::string& error) const;
+			const std::unordered_map<res::tag, res::tag>& remap, std::string& error,
+			const std::unordered_map<res::tag, res::asset_id>& ids = {}) const;
 
 		// The re-import's look at what the export would overwrite below `top` (#1194): each remap target there is
 		// hashed and compared with `made` (the prefab's record, paths below `target_folder`) and with what the export
@@ -183,6 +184,8 @@ namespace edt {
 			const std::function<void()>& begin_write, bool must_be_new) const;
 
 		// The slots of the material file at `to` (an earlier export) that named an embedded texture other than `desc` names.
+		// Whether the desc on disk is the recorded one with its path strings turned into {guid, path} (a migration).
+		bool same_but_for_reference_ids(const res::tag& file, std::string_view recorded_sha256) const;
 		std::vector<std::string> replaced_embedded_textures(const res::tag& to, const boost::json::value& desc) const;
 
 		// Remap all string values in a JSON tree that match memory:// tags
