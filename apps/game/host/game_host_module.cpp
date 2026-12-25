@@ -30,6 +30,8 @@
 #include <vector>
 
 namespace {
+	// A name here under game/ goes into k_host_names of gs_settings.cpp too, or the player's file could set it (#1902).
+
 	// Empty: the project's start_scene.
 	CFG_VAR_DEF_STRING(cfg_game_start_level, "game/start_level", "");
 	// CI: the run ends with 0 right after the start level loaded.

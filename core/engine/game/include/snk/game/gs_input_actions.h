@@ -57,6 +57,8 @@ namespace gs
 		// The player's bindings live in `folder`, one file per project named by the hash of the project name (#736); an empty folder keeps them in memory only. They
 		// are read when the project opens and written after each change.
 		void set_user_folder(std::filesystem::path folder);
+		// False: the player's bindings stay in memory, the host found no folder for them.
+		bool has_user_folder() const;
 		// The desc system whose migration steps bring an older file of the player's bindings up (EPIC-58 section 7.2); without
 		// one only the version this engine writes is read. Set before set_user_folder.
 		void set_desc_system(const desc::desc_system* descs);
@@ -77,7 +79,8 @@ namespace gs
 		// False when the action had no change; the file of the others is written again.
 		bool reset_binding(std::string_view action);
 		void reset_all_bindings();
-		// False after a change that is not on disk (no file, or one that could not take it), until the next one that is.
+		// False while the player's bindings differ from what this run read from the file or wrote to it: a change with no file, or
+		// one that could not take it.
 		bool user_file_saved() const;
 
 	private:
@@ -107,5 +110,6 @@ namespace gs
 		// Added for #766, at the end like the two above.
 		const desc::desc_system* m_descs = nullptr;
 		bool m_user_file_kept = false;
+		inp::user_bindings::overrides_map m_on_disk{};
 	};
 }

@@ -3,6 +3,7 @@
 #include "test_module_env.hpp"
 #include "test_temp_dir.hpp"
 #include <snk/application/app_frame_stage.h>
+#include <snk/config/cfg_api.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_player_bindings.h>
@@ -220,6 +221,30 @@ BOOST_AUTO_TEST_CASE(DamagedFiles_LeaveTheProjectsValues_AndAreKeptAside)
 		++kept;
 	}
 	BOOST_TEST(kept == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(ThePlayersFile_CannotSetTheSwitchesOfTheHost_AndSetStillDoes)
+{
+	fs::create_directories(settings_file().parent_path());
+	std::ofstream(settings_file(), std::ios::binary) << R"({"__type":"user_settings","__version":1,"values":{)"
+		R"("game/exit_after_level_loaded":true,"game/start_level":"res://levels/other.desc","game/host_volume":30}})";
+
+	game_run run(user.path());
+	const cfg::config_view values;
+	BOOST_TEST(values.value("game/exit_after_level_loaded").value_or("none") == "false");
+	BOOST_TEST(values.value("game/start_level").value_or("none") == "");
+	BOOST_TEST(run.volume() == "30");
+
+	BOOST_TEST(run.view.settings->set(run.view.volume, 60));
+	BOOST_TEST(run.view.settings->save());
+	const std::string saved = read_file(settings_file());
+	BOOST_TEST(saved.find(R"("game/exit_after_level_loaded":true)") != std::string::npos);
+	BOOST_TEST(saved.find(R"("game/start_level":"res://levels/other.desc")") != std::string::npos);
+	BOOST_TEST(saved.find(R"("game/host_volume":60)") != std::string::npos);
+
+	cfg::set_variable("game/start_level", "res://levels/asked.desc");
+	BOOST_TEST(values.value("game/start_level").value_or("none") == "res://levels/asked.desc");
+	cfg::set_variable("game/start_level", "");
 }
 
 BOOST_AUTO_TEST_CASE(NoSaveOfTheGame_ReachesTheFilesOfTheHost)

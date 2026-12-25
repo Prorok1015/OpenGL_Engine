@@ -111,7 +111,8 @@ namespace gs {
 		game_settings& operator=(const game_settings&) = delete;
 
 		// Why `name` is not a name of a setting, or empty when it is: lowercase a-z, 0-9, '_' and '/' as a separator between
-		// non-empty parts, at most k_max_name_bytes. The variable is game/<name>.
+		// non-empty parts, at most k_max_name_bytes. The variable is game/<name>. The switches of the game host, start_level and
+		// exit_after_level_loaded, are no settings.
 		[[nodiscard]] static std::string name_problem(std::string_view name);
 
 		// Declares a setting; the same name and kind again gives the first handle (a different default or meta is logged, the

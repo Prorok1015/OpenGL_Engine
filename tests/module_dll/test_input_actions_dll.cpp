@@ -3,6 +3,9 @@
 #include <snk/input/inp_actions.h>
 #include <cstddef>
 #include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
 #include <variant>
 
 // A module as its own shared library, linked as a game.dll is (US-542-C): it reads the action map inline and calls the
@@ -78,4 +81,22 @@ SNK_TEST_INPUT_EXPORT int snk_test_player_bindings(gs::player_bindings* bindings
 	bindings->reset_all();
 	const int project_key = snk_test_key_at(bindings->project_map().get(), action, 0);
 	return snk_test_key_at(bindings->map().get(), action, 0) == project_key ? 0 : 10;
+}
+
+// The strings the engine allocates and this library frees: `action` is bound to the first key of `other`, refused, then
+// allowed. 0, or the number of the step that went wrong.
+SNK_TEST_INPUT_EXPORT int snk_test_player_conflict(gs::player_bindings* bindings, const char* action, const char* other)
+{
+	const inp::action_binding taken = find_action(bindings->map().get(), other)->bindings.front();
+	{
+		const inp::rebind_result refused = bindings->rebind(action, 0, taken, false);
+		if (refused.status != inp::rebind_status::conflict || refused.conflict_with != other) return 1;
+	}
+	inp::rebind_result allowed = bindings->rebind(action, 0, taken, true);
+	if (!allowed.conflicted() || allowed.conflict_with != other) return 2;
+	const std::string kept = std::move(allowed.conflict_with);
+	const std::vector<inp::binding_conflict> conflicts = bindings->conflicts();
+	if (conflicts.size() != 1 || conflicts.front().first != action || conflicts.front().second != kept) return 3;
+	bindings->reset_all();
+	return bindings->conflicts().empty() && conflicts.front().second == other ? 0 : 4;
 }

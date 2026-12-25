@@ -59,4 +59,7 @@ namespace edt::input_actions_view
 
 	// What to tell the player after a rebind or a removal; empty when there is nothing to say (a plain success).
 	std::string outcome_text(const gs::rebind_outcome& outcome, std::string_view action, const inp::action_binding* binding);
+
+	// Why the player's bindings are not on disk; empty when they are.
+	std::string_view unsaved_text(bool has_user_folder, bool saved);
 }

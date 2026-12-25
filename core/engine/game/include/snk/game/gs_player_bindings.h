@@ -46,8 +46,8 @@ namespace gs
 		const std::vector<inp::binding_conflict>& conflicts() const;
 		// Changes with every map built, also when actions.desc is edited.
 		std::uint64_t revision() const;
-		// False after a change that is not on disk (no file, a file this build must not write over, a failed write): it
-		// holds for this run only.
+		// False while the player has a change that is not on disk (no file, a file this build must not write over, a
+		// failed write): it holds for this run only.
 		bool saved() const;
 
 	private:

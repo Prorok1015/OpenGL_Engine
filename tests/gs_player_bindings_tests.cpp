@@ -185,6 +185,9 @@ BOOST_AUTO_TEST_CASE(WithoutAFile_AChangeHoldsForThisRun_AndSaysSo)
 	BOOST_TEST(bindings().rebind("Jump", 0, KB::K, false).ok());
 	BOOST_TEST((bound("Jump") == bindings_list{ KB::K }));
 	BOOST_TEST(!bindings().saved());
+
+	BOOST_TEST(bindings().reset("Jump"));
+	BOOST_TEST(bindings().saved());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
