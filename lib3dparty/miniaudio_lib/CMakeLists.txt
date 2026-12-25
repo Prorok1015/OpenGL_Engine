@@ -16,9 +16,13 @@ add_library(miniaudio STATIC "${_ma_dir}/miniaudio.c")
 target_compile_definitions(miniaudio PUBLIC
 	MA_NO_DECODING MA_NO_ENCODING MA_NO_RESOURCE_MANAGER MA_NO_GENERATION
 	MA_ENABLE_ONLY_SPECIFIC_BACKENDS MA_ENABLE_WASAPI MA_ENABLE_PULSEAUDIO MA_ENABLE_ALSA MA_ENABLE_COREAUDIO MA_ENABLE_NULL)
-# Hidden: snk_engine must not export miniaudio, a game module may bring its own.
+# Hidden: the shared engine must not export miniaudio, a game module may bring its own. (Linked statically with the engine, a second
+# miniaudio is a duplicate symbol.)
 set_target_properties(miniaudio PROPERTIES C_VISIBILITY_PRESET hidden)
 
+# Third-party code is not instrumented (cmake/Sanitizers.cmake), but this one shares its state between the device's thread and the main
+# one.
+target_link_libraries(miniaudio PRIVATE $<BUILD_LOCAL_INTERFACE:snk::sanitizers>)
 if(MSVC)
 	target_compile_options(miniaudio PRIVATE /W0)
 else()
