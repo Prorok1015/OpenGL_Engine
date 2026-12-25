@@ -2,6 +2,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/render/rnd_shader_problem.h>
 #include <boost/json/array.hpp>
+#include <boost/json/value.hpp>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -104,6 +105,10 @@ namespace edt
 	// include is followed (the caller expands them) and nothing is evaluated.
 	std::vector<std::string> scan_define_names(std::string_view source);
 
+	// Turns `name` on or off in the `defines` of `shown`, the edited copy of `document`: a list that ends up with the parents'
+	// entries is written as theirs, so the material follows them again. False when it was so already.
+	bool switch_define(const data_document& document, boost::json::value& shown, std::string_view name, bool on);
+
 	// The material window without ImGui (#1196): the define rows of a material_desc data document and the edits of its
 	// `/defines`, each one record of the document's history. The rows are the union of the material's own defines, the
 	// inherited ones and the names the stage files of its shader test, without the compiler's own (USE_ANIMATION, OPAQUE).
@@ -142,6 +147,8 @@ namespace edt
 
 		// The material has a parent and an own `defines`: reset_to_inherited would drop it.
 		bool can_reset_to_inherited() const;
+		// A stage of the material's shader tests `name`, so setting it changes what is drawn.
+		bool shader_tests(std::string_view name);
 		// Drops the own `defines` (the mark's Reset of the field): one record of the history. False when nothing changed.
 		bool reset_to_inherited();
 

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "edt_prefab_editor_panel.h"
+#include "edt_window_fit.h"
 #include "edt_prefab_document.h"
 #include "edt_prefab_close.h"
 #include "edt_override_edit.h"
@@ -11,7 +12,6 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/model_codec/res_tag.h>
 #include <snk/gui/gui_theme.h>
-#include <cfloat>
 #include <format>
 #include <imgui.h>
 #include <entt/entt.hpp>
@@ -45,7 +45,7 @@ namespace edt
 		// The unapplied-edits mark is in the window's title; ### keeps its ImGui id while the text changes.
 		m_title = (m_ctx && m_ctx->is_open() ? "Prefab: " + m_ctx->display_title() : std::string{ "Prefab Editor" }) + "###prefab_editor";
 		ImGui::SetNextWindowSize(ImVec2(em(900.f), em(650.f)), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSizeConstraints(ImVec2(em(480.f), em(320.f)), ImVec2(FLT_MAX, FLT_MAX));
+		fit_next_window_to_screen(ImVec2(em(480.f), em(320.f)));
 	}
 
 	void prefab_editor_panel::on_render()

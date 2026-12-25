@@ -389,7 +389,8 @@ BOOST_AUTO_TEST_CASE(AnImport_WritesBothSidecarsThePictureAndTheTextureDesc)
 
 	// The texture desc names the picture and carries only the header the settings make.
 	const json::object desc = json::parse(read_file(top() / "textures" / "rock.png.txm.desc")).as_object();
-	BOOST_CHECK_EQUAL(text_of(desc.at("data")), "res://textures/rock.png");
+	BOOST_CHECK_EQUAL(text_of(desc.at("data").as_object().at("path")), "res://textures/rock.png");
+	BOOST_CHECK_EQUAL(text_of(desc.at("data").as_object().at("guid")), text_of(done.at("guid")));
 	const json::object& header = desc.at("header").as_object();
 	BOOST_CHECK_EQUAL(text_of(header.at("wrap")), "repeat");
 	BOOST_CHECK_EQUAL(text_of(header.at("mag")), "linear");
@@ -1131,13 +1132,37 @@ BOOST_AUTO_TEST_CASE(AnEditedDesc_KeepsWhatWasEdited_OnlyTheSettingsFieldsChange
 	BOOST_CHECK(changed.at("texture_rewritten").as_bool());
 	const json::object now = json::parse(file("rock.png.txm.desc")).as_object();
 	BOOST_CHECK_EQUAL(text_of(now.at("name")), "custom name");
-	BOOST_CHECK_EQUAL(text_of(now.at("data")), "res://textures/rock.png");
+	BOOST_CHECK_EQUAL(text_of(now.at("data").as_object().at("path")), "res://textures/rock.png");
 	const json::object& header = now.at("header").as_object();
 	BOOST_CHECK_EQUAL(text_of(header.at("extra")), "kept");
 	BOOST_CHECK_EQUAL(text_of(header.at("wrap")), "repeat");
 	BOOST_CHECK_EQUAL(text_of(header.at("mag")), "linear");
 	BOOST_CHECK_EQUAL(text_of(header.at("min")), "linear_mipmap_nearest");
 	BOOST_CHECK_EQUAL(header.at("data").as_object().at("mip_levels").as_int64(), 32);
+}
+
+BOOST_AUTO_TEST_CASE(APictureImportedWithItsPathAlone_IsReimported_AndAnotherIdIsNot)
+{
+	json::object desc = json::parse(file("rock.png.txm.desc")).as_object();
+	const json::object reference = desc.at("data").as_object();
+	desc["data"] = reference.at("path");
+	dir.write("project/res/textures/rock.png.txm.desc", json::serialize(desc));
+	reimported(reimport());
+
+	desc["data"] = json::object{ { "path", reference.at("path") } };
+	dir.write("project/res/textures/rock.png.txm.desc", json::serialize(desc));
+	reimported(reimport());
+	rewritten.clear();
+
+	desc["data"] = json::object{ { "guid", 7 }, { "path", reference.at("path") } };
+	dir.write("project/res/textures/rock.png.txm.desc", json::serialize(desc));
+	BOOST_CHECK_EQUAL(refused(reimport()), cmd::codes::invalid_args);
+
+	json::object other = reference;
+	other["guid"] = "11111111-2222-4333-8444-555555555555";
+	desc["data"] = other;
+	dir.write("project/res/textures/rock.png.txm.desc", json::serialize(desc));
+	BOOST_CHECK_EQUAL(refused(reimport()), cmd::codes::invalid_args);
 }
 
 BOOST_AUTO_TEST_CASE(ADescOfAnotherPicture_OrNoDesc_IsRefused)

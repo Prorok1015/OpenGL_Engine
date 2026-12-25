@@ -117,9 +117,9 @@ namespace rnd
 
 		// Returns the compiler it replaces (#1542), so `wrapper->inner = set_material_compiler(wrapper)` works: the new
 		// compiler's params_kind is read later (the next begin_frame or material_params()), not here. Between
-		// frames only. A module puts the returned one back before it unloads, and only while its own is the current one:
-		// wrapping is safe for one module, or strictly last in, first out. The module layer puts back the compiler it found
-		// at load if the module left another one set, also over a wrapper set on top of the module's (that one is lost). Every material compiles again with the new compiler.
+		// frames only. Whoever set one puts the returned one back, and only while its own is the current one: strictly last in,
+		// first out. No game module can set one (#1903, MODULE_LAYER.md sec. 5); its layer still puts back the compiler it found at
+		// load if another is left set, also over a wrapper on top (that one is lost). Every material compiles again with the new compiler.
 		SNK_API std::shared_ptr<material_compiler_interface> set_material_compiler(std::shared_ptr<material_compiler_interface> mc);
 		SNK_API std::shared_ptr<material_compiler_interface> material_compiler() const;
 		SNK_API material_compiler_interface* get_material_compiler() const;

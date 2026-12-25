@@ -1,4 +1,5 @@
 #include "edt_build_settings_panel.h"
+#include "edt_window_footer.h"
 #include <snk/gui/gui_theme.h>
 #include "edt_path_text.h"
 #include <imgui.h>
@@ -81,6 +82,7 @@ void edt::build_settings_panel::on_render()
 		if (ImGui::Button("Reload")) reload();
 		return;
 	}
+	window_footer footer;
 	ImGui::TextUnformatted("Project code:");
 	ImGui::SameLine();
 	ImGui::TextDisabled("%s", utf8_of(m_model.code_dir()).c_str());
@@ -100,6 +102,7 @@ void edt::build_settings_panel::on_render()
 	draw_presets();
 	draw_module();
 	draw_live();
+	footer.begin();
 	draw_footer();
 }
 

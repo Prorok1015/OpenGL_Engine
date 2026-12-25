@@ -54,6 +54,8 @@ BOOST_AUTO_TEST_CASE(Defaults_PlayAtSpeedOne_WithNoClip)
 	BOOST_TEST(!written.contains("clip"));
 	BOOST_TEST(!written.contains("time"));
 	BOOST_TEST(!written.contains("preview"));
+	BOOST_TEST((desc->wrap == scn::timeline_player_wrap::as_clip));
+	BOOST_TEST(!written.contains("wrap"));
 }
 
 BOOST_AUTO_TEST_CASE(TheSchema_HasTheAuthoredFieldsOnly_AndIsAddableAsAComponent)
@@ -62,7 +64,7 @@ BOOST_AUTO_TEST_CASE(TheSchema_HasTheAuthoredFieldsOnly_AndIsAddableAsAComponent
 	BOOST_REQUIRE(schema);
 	std::vector<std::string> keys;
 	for (const auto& field : schema->fields) keys.push_back(field.key);
-	const std::vector<std::string> expected{ "/clip", "/playing", "/paused", "/speed", "/unscaled" };
+	const std::vector<std::string> expected{ "/clip", "/playing", "/paused", "/speed", "/unscaled", "/wrap" };
 	BOOST_TEST(keys == expected, boost::test_tools::per_element());
 	const auto components = descs->get_component_type_names();
 	BOOST_TEST((std::find(components.begin(), components.end(), "timeline_player_desc") != components.end()));
@@ -70,7 +72,7 @@ BOOST_AUTO_TEST_CASE(TheSchema_HasTheAuthoredFieldsOnly_AndIsAddableAsAComponent
 
 BOOST_AUTO_TEST_CASE(AJsonRoundTrip_KeepsEveryField)
 {
-	const json::object fields = json::parse(R"({"clip":"res://flip.anim.desc","playing":false,"paused":true,"speed":-0.5,"unscaled":true})").as_object();
+	const json::object fields = json::parse(R"({"clip":"res://flip.anim.desc","playing":false,"paused":true,"speed":-0.5,"unscaled":true,"wrap":"ping_pong"})").as_object();
 	const auto desc = make_player_desc(*this, fields);
 	BOOST_REQUIRE(desc);
 	BOOST_TEST(desc->clip.string() == "res://flip.anim.desc");
@@ -78,6 +80,7 @@ BOOST_AUTO_TEST_CASE(AJsonRoundTrip_KeepsEveryField)
 	BOOST_TEST(desc->paused);
 	BOOST_TEST(desc->speed == -0.5f);
 	BOOST_TEST(desc->unscaled);
+	BOOST_TEST((desc->wrap == scn::timeline_player_wrap::ping_pong));
 
 	const json::object written = ser(*desc);
 	const auto again = make_player_desc(*this, written);
@@ -90,7 +93,7 @@ BOOST_AUTO_TEST_CASE(TheSpawner_MakesAPlayerAtTimeZero_WithPreviewOff_AndNoRunti
 {
 	entt::registry reg;
 	const entt::entity e = reg.create();
-	const auto desc = make_player_desc(*this, json::parse(R"({"clip":"res://flip.anim.desc","speed":2.0,"unscaled":true})").as_object());
+	const auto desc = make_player_desc(*this, json::parse(R"({"clip":"res://flip.anim.desc","speed":2.0,"unscaled":true,"wrap":"once"})").as_object());
 	BOOST_REQUIRE(desc);
 	assembler->spawn_from_desc(reg, e, *desc, "player");
 	BOOST_REQUIRE(reg.all_of<scn::timeline_player>(e));
@@ -100,6 +103,7 @@ BOOST_AUTO_TEST_CASE(TheSpawner_MakesAPlayerAtTimeZero_WithPreviewOff_AndNoRunti
 	BOOST_TEST(!player.paused);
 	BOOST_TEST(player.speed == 2.f);
 	BOOST_TEST(player.unscaled);
+	BOOST_TEST((player.wrap == scn::timeline_player_wrap::once));
 	BOOST_TEST(player.time == 0.0);
 	BOOST_TEST(!player.preview);
 	BOOST_TEST(!player.runtime);
@@ -125,7 +129,7 @@ BOOST_AUTO_TEST_CASE(AHotReload_OfTheSameClip_KeepsTheTimeAndPreview_AnotherClip
 	reg.get<scn::timeline_player>(e).preview = true;
 
 	// The file changed, the clip did not: the player there takes the new fields and keeps its time and preview.
-	const auto same_clip = make_player_desc(*this, json::parse(R"({"clip":"res://flip.anim.desc","speed":3.0,"paused":true})").as_object());
+	const auto same_clip = make_player_desc(*this, json::parse(R"({"clip":"res://flip.anim.desc","speed":3.0,"paused":true,"wrap":"loop"})").as_object());
 	const scn::ecs_assembler::spawner_pair* spawner = assembler->find_spawner(scn::timeline_player_desc::__type);
 	BOOST_REQUIRE(spawner);
 	BOOST_REQUIRE(spawner->patch);
@@ -134,6 +138,7 @@ BOOST_AUTO_TEST_CASE(AHotReload_OfTheSameClip_KeepsTheTimeAndPreview_AnotherClip
 		const auto& player = reg.get<scn::timeline_player>(e);
 		BOOST_TEST(player.speed == 3.f);
 		BOOST_TEST(player.paused);
+		BOOST_TEST((player.wrap == scn::timeline_player_wrap::loop));
 		BOOST_TEST(player.time == 0.5);
 		BOOST_TEST(player.preview);
 	}

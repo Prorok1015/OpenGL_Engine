@@ -1292,7 +1292,8 @@ namespace {
 				"world's systems, nothing would play", at.world_name));
 		}
 		if (at_time) {
-			const res::tag& clip = found.registry->get<scn::timeline_player>(found.entity).clip;
+			const auto& player = found.registry->get<scn::timeline_player>(found.entity);
+			const res::tag& clip = player.clip;
 			res::resource_system* resources = ctx.sources.services.resources();
 			const auto handle = resources && clip.is_valid() ? resources->require_sync<scn::timeline_desc>(clip) : res::res_handle<scn::timeline_desc>{};
 			const auto timeline = handle.get();
@@ -1302,7 +1303,7 @@ namespace {
 			const double duration = timeline->duration;
 			if (*at_time >= duration) {
 				// A loop at its duration is at its start again: the moment just before it shows the end pose.
-				at_time = timeline->wrap == scn::timeline_wrap::loop ? std::nextafter(duration, 0.0) : duration;
+				at_time = scn::wrap_of(player.wrap, timeline->wrap) == scn::timeline_wrap::loop ? std::nextafter(duration, 0.0) : duration;
 			}
 		}
 		// Every start plays the clip from its beginning with a binding of its own: a once clip that ended previews again. The

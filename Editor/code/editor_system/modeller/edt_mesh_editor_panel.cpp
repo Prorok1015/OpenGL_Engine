@@ -1,4 +1,5 @@
 #include "edt_mesh_editor_panel.h"
+#include "edt_window_fit.h"
 #include "edt_input_manager.h"
 #include "edt_mesh_document.h"
 #include "edt_mesh_overlay.h"
@@ -9,7 +10,6 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_controller_component.hpp>
-#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <format>
@@ -71,7 +71,7 @@ namespace edt
 		restore_camera_input();
 		m_title = (m_ctx && m_ctx->is_open() ? "Mesh: " + m_ctx->display_title() : std::string{ "Mesh Modeller" }) + "###mesh_editor";
 		ImGui::SetNextWindowSize(ImVec2(em(800.f), em(600.f)), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSizeConstraints(ImVec2(em(420.f), em(300.f)), ImVec2(FLT_MAX, FLT_MAX));
+		fit_next_window_to_screen(ImVec2(em(420.f), em(300.f)));
 	}
 
 	void mesh_editor_panel::on_render()
