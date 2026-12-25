@@ -23,7 +23,8 @@
 #include <string_view>
 #include <vector>
 
-// What the player chose in a shipped game is there in the next run (#1902, #1910): the host names the files below user://.
+// What the player chose in a shipped game is there in the next run (#1902, #1910): the host names the files below
+// user://.
 namespace {
 
 namespace fs = std::filesystem;
