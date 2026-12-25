@@ -1,25 +1,25 @@
 # Приёмка этапа А: протокол AC01–AC06
 
 **Issue:** [#48](https://github.com/Prorok1015/OpenGL_Engine/issues/48) (EPIC-73)
-**Срез:** main @b41f5bbc, 2026-12-24. Статусы верны для этого среза; при изменении кода их нужно пересматривать.
+**Срез:** main @b41f5bbc, 2026-12-24. AC01, AC06, PRJ06, BLD01, BLD02 и SAV01 пересмотрены на коммите выпуска 0.3.0, main @9c34b686, 2026-12-25. Статусы и номера строк верны для своего среза; при изменении кода их нужно пересматривать.
 **Основание:** `docs/roadmap/CHIMERA_ROADMAP.md` §3 (требования), §5 (вехи), `docs/roadmap/design/UI_SURFACES.md` §13 (GUI01–05, AC04). Исходного текста ТЗ в репозитории нет, поэтому требование здесь — это его пересказ в этих документах. Статусы из §3 роадмапа устарели и не использовались.
 
 ## 1. Итог
 
 | Критерий | Статус | Что осталось |
 |---|---|---|
-| AC01 внешний проект, модуль, стартовая сцена | частично | на Linux сценарий проходит в CI целиком; на Windows он входит в проверку пакета, но та ещё не прошла (#1813) |
+| AC01 внешний проект, модуль, стартовая сцена | закрыто | — |
 | AC02 карты, пак, правила без ручного JSON | закрыто | — |
 | AC03 стол, камера, префаб карты, два экземпляра | закрыто | — |
 | AC04 набор UI-префабов и тестовая сцена в sandbox | закрыто | — |
 | AC05 игровая сессия с генератором | закрыто | — |
-| AC06 упакованная игра в чистом каталоге | частично | упаковка есть; полный цикл в CI ещё ни разу не прошёл (#1821) |
+| AC06 упакованная игра в чистом каталоге | закрыто | компьютер без Visual Studio — вручную, §5 |
 
-Требования этапа А: 39. Закрыто 34, частично 5, нет 0.
+Требования этапа А: 39. Закрыто 37, частично 2, нет 0.
 
 | Группа | Закрыто | Частично | Нет |
 |---|---|---|---|
-| Проект и поставка | PRJ02, PRJ03, PRJ04, PRJ05 | PRJ01, PRJ06, BLD01, BLD02 | — |
+| Проект и поставка | PRJ02, PRJ03, PRJ04, PRJ05, PRJ06, BLD01, BLD02 | PRJ01 | — |
 | Данные и расширения | DSC01, DSC02, DSC03, DSC04, DSC05, DSC06, DAT01 | — | — |
 | Редактор | EDT01, EDT02, EDT03, AST02, AST03, SCN01, SCN02, SCN03, SCN04, SCN05, SCN06 | AST01 | — |
 | Runtime | RUN01, RUN02, RUN03, TSK01, IMG01, SAV01, DIA01 | — | — |
@@ -34,19 +34,21 @@
   - **ABI** — Linux GCC Shared и Windows MSVC Shared+PCH: пуш в main и готовые к ревью PR, которые трогают заголовки, CMake, `.github` или шаблон проекта.
   - **ночь** — `nightly.yml`; пакет Windows (`windows-package.yml`) собирается ночью и при выпуске.
 - Почти все тесты работают без окна, на нулевом рендере. Настоящий GL в CI — программный Mesa под Linux. Реальные видеокарта, мышь и окно Windows не проверены нигде.
-- **Состояние CI на срезе:** последняя зелёная ночь по расписанию на main (cf8b41f3) старше среза. Ночь 2026-12-24 (прогон 51502497612, a3469270) красная из-за одного задания: юнит-тесты Release не собирались на Windows, #1859, исправление ещё не в main полностью. Проверка пакета Windows в ней пропущена, остальные задания зелёные. Поэтому шаги проверки пакета, добавленные после cf8b41f3, на main ещё не выполнялись.
+- **Состояние CI:** на коммите выпуска 0.3.0 (9c34b686) зелёная вся [ночь 51712782704](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/51712782704), вместе с проверкой пакета Windows и упаковкой игры на Linux.
 - **Условие выпуска:** выпуск делается с коммита, на котором ночь зелёная. `release.yml` этого сам не проверяет, проверяет тот, кто выпускает.
 
 ## 3. Критерии приёмки
 
-### AC01. Внешний проект, игровой модуль, стартовая сцена (source-сборка) — частично
+### AC01. Внешний проект, игровой модуль, стартовая сцена (source-сборка) — закрыто
 
-- Весь сценарий на Linux: `build.yml:964` «One project in the installed editor and in the build tree's editor», ABI (`tools/ci/check_two_editors.py`). Проект из шаблона лежит вне репозитория. Редактор собирает `game` (Build Game), загружает его и стартовый уровень; в Play за 60 кадров система `game::spin` поворачивает узел на 90°. Правка сохраняется, поворот из Play в файл не попадает, ошибок в журнале нет. Так проходят и установленный редактор, и собранный из исходников.
-- Проект вне репозитория, картинка сверяется с эталоном: `build.yml:1595` «Smoke run (project outside the repository)», PR. Модуля в этом проекте нет.
-- Модуль sandbox собирается против SDK, редактор загружает его и уровень без ошибок: `build.yml:783` «The sandbox's game module against the build tree SDK», ABI, Linux.
+- Весь сценарий на Linux: `build.yml:1005` «One project in the installed editor and in the build tree's editor», ABI (`tools/ci/check_two_editors.py`). Проект из шаблона лежит вне репозитория. Редактор собирает `game` (Build Game), загружает его и стартовый уровень; в Play за 60 кадров система `game::spin` поворачивает узел на 90°. Правка сохраняется, поворот из Play в файл не попадает, ошибок в журнале нет. Так проходят и установленный редактор, и собранный из исходников.
+- Проект вне репозитория, картинка сверяется с эталоном: `build.yml:1637` «Smoke run (project outside the repository)», PR. Модуля в этом проекте нет.
+- Модуль sandbox собирается против SDK, редактор загружает его и уровень без ошибок: `build.yml:818` «The sandbox's game module against the build tree SDK», ABI, Linux.
 - Модуль из папки проекта: `module_dll/app_module_dll_tests.cpp:708` a_project_module_runs_from_a_copy_and_its_build_output_stays_free. Отклонённая сборка модуля не роняет редактор: `module_dll/edt_play_reload_dll_tests.cpp:652` a_refused_build_leaves_an_editor_that_plays_a_level_without_it_and_goes_away.
 
-**Осталось:** прогон на Windows. Он добавлен в проверку пакета (`tools/ci/check_windows_package.sh`, раздел 7): редактор из пакета, модуль из шаблона, собранный `cmake`, Play, правка, сохранение. Ночь с ним на main ещё не прошла (#1813). Build Game на Windows — вручную, §5, шаг 3. Первый Play нового проекта показывает вращающийся куб (#1837).
+- Windows: редактор из пакета, модуль из шаблона, собранный `cmake`, Play, правка, сохранение: `tools/ci/check_windows_package.sh`, раздел 7, ночь ([51712782704](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/51712782704)).
+
+**Вручную:** Build Game на Windows, §5, шаг 3. Первый Play нового проекта показывает вращающийся куб (#1837).
 
 ### AC02. Карты, пак и правила как данные — закрыто
 
@@ -85,13 +87,15 @@
 
 - Замечания: сети в этапе А нет, AC05 проходит с тестовым генератором без неё; сетевой слой #571 — после этапа А (решение ведущего 2026-12-23). Уровень руками — §5, шаг 14.
 
-### AC06. Упакованная игра в чистом каталоге — частично
+### AC06. Упакованная игра в чистом каталоге — закрыто
 
 - Игру упаковывает редактор: Build → Package Game... или `editor --headless --package` (BLD02).
-- Windows: редактор из пакета упаковывает проект из шаблона, игра запускается из новой папки без окна: `tools/ci/check_windows_package.sh`, раздел 8, шаг `windows-package.yml:288` «Unpack and check the package», ночь. На main этот шаг ещё не выполнялся.
+- Windows: редактор из пакета упаковывает проект из шаблона, игра запускается из новой папки без окна: `tools/ci/check_windows_package.sh`, раздел 8, шаг `windows-package.yml:298` «Unpack and check the package», ночь ([51712782704](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/51712782704)).
+- Linux: установленный редактор упаковывает игру, она работает из новой папки с настоящим GL (Mesa), картинка проверяется, игра сама закрывается через `scn::request_quit`: `nightly.yml:656` «Package a game with the installed editor and run it», `tools/ci/check_linux_package.sh`, ночь.
+- Игра, в которой модуль отвергнут, завершается с ошибкой, и упаковка её не принимает (#1870).
 - На машинах CI стоит Visual Studio, поэтому компьютер без неё — только вручную, §5, шаг 12.
 
-**Осталось:** такая же проверка на Linux, с окном и картинкой (#1821); первая зелёная ночь; игра не может закрыть себя сама (#1885); упаковка принимает игру, в которой модуль отвергнут (#1870).
+**Вручную:** чистый компьютер, окно и картинка на Windows, сохранение между запусками, §5, шаги 12, 13 и 16.
 
 ## 4. Требования
 
@@ -101,7 +105,7 @@
 - Создание: `prj_create_tests.cpp:56` Create_FromTheShippedTemplate_OpensWithItsNameAndThisEngine, `edt_project_menu_tests.cpp:267` NewProject_IsMadeFromTheTemplateAndOpened.
 - Открытие: `edt_project_menu_tests.cpp:145` OpenProject_StartsAnEditorOnTheManifestAndExits, `edt_project_menu_tests.cpp:182` OpenProject_WithUnsavedChanges_NeedsTheirFate. Запуск второго редактора в тестах подменён.
 - Недавние: `edt_recent_projects_tests.cpp:47` Remember_IsReadBackMostRecentFirst, `edt_project_menu_tests.cpp:363` RecentProject_StartsAnEditorOnItAndExits.
-- Осталось: команды «закрыть проект» нет. Сейчас проект меняют через Open Project или выходом из редактора.
+- Осталось: команды «закрыть проект» нет (#1908). Сейчас проект меняют через Open Project или выходом из редактора.
 
 **PRJ02 манифест — закрыто**
 - Все поля: `prj_manifest_tests.cpp:49` Parse_FullManifest. Стартовая сцена: `prj_manifest_tests.cpp:261` Parse_StartSceneMustBeAResTagInsideTheProject. Корни: `prj_manifest_tests.cpp:168` Parse_ContentRootsMustStayInsideTheProject. Версия движка: `prj_project_tests.cpp:129` Open_ComparesTheEngineVersion. Модули: `core_project_modules_tests.cpp:448` a_compiled_in_module_named_by_the_manifest_is_loaded.
@@ -116,30 +120,31 @@
 - Установленный SDK, сборка потребителя: `nightly.yml:549` «Build and run the consumer against each engine», ночь; Windows — `tools/ci/check_windows_package.sh`, ночь.
 - Установленный редактор сам находит свой SDK, собирает против него игровой модуль и загружает его: `build.yml:964` «One project in the installed editor and in the build tree's editor», ABI, Linux.
 - Чужая раскладка типов отклоняется: `module_dll/app_module_dll_tests.cpp:977` a_library_built_against_other_layouts_is_not_loaded.
-- Замечание: то же на Windows добавлено в проверку пакета, но ночь с ней ещё не прошла (#1813).
+- Замечание: то же на Windows проходит в проверке пакета, ночь ([51712782704](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/51712782704)).
 
 **PRJ05 версии движка и форматов — закрыто**
 - `prj_version_tests.cpp:74` Action_PerMatchWithAndWithoutTheMismatchFlag, `edt_engine_version_prompt_tests.cpp:123` OpenAnyway_IsNotOfferedForANewerProject, `prj_manifest_tests.cpp:145` Parse_Format2_KnowsTheMigrationStamp_Format1StillReads.
 - Более новый проект отклоняется процессом редактора: `build.yml:1463` «Non-interactive run refuses a newer project (exit 3)», PR.
 - Обновление проекта новым редактором: сборка модуля, перезагрузка, миграция с копией — `edt_project_upgrade_tests.cpp:198` AFailedStepChangesNothing_AndTheWholeFlowMigratesWithABackup; отказ ничего не меняет — `edt_project_upgrade_tests.cpp:105` ADeclinedProjectIsNotBuiltNorAskedAbout; старый SDK в кэше CMake — `edt_game_builder_tests.cpp:630` SdkPath_ACacheOfAnotherSdkConfiguresFresh.
-- Замечание: обновление между двумя выпущенными версиями не проверено, выпусков пока нет (#47).
+- Замечание: обновление между двумя выпущенными версиями не проверено, выпуск пока один (#1906).
 
-**PRJ06 один проект в готовом и локальном редакторе — частично**
-- Sandbox открывает и установленный редактор (`build.yml:925` «The installed editor opens a project without --config», ABI; Windows — `check_windows_package.sh`, ночь), и собранный из исходников (`build.yml:1480` «Headless run (no display)», PR).
-- Проект с игровым модулем: каждый редактор собирает модуль сам, состояние мира после 60 кадров и файлы проекта совпадают побайтно: `build.yml:964` «One project in the installed editor and in the build tree's editor», ABI, Linux.
-- Осталось: зелёная ночь на Windows (`check_windows_package.sh`, раздел 7, #1813); две версии SDK рядом (#47).
+**PRJ06 один проект в готовом и локальном редакторе — закрыто**
+- Sandbox открывает и установленный редактор (`build.yml:966` «The installed editor opens a project without --config», ABI; Windows — `check_windows_package.sh`, ночь), и собранный из исходников (`build.yml:1522` «Headless run (no display)», PR).
+- Проект с игровым модулем: каждый редактор собирает модуль сам, состояние мира после 60 кадров и файлы проекта совпадают побайтно: `build.yml:1005` «One project in the installed editor and in the build tree's editor», ABI, Linux.
+- На Windows установленный редактор проходит то же один: `check_windows_package.sh`, раздел 7, ночь ([51712782704](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/51712782704)). Сравнение двух редакторов делается только на Linux (#1813).
+- Замечание: две версии SDK рядом не проверены, выпуск пока один (#1906).
 
-**BLD01 игра без редактора — частично**
+**BLD01 игра без редактора — закрыто**
 - Хост запускает стартовую сцену: `build.yml:468` «Game host headless run», PR; Windows — `windows-package.yml:91` «Game host headless run (static engine)», ночь. Модуль внутри хоста: `build.yml:621` «Static game module headless run», PR.
 - Кода редактора в нём нет: `build.yml:559` «Game host dependency check», PR.
-- Игра из одного пака рядом с исполняемым файлом: `build.yml:575` «Packed game headless run», PR; `game_host_pack_tests.cpp:9` ThePackHasTheNameOfTheExecutable, `res_pack_tests.cpp:515` AGameIsMountedFromThePackAndWritesOnlyToItsUserFolder.
-- Осталось: игра из шаблона запускается только в ночной проверке пакета, на main она ещё не прошла; все прогоны хоста без сверки картинки (#1821).
+- Игра из одного пака рядом с исполняемым файлом: `build.yml:575` «Packed game headless run», PR; `game_host_pack_tests.cpp:9` ThePackHasTheNameOfTheExecutable, `res_pack_tests.cpp:526` AGameIsMountedFromThePackAndWritesOnlyToItsUserFolder.
+- Игра из шаблона, упакованная редактором, запускается без него: AC06, ночь ([51712782704](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/51712782704)); на Linux картинка проверяется.
 
-**BLD02 проверка, cook, упаковка — частично**
+**BLD02 проверка, cook, упаковка — закрыто**
 - Cook идёт по ссылкам от стартовой сцены: `gck_cook_tests.cpp:219` WhatTheStartSceneReachesGoesInTheRestIsListed, `gck_cook_tests.cpp:247` TwoCooksGiveTheSameBytes. Ошибки данных: `gck_cook_tests.cpp:255` AMissingFileIsAnErrorWithTheWayToIt, `gck_cook_tests.cpp:342` AnEditorOnlyFileIsAnError, `gck_cook_tests.cpp:596` OutdatedDataIsRefusedWithTheCommandThatMigratesIt. Настоящие проекты: `gck_cook_tests.cpp:820` TheSandboxCooks, `edt_new_project_cook_tests.cpp:48` ANewProjectCooksWithoutAMigration.
 - Упаковка: `edt_game_package_tests.cpp:125` APackageIsTheGameItsPackAndWhatGoesBesideIt, `edt_game_package_tests.cpp:143` AFailureOrACancelAtAnyStepKeepsThePreviousPackage, `edt_game_package_tests.cpp:237` WhatIsNotThisCommandsOwnInTheOutputIsNeverTouched, `edt_game_package_tests.cpp:361` SourcesThatMovedWhileTheGameWasBuiltAreRefused.
 - В редакторе и для агента: `edt_game_package_component_tests.cpp:138` OneJobBuildsTheModuleAndPackages_AndTheAnswerNamesIt, `edt_game_package_component_tests.cpp:115` TheCommandIsDeniedByDefaultAsBuildGameIs, `edt_game_package_component_tests.cpp:187` CompilerErrorsAreRowsWithTheirFileAndLine.
-- Осталось: в тестах сборка игры подменена; настоящая сборка, пак и пробный запуск идут только в проверке пакета (AC06), на main она ещё не прошла. Проверка на Linux — #1821; отвергнутый модуль — #1870.
+- Настоящая сборка, пак и пробный запуск, Windows и Linux: AC06, ночь ([51712782704](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/51712782704)); в тестах выше сборка игры подменена.
 
 ### Данные и расширения
 
@@ -245,6 +250,7 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 
 **SAV01 сохранения — закрыто**
 - `res_save_service_tests.cpp:177` AWriteThatStopsAtAnyStage_LeavesTheSlotOrItsBackupWhole_AndTheBackupIsNeverTheNewestCopy, `res_save_service_tests.cpp:416` ADamagedSlotFile_IsSetAside_AndTheBackupIsRead, `res_save_service_tests.cpp:275` ARefusedWriteIsAValue_AndWritesNothing, `res_save_service_tests.cpp:240` EachWriteOfASlot_HasATempFileOfItsOwn_AndLeavesNone. Из DLL: `module_dll/gs_saves_dll_tests.cpp:157` AModuleSavesAndLoadsThroughTheExportsIntoItsOwnBuffer.
+- Модуль берёт сервис так, как игра, из хранилища своего слоя: `gs_saves_tests.cpp:336` ALoadedGameModule_TakesTheSavesFromItsOwnStorage_AndNotTheServiceUnderThem. До #1901 сервис был там закрыт, и сохраняться не могла ни одна игра: прежние тесты передавали модулю готовый указатель.
 - Замечание: сохранение уровня редактором пишется без fsync, #417.
 
 **DIA01 диагностика — закрыто**
@@ -278,7 +284,7 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 
 ## 5. Ручная приёмка на Windows
 
-Две машины: **чистая** (Windows 10/11 x64, без Visual Studio) и **рабочая** (Visual Studio 2022 17.14 или новее). Шаги с пометкой «ждёт» пройти пока нельзя.
+Две машины: **чистая** (Windows 10/11 x64, без Visual Studio) и **рабочая** (Visual Studio 2022 17.14 или новее).
 
 | № | Машина | Что сделать | Что должно получиться |
 |---|---|---|---|
@@ -293,11 +299,11 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 | 9 | рабочая | Сделать ошибку в шейдере проекта | Объект рисуется прежним шейдером, в Problems строка с файлом и номером строки, щелчок ведёт к ней |
 | 10 | рабочая | Десять раз Play и Stop на своём проекте, смотреть память в Диспетчере задач | После первых циклов память не растёт |
 | 11 | рабочая | Открыть `projects/sandbox`, Build Game, уровни `ui_scene` и `ui_room`: прокрутить 1000 карт, перетащить карту, открыть диалог, навести на монитор; 100 и 150 %, два разрешения. | Рывков нет, текст читается, ввод идёт туда, куда смотрит курсор |
-| 12 | чистая | Запустить упакованную игру из новой папки, поиграть, закрыть, запустить снова. Ждёт #1821 | Игра идёт без редактора и Visual Studio, сохранение на месте, в папке игры ничего не изменилось |
+| 12 | чистая | Запустить упакованную игру из новой папки, поиграть, закрыть, запустить снова. | Игра идёт без редактора и Visual Studio, сохранение на месте, в папке игры ничего не изменилось |
 | 13 | рабочая | Собрать игру пресетом `shipping` (#594) и запустить `build\shipping\game.exe` из проводника без аргументов | Окна консоли нет; окно с причиной, по которой игра не запустилась, и путь к журналу; файл по этому пути есть |
 | 14 | рабочая | В sandbox собрать модуль игры, открыть `levels/generator.desc`, нажать Play; «Создать»; включить «Отказ», «Создать», «Повторить»; выключить «Отказ», «Повторить»; «Создать» и сразу Stop | Во время ожидания видны проценты; картинка сменилась; отказ назван в строке состояния, прежняя картинка осталась; повтор без отказа дал новую; Stop не ждёт заметно, после него и нового Play ошибок нет |
 | 15 | рабочая | К AC04 (#1827). Запустить sandbox хостом игры, не в редакторе, с экранным интерфейсом `display_fit: resize`: а) сменить масштаб Windows 100 → 150 % при запущенной игре; б) перенести окно на монитор с другим масштабом; в) повторить на 4K при 200 %; г) нажать кнопку до переноса и отпустить после; д) полный экран | а, б: интерфейс становится крупнее в 1,5 раза без перезапуска, текст чёткий; в: не крупнее, чем при 150 %, меню помещается; щелчок попадает в нарисованную кнопку; мониторы в мире не меняются. В Play редактора масштаб интерфейса от Windows не зависит |
-| 16 | чистая | Упаковать игру с кнопкой «Выход» (`scn::request_quit`), запустить, нажать её. Ждёт #1885 | Игра закрылась сама, без сообщения об ошибке; следующий запуск находит сохранение |
+| 16 | чистая | Упаковать игру с кнопкой «Выход» (`scn::request_quit`), запустить, нажать её. | Игра закрылась сама, без сообщения об ошибке; следующий запуск находит сохранение |
 
 ## 6. Какой документации не хватает
 
@@ -306,7 +312,7 @@ EDT, AST и SAV в списке задачи не названы, но на ни
 | Документ | Для кого | Что есть сейчас | Куда |
 |---|---|---|---|
 | Сборка игры и toolchain: версия MSVC, пресеты, типичные ошибки | разработчик игры на Windows | `docs/guides/build-game.md` (#1863) | готово |
-| Сборка движка из исходников на Windows | разработчик движка | `README.md` без шагов для Windows; `CLAUDE.md` написан для агентов | `README.md` |
+| Сборка движка из исходников на Windows | разработчик движка | `README.md` без шагов для Windows; `CLAUDE.md` написан для агентов | `README.md` (#1907) |
 | Восстановление после сбоя: где автосохранения, журналы, резервные копии сохранений | автор контента | `docs/guides/crash-recovery.md` (#1863) | готово |
 | Обновление движка и проекта: копия, миграция, откат | владелец проекта | `docs/guides/upgrade-project.md` (#1863) | готово |
-| Упаковка игры: что входит, как проверить, что отдать игроку | разработчик игры | справка `editor --help`, `docs/roadmap/design/DISTRIBUTION.md` | `docs/guides/package-game.md` (#1821) |
+| Упаковка игры: что входит, как проверить, что отдать игроку | разработчик игры | `docs/guides/package-game.md` (#1821) | готово |
