@@ -86,7 +86,7 @@ edt::import_component::import_component(ports from)
 #if SNK_HAS_ASSIMP
 	, m_importer(std::make_unique<model_importer>(m_ports.desc, m_ports.resources))
 #endif
-	, m_exporter(std::make_unique<asset_exporter>(m_ports.resources))
+	, m_exporter(std::make_unique<asset_exporter>(m_ports.resources, &m_ports.desc))
 {
 	// A throw below must not leave the adapter registered: it holds the decoder, and a destructor does not run for this object.
 	try {
