@@ -1152,6 +1152,7 @@ BOOST_AUTO_TEST_CASE(APictureImportedWithItsPathAlone_IsReimported_AndAnotherIdI
 	desc["data"] = json::object{ { "path", reference.at("path") } };
 	dir.write("project/res/textures/rock.png.txm.desc", json::serialize(desc));
 	reimported(reimport());
+	rewritten.clear();
 
 	desc["data"] = json::object{ { "guid", 7 }, { "path", reference.at("path") } };
 	dir.write("project/res/textures/rock.png.txm.desc", json::serialize(desc));
