@@ -127,6 +127,7 @@ void edt::asset_component::install(std::vector<registration>& out)
 		out.push_back(std::move(command));
 	}
 	m_ports.browser.set_asset_operations(operation_ports());
+	m_ports.browser.set_paths_revision([this] { return m_database->paths_revision(); });
 	m_ports.browser.set_usages(
 		[this, manifest_file, manifest_references, index = std::make_shared<usage_index>()](const res::tag& asset) -> std::optional<usage_report> {
 			const std::vector<manifest_reference> manifest = manifest_references();
