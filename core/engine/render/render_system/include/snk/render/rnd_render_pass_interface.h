@@ -4,8 +4,9 @@
 #include <snk/driver/rnd_driver_interface.h>
 
 namespace rnd {
-	// A module fills this vtable (render_system::add_render_pass) and the engine calls it (#1298): raised with any change of
-	// its bases or virtual functions (check_vtable_pins.py).
+	// A pass of the engine or the editor (render_system::add_render_pass). A module cannot add one, the render system is hidden
+	// from it (#1903): its own are pass types (gs::module_context::register_pass_type). Pinned, since the SDK's render_init makes a
+	// render system in any storage: raised with any change of its bases or virtual functions (check_vtable_pins.py).
 	inline constexpr std::uint32_t render_pass_interface_abi_revision = 1;
 
 	struct render_pass_interface {

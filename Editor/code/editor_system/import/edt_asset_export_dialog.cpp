@@ -52,8 +52,12 @@ std::optional<std::string> prefab_text(const std::filesystem::path& top, const r
 }
 
 // What a failed export leaves in the project, for the person to keep or delete.
-std::string written_before_text(const std::vector<res::tag>& written)
+std::string written_before_text(std::vector<res::tag> written)
 {
+	// The `.resource` files of an asset's parts are not told to a person, only the prefab's.
+	std::erase_if(written, [](const res::tag& tag) {
+		return tag.view().ends_with(res::asset_meta_suffix) && !tag.view().ends_with(".prefab.desc.resource");
+	});
 	if (written.empty()) return "\nNo file was written.";
 	constexpr std::size_t shown = 8;
 	std::string text = std::format("\n{} file(s) were written before and stay in the project:", written.size());
@@ -652,10 +656,17 @@ std::function<std::optional<std::string>(bool)> edt::asset_export_dialog::cancel
 	};
 }
 
+void edt::asset_export_dialog::announce_written() const
+{
+	if (!m_written) return;
+	for (const res::tag& tag : *m_written) m_resources.signal_changed(tag);
+}
+
 void edt::asset_export_dialog::finish_export(const std::string& job_error, bool returned)
 {
 	const std::shared_ptr<std::vector<res::tag>> written = m_written;
 	const std::shared_ptr<no_longer_made_list> left_over = m_left_over_result;
+	announce_written();
 	// What the export wrote may hold a name now.
 	++m_import_serial;
 	if (!job_error.empty()) {
@@ -709,6 +720,7 @@ void edt::asset_export_dialog::export_stopped()
 	m_export_done = true;
 	++m_import_serial;
 	if (!m_finish_once) {
+		announce_written();
 		egLOG("edt/export", "Export cancelled");
 		return;
 	}
@@ -720,6 +732,7 @@ void edt::asset_export_dialog::export_stopped()
 	}
 	m_export_error = m_reimport.is_valid() ? "The re-import was cancelled part way"
 		: "The export was cancelled part way";
+	announce_written();
 	m_export_error += written_before_text(m_written ? *m_written : std::vector<res::tag>{});
 	egLOG_ERROR("edt/export", "{}", m_export_error);
 	// As after a failed export: the files are checked again at the next look.

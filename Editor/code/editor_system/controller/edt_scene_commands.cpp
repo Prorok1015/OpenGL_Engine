@@ -721,7 +721,8 @@ namespace {
 			const edt::mesh::material_range range = edt::mesh::base_shape_range(*shape);
 			json::object fields{ { "geometry", edt::mesh::base_shape_path(*shape) }, { "vx_begin", std::uint64_t{ range.vx_begin } }, { "vx_end", std::uint64_t{ range.vx_end } },
 				{ "ind_begin", std::uint64_t{ range.ind_begin } }, { "ind_end", std::uint64_t{ range.ind_end } } };
-			if (const json::value* material = args.if_contains("material")) fields["material"] = *material;
+			const json::value* material = args.if_contains("material");
+			fields["material"] = material ? *material : json::value(edt::mesh::k_default_shape_material);
 
 			json::object made;
 			made["parent"] = args.at("parent");
@@ -1291,7 +1292,8 @@ namespace {
 				"world's systems, nothing would play", at.world_name));
 		}
 		if (at_time) {
-			const res::tag& clip = found.registry->get<scn::timeline_player>(found.entity).clip;
+			const auto& player = found.registry->get<scn::timeline_player>(found.entity);
+			const res::tag& clip = player.clip;
 			res::resource_system* resources = ctx.sources.services.resources();
 			const auto handle = resources && clip.is_valid() ? resources->require_sync<scn::timeline_desc>(clip) : res::res_handle<scn::timeline_desc>{};
 			const auto timeline = handle.get();
@@ -1301,7 +1303,7 @@ namespace {
 			const double duration = timeline->duration;
 			if (*at_time >= duration) {
 				// A loop at its duration is at its start again: the moment just before it shows the end pose.
-				at_time = timeline->wrap == scn::timeline_wrap::loop ? std::nextafter(duration, 0.0) : duration;
+				at_time = scn::wrap_of(player.wrap, timeline->wrap) == scn::timeline_wrap::loop ? std::nextafter(duration, 0.0) : duration;
 			}
 		}
 		// Every start plays the clip from its beginning with a binding of its own: a once clip that ended previews again. The
@@ -1372,7 +1374,8 @@ std::vector<edt::registration> edt::register_scene_commands(cmd::command_registr
 			R"("parent")"),
 		ref_result, &node_create);
 	add("shape.add_base", "Create a node under `parent` with a mesh of a ready-made unit shape (box, plane, sphere, cylinder, capsule_s, capsule_m, capsule_l: "
-			"shapes/<shape>.geom.desc in the resources) and `scale` as its size; the same creation as scene.node.create",
+			"shapes/<shape>.geom.desc in the resources) and `scale` as its size; without `material` the engine's lit grey one; "
+			"the same creation as scene.node.create",
 		args_with(std::string(R"("parent":@REF@,"shape":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"scale":{"type":"array","items":{"type":"number"}},)")
 			+ std::string(R"("material":{"type":"string","description":"a material desc tag, res://..."},)") + std::string(index_arg_schema), R"("parent","shape")"),
 		ref_result, &shape_add_base);

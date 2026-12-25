@@ -13,6 +13,7 @@
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_start_level.h>
+#include <snk/window/wnd_window_system.h>
 #if SNK_HAS_ASSIMP
 #include <snk/model_import/mdl_model_adapter.h>
 #endif
@@ -23,6 +24,7 @@
 #endif
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
@@ -118,22 +120,38 @@ namespace {
 			break;
 		}
 	}
+
+	std::filesystem::path pack_path_for(const std::filesystem::path& executable)
+	{
+		if (executable.empty()) {
+			return {};
+		}
+		std::filesystem::path pack = executable;
+		std::string extension = fs_paths::utf8_of(executable.extension());
+		std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+		if (extension == ".exe") {
+			pack.replace_extension();
+		}
+		pack += res::k_pack_extension;
+		return pack;
+	}
 }
 
 std::filesystem::path snk::game_host::pack_beside(const std::filesystem::path& executable)
 {
-	if (executable.empty()) {
-		return {};
-	}
-	std::filesystem::path pack = executable;
-	std::string extension = fs_paths::utf8_of(executable.extension());
-	std::ranges::transform(extension, extension.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
-	if (extension == ".exe") {
-		pack.replace_extension();
-	}
-	pack += res::k_pack_extension;
+	std::filesystem::path pack = pack_path_for(executable);
 	std::error_code ec;
 	return std::filesystem::exists(pack, ec) ? pack : std::filesystem::path{};
+}
+
+std::string snk::game_host::no_project_reason(const std::filesystem::path& executable, bool headless)
+{
+	if (headless) {
+		return "no project given: --headless needs --project <project.snkproj or its directory>";
+	}
+	const std::filesystem::path pack = pack_path_for(executable);
+	return pack.empty() ? std::string{ "the game's resource file is missing" }
+		: std::format("the game's resource file is missing: {}", fs_paths::utf8_of(pack));
 }
 
 void snk::game_host::game_host_module::register_services(ds::app_data_storage& data)
@@ -147,6 +165,9 @@ void snk::game_host::game_host_module::register_services(ds::app_data_storage& d
 
 void snk::game_host::game_host_module::initialize_services(ds::app_data_storage& data)
 {
+	if (data.has_value<prj::project_context>()) {
+		data.require<wnd::window_system>().get_active_window()->set_title(data.require<prj::project_context>().data.name);
+	}
 #if SNK_HAS_ASSIMP
 	// Levels name .glb/.gltf/.obj/.fbx models directly; the editor registers the same adapter for itself.
 	mdl::register_model_adapter(data.require<res::resource_system>(), data.require<desc::desc_system>());

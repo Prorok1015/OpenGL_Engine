@@ -2,6 +2,7 @@
 #include "null_engine_fixture.hpp"
 #include "ui_image_scene.hpp"
 #include "rnd_test_fonts.hpp"
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
@@ -30,6 +31,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <format>
@@ -439,6 +441,21 @@ BOOST_AUTO_TEST_CASE(UvRects_TheTextureOfADraw_ItsTint_AndACutout_AsTheShadersRe
 	}
 }
 
+// #1935: the passes are debug groups of the GL, whose messages filled the Console with the names of the passes.
+BOOST_AUTO_TEST_CASE(ADrawnFrame_WritesNoPassNamesToTheLog, * tt::disabled())
+{
+	add_quad(k_bottom_left, material({}));
+	std::vector<std::string> lines;
+	const engine::log_sink_handle sink = engine::add_log_sink([&lines](std::string_view category, engine::log_level, std::string_view message) {
+		if (category == "opengl/debug") lines.emplace_back(message);
+	});
+	draw();
+	for (const std::string& line : lines) {
+		BOOST_TEST(line.find("opaque") == std::string::npos, line);
+		BOOST_TEST(line.find("prepass") == std::string::npos, line);
+	}
+}
+
 // #1877: a cube seen from the side of the light and from the side away from it, which gets the ambient light alone.
 BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt::disabled())
 {
@@ -468,6 +485,40 @@ BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt
 	BOOST_TEST_CONTEXT("the face to the light") { check_point({ 0.f, 0.f }, { 191, 191, 191 }); }
 	read_picture(back);
 	BOOST_TEST_CONTEXT("the face away from it") { check_point({ 0.f, 0.f }, { 64, 64, 64 }); }
+}
+
+// #1880: a sloping plane squeezed along the view faces the light more than it did, and is lit so, mirrored or not and by a
+// normal map too; flattened to nothing along the view it faces the light whole.
+BOOST_AUTO_TEST_CASE(ASlopingFace_ScaledUnevenly_IsLitByItsRealDirection, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	scn::material_desc mapped = material({ "LIGHTS_ENABLED", "USE_NORMAL_MAP" });
+	mapped.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	const res::tag straight = one_colour("gl_picture/straight_normal", { 128, 128, 255, 255 });
+	for (int slot = 0; slot < 3; ++slot) mapped.samplers_textures.push_back(straight);
+	const auto slope = [&](const glm::vec3& at, const glm::vec3& scale, const scn::material_desc& look) {
+		const entt::entity e = add_quad(at, look);
+		glm::mat4 placed = glm::scale(glm::translate(glm::mat4{ 1.f }, at), scale);
+		placed = glm::rotate(placed, glm::radians(45.f), glm::vec3{ 1.f, 0.f, 0.f });
+		reg.get<scn::local_transform>(e).local = placed;
+		reg.get<scn::world_transform>(e).world = placed;
+	};
+	slope(k_bottom_left, { 1.f, 1.f, 0.25f }, white);
+	slope(k_bottom_right, { 1.f, -1.f, 0.25f }, white);
+	slope(k_top_left, { 1.f, 1.f, 0.25f }, mapped);
+	slope(k_top_right, { 1.f, 1.f, 0.f }, white);
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f } });
+
+	draw();
+	// The plane's slope is 1 : 4 after the squeeze, so its normal is (0, 1, 4) / sqrt(17).
+	const int sloping = static_cast<int>(std::lround(255.f * (0.25f + 0.5f * 4.f / std::sqrt(17.f))));
+	BOOST_TEST_CONTEXT("squeezed") { check_point(glm::vec2{ k_bottom_left }, { sloping, sloping, sloping }); }
+	BOOST_TEST_CONTEXT("squeezed and mirrored") { check_point(glm::vec2{ k_bottom_right }, { sloping, sloping, sloping }); }
+	BOOST_TEST_CONTEXT("with a normal map") { check_point(glm::vec2{ k_top_left }, { sloping, sloping, sloping }); }
+	BOOST_TEST_CONTEXT("flattened") { check_point(glm::vec2{ k_top_right }, { 191, 191, 191 }); }
 }
 
 // #1888: a camera as it is made by default tells a plate from one half a centimetre behind it, four units away. The pairs are mirrored:
