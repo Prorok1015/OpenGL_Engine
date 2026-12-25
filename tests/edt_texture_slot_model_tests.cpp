@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
+#include "test_asset_ids_index.hpp"
 #include "test_fake_asset_catalog.hpp"
 #include "edt_asset_picker.h"
 #include "edt_data_document.h"
@@ -276,6 +277,42 @@ BOOST_AUTO_TEST_CASE(ASlot_IsWrittenAtItsPlace_UndoneAsOneRecord_AndSavedAsMater
 	BOOST_REQUIRE(material->samplers_textures.size() == 2u);
 	BOOST_TEST(!material->samplers_textures[0].is_valid());
 	BOOST_TEST(material->samplers_textures[1].view() == "res://textures/spec.txm.desc");
+}
+
+// #1929: the picker gives a file with an ID as {guid, path}; such a material could not be saved.
+BOOST_AUTO_TEST_CASE(ATexturePickedInTheWindow_IsSaved_AndReadAgain)
+{
+	constexpr std::string_view guid = "3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f";
+	constexpr std::string_view path = "res://textures/checker.png.txm.desc";
+	put("textures/checker.png.txm.desc", R"({"__type":"texture_2d_desc","__parent":"res://base_texture.desc"})");
+	const res::tag tag = put("cube.mat.desc", k_plain_material);
+	const auto index = std::make_shared<test_util::asset_ids_index>();
+	index->hold(guid, path);
+	const test_util::asset_index_scope ids(*rs, index);
+	test_util::fake_catalog catalog;
+	catalog.add("textures/checker.png.txm.desc", 1, "texture", "texture_2d_desc");
+	catalog.records.back().id = res::asset_id_from_text(guid);
+
+	{
+		edt::data_document& data = open(tag);
+		edt::texture_slot_model slots(data);
+		const json::value picked = edt::picker::reference_value(catalog.records.back());
+		BOOST_REQUIRE(picked.is_object());
+		BOOST_REQUIRE(slots.set(slot(0), picked));
+		const edt::save_result saved = data.save();
+		BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+		BOOST_TEST(!data.is_dirty());
+	}
+
+	edt::data_document& again = open(tag);
+	const edt::texture_slot_state state = edt::texture_slot_model(again).state(slot(0));
+	BOOST_TEST(state.text == path);
+	BOOST_REQUIRE(state.value.is_object());
+	BOOST_TEST(std::string_view(state.value.as_object().at("guid").as_string()) == guid);
+	const std::shared_ptr<scn::material_desc> material = load<scn::material_desc>(tag);
+	BOOST_REQUIRE(material);
+	BOOST_REQUIRE(material->samplers_textures.size() == 1u);
+	BOOST_TEST(material->samplers_textures[0].view() == path);
 }
 
 BOOST_AUTO_TEST_CASE(AHoleStaysNull_TheEmptyEndIsTrimmed_AndClearingTheLastSlotLeavesAValidMaterial)
