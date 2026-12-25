@@ -75,9 +75,16 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 	// The module draws none (SNK_DEBUG_DRAW=0); a library in it may be built without the macro.
 	if (options.shipping) cfg::set_variable("debug/draw", "false");
 
+	const std::filesystem::path executable = platform::current_executable();
+	std::filesystem::path pack = pack_beside(executable);
+	if (const auto* project = cfg::find_variable("project/file"); pack.empty() && (!project || project->text().empty())) {
+		egLOG_ERROR("app", "{}", no_project_reason(executable, log_to_stderr));
+		return shipping.finish(prj::k_exit_project_error);
+	}
+
 	ds::app_data_storage app_storage;
 	// core_module takes it only when no project is given.
-	if (std::filesystem::path pack = pack_beside(platform::current_executable()); !pack.empty()) {
+	if (!pack.empty()) {
 		app_storage.construct<res::pack_to_open>(res::pack_to_open{ std::move(pack) });
 	}
 

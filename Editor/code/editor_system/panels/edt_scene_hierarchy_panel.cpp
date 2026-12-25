@@ -93,6 +93,7 @@ namespace edt
 	{
 		if (locked()) return;
 		m_rename_id = node.node_id;
+		m_rename_takes_focus = true;
 		auto cp = std::format_to_n(m_rename_buf, sizeof(m_rename_buf) - 1, "{}", node.name);
 		*cp.out = '\0';
 	}
@@ -643,11 +644,13 @@ namespace edt
 
 		auto& children = m_world_desc->get_root().children;
 		int flat_index = 0;
+		const uint64_t renamed_before = m_rename_id;
 		m_rename_seen = false;
 		for (int i = 0; i < (int)children.size(); ++i)
 			draw_node(children[i], lower_filter, flat_index);
-		// The node went away (an agent's edit, an undo) or out of sight: no rename may land on another one.
-		if (!m_rename_seen) m_rename_id = 0;
+		// The node went away (an agent's edit, an undo) or out of sight: no rename may land on another one. One that began in
+		// this very pass (the row's menu, a double click) has its field from the next frame on.
+		if (!m_rename_seen && m_rename_id == renamed_before) m_rename_id = 0;
 
 		// ── drop on empty area → move to root ────────────────────────────
 		ImVec2 avail = ImGui::GetContentRegionAvail();
@@ -698,7 +701,8 @@ namespace edt
 			char rename_id[512];
 			auto rn_result = std::format_to_n(rename_id, sizeof(rename_id) - 1, "##rename##{:x}", node.node_id);
 			*rn_result.out = '\0';
-			ImGui::SetKeyboardFocusHere();
+			// Until the field has it: the menu the rename came from may still be closing.
+			if (m_rename_takes_focus) ImGui::SetKeyboardFocusHere();
 			if (ImGui::InputText(rename_id, m_rename_buf, sizeof(m_rename_buf),
 				ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll))
 			{
@@ -709,6 +713,7 @@ namespace edt
 				}
 				m_rename_id = 0;
 			}
+			if (ImGui::IsItemActive()) m_rename_takes_focus = false;
 			if (ImGui::IsItemDeactivated())
 				m_rename_id = 0;
 			return;
@@ -836,6 +841,7 @@ namespace edt
 				if (ImGui::MenuItem("Rename")) {
 					begin_rename(node);
 				}
+				probe_last_item(m_ui_probe.get(), "hierarchy_menu", "Rename");
 				std::vector<uint64_t> node_path;
 				if (m_world_desc && find_path(m_world_desc->get_root().children, &node, node_path)) {
 					m_shape_menu.draw_menu(node_path, [this](const shape_request& request) { m_pending_shape = request; });

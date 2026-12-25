@@ -22,6 +22,9 @@ namespace edt::mesh
 
 	inline constexpr int base_shape_file_version = geometry_file_version;
 
+	// A mesh without a material is not drawn: what a shape added without one gets, from the engine's resources.
+	inline constexpr std::string_view k_default_shape_material = "res://materials/default_lit.mat.desc";
+
 	std::span<const base_shape> base_shapes();
 	const base_shape* find_base_shape(std::string_view name);
 

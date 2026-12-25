@@ -1961,6 +1961,48 @@ BOOST_AUTO_TEST_CASE(AReferenceObject_InATagField_FollowsTheRuleOfATag)
 	BOOST_TEST(!fs::exists(res_root / "materials" / "k.mat.desc"));
 }
 
+// #1929: the samplers of a material are a custom field, whose list holds {guid, path} references beside strings and nulls.
+BOOST_AUTO_TEST_CASE(AReferenceObject_InTheSamplersOfAMaterial_FollowsTheRuleOfATag)
+{
+	const std::string guid = R"("guid":"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f")";
+	const auto material = [](const std::string& samplers) { return R"({"__type":"material_desc","samplers":)" + samplers + "}"; };
+	for (const std::string& samplers : {
+		"[{" + guid + R"(,"path":"user://x.txm.desc"}])",
+		"[{" + guid + R"(,"path":"../../x.txm.desc"}])",
+		"[{" + guid + R"(,"path":"textures/x.txm.desc"}])",
+		"[{" + guid + R"(,"path":5}])",
+		"[{" + guid + "}]",
+		"[{" + guid + R"(,"path":"res://textures/x.txm.desc","extra":1}])",
+		std::string(R"([{"guid":"not-a-uuid","path":"res://textures/x.txm.desc"}])"),
+		std::string(R"([{"guid":"00000000-0000-0000-0000-000000000000","path":"res://textures/x.txm.desc"}])"),
+		std::string(R"([{"path":"user://x.txm.desc"}])"),
+		"[null,{" + guid + R"(,"path":"code://x.txm.desc"}])" }) {
+		BOOST_TEST_CONTEXT(samplers) {
+			const auto refused = call("desc.create", desc_args("materials/s.mat.desc", material(samplers).c_str()));
+			BOOST_TEST(refused.code == cmd::codes::invalid_args);
+			BOOST_TEST(!fs::exists(res_root / "materials" / "s.mat.desc"));
+		}
+	}
+	const std::string good = "[null,{" + guid + R"(,"path":"res://textures/x.txm.desc"},"res://textures/y.txm.desc"])";
+	const auto made = call("desc.create", desc_args("materials/s.mat.desc", material(good).c_str()));
+	BOOST_REQUIRE_MESSAGE(made.ok, made.error);
+	const json::value saved = json::parse(read_file(res_root / "materials" / "s.mat.desc"));
+	BOOST_TEST(saved.at("samplers") == json::parse(good), json::serialize(saved));
+
+	// A uniform may have the name of a key of a reference: its value is a number, no path.
+	const auto uniforms = call("desc.create", desc_args("materials/u.mat.desc",
+		R"({"__type":"material_desc","uniforms":{"path":[1,0,0,1],"guid":[2]}})"));
+	BOOST_TEST(uniforms.ok, uniforms.error);
+
+	auto index = std::make_shared<paths_index>();
+	index->paths.emplace(*res::asset_id_from_text("3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"), res::tag{ "res://textures/other.txm.desc" });
+	rs->set_asset_index(index);
+	const auto diverging = call("desc.create", desc_args("materials/d.mat.desc", material(good).c_str()));
+	rs->set_asset_index(nullptr);
+	BOOST_TEST(diverging.code == cmd::codes::invalid_args);
+	BOOST_TEST(diverging.error.find("name different files") != std::string::npos, diverging.error);
+}
+
 namespace {
 
 // Path <-> ID both ways, as the editor's asset database answers.

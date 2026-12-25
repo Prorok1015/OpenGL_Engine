@@ -696,7 +696,7 @@ namespace
 			ImGui::TextUnformatted(label);
 			const std::string box_id = std::string("##") + label;
 			typed_text = current;
-			typed = ImGui::InputTextMultiline(box_id.c_str(), &typed_text, ImVec2(-FLT_MIN, edt::em(6.0f)));
+			typed = ImGui::InputTextMultiline(box_id.c_str(), &typed_text, ImVec2(-FLT_MIN, edt::em(78.0f)));
 		} else {
 			std::vector<char> buffer(std::max<std::size_t>(current.size() + 256, 512), '\0');
 			std::copy(current.begin(), current.end(), buffer.begin());
