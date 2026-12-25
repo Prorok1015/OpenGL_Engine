@@ -63,6 +63,19 @@ void quit_on_exit_button(entt::registry& world)
 
 `exit_pressed` здесь — ваша проверка нажатия. Текущий кадр доиграет до конца. Упакованная игра закроется с кодом 0, как при закрытии окна; в редакторе остановится Play, сам редактор останется открытым. Для уровня, который вы редактируете, вызов ничего не делает и возвращает `false`.
 
+## Экран «Управление»
+
+Клавиши игрока меняет `gs::player_bindings` из `<snk/game/gs_player_bindings.h>`. Возьмите его из хранилища модуля в `register_content` и вызывайте с главного потока:
+
+```cpp
+auto& bindings = data.require<gs::player_bindings>();
+// позже, когда игрок выбрал клавишу:
+const inp::rebind_result result = bindings.rebind("Jump", 0, inp::KEYBOARD_BUTTONS::K, false);
+if (!result.ok()) show_conflict(result.conflict_with);
+```
+
+`show_conflict` здесь — ваш код. `reset` и `reset_all` возвращают клавиши проекта. Пока `actions.desc` не загружен, `map()` пуст, а `rebind` отвечает `unknown_action`. Выбор сохраняется сразу; `saved()` равно `false`, если записать его не удалось. В Play редактора он пишется в тот же файл, что и панель Input Actions, и остаётся после Stop.
+
 ## Если не собирается
 
 | Сообщение | Что делать |

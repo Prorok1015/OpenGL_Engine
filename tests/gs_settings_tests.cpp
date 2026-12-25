@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/config/cfg_api.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/game/gs_game_settings_registry.h>
@@ -9,6 +10,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // The settings of a game (#1170): variables under game/ that the engine owns, declared through gs::game_settings.
@@ -56,6 +58,23 @@ BOOST_AUTO_TEST_CASE(TheLayersOrderIsDefaultProjectPlayerCommandLine)
 	BOOST_TEST(volume.get() == 70);
 	BOOST_TEST(settings.reset(volume.id));
 	BOOST_TEST(volume.get() == 70);
+}
+
+// #1902: the game host's own switches are under game/ too.
+BOOST_AUTO_TEST_CASE(AModuleCannotTakeTheNameOfASwitchOfTheHost)
+{
+	gs::game_settings settings;
+	std::vector<std::string> errors;
+	const engine::log_sink_handle sink = engine::add_log_sink([&errors](std::string_view, engine::log_level level, std::string_view message) {
+		if (level == engine::log_level::error) errors.emplace_back(message);
+	});
+	BOOST_TEST(!settings.declare_text("start_level", "res://levels/a.desc").valid());
+	BOOST_TEST(!settings.declare_bool("exit_after_level_loaded", true).valid());
+	BOOST_REQUIRE(errors.size() == 2u);
+	BOOST_TEST(errors[0].find("'start_level' refused") != std::string::npos);
+	BOOST_TEST(errors[1].find("'exit_after_level_loaded' refused") != std::string::npos);
+	BOOST_TEST(settings.count() == 0u);
+	BOOST_TEST(settings.declare_text("menu/start_level", "a").valid());
 }
 
 BOOST_AUTO_TEST_CASE(AModuleCannotNameAVariableOutsideGame)

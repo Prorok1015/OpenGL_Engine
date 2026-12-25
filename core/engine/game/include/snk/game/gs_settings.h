@@ -111,7 +111,8 @@ namespace gs {
 		game_settings& operator=(const game_settings&) = delete;
 
 		// Why `name` is not a name of a setting, or empty when it is: lowercase a-z, 0-9, '_' and '/' as a separator between
-		// non-empty parts, at most k_max_name_bytes. The variable is game/<name>.
+		// non-empty parts, at most k_max_name_bytes. The variable is game/<name>. The switches of the game host, start_level and
+		// exit_after_level_loaded, are no settings.
 		[[nodiscard]] static std::string name_problem(std::string_view name);
 
 		// Declares a setting; the same name and kind again gives the first handle (a different default or meta is logged, the
@@ -134,8 +135,9 @@ namespace gs {
 		// Takes the player's choice away: the value falls back to the lower layers.
 		bool reset(std::uint32_t id);
 
-		// Writes the player's settings to their file now (it is also written when the application ends). False when there is no
-		// file, or it is one this build must not write over, or the write failed (warned).
+		// Writes the player's settings to their file now (it is also written when the application ends). True when every change
+		// is on disk; false (warned) when there is no file for them, it is one this build must not write over, or the write
+		// failed: the change holds for this run only.
 		bool save();
 		// True while --set holds the setting's value: set() is stored for the player's file but does not show.
 		bool pinned_by_command_line(std::uint32_t id) const;

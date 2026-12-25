@@ -1367,8 +1367,27 @@ BOOST_AUTO_TEST_CASE(ANewerFileOfTheBindings_IsNeverWrittenOver)
 	BOOST_TEST(!outcome.saved);
 	BOOST_TEST((actions.map()->find(jump)->bindings == std::vector<inp::action_binding>{ KB::K }));
 	actions.reset_all_bindings();
+	BOOST_TEST(actions.user_file_saved());
 	BOOST_TEST(read_file() == newer);
+
+	BOOST_TEST(!actions.rebind("Jump", 0, KB::K).saved);
+	actions.update(tag.view(), "Game");
+	actions.update(std::string_view{});
+	BOOST_TEST(actions.user_file_saved());
 	std::filesystem::remove_all(folder);
+}
+
+BOOST_AUTO_TEST_CASE(AnotherProject_DoesNotInheritTheUnsavedChangeOfTheOneBefore)
+{
+	gs::input_actions actions(*rs);
+	BOOST_TEST(!actions.has_user_folder());
+	const auto tag = put("actions.desc", ACTIONS_SPACE);
+	const auto other = put("other.desc", ACTIONS_J);
+	load(actions, tag);
+	BOOST_TEST(!actions.rebind("Jump", 0, KB::K).saved);
+	BOOST_TEST(!actions.user_file_saved());
+	load(actions, other);
+	BOOST_TEST(actions.user_file_saved());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
