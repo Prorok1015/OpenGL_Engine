@@ -279,6 +279,25 @@ It is built without zlib, bzip2, libpng, HarfBuzz and Brotli, and with the TrueT
 - Source: `lib3dparty/miniaudio`.
 - Text: `licenses/miniaudio/LICENSE` in a package.
 
+## libogg
+
+<!-- license:libogg -->
+- Used for: the container of .ogg sound files (EPIC-75); linked into snk_engine.
+- Licence: BSD-3-Clause.
+- Source: `lib3dparty/ogg`, tag v1.3.6.
+- Text: `licenses/libogg/COPYING` in a package.
+
+## libvorbis
+
+<!-- license:libvorbis -->
+- Used for: decoding .ogg sound files (EPIC-75); linked into snk_engine, without `vorbisenc` and `vorbisfile`.
+- Licence: BSD-3-Clause.
+- Source: `lib3dparty/vorbis`, commit `a629068dc7fe8196cb21e351ebff8bf9fc215212`.
+- Text: `licenses/libvorbis/COPYING` in a package.
+
+It is a commit after 1.3.7, the last release, and not a tag: 1.3.7 crashes on a crafted file (an array on the stack whose size the
+file sets), and this commit has the fix. It goes back to a tag when a release holds that commit (#1981).
+
 ## Noto Sans (Regular, Bold, Mono)
 
 <!-- license:noto-sans -->

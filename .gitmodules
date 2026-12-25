@@ -34,3 +34,9 @@
 [submodule "lib3dparty/miniaudio"]
 	path = lib3dparty/miniaudio
 	url = https://github.com/mackron/miniaudio.git
+[submodule "lib3dparty/ogg"]
+	path = lib3dparty/ogg
+	url = https://github.com/xiph/ogg.git
+[submodule "lib3dparty/vorbis"]
+	path = lib3dparty/vorbis
+	url = https://github.com/xiph/vorbis.git
