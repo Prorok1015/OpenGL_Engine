@@ -761,6 +761,15 @@ namespace {
 		return type == "input_actions_desc" && (field_key == "actions" || field_key == "/actions");
 	}
 
+	// In a custom field an object may be the codec's own (a value by name, a list by slot): only one that holds a "guid" text and
+	// nothing but "guid" and "path" stands for a file, as in the samplers of a material (#1929). A wrong guid is told as one.
+	bool is_reference_in_custom_field(const json::value& value)
+	{
+		const json::object* object = value.if_object();
+		const json::value* guid = object ? object->if_contains("guid") : nullptr;
+		return guid && guid->is_string() && object->size() == (object->contains("path") ? 2u : 1u);
+	}
+
 	// A field's key or one of its read aliases: a JSON pointer into the object (registration refuses any other key; the
 	// plain name is for the legacy spelling holds_plain_text also knows).
 	const json::value* value_at_key(const json::object& object, std::string_view key)
@@ -1152,9 +1161,6 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 			if (!tag_field || (custom && holds_plain_text(type, field.key))) return;
 			// Inline descs (desc_ref objects) are walked as descs; the values of any other object are all tags.
 			const bool inline_descs_allowed = field.kind == desc::field_kind::desc_ref || field.element == desc::field_kind::desc_ref;
-			// A custom field's codec reads its own objects (the samplers of a material): only a res_tag or a
-			// desc_ref holds a {guid, path} reference.
-			const bool references = !custom;
 			const auto check_tag = [&](const auto& self_tag, const json::value& tag, const std::string& tag_at) -> void {
 				if (tag.is_string()) {
 					if (tag.as_string().empty()) return;
@@ -1162,7 +1168,7 @@ edt::desc_tree_check edt::validate_desc_tree(const desc::desc_system& descs, con
 				} else if (tag.is_array()) {
 					std::size_t index = 0;
 					for (const json::value& element : tag.as_array()) self_tag(self_tag, element, std::format("{}/{}", tag_at, index++));
-				} else if (references && edt::is_reference_object(tag)) {
+				} else if (custom ? is_reference_in_custom_field(tag) : edt::is_reference_object(tag)) {
 					check_reference(tag, tag_at);
 				} else if (tag.is_object() && !inline_descs_allowed) {
 					for (const auto& member : tag.as_object()) {
