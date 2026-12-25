@@ -255,6 +255,8 @@ namespace {
 			if (const json::value* type = object->if_contains("__type"); type && type->is_string()) {
 				return reference_of(descs, scope, value, nullptr, owner_protocol, depth);
 			}
+			// Its "guid" names no protocol, so member by member only the path would be judged (#1947).
+			if (edt::is_reference_in_custom_field(value)) return reference_object_refusal(value, scope, owner_protocol);
 			for (const auto& member : *object) {
 				if (auto issue = tags_in(descs, scope, member.value(), owner_protocol, depth)) return under(std::move(issue), std::string_view(member.key()));
 			}
