@@ -5,6 +5,7 @@
 #include "edt_model_import_meta.h"
 #include "edt_version_notice.h"
 #include <snk/common/fs_paths.h>
+#include <snk/platform/plt_beneath.h>
 #include <snk/desc/desc_pretty_json.h>
 #include <snk/render/geom/rnd_geometry_files.h>
 #include <snk/resource/res_asset_meta.h>
@@ -30,20 +31,23 @@ std::string appeared_text(const res::tag& tag)
 	return std::format("'{}' appeared after the check: nothing more was written", tag.view());
 }
 
-// Every {guid, path} under `value` back to its path string: the form an import wrote before it wrote IDs.
-void paths_for_references(json::value& value, int depth = 0)
+using reference_filter = std::function<bool(std::string_view path, std::string_view guid)>;
+
+// Every {guid, path} under `value` that `takes` back to its path string: the form an import wrote before it wrote IDs.
+void paths_for_references(json::value& value, const reference_filter& takes, int depth = 0)
 {
 	if (depth > 128) return;
 	if (json::object* object = value.if_object()) {
-		if (object->size() == 2 && object->contains("guid")) {
-			if (const json::value* path = object->if_contains("path"); path && path->is_string()) {
-				value = json::value(json::string(path->as_string()));
-				return;
-			}
+		const json::value* guid = object->if_contains("guid");
+		const json::value* path = object->if_contains("path");
+		if (object->size() == 2 && guid && guid->is_string() && path && path->is_string()
+			&& takes(path->as_string(), guid->as_string())) {
+			value = json::value(json::string(path->as_string()));
+			return;
 		}
-		for (auto& member : *object) paths_for_references(member.value(), depth + 1);
+		for (auto& member : *object) paths_for_references(member.value(), takes, depth + 1);
 	} else if (json::array* array = value.if_array()) {
-		for (json::value& item : *array) paths_for_references(item, depth + 1);
+		for (json::value& item : *array) paths_for_references(item, takes, depth + 1);
 	}
 }
 
@@ -51,6 +55,44 @@ std::string meta_path_of(const res::tag& file)
 {
 	return std::string(file.view()) + std::string(res::asset_meta_suffix);
 }
+
+// Removes the `.resource` this export made when its file is not written after all.
+class sidecar_guard
+{
+public:
+	sidecar_guard(const res::resource_system& res, std::filesystem::path top, std::vector<res::tag>* written)
+		: m_res(res), m_top(std::move(top)), m_written(written) {}
+	sidecar_guard(const sidecar_guard&) = delete;
+	sidecar_guard& operator=(const sidecar_guard&) = delete;
+
+	void arm(const res::tag& file, const res::tag& meta)
+	{
+		m_file = file;
+		m_meta = meta;
+	}
+
+	void file_is_written() { m_meta = res::tag{}; }
+
+	~sidecar_guard()
+	{
+		if (!m_meta.is_valid() || m_res.exists_in_top(m_file)) return;
+		const std::filesystem::path relative = fs_paths::path_from_utf8(std::string(m_meta.relative()));
+		platform::beneath::pinned_root pinned{ m_top };
+		if (const std::string error = platform::beneath::remove_beneath(pinned, relative.parent_path(), relative.filename(), true);
+			!error.empty()) {
+			egLOG_WARN("edt/export", "{} is left without its file", m_meta.view());
+			return;
+		}
+		if (m_written) std::erase(*m_written, m_meta);
+	}
+
+private:
+	const res::resource_system& m_res;
+	std::filesystem::path m_top;
+	std::vector<res::tag>* m_written;
+	res::tag m_file{};
+	res::tag m_meta{};
+};
 
 std::optional<res::asset_id> sidecar_id(res::resource_system& res, const res::tag& file)
 {
@@ -382,7 +424,8 @@ bool edt::asset_exporter::unchanged_on_disk(const res::tag& tag, const std::vect
 	return !current->has_error() && on_disk == bytes;
 }
 
-bool edt::asset_exporter::same_but_for_reference_ids(const res::tag& file, std::string_view recorded_sha256) const
+bool edt::asset_exporter::same_but_for_reference_ids(const res::tag& file, std::string_view recorded_sha256,
+	const std::unordered_map<res::tag, res::asset_id>& ids) const
 {
 	if (!file.relative().ends_with(".desc") || is_geometry_desc(file.relative()) || !m_res.exists(file)) return false;
 	const auto current = m_res.fetch_data(file);
@@ -394,7 +437,12 @@ bool edt::asset_exporter::same_but_for_reference_ids(const res::tag& file, std::
 	boost::system::error_code ec;
 	json::value val = json::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), ec, {}, opts);
 	if (ec) return false;
-	paths_for_references(val);
+	// Only an ID that names the file of its path: a path with another file's ID is the person's edit.
+	const desc::reference_ids known = export_ids(m_res, ids);
+	paths_for_references(val, [&known](std::string_view path, std::string_view guid) {
+		const std::optional<res::asset_id> id = known.id_of(res::tag{ path });
+		return id && res::to_text(*id) == guid;
+	});
 	return sha256_hex(desc::pretty_json_bytes(val)) == recorded_sha256;
 }
 
@@ -412,9 +460,10 @@ std::vector<std::string> edt::asset_exporter::replaced_embedded_textures(const r
 	} catch (const std::exception&) {
 		return {};
 	}
-	paths_for_references(old);
+	const reference_filter any = [](std::string_view, std::string_view) { return true; };
+	paths_for_references(old, any);
 	json::value now_written = desc;
-	paths_for_references(now_written);
+	paths_for_references(now_written, any);
 	std::map<std::string, std::string> before;
 	std::map<std::string, std::string> after;
 	embedded_texture_slots(old, "", before);
@@ -549,7 +598,7 @@ edt::reimport_scan edt::asset_exporter::scan_reimport(const std::unordered_map<r
 			if (file == to) sha256 = hash.sha256;
 			const std::string* was = recorded(file);
 			check.state = worse(check.state, !was ? edit_state::unknown
-				: *was == hash.sha256 || same_but_for_reference_ids(file, *was) ? edit_state::unchanged : edit_state::changed);
+				: *was == hash.sha256 || same_but_for_reference_ids(file, *was, ids) ? edit_state::unchanged : edit_state::changed);
 		}
 		if (check.exists && !sha256.empty()) {
 			std::string why;
@@ -698,7 +747,9 @@ bool edt::asset_exporter::export_to_project(
 
 		const res::tag& res_tag = remap_it->second;
 
-		// Before the file: the asset database, seeing it, finds the ID and makes none.
+		// Before the file: the asset database, seeing it, finds the ID and makes none. A crash in between leaves a
+		// `.resource` alone; the next export of the file takes its ID.
+		sidecar_guard made_sidecar{ m_res, top, written };
 		if (new_sidecars.contains(res_tag)) {
 			const res::tag meta_tag{ meta_path_of(res_tag) };
 			const res::asset_meta sidecar{ ids.at(res_tag), {}, {}, {} };
@@ -709,6 +760,7 @@ bool edt::asset_exporter::export_to_project(
 				return fail(m_res.exists_in_top(meta_tag) ? appeared_text(meta_tag) : created.error);
 			}
 			if (written) written->push_back(meta_tag);
+			made_sidecar.arm(res_tag, meta_tag);
 		}
 
 		if (mem_tag != result.root_tag && !m_res.exists(mem_tag)) {
@@ -760,6 +812,7 @@ bool edt::asset_exporter::export_to_project(
 				!problem.empty()) {
 				return fail(std::move(problem));
 			}
+			made_sidecar.file_is_written();
 			for (const res::tag& file : on_disk) {
 				const std::optional<std::string> key = made_key(file);
 				if (!key) continue;
@@ -848,6 +901,8 @@ bool edt::asset_exporter::export_to_project(
 			if (written) written->push_back(res_tag);
 			++files_written;
 		}
+
+		made_sidecar.file_is_written();
 
 		// A replaced sidecar that would come out as it is (an unchanged re-import) is left alone.
 		if (with_meta && !meta_first && meta->text != *meta->before) {

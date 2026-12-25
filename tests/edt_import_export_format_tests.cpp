@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "edt_asset_exporter.h"
 #include "edt_async_import_task.h"
+#include "edt_model_import_meta.h"
 #include "edt_model_importer.h"
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/desc/desc_pretty_json.h>
@@ -9,7 +10,9 @@
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include <snk/render/geom/rnd_geometry_files.h>
+#include <snk/resource/res_asset_meta.h>
 #include <snk/resource/res_desc_binary.h>
+#include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -121,6 +124,61 @@ struct export_format_fixture : test_util::scene_env
 		BOOST_REQUIRE(exporter.export_to_project(result, remap, nullptr, nullptr, &written, true));
 		for (const auto& [from, to] : remap) {
 			if (std::ranges::find(exported, to) == exported.end()) exported.push_back(to);
+		}
+	}
+
+	// Imports the textured model and exports it; returns what a re-import of it is checked with.
+	std::pair<edt::import_result, std::unordered_map<res::tag, res::tag>> export_textured()
+	{
+		std::ofstream(dir / "tri.mtl") << MTL_TEXTURED;
+		std::ofstream(dir / "dot.png", std::ios::binary).write(reinterpret_cast<const char*>(PNG_1X1), sizeof(PNG_1X1));
+		const edt::import_intermediate imported = import_model();
+		BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
+		edt::import_result result;
+		result.root_tag = imported.prefab_tag;
+		result.all_tags = imported.all_tags;
+		result.source_path = imported.source_path;
+		edt::asset_exporter exporter(*rs, descs.get());
+		auto remap = exporter.build_remap(result, "tri", folder);
+		BOOST_REQUIRE(exporter.export_to_project(result, remap, nullptr, nullptr, nullptr, true));
+		for (const auto& [from, to] : remap) exported.push_back(to);
+		return { std::move(result), std::move(remap) };
+	}
+
+	std::filesystem::path folder_on_disk() const { return std::filesystem::path{ "res" } / folder; }
+
+	static std::string read(const std::filesystem::path& path)
+	{
+		std::ifstream in(path, std::ios::binary);
+		return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	}
+
+	// The exported folder as a project, scanned as the editor scans one it opens.
+	std::vector<std::string> files_with_references_to_migrate() const
+	{
+		const std::filesystem::path project = dir / "project";
+		std::filesystem::create_directories((project / "res" / folder).parent_path());
+		std::filesystem::copy(folder_on_disk(), project / "res" / folder,
+			std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+		std::ofstream(project / "project.snkproj") <<
+			R"({"format_version":2,"name":"P","engine_version":"0.3.0","content_roots":["res"]})";
+		std::vector<std::string> out;
+		for (const prj::migration::scanned_file& file : prj::migration::scan_project(project, *descs).files) {
+			if (file.reference_fixes > 0 || file.outdated_references) out.push_back(file.path);
+		}
+		return out;
+	}
+
+	static void references_to_strings(json::value& value)
+	{
+		if (json::object* object = value.if_object()) {
+			if (object->size() == 2 && object->contains("guid") && object->contains("path")) {
+				value = json::value(json::string(object->at("path").as_string()));
+				return;
+			}
+			for (auto& member : *object) references_to_strings(member.value());
+		} else if (json::array* array = value.if_array()) {
+			for (json::value& item : *array) references_to_strings(item);
 		}
 	}
 
@@ -283,6 +341,126 @@ BOOST_AUTO_TEST_CASE(AFreshImport_LeavesNothingForTheMigrationScan)
 	}
 	BOOST_TEST(materials >= 1);
 	BOOST_TEST(textures >= 1);
+	engine::render::unregister_render_descs(*descs);
+}
+
+BOOST_AUTO_TEST_CASE(AFreshImport_WritesItsReferencesWithIds)
+{
+	engine::render::register_render_descs(*descs);
+	export_textured();
+	for (const std::string& file : files_with_references_to_migrate()) BOOST_ERROR("left to migrate: " + file);
+	engine::render::unregister_render_descs(*descs);
+}
+
+// An import made before references carried IDs, the same after the project's migration, and a person's real edit.
+BOOST_AUTO_TEST_CASE(AReimport_TakesAChangeOfTheReferenceFormAloneForNoEdit)
+{
+	engine::render::register_render_descs(*descs);
+	const auto [result, remap] = export_textured();
+
+	std::unordered_map<res::tag, std::string> with_ids;
+	std::unordered_map<res::tag, std::string> with_paths;
+	std::map<std::string, std::string> sidecars;
+	edt::made_files made;
+	for (const res::tag& tag : exported) {
+		const std::filesystem::path file = std::filesystem::path{ "res" } / std::string(tag.relative());
+		std::string bytes = read(file);
+		const std::filesystem::path sidecar = file.string() + ".resource";
+		if (std::filesystem::exists(sidecar)) sidecars[sidecar.string()] = read(sidecar);
+		if (tag.view().ends_with(".desc") && !tag.view().ends_with(".geom.desc")) {
+			json::value value = json::parse(bytes);
+			references_to_strings(value);
+			with_ids[tag] = bytes;
+			bytes = text_of(desc::pretty_json_bytes(value));
+			with_paths[tag] = bytes;
+		}
+		made[std::string(tag.relative().substr(folder.size() + 1))] =
+			edt::sha256_hex(std::as_bytes(std::span(bytes)));
+	}
+	BOOST_TEST(!sidecars.empty());
+	const auto texture = std::ranges::find_if(with_ids, [](const auto& file) { return file.first.view().ends_with(".txm.desc"); });
+	BOOST_REQUIRE(texture != with_ids.end());
+	BOOST_REQUIRE(texture->second != with_paths.at(texture->first));
+
+	edt::asset_exporter exporter(*rs, descs.get());
+	const auto state_of = [&](const res::tag& tag) {
+		const edt::reimport_scan scan = exporter.scan_reimport(remap, std::filesystem::path{ "res" }, folder, made);
+		const auto found = std::ranges::find_if(scan.files, [&](const edt::reimport_file_check& check) { return check.tag == tag; });
+		BOOST_REQUIRE(found != scan.files.end());
+		return found->state;
+	};
+	const auto write = [&](const res::tag& tag, const std::string& text) {
+		BOOST_REQUIRE(rs->store_sync(tag, test_util::to_bytes(text)));
+	};
+
+	// The project's migration: the files with IDs. Then the old import: the files with paths.
+	for (const auto& [tag, text] : with_ids) BOOST_TEST((state_of(tag) == edt::edit_state::unchanged), tag.string());
+	for (const auto& [tag, text] : with_paths) write(tag, text);
+	for (const auto& [tag, text] : with_paths) BOOST_TEST((state_of(tag) == edt::edit_state::unchanged), tag.string());
+	BOOST_TEST(!files_with_references_to_migrate().empty());
+
+	// The same path with another file's ID is an edit.
+	json::value edited = json::parse(texture->second);
+	edited.as_object().at("data").as_object()["guid"] = "11111111-2222-4333-8444-555555555555";
+	write(texture->first, text_of(desc::pretty_json_bytes(edited)));
+	BOOST_TEST((state_of(texture->first) == edt::edit_state::changed));
+
+	// So is another picture.
+	edited = json::parse(with_paths.at(texture->first));
+	edited.as_object()["data"] = "res://textures/another.png";
+	write(texture->first, text_of(desc::pretty_json_bytes(edited)));
+	BOOST_TEST((state_of(texture->first) == edt::edit_state::changed));
+
+	// Over the old import the export writes IDs again, the ones the files have.
+	for (const auto& [tag, text] : with_paths) write(tag, text);
+	BOOST_REQUIRE(exporter.export_to_project(result, remap, nullptr, nullptr, nullptr, true));
+	for (const auto& [path, bytes] : sidecars) BOOST_TEST(read(path) == bytes, path);
+	for (const std::string& file : files_with_references_to_migrate()) BOOST_ERROR("left to migrate: " + file);
+	engine::render::unregister_render_descs(*descs);
+}
+
+BOOST_AUTO_TEST_CASE(AnExportStoppedHalfWay_LeavesNoResourceWithoutItsFile)
+{
+	engine::render::register_render_descs(*descs);
+	std::ofstream(dir / "tri.mtl") << MTL_TEXTURED;
+	std::ofstream(dir / "dot.png", std::ios::binary).write(reinterpret_cast<const char*>(PNG_1X1), sizeof(PNG_1X1));
+	const edt::import_intermediate imported = import_model();
+	BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
+	edt::import_result result;
+	result.root_tag = imported.prefab_tag;
+	result.all_tags = imported.all_tags;
+	result.source_path = imported.source_path;
+	edt::asset_exporter exporter(*rs, descs.get());
+	const auto remap = exporter.build_remap(result, "tri", folder);
+
+	const auto expect_no_lone_sidecar = [this] {
+		if (!std::filesystem::exists(folder_on_disk())) return;
+		for (const auto& entry : std::filesystem::recursive_directory_iterator(folder_on_disk())) {
+			if (entry.path().extension() != ".resource") continue;
+			std::filesystem::path file = entry.path();
+			file.replace_extension();
+			BOOST_TEST(std::filesystem::exists(file), entry.path().string());
+		}
+	};
+	const int files = static_cast<int>(result.all_tags.size());
+	for (int stop_after = 1; stop_after < files; ++stop_after) {
+		BOOST_TEST_CONTEXT("stopped after " << stop_after) {
+			std::filesystem::remove_all(folder_on_disk());
+			BOOST_CHECK_THROW(exporter.export_to_project(result, remap, nullptr, nullptr, nullptr, true,
+				[stop_after](int done, int) { if (done == stop_after) throw std::runtime_error("stop"); }),
+				std::runtime_error);
+			expect_no_lone_sidecar();
+		}
+	}
+
+	// A refused write of a file takes its new `.resource` back.
+	std::filesystem::remove_all(folder_on_disk());
+	rs->unregistrate_resolver(res::tag::default_protocol());
+	rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(),
+		std::vector<std::filesystem::path>{ std::filesystem::path{ "res" } }, res::mount_access::read_write,
+		res::write_policy(res::tag::default_protocol(), { "res://**", "!res://" + folder + "/materials/paint.mat.desc" }));
+	BOOST_CHECK(!exporter.export_to_project(result, remap, nullptr, nullptr, nullptr, true));
+	expect_no_lone_sidecar();
 	engine::render::unregister_render_descs(*descs);
 }
 
