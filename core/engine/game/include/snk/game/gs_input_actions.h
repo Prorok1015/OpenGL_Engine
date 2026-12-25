@@ -17,8 +17,8 @@ namespace inp { class action_map; }
 
 namespace gs
 {
-	// What rebind did: `result` says whether the binding took; `saved` is false when it did but the file could not be
-	// written (the change holds for this run only).
+	// What rebind did: `result` says whether the binding took; `saved` is false when it did but there is no file or it
+	// could not be written (the change holds for this run only).
 	struct rebind_outcome
 	{
 		inp::rebind_result result{};
@@ -77,7 +77,7 @@ namespace gs
 		// False when the action had no change; the file of the others is written again.
 		bool reset_binding(std::string_view action);
 		void reset_all_bindings();
-		// False after a change the file could not take, until the next one that it does.
+		// False after a change that is not on disk (no file, or one that could not take it), until the next one that is.
 		bool user_file_saved() const;
 
 	private:

@@ -82,7 +82,7 @@ namespace gs {
 		void set_file(std::filesystem::path file);
 		// Writes what this session changed in the player's layer: the file is read again first and only those names are put over
 		// it, so another instance's changes and the entries this build does not use stay. True when it is saved or nothing needed
-		// saving; false (warned once) when the file is one this build must not write over, or the write failed. Two instances that
+		// saving; false (warned once) when there is a change and no file, the file is one this build must not write over, or the write failed. Two instances that
 		// save in the same instant can lose the changes of one of them (the rename is atomic, the merge is not).
 		bool save_if_changed();
 		bool kept() const;

@@ -170,7 +170,7 @@ void gs::input_actions::save_user()
 		m_saved = false;
 		return;
 	}
-	m_saved = m_user_file.empty() || save_user_bindings(m_user_file, m_user);
+	m_saved = !m_user_file.empty() && save_user_bindings(m_user_file, m_user);
 }
 
 gs::rebind_outcome gs::input_actions::rebind(std::string_view action, std::size_t slot, inp::action_binding binding, bool allow_conflict)
