@@ -20,6 +20,7 @@
 #include <snk/project_migration/pmg_asset_steps.h>
 #include <snk/project_migration/pmg_command.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
+#include <snk/resource/res_shipping_dirs.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/resources/res_resource_text.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -1265,6 +1266,56 @@ BOOST_AUTO_TEST_CASE(a_held_copy_cannot_be_swapped_between_the_gate_and_the_load
 	BOOST_TEST(!swapped);
 	BOOST_TEST(moved_value(*this) == 3);
 	loader.unload(dll_game::module_name, root);
+	root.destruct<prj::project_context>();
+}
+
+namespace {
+
+// Removes the folder of the run when it shuts down, as the core module does.
+struct run_folder_module final : app::modules::module_interface
+{
+	run_folder_module(std::filesystem::path folder, std::string& problem) : m_folder(std::move(folder)), m_problem(problem) {}
+
+	void register_services(ds::app_data_storage&) override {}
+	void initialize_services(ds::app_data_storage&) override {}
+	void shutdown_services(ds::app_data_storage&) override { m_problem = core::res::remove_scratch_dir(m_folder); }
+	std::string_view name() const override { return "run_folder"; }
+
+private:
+	std::filesystem::path m_folder;
+	std::string& m_problem;
+};
+
+}
+
+// #1898: Windows kept the folder of a migration or a package run, whose module was still mapped from it.
+BOOST_AUTO_TEST_CASE(the_folder_of_a_read_only_run_goes_at_exit_with_the_module_loaded_from_it)
+{
+	namespace fs = std::filesystem;
+	dll_project project("dll_run_folder", root);
+	project.build(g_module_path);
+	const core::res::scratch_folder_result scratch = core::res::make_scratch_dir("dll_run_folder");
+	BOOST_REQUIRE_MESSAGE(!scratch.path.empty(), scratch.error);
+	std::string problem = "the folder was not removed";
+	loader.load(std::make_unique<run_folder_module>(scratch.path, problem), root);
+	root.construct<core::res::run_scratch_folder>(scratch.path);
+	cfg::set_variable("res/read_only_project", "true");
+	struct writable_on_exit {
+		~writable_on_exit() { cfg::set_variable("res/read_only_project", "false"); }
+	} writable;
+	{
+		core::project_module_host host(loader, root, test_util::trusting_options());
+		BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+		const auto loaded = host.loaded_library(std::string{ dll_game::module_name });
+		BOOST_REQUIRE(loaded.has_value());
+		BOOST_REQUIRE(resident(*loaded));
+		BOOST_REQUIRE(fs::equivalent(loaded->parent_path().parent_path().parent_path(), scratch.path));
+	}
+
+	loader.shutdown_all_services(root);
+	BOOST_TEST(problem == "");
+	BOOST_TEST(!fs::exists(scratch.path));
+	root.destruct<core::res::run_scratch_folder>();
 	root.destruct<prj::project_context>();
 }
 

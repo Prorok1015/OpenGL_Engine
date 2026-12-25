@@ -133,6 +133,16 @@ namespace app::modules {
 			}
 		}
 
+		// Removes a module that was shut down, with the code it came from.
+		void drop_entry(std::size_t index) {
+			entry& e = m_entries[index];
+			m_unloaded.emplace_back(e.module->name());
+			// The module before its source: erase() move-assigns members in declaration order.
+			e.module.reset();
+			e.source.reset();
+			m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(index));
+		}
+
 		// Stable topological sort on depends_on() (Kahn): dependencies first, and among modules
 		// that are ready at the same time the earliest-inserted one goes first. Register,
 		// initialize and shutdown all use this one order (EPIC-49 US-49-7). Re-sorting an
@@ -460,11 +470,7 @@ namespace app::modules {
 			shutdown_entry(*e, data);
 			const std::size_t actual = data.size();
 
-			m_unloaded.emplace_back(name);
-			// The module before its source: erase() move-assigns members in declaration order.
-			e->module.reset();
-			e->source.reset();
-			m_entries.erase(m_entries.begin() + (e - m_entries.data()));
+			drop_entry(static_cast<std::size_t>(e - m_entries.data()));
 
 			if (actual != expected) {
 				fail(std::format("module_loader: module '{}' left the service storage asymmetric after shutdown: "
@@ -472,12 +478,18 @@ namespace app::modules {
 			}
 		}
 
-		// Shuts down only the modules that finished initialize_services, in reverse order.
+		// Shuts down only the modules that finished initialize_services, in reverse order. One that came from a source goes
+		// with its code at once, as in unload(): a module that shuts down later may remove the folder the library was loaded
+		// from, which Windows refuses while it is mapped (#1898).
 		void shutdown_all_services(ds::app_data_storage& data) {
 			ensure_sorted();
-			for (auto it = m_entries.rbegin(); it != m_entries.rend(); ++it) {
-				if (it->state == module_state::initialized) {
-					shutdown_entry(*it, data);
+			for (std::size_t i = m_entries.size(); i-- > 0;) {
+				if (m_entries[i].state != module_state::initialized) {
+					continue;
+				}
+				shutdown_entry(m_entries[i], data);
+				if (m_entries[i].source) {
+					drop_entry(i);
 				}
 			}
 		}
