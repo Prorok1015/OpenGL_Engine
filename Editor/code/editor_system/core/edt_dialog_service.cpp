@@ -78,7 +78,6 @@ using request = edt::dialog_service::request;
 
 constexpr ImGuiWindowFlags MODAL_FLAGS = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoScrollbar;
 
-// The answer of a dialog that asks for a path: the path, or a cancel.
 // A modal is as wide as its widest line: unwrapped, a long message runs off the screen.
 void wrapped_text(const std::string& text)
 {
@@ -88,6 +87,7 @@ void wrapped_text(const std::string& text)
 	ImGui::PopTextWrapPos();
 }
 
+// The answer of a dialog that asks for a path: the path, or a cancel.
 struct path_answer
 {
 	bool cancel = false;
