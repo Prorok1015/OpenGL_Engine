@@ -139,6 +139,7 @@ BOOST_AUTO_TEST_CASE(EcsManager_TracksKeyboardPressAndRelease)
 	BOOST_TEST(!state.keyboard[idx(KEYBOARD_BUTTONS::S)]);
 
 	mgr.on_handle_event(nullptr, key_event(KEYBOARD_BUTTONS::W, KEY_ACTION::UP));
+	mgr.reset_frame_deltas();
 	BOOST_TEST(!state.keyboard[idx(KEYBOARD_BUTTONS::W)]);
 }
 
@@ -180,6 +181,148 @@ BOOST_AUTO_TEST_CASE(EcsManager_KeepsRawStateWhereverTheCursorIs)
 	mgr.on_handle_event(nullptr, click_event(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN));
 	BOOST_TEST(mgr.raw().keyboard[idx(KEYBOARD_BUTTONS::W)]);
 	BOOST_TEST(mgr.raw().mouse[idx(MOUSE_BUTTONS::LEFT)]);
+}
+
+// #1896: a press shorter than a frame reaches the frames one change at a time.
+BOOST_AUTO_TEST_CASE(EcsManager_APressAndReleaseOfOneFrame_AreSeenForOneFrame)
+{
+	inp::ecs_input_manager mgr;
+	const auto& state = mgr.raw();
+	mgr.on_handle_event(nullptr, click_event(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN));
+	mgr.on_handle_event(nullptr, click_event(MOUSE_BUTTONS::LEFT, KEY_ACTION::UP));
+	mgr.on_handle_event(nullptr, key_event(KEYBOARD_BUTTONS::SPACE, KEY_ACTION::DOWN));
+	mgr.on_handle_event(nullptr, key_event(KEYBOARD_BUTTONS::SPACE, KEY_ACTION::UP));
+	BOOST_TEST(state.mouse[idx(MOUSE_BUTTONS::LEFT)]);
+	BOOST_TEST(!state.keyboard[idx(KEYBOARD_BUTTONS::SPACE)]);
+
+	mgr.reset_frame_deltas();
+	BOOST_TEST(!state.mouse[idx(MOUSE_BUTTONS::LEFT)]);
+	BOOST_TEST(state.keyboard[idx(KEYBOARD_BUTTONS::SPACE)]);
+
+	mgr.reset_frame_deltas();
+	BOOST_TEST(!state.keyboard[idx(KEYBOARD_BUTTONS::SPACE)]);
+}
+
+BOOST_AUTO_TEST_CASE(EcsManager_AReleaseAndPressOfOneFrame_AreTwoPresses_AndARepeatIsNoChange)
+{
+	inp::ecs_input_manager mgr;
+	const auto& state = mgr.raw();
+	const auto w = idx(KEYBOARD_BUTTONS::W);
+	mgr.on_handle_event(nullptr, key_event(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN));
+	mgr.reset_frame_deltas();
+
+	mgr.on_handle_event(nullptr, key_event(KEYBOARD_BUTTONS::W, KEY_ACTION::UP));
+	mgr.on_handle_event(nullptr, key_event(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN));
+	mgr.on_handle_event(nullptr, key_event(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN));
+	BOOST_TEST(!state.keyboard[w]);
+	mgr.reset_frame_deltas();
+	BOOST_TEST(state.keyboard[w]);
+
+	mgr.on_handle_event(nullptr, key_event(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN));
+	mgr.on_handle_event(nullptr, key_event(KEYBOARD_BUTTONS::W, KEY_ACTION::UP));
+	mgr.reset_frame_deltas();
+	BOOST_TEST(!state.keyboard[w]);
+}
+
+BOOST_AUTO_TEST_CASE(EcsManager_KeysPressedOneAfterTheOther_AreNotHeldTogether)
+{
+	inp::ecs_input_manager mgr;
+	const auto& state = mgr.raw();
+	const auto shift = idx(KEYBOARD_BUTTONS::LEFT_SHIFT);
+	const auto a = idx(KEYBOARD_BUTTONS::A);
+	for (const auto key : { KEYBOARD_BUTTONS::LEFT_SHIFT, KEYBOARD_BUTTONS::A }) {
+		mgr.on_handle_event(nullptr, key_event(key, KEY_ACTION::DOWN));
+		mgr.on_handle_event(nullptr, key_event(key, KEY_ACTION::UP));
+	}
+	for (int frame = 0; frame < 4; ++frame) {
+		BOOST_TEST_CONTEXT("frame " << frame) {
+			BOOST_TEST(state.keyboard[shift] == (frame == 0));
+			BOOST_TEST(state.keyboard[a] == (frame == 1));
+		}
+		mgr.reset_frame_deltas();
+	}
+}
+
+BOOST_AUTO_TEST_CASE(EcsManager_AClickStaysWhereItWasMade_AndTheStepsOfTheFramesAddUpToThePath)
+{
+	inp::ecs_input_manager mgr;
+	const auto& state = mgr.raw();
+	mgr.on_handle_event(nullptr, move_event({ 10, 10 }));
+	mgr.reset_frame_deltas();
+
+	mgr.on_handle_event(nullptr, click_event(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN));
+	mgr.on_handle_event(nullptr, move_event({ 50, 30 }));
+	mgr.on_handle_event(nullptr, click_event(MOUSE_BUTTONS::LEFT, KEY_ACTION::UP));
+	mgr.on_handle_event(nullptr, move_event({ 90, 90 }));
+	mgr.on_handle_event(nullptr, scroll_event({ 0, 1 }));
+	mgr.on_handle_event(nullptr, scroll_event({ 0, 2 }));
+	glm::vec2 travelled{ 0.f };
+
+	BOOST_TEST(state.mouse[idx(MOUSE_BUTTONS::LEFT)]);
+	BOOST_TEST((state.mouse_pos == glm::vec2{ 10, 10 }));
+	travelled += state.mouse_dir;
+
+	mgr.reset_frame_deltas();
+	BOOST_TEST(!state.mouse[idx(MOUSE_BUTTONS::LEFT)]);
+	BOOST_TEST((state.mouse_pos == glm::vec2{ 50, 30 }));
+	BOOST_TEST((state.scroll == glm::vec2{ 0 }));
+	travelled += state.mouse_dir;
+
+	mgr.reset_frame_deltas();
+	BOOST_TEST((state.mouse_pos == glm::vec2{ 90, 90 }));
+	BOOST_TEST((state.scroll == glm::vec2{ 0, 3 }));
+	travelled += state.mouse_dir;
+
+	// previous - current, summed over the frames
+	BOOST_TEST((travelled == glm::vec2{ -80, -80 }));
+}
+
+BOOST_AUTO_TEST_CASE(EcsManager_MoreChangesOfAButtonThanWait_DropPairs_AndEndAsTheButtonDid)
+{
+	for (const bool ends_down : { false, true }) {
+		BOOST_TEST_CONTEXT("ends down " << ends_down) {
+			inp::ecs_input_manager mgr;
+			const auto& state = mgr.raw();
+			for (int i = 0; i < 10; ++i) {
+				mgr.on_handle_event(nullptr, click_event(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN));
+				mgr.on_handle_event(nullptr, click_event(MOUSE_BUTTONS::LEFT, KEY_ACTION::UP));
+			}
+			if (ends_down) mgr.on_handle_event(nullptr, click_event(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN));
+
+			int presses = 0;
+			bool was = false;
+			for (int frame = 0; frame < 12; ++frame) {
+				const bool down = state.mouse[idx(MOUSE_BUTTONS::LEFT)];
+				presses += down && !was ? 1 : 0;
+				was = down;
+				mgr.reset_frame_deltas();
+			}
+			BOOST_TEST(was == ends_down);
+			BOOST_TEST(presses <= static_cast<int>(inp::ecs_input_manager::k_max_pending_changes));
+			BOOST_TEST(presses >= 2);
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(EcsManager_LosingTheFocus_LetsGoOfEverything_AndTheCursorIsWhereItLastWas)
+{
+	inp::ecs_input_manager mgr;
+	const auto& state = mgr.raw();
+	const auto w = idx(KEYBOARD_BUTTONS::W);
+	mgr.on_handle_event(nullptr, move_event({ 1, 1 }));
+	mgr.on_handle_event(nullptr, key_event(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN));
+	mgr.on_handle_event(nullptr, click_event(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN));
+	mgr.on_handle_event(nullptr, click_event(MOUSE_BUTTONS::LEFT, KEY_ACTION::UP));
+	mgr.on_handle_event(nullptr, click_event(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN));
+	mgr.on_handle_event(nullptr, move_event({ 70, 80 }));
+
+	mgr.on_focus_lost(nullptr);
+	BOOST_TEST((state.mouse_pos == glm::vec2{ 70, 80 }));
+	for (int frame = 0; frame < 4; ++frame) {
+		BOOST_TEST(!state.keyboard[w]);
+		BOOST_TEST(!state.mouse[idx(MOUSE_BUTTONS::LEFT)]);
+		mgr.reset_frame_deltas();
+	}
 }
 
 BOOST_AUTO_TEST_CASE(EcsManager_ScrollIsLatchedUntilFrameDeltasReset)

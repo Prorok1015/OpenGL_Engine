@@ -84,6 +84,13 @@ struct router_fixture : test_util::scene_env
 		source->on_handle_event(nullptr, e);
 	}
 
+	// A frame of the game: the input is routed, then the frame ends as the post_update stage ends it.
+	void route_frame()
+	{
+		gs::route_input(router, mgr);
+		source->reset_frame_deltas();
+	}
+
 	scn::world_context& make(std::string_view set, std::string_view name, scn::context_kind kind = scn::context_kind::level)
 	{
 		if (!mgr.find_set(set)) mgr.create_set(set);
@@ -197,9 +204,11 @@ BOOST_AUTO_TEST_CASE(Router_ReleaseOutsideTheRectIsNotLost)
 	move_to({ 150, 150 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 	BOOST_TEST(router.route("level", "a").state.mouse[idx(MOUSE_BUTTONS::LEFT)]);
+	source->reset_frame_deltas();
 
 	move_to({ 5, 5 });                                  // a drag that left the rect...
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::UP);         // ...and was released there
+	source->reset_frame_deltas();
 	move_to({ 150, 150 });
 	BOOST_TEST(!router.route("level", "a").state.mouse[idx(MOUSE_BUTTONS::LEFT)]);
 }
@@ -309,7 +318,7 @@ BOOST_AUTO_TEST_CASE(Contexts_ViewportInputOfThePrefabDoesNotReachTheMainContext
 	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST(focus_of(preview));
 	BOOST_TEST(state_of(preview).keyboard[idx(KEYBOARD_BUTTONS::W)]);
@@ -319,7 +328,7 @@ BOOST_AUTO_TEST_CASE(Contexts_ViewportInputOfThePrefabDoesNotReachTheMainContext
 	BOOST_TEST(!state_of(main_ctx).mouse[idx(MOUSE_BUTTONS::LEFT)]);
 
 	move_to({ 50, 50 }); // and back over the main viewport
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(focus_of(main_ctx));
 	BOOST_TEST(!focus_of(preview));
 	BOOST_TEST(!state_of(preview).keyboard[idx(KEYBOARD_BUTTONS::W)]);
@@ -336,7 +345,7 @@ BOOST_AUTO_TEST_CASE(Contexts_ThePreviewSetIsIsolatedFromTheLevelAndItsBindingGo
 	router.bind(preview_target, RIGHT_RECT);
 	move_to({ 300, 50 }); // over the preview
 	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
-	gs::route_input(router, mgr);
+	route_frame();
 	mgr.update(std::chrono::duration<float>(0.01f));
 
 	BOOST_TEST(focus_of(preview));
@@ -352,13 +361,13 @@ BOOST_AUTO_TEST_CASE(Contexts_ThePreviewSetIsIsolatedFromTheLevelAndItsBindingGo
 	router.clear_bindings();
 	router.bind({ "level", "main" }, LEFT_RECT);
 	router.bind(preview_target, RIGHT_RECT);
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(!focus_of(main_ctx));
 	BOOST_TEST(!state_of(main_ctx).keyboard[idx(KEYBOARD_BUTTONS::W)]);
 
 	// reopened under the same tag: the same target is live again
 	auto& reopened = mgr.create_preview("p", "__prefab_preview");
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(focus_of(reopened));
 	BOOST_TEST(state_of(reopened).keyboard[idx(KEYBOARD_BUTTONS::W)]);
 	BOOST_TEST(!focus_of(main_ctx));
@@ -373,7 +382,7 @@ BOOST_AUTO_TEST_CASE(Contexts_ANonFocusedContextGetsNeutralState)
 	move_to({ 120, 80 });
 	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST(focus_of(focused));
 	BOOST_TEST(state_of(focused).keyboard[idx(KEYBOARD_BUTTONS::W)]);
@@ -394,7 +403,7 @@ BOOST_AUTO_TEST_CASE(Contexts_WithoutTheEditorEveryContextOfTheLevelSetGetsTheSt
 	move_to({ 700, 400 });
 	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	for (auto* context : { &a, &b }) {
 		BOOST_TEST(focus_of(*context));
@@ -412,7 +421,7 @@ BOOST_AUTO_TEST_CASE(Contexts_ThePlayTwinTakesTheInputFromTheLevelContextOfTheSa
 	move_to({ 10, 10 });
 	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST(focus_of(play));
 	BOOST_TEST(!focus_of(level));
@@ -431,7 +440,7 @@ BOOST_AUTO_TEST_CASE(Layers_AClickOverAUiRegionDoesNotReachThe3DWorldEvenInTheFi
 	move_to({ 120, 120 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr); // the only frame: the layout is static, the click is brand new
+	route_frame(); // the only frame: the layout is static, the click is brand new
 
 	BOOST_TEST(left_of(ui));
 	BOOST_TEST(focus_of(ui));
@@ -448,7 +457,7 @@ BOOST_AUTO_TEST_CASE(Layers_OutsideTheRegionsBothWorldsGetTheFullStateAsBefore)
 	move_to({ 300, 50 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	for (auto* context : { &world, &ui }) {
 		BOOST_TEST(left_of(*context));
@@ -465,7 +474,7 @@ BOOST_AUTO_TEST_CASE(Layers_WithoutLayersAndRegionsNothingChanges)
 	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	for (auto* context : { &a, &b }) {
 		BOOST_TEST(left_of(*context));
@@ -480,19 +489,18 @@ BOOST_AUTO_TEST_CASE(Layers_TheHigherLayerWinsWhereRegionsOverlap)
 	auto& low = make_ui("hud", 1, { { 0, 0, 200, 200 } });
 	auto& top = make_ui("modal", 2, { BUTTON });
 	router.set_default_target(inp::input_target{ .set = "level" });
-	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
-
 	move_to({ 120, 120 }); // in both regions
-	gs::route_input(router, mgr);
+	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
+	route_frame();
 	BOOST_TEST(left_of(top));
 	BOOST_TEST(!left_of(low));
 	BOOST_TEST(!left_of(world));
 
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::UP);
-	gs::route_input(router, mgr);
-	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
+	route_frame();
 	move_to({ 20, 20 }); // only in the lower one
-	gs::route_input(router, mgr);
+	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
+	route_frame();
 	BOOST_TEST(!left_of(top));
 	BOOST_TEST(left_of(low));
 	BOOST_TEST(!left_of(world));
@@ -505,24 +513,24 @@ BOOST_AUTO_TEST_CASE(Layers_ADragThatStartedOnTheUiNeverLeaksInto3D)
 	router.set_default_target(inp::input_target{ .set = "level" });
 	move_to({ 120, 120 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(left_of(ui));
 
 	move_to({ 300, 300 }); // dragged out of the button, button still held
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(left_of(ui));
 	BOOST_TEST(!left_of(world));
 	BOOST_TEST(!focus_of(world));
 
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::UP);
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(!left_of(ui));
 	BOOST_TEST(!focus_of(world)); // the release frame still belongs to the owner
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(focus_of(world)); // the next frame is as before
 
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN); // a fresh press outside the button is for 3D and UI alike
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(left_of(world));
 	BOOST_TEST(left_of(ui));
 }
@@ -534,18 +542,18 @@ BOOST_AUTO_TEST_CASE(Layers_ADragThatStartedIn3DNeverLeaksIntoTheUi)
 	router.set_default_target(inp::input_target{ .set = "level" });
 	move_to({ 300, 300 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(left_of(world));
 
 	move_to({ 120, 120 }); // the drag crosses the button
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(left_of(world));
 	BOOST_TEST(!left_of(ui));
 
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::UP);
-	gs::route_input(router, mgr);
+	route_frame();
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN); // now a press on the button is the UI's
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(left_of(ui));
 	BOOST_TEST(!left_of(world));
 }
@@ -560,7 +568,7 @@ BOOST_AUTO_TEST_CASE(Layers_TheKeyboardGoesToTheTopContextThatAsksForIt)
 	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST(w_of(field));
 	BOOST_TEST(!w_of(world));
@@ -569,7 +577,7 @@ BOOST_AUTO_TEST_CASE(Layers_TheKeyboardGoesToTheTopContextThatAsksForIt)
 	BOOST_TEST(left_of(hud));
 
 	field.state().ctx().get<inp::input_capture>().keyboard = false; // focus left the field
-	gs::route_input(router, mgr);
+	route_frame();
 	for (auto* context : { &world, &hud, &field }) BOOST_TEST(w_of(*context));
 }
 
@@ -582,7 +590,7 @@ BOOST_AUTO_TEST_CASE(Layers_OnlyTheContextsOfTheWinningTargetAreLayered)
 	move_to({ 120, 120 }); // over the ui region of the level set, but the binding feeds the play set
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST(left_of(play));
 	BOOST_TEST(!left_of(world));
@@ -596,24 +604,24 @@ BOOST_AUTO_TEST_CASE(Layers_AHeldButtonWhoseOwnerIsNoLongerFedLeaksToNoOne)
 	router.set_default_target(inp::input_target{ .set = "level" });
 	move_to({ 120, 120 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
-	gs::route_input(router, mgr);
+	route_frame();
 
 	// the target now feeds only the 3D context: the UI is out of the group mid-drag
 	router.set_default_target(inp::input_target{ .set = "level", .context = "3d" });
 	move_to({ 300, 300 });
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(!left_of(world));
 
 	// the owner is destroyed mid-drag
 	router.set_default_target(inp::input_target{ .set = "level" });
 	mgr.find_set("level")->destroy_context("ui");
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(!left_of(world));
 
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::UP);
-	gs::route_input(router, mgr);
+	route_frame();
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(left_of(world)); // a new press is routed again
 }
 
@@ -625,18 +633,18 @@ BOOST_AUTO_TEST_CASE(Layers_TheReleaseFrameStaysWithTheOwnerEvenOverAHigherRegio
 	router.set_default_target(inp::input_target{ .set = "level" });
 	move_to({ 20, 20 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(left_of(low));
 
 	move_to({ 120, 120 }); // dragged over the modal, released there
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::UP);
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(focus_of(low));
 	BOOST_TEST(!focus_of(top)); // it never saw the press, so it does not see the release
 	BOOST_TEST(!focus_of(world));
 	BOOST_TEST(!router.hold("level").active); // cleared at the end of the release pass
 
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(focus_of(top)); // the next frame is routed by position again
 }
 
@@ -651,7 +659,7 @@ BOOST_AUTO_TEST_CASE(Layers_AHoldOfOneSetDoesNotGateAnother)
 	router.set_default_target(inp::input_target{ .set = "level" });
 	move_to({ 300, 300 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(left_of(world));
 	BOOST_TEST(router.hold("level").active);
 	BOOST_TEST(!router.hold("play").active);
@@ -659,7 +667,7 @@ BOOST_AUTO_TEST_CASE(Layers_AHoldOfOneSetDoesNotGateAnother)
 	// the button stays down, the target changes to the play set whose UI is under the cursor
 	router.set_default_target(inp::input_target{ .set = "play" });
 	move_to({ 120, 120 });
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(router.hold("level").active);
 	BOOST_TEST(router.hold("play").captured);
 	BOOST_TEST(left_of(play_ui));
@@ -677,18 +685,18 @@ BOOST_AUTO_TEST_CASE(Layers_LosingTheWindowFocusMidDragReleasesTheHold)
 
 	move_to({ 120, 120 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(router.hold("level").active);
 
 	input.on_window_focus_lost(window); // the release never arrives
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(!router.hold("level").active);
 	BOOST_TEST(!left_of(ui));
 	BOOST_TEST(!left_of(world));
 
 	move_to({ 300, 300 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN); // the next press is free
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(left_of(world));
 	BOOST_TEST(left_of(ui));
 }
@@ -700,22 +708,22 @@ BOOST_AUTO_TEST_CASE(Layers_TheFirstButtonDecidesTheOwnerWhileAnyButtonIsHeld)
 	router.set_default_target(inp::input_target{ .set = "level" });
 	move_to({ 120, 120 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
-	gs::route_input(router, mgr);
+	route_frame();
 
 	move_to({ 300, 300 });
 	click(MOUSE_BUTTONS::RIGHT, KEY_ACTION::DOWN); // pressed over 3D while the left one is held on the UI
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(state_of(ui).mouse[idx(MOUSE_BUTTONS::RIGHT)]);
 	BOOST_TEST(!state_of(world).mouse[idx(MOUSE_BUTTONS::RIGHT)]);
 
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::UP); // left released, right still held
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(state_of(ui).mouse[idx(MOUSE_BUTTONS::RIGHT)]);
 	BOOST_TEST(!state_of(world).mouse[idx(MOUSE_BUTTONS::RIGHT)]);
 
 	click(MOUSE_BUTTONS::RIGHT, KEY_ACTION::UP);
-	gs::route_input(router, mgr);
-	gs::route_input(router, mgr);
+	route_frame();
+	route_frame();
 	BOOST_TEST(!router.hold("level").active);
 	BOOST_TEST(focus_of(world));
 }
@@ -804,7 +812,7 @@ BOOST_AUTO_TEST_CASE(Stack_EqualInputLayersAreOrderedByTheLevelFileNotByTheWorld
 	move_to({ 120, 120 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST(left_of(earlier_in_file));
 	BOOST_TEST(!left_of(lower_id));
@@ -821,7 +829,7 @@ BOOST_AUTO_TEST_CASE(Stack_TheOrderOfALevelDefaultBeatsTheInputLayerOfTheWorld)
 	move_to({ 120, 120 });
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST(left_of(by_default));
 	BOOST_TEST(!left_of(by_layer));
@@ -833,10 +841,10 @@ BOOST_AUTO_TEST_CASE(Stack_MovementOverAUiRegionStillReachesThe3DWorld_ButAClick
 	auto& ui = make_ui("ui", 1, { BUTTON });
 	router.bind({ "level", "" }, { 0, 0, 400, 200 });
 	move_to({ 110, 120 });
-	gs::route_input(router, mgr);
+	route_frame();
 	move_to({ 120, 125 }); // hovering the button, nothing pressed
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST((state_of(world).mouse_dir != glm::vec2{ 0 }));
 	BOOST_TEST(focus_of(world));
@@ -844,7 +852,7 @@ BOOST_AUTO_TEST_CASE(Stack_MovementOverAUiRegionStillReachesThe3DWorld_ButAClick
 	BOOST_TEST(!left_of(world));
 
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(left_of(ui));
 	BOOST_TEST(!left_of(world));
 	BOOST_TEST(!focus_of(world));
@@ -863,7 +871,7 @@ BOOST_AUTO_TEST_CASE(Stack_ALevelDefaultThatBlocksBelowTakesEverythingFromTheWor
 	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST(w_of(menu));
 	BOOST_TEST(left_of(menu));
@@ -887,7 +895,7 @@ BOOST_AUTO_TEST_CASE(Stack_ALevelDefaultKeyIsTakenFromTheWorldsBelow_AndAnUnknow
 	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
 	key(KEYBOARD_BUTTONS::S, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST(w_of(hud));
 	BOOST_TEST(!w_of(world));
@@ -908,7 +916,7 @@ BOOST_AUTO_TEST_CASE(Stack_AnInactiveDefaultLayerReceivesNothingAndTakesNothing)
 	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST(w_of(world));
 	BOOST_TEST(left_of(world));
@@ -930,7 +938,7 @@ BOOST_AUTO_TEST_CASE(Stack_InAnEditSetTheStackStillLimitsTheRawInput)
 	key(KEYBOARD_BUTTONS::W, KEY_ACTION::DOWN);
 	click(MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN);
 
-	gs::route_input(router, mgr);
+	route_frame();
 
 	BOOST_TEST((mgr.find_set("level")->mode() == ecs::run_mode::edit));
 	BOOST_TEST(w_of(menu));
@@ -943,12 +951,12 @@ BOOST_AUTO_TEST_CASE(Stack_HoldsTheBaseLayerOfEveryWorldOfTheSetAndForgetsTheWor
 	make("level", "3d");
 	make("level", "ui");
 	router.set_default_target(inp::input_target{ .set = "level" });
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(router.stack("level").size() == 2u);
 	BOOST_TEST(router.stack("level").find("ui", "world") != nullptr);
 
 	mgr.find_set("level")->destroy_context("ui");
-	gs::route_input(router, mgr);
+	route_frame();
 	BOOST_TEST(router.stack("level").size() == 1u);
 
 	router.forget_set("level");

@@ -5,7 +5,11 @@
 #include <snk/core_input/inp_input_event.hpp>
 #include <snk/input/inp_events.hpp>
 #include <snk/common/snk_api.h>
+#include <bitset>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace ecs { class system_factory; }
 
@@ -13,9 +17,16 @@ namespace inp
 {
 	// The only receiver of window events for the ECS. Keeps the raw state of the devices and knows
 	// nothing about contexts or panels: inp::input_router decides which context sees what.
+	//
+	// A press shorter than a frame reaches the worlds (#1896): the state takes the events in the order they came, at most
+	// one change of a button a frame, and no cursor step after a mouse button changed (a click lands where it was made).
+	// What has to wait goes to the next frame, so a host ends every frame with reset_frame_deltas().
 	class SNK_API ecs_input_manager : public inp::input_manager_base, public ecs::system_interface
 	{
 	public:
+		// Changes of one button that wait at most; a further one is dropped with the last that waits, a press and its release.
+		static constexpr std::size_t k_max_pending_changes = 4;
+
 		ecs_input_manager() : inp::input_manager_base("ecs") {}
 
 		virtual bool on_handle_event(wnd::handle win, const inp::input_event& evt) override;
@@ -30,14 +41,29 @@ namespace inp
 		// system exists because descs reference it by name and only keeps the state in the ctx.
 		void update_input_state_system(inp::input_state&) {}
 
-		void reset_frame_deltas() {
-			m_raw.scroll = glm::vec2{};
-			m_raw.mouse_prev = m_raw.mouse_pos;
-			m_raw.mouse_dir = glm::vec2{};
-		}
+		// The end of a frame: its scroll and cursor step are over, and what waited is applied as far as the next frame takes it.
+		void reset_frame_deltas();
 	private:
+		struct pending_event
+		{
+			enum class kind : std::uint8_t { key, button, cursor, scroll };
+			kind what = kind::cursor;
+			std::uint16_t index = 0;
+			bool down = false;
+			glm::vec2 value{};
+		};
+
+		void queue_change(pending_event::kind what, std::uint16_t index, bool down);
+		void queue_motion(pending_event::kind what, glm::vec2 value);
+		void merge_at(std::size_t at);
+		void apply_pending();
+		void apply_cursor(glm::vec2 pos);
+
 		inp::input_state m_raw;
 		bool m_cursor_seen = false;
+		std::vector<pending_event> m_pending;
+		std::bitset<(std::underlying_type_t<inp::KEYBOARD_BUTTONS>)inp::KEYBOARD_BUTTONS::COUNT> m_keys_changed;
+		std::bitset<(std::underlying_type_t<inp::MOUSE_BUTTONS>)inp::MOUSE_BUTTONS::COUNT> m_buttons_changed;
 	};
 
 	// Registers "inp::update_input_state" (phase `input`) for the given manager instance, and "inp::update_actions"
