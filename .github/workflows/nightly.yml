@@ -453,6 +453,18 @@ jobs:
             --run_test=MemoryReportBench/ThousandPictures --log_level=message \
             2>&1 | tee "$BENCH_DIR/bench_memory_report.log"
 
+      # What 1, 100 and 1000 cards cost (#48): memory by module, video memory by kind, the frame and its draws, with shared pictures and
+      # with one for every card. The owner chooses the budgets of the acceptance by it; report-only.
+      - name: Run cards benchmark
+        continue-on-error: true
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_DIR"
+          SNK_BENCH_JSON="$BENCH_DIR/bench_cards.json" ./unit_tests \
+            --run_test=CardsBench/OneHundredAndThousandCards --log_level=message \
+            2>&1 | tee "$BENCH_DIR/bench_cards.log"
+
       - name: Summary
         if: always()
         run: |
@@ -485,6 +497,9 @@ jobs:
           tools/ci/bench_memory_report_summary.sh "$BENCH_DIR/bench_memory_report.json" \
             | tee -a "$GITHUB_STEP_SUMMARY" \
             || echo "::warning::the memory report benchmark report could not be read"
+          tools/ci/bench_cards_summary.sh "$BENCH_DIR/bench_cards.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY" \
+            || echo "::warning::the cards benchmark report could not be read"
 
       - name: Upload benchmark report
         if: always()
