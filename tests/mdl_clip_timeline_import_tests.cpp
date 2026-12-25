@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #if SNK_HAS_ASSIMP
+#include "edt_import_problems.h"
 #include "test_scene_env.hpp"
 #include <snk/model_import/mdl_import.h>
 #include <snk/scene/scn_timeline_desc.h>
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <format>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -178,8 +180,22 @@ BOOST_AUTO_TEST_CASE(TheCollection_RefersToTheTimelines_InTheOrderOfTheModel)
 	BOOST_TEST(timelines(sink).size() == expected.size());
 }
 
+BOOST_AUTO_TEST_CASE(TwoClipsOfOneName_AreOneEntryAndOneFile)
+{
+	keeping_sink sink;
+	const mdl::import_result out = import(with_animations(animation("Move") + "," + animation("Move", 2)), sink);
+	BOOST_REQUIRE_MESSAGE(out.error.empty(), out.error);
+	const json::array expected{ json::object{ { "name", "Move" }, { "timeline", "memory://clips/m.Move.anim.desc" } } };
+	BOOST_TEST((collection_clips(out.prefab) == expected), json::serialize(collection_clips(out.prefab)));
+	BOOST_REQUIRE_EQUAL(timelines(sink).size(), 1u);
+	const json::value file = json::parse(sink.files.at(timelines(sink)[0]));
+	std::set<std::string> moved;
+	for (const json::value& track : file.as_object().at("tracks").as_array()) moved.insert(json::serialize(track.as_object().at("target")));
+	BOOST_TEST(moved.size() == 2u);
+}
+
 // Here the prefab's own name leaves no room for a clip's file.
-BOOST_AUTO_TEST_CASE(AClipWithoutAFile_IsKeptInTheCollection)
+BOOST_AUTO_TEST_CASE(AClipWithoutAFile_IsKeptInTheCollection_AndNamedInProblems)
 {
 	keeping_sink sink;
 	const mdl::import_result out = import(with_animations(animation("Move")), sink, std::string(250, 'm'));
@@ -191,6 +207,12 @@ BOOST_AUTO_TEST_CASE(AClipWithoutAFile_IsKeptInTheCollection)
 	BOOST_TEST(entry.at("name").as_string() == "Move");
 	BOOST_TEST(!entry.contains("timeline"));
 	BOOST_TEST(entry.at("inline").as_object().at("channels").as_object().contains("Parent"));
+
+	edt::import_intermediate imported;
+	imported.prefab_json = out.prefab;
+	const std::vector<edt::problem> rows = edt::import_problems(imported, "m.gltf");
+	BOOST_REQUIRE_EQUAL(rows.size(), 1u);
+	BOOST_TEST(rows[0].message.find("animation clip 'Move'") != std::string::npos, rows[0].message);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
