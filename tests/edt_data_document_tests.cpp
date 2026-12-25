@@ -248,6 +248,22 @@ BOOST_AUTO_TEST_CASE(EditBackToTheInheritedValue_DropsTheFieldFromTheFile)
 	BOOST_TEST(!parsed("child.desc").contains("speed"));
 }
 
+BOOST_AUTO_TEST_CASE(AStringTable_KeepsWhatItsCodecCannotRead_ThroughASave)
+{
+	const res::tag table = put("ui.strings.desc",
+		R"({ "__type": "string_table_desc", "language": "en", "strings": { "play": "Play", "broken": 7 } })");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(table).opened);
+	BOOST_TEST(document.edit([](json::value& shown) {
+		shown.as_object()["language"] = "ru";
+		return true;
+	}));
+	BOOST_REQUIRE(document.save().saved);
+	const json::object saved = parsed("ui.strings.desc");
+	BOOST_TEST(std::string(saved.at("language").as_string()) == "ru");
+	BOOST_TEST((saved.at("strings") == json::parse(R"({ "play": "Play", "broken": 7 })")));
+}
+
 BOOST_AUTO_TEST_CASE(Save_OfAValueTheSchemaRefuses_WritesNothingAndNamesTheField)
 {
 	const res::tag file = put("config.desc", R"({"__type":"test.config","speed":2.0})");
@@ -1717,8 +1733,10 @@ BOOST_AUTO_TEST_CASE(DocumentCreator_Types_AreTheDocumentTypesOnly)
 {
 	const edt::document_creator creator{ { [this] { return descs.get(); }, [this] { return rs.get(); },
 		[this] { return std::vector<fs::path>{ lower, res_root }; } } };
-	// material_desc (#1196) and timeline_desc (#1472) are the engine's: the scene types are registered here too.
-	BOOST_TEST((creator.types() == std::vector<std::string>{ "material_desc", "test.config", "test.linked", "test.tagged", "timeline_desc" }));
+	// material_desc (#1196), timeline_desc (#1472) and the localization types (#1963) are the engine's: the scene types
+	// are registered here too.
+	BOOST_TEST((creator.types() == std::vector<std::string>{ "localization_desc", "material_desc", "string_table_desc",
+		"test.config", "test.linked", "test.tagged", "timeline_desc" }));
 }
 
 // #1650: a field given to a new document that is not a finite number refuses the file instead of writing null.
@@ -2146,7 +2164,7 @@ BOOST_AUTO_TEST_CASE(DocumentCreator_TheForm_CreatesWhenTheNameIsGood_AndSaysWha
 	edt::document_create_form form(creator);
 	form.open("configs");
 	BOOST_TEST(form.folder() == "configs");
-	BOOST_TEST(form.types().size() == 5u);
+	BOOST_TEST(form.types().size() == 7u);
 	BOOST_TEST(!form.can_submit());
 	BOOST_TEST(form.problem().empty());
 	BOOST_TEST(!form.submit().has_value());
@@ -2155,7 +2173,7 @@ BOOST_AUTO_TEST_CASE(DocumentCreator_TheForm_CreatesWhenTheNameIsGood_AndSaysWha
 	BOOST_TEST(form.problem().size() > 0u);
 	BOOST_TEST(!form.can_submit());
 
-	form.set_type_index(3);
+	form.set_type_index(5);
 	form.set_name("game");
 	BOOST_TEST(form.can_submit());
 	const std::optional<res::tag> made = form.submit();
