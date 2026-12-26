@@ -21,15 +21,16 @@ check_manifest() {
 check_manifest "${root}/bin/editor.exe"
 check_manifest "${root}/bin/snk_model_decoder.exe"
 
-place="${work}/Игры и миры"
+# On drive C:, while the package is on D:, as a person's projects may be on another drive than the editor.
+place="$(cygpath -m "$(mktemp -d /c/snk_utf8_XXXXXX)")/Игры и миры"
 mkdir -p "$place"
+user=("APPDATA=$(cygpath -w "${place}/Иван/Roaming")" "LOCALAPPDATA=$(cygpath -w "${place}/Иван/Local")")
 cp -r "$sandbox" "${place}/Проект"
 cp "${place}/Проект/res/levels/smoke_level.desc" "${place}/Проект/res/levels/Игра.desc"
 log="${work}/utf8_editor.log"
 rc=0
 # The user's folders are Cyrillic too, as for a user named in Russian.
-(cd "$root" && APPDATA="$(cygpath -w "${place}/Иван/Roaming")" LOCALAPPDATA="$(cygpath -w "${place}/Иван/Local")" \
-	timeout 180 bin/editor.exe --config config/editor.cfg --headless --project "${place}/Проект" \
+(cd "$place" && env "${user[@]}" timeout 180 "${root}/bin/editor.exe" --headless --project "${place}/Проект" \
 	--set editor/startup_level levels/Игра.desc editor/exit_after_level_loaded true \
 	app/exit_after_frames 20000 app/headless_target_fps 1000 > "$log" 2>&1) || rc=$?
 tail -30 "$log"
@@ -42,7 +43,8 @@ if grep -E '\[(error|critical)\]' "$log"; then echo "::error::errors in the log 
 check_manifest "${game_dir}/${game_name}.exe"
 cp -r "$game_dir" "${place}/Готовая игра"
 rc=0
-(cd "${place}/Готовая игра" && unset SNAKE_SDK_DIR && timeout 180 "./${game_name}.exe" --headless \
-	--set game/exit_after_level_loaded true resource/user_path "${place}/Игрок") || rc=$?
+# From another working directory, its saves and log in the user's own folder.
+(cd "$place" && unset SNAKE_SDK_DIR && env "${user[@]}" timeout 180 "${place}/Готовая игра/${game_name}.exe" --headless \
+	--set game/exit_after_level_loaded true) || rc=$?
 if [[ $rc -ne 0 ]]; then echo "::error::the packaged game exited with ${rc} from a folder with a Cyrillic name"; exit 1; fi
 echo "Cyrillic names: ok"
