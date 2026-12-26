@@ -4,7 +4,8 @@
 
 namespace rnd::driver
 {
-	// Module code calls this vtable: raised with any change of its bases or virtual functions (check_vtable_pins.py).
+	// Pinned with wnd::window, which hands it out: raised with any change of its bases or virtual functions
+	// (check_vtable_pins.py).
 	inline constexpr std::uint32_t gl_surface_abi_revision = 1;
 
 	// What the GL driver needs from a window: its context, buffer swap and symbol lookup. The driver declares it and a

@@ -619,8 +619,17 @@ core::project_module_host::~project_module_host()
 	if (m_private_scratch.empty()) {
 		return;
 	}
-	// A library still mapped from it keeps running once its file is gone (POSIX); Windows keeps such a file and the
-	// folder stays, for remove_stale_scratch_dirs of a later run.
+	const bool in_use = std::ranges::any_of(m_copies, [this](const auto& entry) {
+		const auto& [name, copies] = entry;
+		return copies.current && copies.current->folder.parent_path() == m_private_scratch / "modules"
+			&& m_loader.state(name) == app::modules::module_state::initialized;
+	});
+	if (in_use) {
+		// The loader closes the library after this host is gone, and Windows removes no file that is mapped (#1898).
+		if (!m_data.has_value<core::res::left_scratch_folders>()) m_data.construct<core::res::left_scratch_folders>();
+		m_data.require<core::res::left_scratch_folders>().paths.push_back(m_private_scratch);
+		return;
+	}
 	if (const std::string problem = core::res::remove_scratch_dir(m_private_scratch); !problem.empty()) {
 		egLOG_WARN("project", "the folder of module copies '{}' stays: {}", utf8(m_private_scratch), problem);
 	}

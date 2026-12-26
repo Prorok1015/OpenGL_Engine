@@ -8,8 +8,10 @@
 #include "edt_project_trust_service.h"
 #include <snk/application/app_module_source.h>
 #include <snk/common/ds/ds_task_system.hpp>
+#include <snk/common/fs_paths.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/core/core_project_modules.h>
+#include <snk/platform/plt_beneath_hold_hook.h>
 #include <snk/platform/plt_process.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/ecs/ecs_bus.hpp>
@@ -20,6 +22,7 @@
 #include <snk/project_migration/pmg_asset_steps.h>
 #include <snk/project_migration/pmg_command.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
+#include <snk/resource/res_shipping_dirs.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/resources/res_resource_text.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -617,8 +620,7 @@ BOOST_AUTO_TEST_CASE(unloading_releases_the_library_and_it_loads_again)
 
 // #406: the library's callbacks on a resource still loading (a block of its layer) and on its task, then the library
 // goes before either settles. What the engine holds of them afterwards is its own code: settling and draining after
-// the library is unmapped runs nothing of it. Shared configurations only (Linux GCC Shared, Windows MSVC Shared
-// Release), without a sanitizer; the static tests of the same paths run under ASan/TSan.
+// the library is unmapped runs nothing of it.
 BOOST_AUTO_TEST_CASE(callbacks_of_an_unloaded_library_leave_nothing_of_it_in_the_engine)
 {
 	const auto waited = put("dll_waited.desc", R"({"__type":"dll_desc","value":1})");
@@ -640,6 +642,31 @@ BOOST_AUTO_TEST_CASE(callbacks_of_an_unloaded_library_leave_nothing_of_it_in_the
 	for (int i = 0; i < 4; ++i) {
 		tasks.drain_main();
 	}
+}
+
+// #1898: the same at the exit of a host. The library is closed right after its module shut down, while the engine still
+// works: its callbacks, task, log sink and command are gone by then, and what the engine does until its own shutdown
+// runs nothing of it (its worlds: edt_play_reload_dll_tests, its passes and pictures: GsPassDllTests, GsImageDllTests).
+BOOST_AUTO_TEST_CASE(nothing_of_a_library_is_left_in_the_engine_when_all_modules_shut_down)
+{
+	put("dll_waited.desc", R"({"__type":"dll_desc","value":1})");
+	const auto base = put("dll_base.txt", "base text");
+	put("dll_keeps.txt", "yes");
+	loader.load(game_library(), root);
+	BOOST_REQUIRE(resident(g_module_path));
+	BOOST_REQUIRE(commands.contains(dll_game::command_id));
+	// Nothing drained since the load: the module's callbacks still wait.
+	BOOST_REQUIRE(ds::detail::held_count(contexts().game_layer()->tasks()) > 0u);
+
+	loader.shutdown_all_services(root);
+	BOOST_TEST(!resident(g_module_path));
+	BOOST_TEST((loader.state(dll_game::module_name) == app::modules::module_state::unloaded));
+	BOOST_TEST(!commands.contains(dll_game::command_id));
+	egLOG_INFO("test", "a line after the module's log sink went");
+	contexts().update(std::chrono::duration<float>(0.016f));
+	pump();
+	rs->erase(base);
+	pump();
 }
 
 // The resource the library waits for fails: its callback is dropped without a call (drop_held), the task's goes as
@@ -1268,6 +1295,56 @@ BOOST_AUTO_TEST_CASE(a_held_copy_cannot_be_swapped_between_the_gate_and_the_load
 	root.destruct<prj::project_context>();
 }
 
+namespace {
+
+// Removes the folder of the run when it shuts down, as the core module does.
+struct run_folder_module final : app::modules::module_interface
+{
+	run_folder_module(std::filesystem::path folder, std::string& problem) : m_folder(std::move(folder)), m_problem(problem) {}
+
+	void register_services(ds::app_data_storage&) override {}
+	void initialize_services(ds::app_data_storage&) override {}
+	void shutdown_services(ds::app_data_storage&) override { m_problem = core::res::remove_scratch_dir(m_folder); }
+	std::string_view name() const override { return "run_folder"; }
+
+private:
+	std::filesystem::path m_folder;
+	std::string& m_problem;
+};
+
+}
+
+// #1898: Windows kept the folder of a migration or a package run, whose module was still mapped from it.
+BOOST_AUTO_TEST_CASE(the_folder_of_a_read_only_run_goes_at_exit_with_the_module_loaded_from_it)
+{
+	namespace fs = std::filesystem;
+	dll_project project("dll_run_folder", root);
+	project.build(g_module_path);
+	const core::res::scratch_folder_result scratch = core::res::make_scratch_dir("dll_run_folder");
+	BOOST_REQUIRE_MESSAGE(!scratch.path.empty(), scratch.error);
+	std::string problem = "the folder was not removed";
+	loader.load(std::make_unique<run_folder_module>(scratch.path, problem), root);
+	root.construct<core::res::run_scratch_folder>(scratch.path);
+	cfg::set_variable("res/read_only_project", "true");
+	struct writable_on_exit {
+		~writable_on_exit() { cfg::set_variable("res/read_only_project", "false"); }
+	} writable;
+	{
+		core::project_module_host host(loader, root, test_util::trusting_options());
+		BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+		const auto loaded = host.loaded_library(std::string{ dll_game::module_name });
+		BOOST_REQUIRE(loaded.has_value());
+		BOOST_REQUIRE(resident(*loaded));
+		BOOST_REQUIRE(fs::equivalent(loaded->parent_path().parent_path().parent_path(), scratch.path));
+	}
+
+	loader.shutdown_all_services(root);
+	BOOST_TEST(problem == "");
+	BOOST_TEST(!fs::exists(scratch.path));
+	root.destruct<core::res::run_scratch_folder>();
+	root.destruct<prj::project_context>();
+}
+
 // #1304: a module loaded again after its copy went is the new build, never an image the system kept under the same
 // /proc/self/fd/<n>/<name>: the hold of an image that stays mapped is never let go, so its descriptor is not reused.
 BOOST_AUTO_TEST_CASE(a_build_loaded_after_the_unload_of_another_is_the_new_one)
@@ -1311,5 +1388,36 @@ BOOST_AUTO_TEST_CASE(a_library_beside_the_module_loads_from_the_held_copy_folder
 	loader.unload(dll_game::module_name, root);
 	root.destruct<prj::project_context>();
 }
+
+#if defined(__linux__)
+// The copies a project cannot hold lie in a folder of this user, which the host used to remove while the library ran from it.
+BOOST_AUTO_TEST_CASE(the_private_folder_of_the_copies_goes_after_the_module_loaded_from_it)
+{
+	namespace fs = std::filesystem;
+	struct proc_again {
+		~proc_again() { platform::beneath::set_proc_fd_unusable(false); }
+	} again;
+	platform::beneath::set_proc_fd_unusable(true);
+	dll_project project("dll_private_copies", root);
+	project.build(g_module_path);
+	fs::path folder;
+	{
+		core::project_module_host host(loader, root, test_util::trusting_options());
+		BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+		const auto loaded = host.loaded_library(std::string{ dll_game::module_name });
+		BOOST_REQUIRE(loaded.has_value());
+		folder = loaded->parent_path().parent_path().parent_path();
+	}
+	BOOST_TEST(!fs_paths::is_inside(project.game, folder));
+	BOOST_TEST(fs::exists(folder), "the module still runs from it");
+
+	loader.shutdown_all_services(root);
+	BOOST_TEST(fs::exists(folder));
+	core::res::remove_left_scratch_folders(root);
+	BOOST_TEST(!fs::exists(folder));
+	BOOST_TEST(!root.has_value<core::res::left_scratch_folders>());
+	root.destruct<prj::project_context>();
+}
+#endif
 
 BOOST_AUTO_TEST_SUITE_END()

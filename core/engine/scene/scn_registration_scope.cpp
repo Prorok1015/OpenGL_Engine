@@ -18,6 +18,7 @@
 #include <snk/scene/scn_clip_timeline.h>
 #include <snk/scene/scn_directional_light_desc.h>
 #include <snk/scene/scn_input_actions_desc.h>
+#include <snk/scene/scn_strings_desc.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/render/rnd_material_migration.h>
 #include <snk/scene/scn_mesh_node_desc.h>
@@ -197,6 +198,12 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<animation_clip_desc>(animation_clip_desc::__type);
 	scope.desc<animation_collection_desc>(animation_collection_desc::__type);
 	scope.desc<input_actions_desc>(input_actions_desc::__type);
+	scope.schema(desc::schema_generator<loc::localization_language>::make("localization_language", 1, desc::schema_kind::structure));
+	scope.desc<loc::localization_desc>(loc::localization_desc::__type);
+	scope.desc<loc::string_table_desc>(loc::string_table_desc::__type);
+	// Documents, so the editor creates and opens them; `strings` is a custom field, described by its json_codec.
+	desc_sys.mark_document(loc::localization_desc::__type, desc::schema_generator<loc::localization_desc>::codec_fields());
+	desc_sys.mark_document(loc::string_table_desc::__type, desc::schema_generator<loc::string_table_desc>::codec_fields());
 	// A document (#1472): the editor opens a .anim.desc as data. The schemas of its list elements come first, and their
 	// custom fields (interp, data) are described by their codecs.
 	scope.schema(desc::schema_generator<timeline_track>::make("timeline_track", 1, desc::schema_kind::structure),

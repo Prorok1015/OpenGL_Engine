@@ -1,4 +1,5 @@
 #include "edt_editor_settings_panel.h"
+#include "edt_window_footer.h"
 #include "edt_theme_settings.h"
 #include "edt_ui_fonts.h"
 #include "edt_ui_metrics.h"
@@ -43,6 +44,7 @@ void edt::editor_settings_panel::on_before_begin()
 // A field drawn here is also listed in editor_settings_search_entries (below, same labels): add it there too.
 void edt::editor_settings_panel::on_render()
 {
+	window_footer footer;
 	if (!m_model.available()) {
 		ImGui::TextDisabled("There is no renderer (headless): the theme cannot be changed.");
 	} else {
@@ -56,9 +58,27 @@ void edt::editor_settings_panel::on_render()
 		}
 	}
 	draw_autosave();
+	draw_timeline();
 	draw_modeller();
 	m_scroll_to_target = false;
 	m_open_sections = false;
+	footer.begin();
+	draw_save_bar();
+}
+
+void edt::editor_settings_panel::draw_save_bar()
+{
+	if (!m_model.available() || !m_model.working() || !m_model.editable()) return;
+	ImGui::Separator();
+	ImGui::BeginDisabled(!m_model.dirty());
+	if (ImGui::Button("Save")) {
+		m_model.save();
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Revert")) {
+		m_model.revert();
+	}
+	ImGui::EndDisabled();
 }
 
 void edt::editor_settings_panel::reveal_field(const std::string& label)
@@ -148,6 +168,26 @@ void edt::editor_settings_panel::draw_modeller()
 	}
 	if (!m_modeller_message.empty()) {
 		ImGui::TextWrapped("%s", m_modeller_message.c_str());
+	}
+}
+
+void edt::editor_settings_panel::draw_timeline()
+{
+	if (!m_timeline.get || !m_timeline.set_snap) {
+		return;
+	}
+	bold_separator_text("Timeline");
+	const float snap = m_timeline.get().snap;
+	ImGui::SetNextItemWidth(em(120.f));
+	if (ImGui::BeginCombo("Snap step##timeline", timeline_snap_label(snap))) {
+		for (const timeline_snap_choice& choice : k_timeline_snaps) {
+			if (ImGui::Selectable(choice.label, choice.step == snap)) m_timeline_message = m_timeline.set_snap(choice.step);
+		}
+		ImGui::EndCombo();
+	}
+	mark("Snap step");
+	if (!m_timeline_message.empty()) {
+		ImGui::TextWrapped("%s", m_timeline_message.c_str());
 	}
 }
 
@@ -256,16 +296,6 @@ void edt::editor_settings_panel::draw_preset_editor()
 		m_model.edited();
 	}
 
-	ImGui::Spacing();
-	ImGui::BeginDisabled(!m_model.dirty());
-	if (ImGui::Button("Save")) {
-		m_model.save();
-	}
-	ImGui::SameLine();
-	if (ImGui::Button("Revert")) {
-		m_model.revert();
-	}
-	ImGui::EndDisabled();
 	draw_duplicate();
 }
 
@@ -312,6 +342,7 @@ std::vector<edt::settings_search_entry> edt::editor_settings_search_entries(std:
 		field("Preset", "Duplicate preset", { "copy", "копия", "дублировать" }),
 		field("Autosave", "Autosave unsaved documents", { "автосохранение", "recovery" }),
 		field("Autosave", "Interval (seconds)", { "интервал автосохранения" }),
+		field("Timeline", "Snap step", { "timeline", "keys", "таймлайн", "прилипание" }),
 		field("Modeller", "Move step", { "snap", "привязка", "шаг перемещения" }),
 		field("Modeller", "Rotate step (degrees)", { "шаг поворота" }),
 		field("Modeller", "Scale step", { "шаг масштаба" }),

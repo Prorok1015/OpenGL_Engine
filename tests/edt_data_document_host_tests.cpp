@@ -3,6 +3,7 @@
 #include <snk/command/cmd_registry.h>
 #include "null_engine_fixture.hpp"
 #include "test_temp_dir.hpp"
+#include "edt_timeline_window_panel.h"
 #include "edt_data_document.h"
 #include "edt_data_document_host.h"
 #include "edt_document_creator.h"
@@ -1318,6 +1319,23 @@ BOOST_AUTO_TEST_CASE(OpenAsData_IsOfferedForAMaterial_AndOpensItInTheGenericWind
 	host->open(material, false);
 	BOOST_TEST(open_documents() == 2u);
 	BOOST_TEST(dynamic_cast<edt::material_window_panel*>(context->panels().find(edt::data_document_panel_id(opened->id()))) == nullptr);
+}
+
+// #1989: a timeline opens in the timeline window, "Open as data" takes it to the generic one.
+BOOST_AUTO_TEST_CASE(ATimeline_OpensInItsWindow_AndAsDataInTheGenericOne)
+{
+	const res::tag clip = put("clip.anim.desc", R"({"__type":"timeline_desc","duration":1.0,"tracks":[]})");
+	const res::tag other = put("other.anim.desc", R"({"__type":"timeline_desc","duration":1.0,"tracks":[]})");
+	BOOST_TEST(host->has_own_window(clip));
+	host->open(clip, false);
+	host->open(other, false, edt::data_window_kind::generic);
+	const auto window_of = [this](const res::tag& tag) {
+		edt::document* opened = context->documents().find_by_source(tag);
+		BOOST_REQUIRE(opened != nullptr);
+		return context->panels().find(edt::data_document_panel_id(opened->id()));
+	};
+	BOOST_TEST(dynamic_cast<edt::timeline_window_panel*>(window_of(clip)) != nullptr);
+	BOOST_TEST(dynamic_cast<edt::timeline_window_panel*>(window_of(other)) == nullptr);
 }
 
 // #1205: a texture desc opens in the texture window, with "Open as data" to the generic one.
