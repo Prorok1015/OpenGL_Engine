@@ -2,6 +2,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +19,12 @@ namespace edt
 
 	// The mirrors of unsaved clips: never a file of the project, and no row of Problems names one.
 	inline constexpr std::string_view k_timeline_mirror_prefix = "memory://editor/timeline/";
+
+	// A preview's mirror of an unsaved clip is no file anyone can open; its window says what is wrong with it.
+	inline void drop_mirror_problems(std::vector<scn::timeline_player_problem>& problems)
+	{
+		std::erase_if(problems, [](const scn::timeline_player_problem& problem) { return problem.clip.view().starts_with(k_timeline_mirror_prefix); });
+	}
 
 	// The preview of a clip as its window holds it, unsaved, on a node of the level (#1990, EPIC-83 US-83-E). The window's
 	// bytes go into a memory:// file with a new tag for every version: a player binds again only for another tag. Only the
