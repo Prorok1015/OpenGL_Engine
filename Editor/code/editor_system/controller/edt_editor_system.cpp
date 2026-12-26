@@ -421,6 +421,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			return edt::unsaved_edits_holder(m_context->documents(), tag);
 		},
 		.project_open = [&data] { return data.has_value<prj::project_context>(); },
+		.sound_is_damaged = [this](const res::tag& file) { if (m_problems) m_problems->sound_is_damaged(file); },
 		// A copy: the export's job asks it off the main thread.
 		.guid_paths = [this]() -> paths_of_guid_fn {
 			if (!m_asset_component) return {};
@@ -1427,7 +1428,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context) m_problems->follow_embedded_worlds();
 		if (m_context) m_problems->follow_ui_layout();
 		if (m_context) m_problems->follow_fonts();
-		if (m_context && m_tasks) m_problems->follow_sounds(*m_tasks);
+		if (m_context) m_problems->follow_sounds(data.has_value<aud::audio_system>() ? &data.require<aud::audio_system>() : nullptr);
 		if (m_context && data.has_value<rnd::text_services>()) m_problems->follow_atlas(data.require<rnd::text_services>());
 		if (m_context) m_problems->follow_texts();
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.

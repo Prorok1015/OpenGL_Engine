@@ -67,6 +67,8 @@ namespace edt
 			std::function<std::string(const res::tag&)> unsaved_edits_holder = {};
 			// Whether a project is open: without one no image import starts. Null: none is.
 			std::function<bool()> project_open = {};
+			// An imported sound file plays only without its broken parts.
+			std::function<void(const res::tag&)> sound_is_damaged = {};
 			// Main thread, as a person's export or an agent's import job starts (#1436): which files hold a guid, as the
 			// asset database has them now, callable from the job. Null: not checked.
 			std::function<paths_of_guid_fn()> guid_paths = {};

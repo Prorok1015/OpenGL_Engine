@@ -416,7 +416,9 @@ edt::asset_importer::started edt::asset_importer::start(const asset_import_reque
 			if (result.value != nullptr && result.value->is_object()) {
 				if (const json::value* notes = result.value->as_object().if_contains("warnings"); notes != nullptr && notes->is_array()) {
 					for (const json::value& note : notes->as_array()) {
-						if (note.is_string()) egLOG_WARN(category, "import of {}: {}", tags[2].view(), std::string_view(note.as_string()));
+						if (!note.is_string()) continue;
+						egLOG_WARN(category, "import of {}: {}", tags[2].view(), std::string_view(note.as_string()));
+						if (m_options.warned) m_options.warned(tags[2], note.as_string());
 					}
 				}
 			}

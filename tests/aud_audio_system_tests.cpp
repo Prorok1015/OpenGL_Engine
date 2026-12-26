@@ -1686,6 +1686,19 @@ BOOST_AUTO_TEST_CASE(APreview_TellsItsPlaceInTheFile_AlsoInTheNextRoundOfALoop)
 	BOOST_TEST(std::abs(audio->preview().position_seconds - 2.5) < 0.1);
 }
 
+BOOST_AUTO_TEST_CASE(APreviewOfADamagedFile_IsAmongTheDamagedOnes)
+{
+	log_capture logs;
+	rs->store(tag_of("torn.ogg"), torn_ogg());
+	const auto clip = require_loaded<aud::clip_resource>(tag_of("torn.ogg"));
+	BOOST_TEST(audio->damaged_files().empty());
+	audio->play_preview(*clip.get(), {});
+	frames(10);
+	BOOST_TEST(audio->damaged_files().size() == 1u);
+	BOOST_TEST(audio->damaged_files().contains(tag_of("torn.ogg")));
+	BOOST_TEST(logs.count("is damaged") == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(ANewPreviewEndsTheOldOne_AndNoVolumeMakesItLouderThanTheFile)
 {
 	const auto hum = require_loaded<aud::clip_resource>(tag_of("hum.wav"));

@@ -124,6 +124,8 @@ namespace edt
 		std::function<std::optional<std::string>()> blocker;
 		// Main thread, after a job wrote the four files: the asset database and the resource cache are told.
 		std::function<void(const std::vector<res::tag>&)> written;
+		// Main thread, before `written`: what is wrong with a file that was imported all the same.
+		std::function<void(const res::tag& file, std::string_view warning)> warned;
 		// For the lifetime of what a person was shown; null: steady_clock.
 		std::function<std::chrono::steady_clock::time_point()> now;
 		// The largest file an agent or a person may import.

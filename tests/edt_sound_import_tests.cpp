@@ -93,6 +93,7 @@ struct import_fixture
 		out.project_open = [] { return true; };
 		out.drive_type = [](char) { return edt::k_drive_fixed; };
 		out.mount_table = []() -> std::optional<std::string> { return std::string("/dev/sda1 / ext4 rw 0 0\n"); };
+		out.warned = [this](const res::tag& file, std::string_view) { flawed.push_back(file); };
 		out.fail_step = [this](std::string_view step) { return step == failing_step; };
 		return out;
 	}
@@ -140,6 +141,7 @@ struct import_fixture
 	test_util::temp_dir dir{ "sound_import" };
 	fs::path source;
 	std::string failing_step;
+	std::vector<res::tag> flawed;
 	ds::task_system tasks{ test_util::manual_tasks() };
 	edt::job_service jobs{ tasks };
 	std::unique_ptr<edt::sound_importer> importer;
@@ -208,6 +210,7 @@ BOOST_AUTO_TEST_CASE(ADamagedSound_IsTaken_WithAWarning)
 	const json::object result = imported(args());
 	BOOST_TEST(result.at("warnings").as_array().size() == 1u);
 	BOOST_TEST(fs::exists(top() / "sounds/torn.sound.desc"));
+	BOOST_TEST((flawed == std::vector{ res::tag{ "res://sounds/torn.ogg" } }));
 }
 
 BOOST_AUTO_TEST_CASE(NothingIsOverwritten_AndAFailedWriteIsTakenBack)
@@ -318,7 +321,7 @@ struct problems_fixture : test_util::scene_env
 
 	void follow_once()
 	{
-		publisher.follow(problems, revision, *rs, tasks, [this] { return sounds; }, [this](const res::tag& tag) {
+		publisher.follow(problems, revision, *rs, [this] { return sounds; }, [this](const res::tag& tag) {
 			const auto known = stamps.find(std::string(tag.view()));
 			return known == stamps.end() ? std::string{} : std::to_string(known->second);
 		});
@@ -366,20 +369,16 @@ BOOST_AUTO_TEST_CASE(ASoundThatDoesNotLoad_IsAnError_UntilItsFileIsRepaired)
 	BOOST_TEST(rows().empty());
 }
 
-BOOST_AUTO_TEST_CASE(ALongFileKeptInMemory_AndADamagedOne_AreWarnings)
+BOOST_AUTO_TEST_CASE(ALongFileKeptInMemory_IsAWarning)
 {
 	store("long.wav", test_util::wav_of(0.1f, 30.f));
-	store("torn.ogg", torn_ogg());
 	sound("long", R"("clips":["memory://t/long.wav"],"load":"memory")");
 	sound("streamed", R"("clips":["memory://t/long.wav"])");
-	sound("torn", R"("clips":["memory://t/short.wav","memory://t/torn.ogg"])");
 	const auto found = rows();
-	BOOST_TEST_REQUIRE(found.size() == 2u);
+	BOOST_TEST_REQUIRE(found.size() == 1u);
 	BOOST_TEST(found[0].code == "sound_in_memory");
 	BOOST_TEST(found[0].message.find("2.7 MB") != std::string::npos, found[0].message);
-	BOOST_TEST(found[1].code == "sound_damaged");
-	BOOST_TEST(found[1].message.starts_with("/clips/1"), found[1].message);
-	for (const edt::problem& item : found) BOOST_CHECK((item.severity == edt::problem_severity::warning));
+	BOOST_CHECK((found[0].severity == edt::problem_severity::warning));
 }
 
 BOOST_AUTO_TEST_CASE(OnlyWhatChanged_IsJudgedAgain_AndARemovedSoundTakesItsRowsAlong)
@@ -400,17 +399,33 @@ BOOST_AUTO_TEST_CASE(OnlyWhatChanged_IsJudgedAgain_AndARemovedSoundTakesItsRowsA
 	BOOST_TEST(problems.size() == 0u);
 }
 
-BOOST_AUTO_TEST_CASE(AFileChangedWhileItIsJudged_IsJudgedOnceMore)
+BOOST_AUTO_TEST_CASE(ADamagedFile_IsAWarning_OnceItIsKnown_UntilItChanges)
 {
-	sound("s", R"("clips":["memory://t/short.wav"])");
-	follow_once();
-	pump();
-	follow_once();
-	BOOST_TEST_REQUIRE(publisher.judging());
-	store("short.wav", torn_ogg());
-	const auto found = rows();
+	store("torn.ogg", torn_ogg());
+	sound("torn", R"("clips":["memory://t/short.wav","memory://t/torn.ogg"])");
+	BOOST_TEST(rows().empty());
+	publisher.file_is_damaged(tag_of("torn.ogg"));
+	publisher.file_is_damaged(tag_of("torn.ogg"));
+	auto found = rows();
 	BOOST_TEST_REQUIRE(found.size() == 1u);
 	BOOST_TEST(found[0].code == "sound_damaged");
+	BOOST_TEST(found[0].file == "memory://t/torn.sound.desc");
+	BOOST_TEST(found[0].message.starts_with("/clips/1"), found[0].message);
+	BOOST_CHECK((found[0].severity == edt::problem_severity::warning));
+
+	store("torn.ogg", tone_ogg());
+	publisher.file_is_damaged(tag_of("torn.ogg"));
+	BOOST_TEST(rows().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ADamageFoundByTheImport_WaitsForTheAssetList)
+{
+	rs->store(tag_of("new.ogg"), test_util::to_bytes(torn_ogg()));
+	publisher.file_is_damaged(tag_of("new.ogg"));
+	BOOST_TEST(rows().empty());
+	changed("new.ogg");
+	sound("new", R"("clips":["memory://t/new.ogg"])");
+	BOOST_TEST(rows().size() == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(ACheck_EndsEarlyWhenItIsStopped)

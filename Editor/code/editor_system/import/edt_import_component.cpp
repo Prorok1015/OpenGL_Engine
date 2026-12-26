@@ -207,7 +207,12 @@ void edt::import_component::build()
 		options.written = [this](const std::vector<res::tag>& tags) { report_written(tags); };
 		return options;
 	};
-	m_sound_import = std::make_unique<sound_importer>(m_ports.context.jobs(), asset_options());
+	asset_import_options sound_options = asset_options();
+	// A damaged file is all that is warned about.
+	sound_options.warned = [this](const res::tag& file, std::string_view) {
+		if (m_ports.sound_is_damaged) m_ports.sound_is_damaged(file);
+	};
+	m_sound_import = std::make_unique<sound_importer>(m_ports.context.jobs(), std::move(sound_options));
 #if SNK_HAS_FREETYPE
 	m_font_import = std::make_unique<font_importer>(m_ports.context.jobs(), asset_options());
 #endif

@@ -15,6 +15,7 @@
 #include "edt_scene_editor.h"
 #include "edt_shader_source_documents.h"
 #include "edt_world_controller.h"
+#include <snk/audio/aud_audio_system.h>
 #include <snk/common/logger/engine_log.h>
 #include <format>
 #include <snk/editor/edt_asset_kind_registry.h>
@@ -259,17 +260,20 @@ namespace
 	}
 }
 
-void edt::problems_component::follow_sounds(ds::task_system& tasks)
+void edt::problems_component::follow_sounds(const aud::audio_system* audio)
 {
+	if (audio) {
+		for (const res::tag& file : audio->damaged_files()) m_sounds.file_is_damaged(file);
+	}
 	asset_component* assets = m_ports.assets ? m_ports.assets() : nullptr;
 	if (!assets) {
 		m_sounds.clear(m_ports.context.problems());
 		return;
 	}
 	const asset_database& database = assets->database();
-	m_sounds.follow(m_ports.context.problems(), database.revision(), m_ports.context.resources(), tasks,
+	m_sounds.follow(m_ports.context.problems(), database.revision(), m_ports.context.resources(),
 		[&database] { return files_named(database, ".sound.desc"); }, [&database](const res::tag& tag) -> std::string {
-			// Without the hash, which comes later than the file: it would have every sound played through twice.
+			// Without the hash, which comes later than the file: it would have every sound loaded twice.
 			const asset_record* record = database.find_any_case(tag);
 			return record ? std::format("{}:{}", record->size, record->mtime) : std::string{};
 		});

@@ -4,6 +4,7 @@
 #include <snk/audio/aud_command_queue.h>
 #include <snk/audio/aud_mixer.h>
 #include <snk/common/snk_api.h>
+#include <snk/model_codec/res_tag.h>
 #include <entt/entity/entity.hpp>
 #include <array>
 #include <cstddef>
@@ -11,6 +12,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace ds { class task_system; }
@@ -192,6 +194,8 @@ namespace aud
 		preview_status preview() const;
 
 		audio_stats stats() const;
+		// Of which a broken part was skipped since the start, a preview's too; one repaired since stays among them.
+		const std::unordered_set<res::tag>& damaged_files() const;
 		device_status device() const;
 
 	private:

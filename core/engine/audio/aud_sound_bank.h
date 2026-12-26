@@ -48,6 +48,7 @@ namespace aud
 		void set_budget(std::size_t bytes) { m_budget = bytes; }
 		// The file has broken parts: a line in the log, once a file.
 		void say_damaged(const res::tag& file);
+		const std::unordered_set<res::tag>& damaged() const { return m_damaged_said; }
 
 		// Starts the load the first time.
 		sound& get(const res::tag& tag);
