@@ -173,6 +173,10 @@ void edt::timeline_window_panel::draw_body()
 	refresh_model();
 	if (m_snap.get) m_model.set_snap(m_snap.get());
 	if (drag_is_stale()) m_drag.reset();
+	// Also when the graph is not drawn any more: the selection went with an edit from outside.
+	if (m_bezier_drag && (m_bezier_drag->generation != m_timeline.generation() || !ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
+		m_bezier_drag.reset();
+	}
 	const std::string note = read_only_note();
 	const bool read_only = !note.empty();
 	// The document's own reason is above the toolbar already.
@@ -1028,6 +1032,8 @@ void edt::timeline_window_panel::commit_event_text()
 	}
 	text.name_typed = false;
 	text.data_typed = false;
+	// Nothing to write (data that does not parse keeps the old one): no record of undo.
+	if (name == held.name && data == event_data(m_timeline.shown(), text.event)) return;
 	const std::size_t event = text.event;
 	apply([&](json::object& timeline) { return timeline_edit::set_event(timeline, event, time, name, data); });
 	if (m_event_text) m_event_text->generation = m_timeline.generation();
@@ -1153,7 +1159,7 @@ void edt::timeline_window_panel::draw_bezier(const scn::timeline_interp& interp,
 		if (ImGui::IsItemActivated()) {
 			// What was edited before is a record of its own.
 			m_timeline.commit_pending();
-			m_bezier_drag = bezier_drag{ interp.bezier, segments, handle };
+			m_bezier_drag = bezier_drag{ interp.bezier, segments, handle, m_timeline.generation() };
 		}
 		const bool dragged = m_bezier_drag && m_bezier_drag->handle == handle;
 		if (dragged && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
@@ -1161,9 +1167,11 @@ void edt::timeline_window_panel::draw_bezier(const scn::timeline_interp& interp,
 			std::array<float, 4> points = interp.bezier;
 			points[handle * 2] = std::clamp((mouse.x - origin.x) / side, 0.0f, 1.0f);
 			points[handle * 2 + 1] = std::clamp(k_bezier_high - (mouse.y - origin.y) / side * (k_bezier_high - k_bezier_low), k_bezier_low, k_bezier_high);
-			if (points != interp.bezier) write(points);
+			if (points != interp.bezier) {
+				write(points);
+				m_bezier_drag->generation = m_timeline.generation();
+			}
 		}
-		if (dragged && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) m_bezier_drag.reset();
 	}
 	ImGui::SetCursorScreenPos(origin);
 	ImGui::Dummy({ side, side });
@@ -1180,6 +1188,7 @@ void edt::timeline_window_panel::cancel_bezier_drag()
 	const bezier_drag cancelled = *m_bezier_drag;
 	m_bezier_drag.reset();
 	m_drag_cancelled = true;
+	if (cancelled.generation != m_timeline.generation()) return;
 	apply([&](json::object& timeline) { return timeline_edit::set_interps(timeline, cancelled.segments, bezier_json(cancelled.before)); });
 }
 

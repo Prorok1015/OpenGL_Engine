@@ -215,6 +215,8 @@ namespace edt
 			std::array<float, 4> before{};
 			std::vector<timeline_edit::key_ref> segments;
 			std::size_t handle = 0;
+			// As this gesture left the document: changed by anyone else, the indices are not these keys'.
+			std::uint64_t generation = 0;
 		};
 		std::optional<bezier_drag> m_bezier_drag;
 		bool m_drag_cancelled = false;

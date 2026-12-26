@@ -785,4 +785,30 @@ BOOST_FIXTURE_TEST_CASE(EscapeDuringABezierDrag_PutsItBack_AndKeepsTheSelection,
 	BOOST_TEST(panel.model().is_selected({ 0, 1 }));
 }
 
+BOOST_FIXTURE_TEST_CASE(AnOutsideEditDuringABezierDrag_IsNotOverwrittenByALaterEscape, window_fixture)
+{
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		json::object& timeline = shown.as_object();
+		return static_cast<bool>(edt::timeline_edit::set_interp(timeline, 0, 1,
+			json::object{ { "bezier", json::array{ 0.25, 0.25, 0.75, 0.75 } } }));
+	}));
+	document.commit_pending();
+	frames(2);
+	panel.model().select({ 0, 1 });
+	frames(3);
+	const auto handle = panel.bezier_handle_position(0);
+	BOOST_REQUIRE(handle.has_value());
+	move_to(*handle);
+	button(true);
+	move_to({ handle->x + 30.f, handle->y - 20.f });
+	json::object outside = document.own();
+	outside["duration"] = 3.0;
+	BOOST_REQUIRE(document.restore_own(outside));
+	frames(2);
+	button(false);
+	press(ImGuiKey_Escape);
+
+	BOOST_TEST((document.own() == outside));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
