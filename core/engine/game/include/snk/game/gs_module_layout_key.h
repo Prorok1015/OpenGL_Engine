@@ -13,6 +13,7 @@
 #include <snk/command/cmd_types.h>
 #include <snk/common/ds/ds_store.hpp>
 #include <snk/common/ds/ds_task_system.hpp>
+#include <snk/common/deprecated_use.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/desc/desc_dynamic.h>
 #include <snk/desc/desc_schema.h>
@@ -151,6 +152,7 @@ namespace gs
 
 		// The one list of the key, in order. A scn::type_list mixes in as its types written out (layout_part), so naming
 		// the list leaves the key as it was.
+		SNK_DEPRECATED_USE_BEGIN
 		using module_layout_types = scn::type_list<
 			// register_system builds the parts of an entry in module code: the desc, the access list and the instance its
 			// factory makes. The entry and the registry's map node are the engine's (system_registry::add, #785).
@@ -325,6 +327,7 @@ namespace gs
 			// The third-party types every module holds or passes: the registry of a world, a JSON value, a transform.
 			entt::registry, boost::json::value, glm::mat4,
 			interface_abi_revisions, third_party_versions>;
+		SNK_DEPRECATED_USE_END
 
 		template<class T, class List>
 		struct list_contains : std::false_type

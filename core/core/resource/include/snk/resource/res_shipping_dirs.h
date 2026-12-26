@@ -61,9 +61,4 @@ namespace core::res {
 	// remove_stale_scratch_dirs counts and leaves. Nothing there: success. Empty on success, else why not; what could be
 	// removed is gone.
 	SNK_API std::string remove_scratch_dir(const std::filesystem::path& folder);
-	// Removes `path` and what it holds by path, without entering a link inside (#1054, #1099): an entry swapped for a link
-	// between its check and its removal is not caught. False with `ec` set when something could not be removed.
-	[[deprecated("remove_scratch_dir or platform::beneath::remove_tree_beneath; remove at the next major of "
-		"SNK_MODULE_API_VERSION")]]
-	SNK_API bool remove_tree_without_following(const std::filesystem::path& path, std::error_code& ec);
 }

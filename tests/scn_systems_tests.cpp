@@ -8,7 +8,6 @@
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include "test_quad_geometry.hpp"
 #include <snk/scene/level/scn_node_index.h>
-#include <snk/scene/scn_animation.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_animation_job.h>
 #include <snk/scene/scn_component_catalog.h>
@@ -550,7 +549,7 @@ struct anim_fixture : systems_fixture
 		reg->emplace<scn::node_id_component>(model, scn::node_id_component{ { id } });
 		reg->emplace<scn::node_id_component>(moved, scn::node_id_component{ { id, 0xb } });
 		reg->emplace<scn::animation_collection_component>(model, scn::animation_collection_component{ { walk } });
-		BOOST_REQUIRE(scn::play_animation(*reg, model, "Walk"));
+		BOOST_REQUIRE(scn::play_timeline(*reg, model, walk.timeline.get_tag()));
 		return moved;
 	}
 

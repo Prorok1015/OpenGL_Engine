@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include <snk/common/deprecated_use.h>
 #include <snk/ecs/ecs_bus.hpp>
 #include <snk/ecs/ecs_system.h>
 #include <snk/scene/level/scn_context_set.h>
@@ -16,7 +17,8 @@
 #include <string>
 #include <vector>
 
-// play_animation (#563): game code switches the clip of a model with one call.
+// play_animation (#563): game code switches the clip of a model with one call. Deprecated, and tested until #1566 removes it.
+SNK_DEPRECATED_USE_BEGIN
 
 namespace {
 
@@ -379,3 +381,4 @@ BOOST_AUTO_TEST_CASE(ATimelineThatIsNoClipOfTheModel_TellsNothing)
 }
 
 BOOST_AUTO_TEST_SUITE_END()
+SNK_DEPRECATED_USE_END

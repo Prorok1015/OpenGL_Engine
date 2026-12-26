@@ -8,6 +8,7 @@
 #include <cmath>
 #include <string>
 
+SNK_DEPRECATED_USE_BEGIN
 std::string scn::animation_finished_json(const animation_finished& event)
 {
 	boost::json::object out;
@@ -19,6 +20,7 @@ std::string scn::animation_finished_json(const animation_finished& event)
 	out["clip"] = event.clip;
 	return boost::json::serialize(out);
 }
+SNK_DEPRECATED_USE_END
 
 bool scn::play_animation(entt::registry& reg, entt::entity entity, std::string_view clip_name, bool loop, float speed)
 {

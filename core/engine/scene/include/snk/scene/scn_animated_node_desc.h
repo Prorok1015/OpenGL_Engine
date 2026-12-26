@@ -1,13 +1,16 @@
 #pragma once
 #include <snk/desc/desc_base.hpp>
 #include <snk/scene/scn_ecs_assembler.h>
+#include <snk/common/deprecated_use.h>
 #include <snk/common/snk_api.h>
 
 namespace scn {
 
+	SNK_DEPRECATED_USE_BEGIN
 	// Marks a node as having animation channels.
 	// Placed by the importer on any node whose name appears in animation clip channels.
-	class SNK_API animated_node_desc : public desc::desc_base
+	class [[deprecated("a timeline finds its nodes without the mark; removed at the next major of SNK_MODULE_API_VERSION")]]
+	SNK_API animated_node_desc : public desc::desc_base
 	{
 	public:
 		static constexpr std::string_view __type = "animated_node_desc";
@@ -31,5 +34,6 @@ namespace scn {
 
 	void assemble_animated_node(entt::registry& reg, entt::entity e,
 	                            const animated_node_desc& desc, std::string_view name);
+	SNK_DEPRECATED_USE_END
 
 } // namespace scn

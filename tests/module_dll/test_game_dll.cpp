@@ -3,6 +3,7 @@
 #include <snk/audio/aud_audio.h>
 #include <snk/command/cmd_types.h>
 #include <snk/common/ds/ds_store.hpp>
+#include <snk/common/deprecated_use.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/desc/desc_describe_ops.h>
 #include <snk/desc/desc_schema_desc.h>
@@ -213,6 +214,7 @@ void dll_move(entt::view<entt::get_t<dll_game::dll_component>> view)
 	}
 }
 
+SNK_DEPRECATED_USE_BEGIN
 void dll_animate(entt::registry& reg, entt::view<entt::get_t<const scn::animation_collection_component>> models)
 {
 	for (auto&& [model, clips] : models.each()) {
@@ -235,6 +237,7 @@ void dll_back_to_idle(entt::registry& reg, const ecs::event_reader<scn::animatio
 		if (reg.valid(e.payload.entity)) scn::play_animation(reg, e.payload.entity, "idle");
 	}
 }
+SNK_DEPRECATED_USE_END
 
 void dll_timeline_heard(entt::registry& reg, const ecs::event_reader<scn::timeline_event>& events,
 	const ecs::event_reader<scn::timeline_finished>& finished)

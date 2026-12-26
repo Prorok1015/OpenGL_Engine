@@ -8,7 +8,6 @@
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_prefab_spawn.h>
 #include <snk/scene/level/scn_world_desc.h>
-#include <snk/scene/scn_animation.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_model.h>
@@ -160,7 +159,7 @@ BOOST_AUTO_TEST_CASE(Spawn_EveryModel_PlaysItsClipOnItsOwnBones_AsItsInstanceSay
 	BOOST_TEST(position_of(hand_of(standing)).x == 1.0f);
 	BOOST_TEST(position_of(hand_of(walking)).x == 2.0f);
 
-	BOOST_REQUIRE(scn::play_animation(*reg, standing, "Walk"));
+	BOOST_REQUIRE(scn::play_timeline(*reg, standing, walk.timeline.get_tag()));
 	step();
 	BOOST_TEST(position_of(hand_of(standing)).x == 2.0f);
 	lvl.clear(); // the worlds go before the catalog they play against
