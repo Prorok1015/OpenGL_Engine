@@ -1648,7 +1648,7 @@ jobs:
             timeout 420 python3 tools/headless_mcp_smoke.py --editor "$EDITOR_BIN" \
             --stderr "$err" --timeline tools/headless/card_glow -- --config Editor/config/editor.cfg \
             --set editor/startup_level levels/flip_cards.desc || rc=$?
-          tail -30 "$err" "$err.window" || true
+          tail -n 30 "$err" "$err.window" || true
           if [ "$rc" -ne 0 ]; then echo "::error::the MCP timeline smoke failed (rc $rc, 124 = timed out)"; exit 1; fi
           if grep -E '\[(error|critical)\]' "$err" "$err.window"; then echo "::error::errors in the headless MCP timeline log"; exit 1; fi
 

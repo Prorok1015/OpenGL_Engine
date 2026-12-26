@@ -422,10 +422,15 @@ def preview_timeline(session, first_id, timeout):
             time.sleep(0.5)
 
     def picture():
-        result = session.request(next_id(), "tools/call", {"name": "viewport_capture", "arguments": {"max_side": 320}})
-        if result.get("isError"):
-            raise SmokeFailure(f"viewport_capture answered with an error: {result}")
-        return json.dumps(result.get("content"), sort_keys=True)
+        deadline = session.deadline(timeout)
+        while True:
+            result = session.request(next_id(), "tools/call", {"name": "viewport_capture", "arguments": {"max_side": 320}})
+            if not result.get("isError"):
+                return json.dumps(result.get("content"), sort_keys=True)
+            # The window has not drawn its viewport yet.
+            if "has no render target yet" not in json.dumps(result) or time.monotonic() > deadline:
+                raise SmokeFailure(f"viewport_capture answered with an error: {result}")
+            time.sleep(0.25)
 
     def settled(wanted, what):
         deadline = session.deadline(timeout)
