@@ -52,7 +52,7 @@ void frame_upload_pass::execute(render_context &context,
   std::size_t object_count = 0;
   std::size_t bone_count = 0;
   for (const auto &packet : packets) {
-    object_count += packet.opaque_draws.size() + packet.transparent_draws.size();
+    object_count += packet.opaque_draws.size() + packet.transparent_draws.size() + packet.shadow_draws.size();
     bone_count += packet.bones.matrices.size();
   }
 
@@ -60,6 +60,14 @@ void frame_upload_pass::execute(render_context &context,
   objects.reserve(object_count);
   std::pmr::vector<glm::mat4> bones(ds::frame_allocator());
   bones.reserve(bone_count);
+
+  // Every geometry of the frame is asked for, drawn or not: a mesh left out of this view (#2047) is loaded when it first
+  // appears and is not let go of as one nothing draws, so turning the camera costs no upload.
+  for (const auto &packet : packets) {
+    for (const res::tag &geometry : packet.geometries) {
+      if (geometry.is_valid()) context.geometry(geometry);
+    }
+  }
 
   for (auto &packet : packets) {
     packet.object_base = static_cast<uint32_t>(objects.size());
@@ -71,6 +79,9 @@ void frame_upload_pass::execute(render_context &context,
       objects.push_back(object_of(context, packet, dc));
     }
     for (const auto &dc : packet.transparent_draws) {
+      objects.push_back(object_of(context, packet, dc));
+    }
+    for (const auto &dc : packet.shadow_draws) {
       objects.push_back(object_of(context, packet, dc));
     }
   }

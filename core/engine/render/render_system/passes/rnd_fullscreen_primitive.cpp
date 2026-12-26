@@ -154,7 +154,9 @@ namespace
 			if (!input) {
 				return { 0.f, 0.f, static_cast<float>(viewport.z), static_cast<float>(viewport.w) };
 			}
-			const auto& extent = drv.info(input).data.extent;
+			const auto& header = drv.info(input);
+			const auto& extent = header.data.extent;
+			if (header.fixed_extent) return { 0.f, 0.f, static_cast<float>(extent.width), static_cast<float>(extent.height) };
 			return glm::vec4{ rnd::view_rect_in({ static_cast<int>(extent.width), static_cast<int>(extent.height) }, viewport) };
 		}
 

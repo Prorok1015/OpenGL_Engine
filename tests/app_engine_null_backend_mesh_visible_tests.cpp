@@ -2,9 +2,16 @@
 #include "null_engine_fixture.hpp"
 #include <snk/render/rnd_frame_context.h>
 #include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/rnd_render_system.h>
+#include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_world.h>
+#include <snk/config/cfg_variables.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
+#include <glm/gtc/matrix_transform.hpp>
 #include <functional>
+#include <string>
 #include <vector>
 
 // #560: the render data extractor draws a mesh only while it has scn::renderable (scn::set_visible).
@@ -19,6 +26,11 @@ struct mesh_ref
 
 struct mesh_visible_fixture : test_util::null_engine_fixture
 {
+	// The variable outlives the fixture, and an engine name keeps no config layers to clear: the value is put back.
+	~mesh_visible_fixture() { allow_shadow_maps(4); }
+
+	static void allow_shadow_maps(int count) { cfg::set_variable("render/max_shadow_maps", std::to_string(count)); }
+
 	mesh_ref first_drawn_mesh()
 	{
 		mesh_ref out;
@@ -43,6 +55,25 @@ struct mesh_visible_fixture : test_util::null_engine_fixture
 			draws += packet.opaque_draws.size() + packet.transparent_draws.size();
 		}
 		return draws;
+	}
+
+	// The cameras of the level name no pipeline: give them one that has a shadow pass, and draw until it is built.
+	void draw_shadow_maps()
+	{
+		const res::tag tag{ res::tag::memory, "fixture_pipelines/casters.pipeline.desc" };
+		const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"targets":{)"
+			R"("shadow":{"format":"D32F","size":"fixed","resolution":64,"sampler":{"filter":"linear","compare":true}},)"
+			R"("depth":{"format":"D32","size":"view","camera":"depth_target"}},"passes":[)"
+			R"({"name":"map","__parent":"engine://passes/depth_prepass.pass.desc","filter":{"queue":"shadow"},)"
+			R"("targets":{"depth":{"name":"shadow","load":"clear"}}},)"
+			R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","when":{"view":{"target_is_texture":false}}},)"
+			R"({"name":"texture_depth","__parent":"engine://passes/depth_prepass.pass.desc","when":{"view":{"target_is_texture":true}}},)"
+			R"({"name":"texture","__parent":"engine://passes/opaque_texture.pass.desc","when":{"view":{"target_is_texture":true}}}]})";
+		const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(storage.require<res::resource_system>().store(tag, { bytes, bytes + text.size() }));
+		storage.require<rnd::render_system>().set_default_pipeline(tag);
+		test_util::pump(tasks);
+		BOOST_REQUIRE(run_frames(3) == 3);
 	}
 
 	// before[i] runs ahead of the extract stage of frame i; the draws of every frame are counted right behind it.
@@ -92,6 +123,148 @@ BOOST_AUTO_TEST_CASE(AMeshWithoutTheRenderableMark_IsNotInTheRenderData_AndComes
 	BOOST_TEST(draws[0] > 0u);
 	BOOST_TEST(draws[1] < draws[0]);
 	BOOST_TEST(draws[2] == draws[0]);
+}
+
+// #2047: what the camera cannot see is not drawn.
+BOOST_AUTO_TEST_CASE(AMeshOutOfTheCamerasView_IsNotInTheRenderData)
+{
+	load_quads_level();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const glm::mat4 home = mesh.reg->get<scn::world_transform>(mesh.ent).world;
+	const auto put = [&](float x) {
+		auto& world = mesh.reg->get<scn::world_transform>(mesh.ent).world;
+		world = home;
+		world[3][0] += x;
+	};
+
+	const std::vector<std::size_t> draws = draws_per_frame({ nullptr, [&] { put(1.0e6f); }, [&] { put(0.f); } });
+	BOOST_REQUIRE(draws.size() == 3u);
+	BOOST_TEST(draws[1] < draws[0]);
+	BOOST_TEST(draws[2] == draws[0]);
+}
+
+// #2038: what casts is drawn into the shadow list, and nothing is while no light casts.
+BOOST_AUTO_TEST_CASE(ACastingLight_ListsTheCasters_AndAnyOtherListsNone)
+{
+	load_quads_level();
+	draw_shadow_maps();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	std::vector<std::size_t> casters;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("shadow_casters", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		std::size_t count = 0;
+		for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+			count += packet.shadow_draws.size();
+		}
+		casters.push_back(count);
+	});
+	BOOST_REQUIRE(run_frames(1) == 1);
+	const auto lit = mesh.reg->create();
+	auto& light = mesh.reg->emplace<scn::directional_light>(lit);
+	light.direction = { 0.f, -1.f, -1.f, 0.f };
+	light.cast_shadows = true;
+	BOOST_REQUIRE(run_frames(1) == 1);
+	stages.remove_stage("shadow_casters");
+	BOOST_REQUIRE(casters.size() == 2u);
+	BOOST_TEST(casters[0] == 0u);
+	BOOST_TEST(casters[1] > 0u);
+}
+
+// #1878: a light shines as its node is turned, and its shadows fall the same way.
+BOOST_AUTO_TEST_CASE(ATurnedLightNode_CastsAlongTheTurnedDirection)
+{
+	load_quads_level();
+	draw_shadow_maps();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const auto lit = mesh.reg->create();
+	mesh.reg->emplace<scn::world_transform>(lit).world = glm::rotate(glm::mat4{ 1.f }, glm::radians(90.f), glm::vec3{ 0.f, 1.f, 0.f });
+	auto& light = mesh.reg->emplace<scn::directional_light>(lit);
+	light.direction = { 0.f, -1.f, -1.f, 0.f };
+	light.cast_shadows = true;
+	std::vector<glm::vec3> cast_along;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("shadow_maps", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+			if (!packet.shadow) continue;
+			const glm::mat4& view = packet.shadow->view;
+			cast_along.push_back(-glm::vec3{ view[0][2], view[1][2], view[2][2] });
+		}
+	});
+	BOOST_REQUIRE(run_frames(1) == 1);
+	stages.remove_stage("shadow_maps");
+	BOOST_REQUIRE(!cast_along.empty());
+	const glm::vec3 turned = glm::normalize(glm::vec3{ -1.f, -1.f, 0.f });
+	for (const glm::vec3& along : cast_along) BOOST_TEST(glm::dot(along, turned) > 0.999f);
+}
+
+BOOST_AUTO_TEST_CASE(PastTheLimitOfMaps_ACameraDrawsWithoutShadows)
+{
+	load_quads_level();
+	draw_shadow_maps();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const auto lit = mesh.reg->create();
+	auto& light = mesh.reg->emplace<scn::directional_light>(lit);
+	light.direction = { 0.f, -1.f, -1.f, 0.f };
+	light.cast_shadows = true;
+	std::size_t with_shadow = 0;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("shadow_maps", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		with_shadow = 0;
+		for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+			with_shadow += packet.shadow ? 1 : 0;
+		}
+	});
+	BOOST_REQUIRE(run_frames(1) == 1);
+	BOOST_REQUIRE(with_shadow > 0u);
+	allow_shadow_maps(0);
+	BOOST_REQUIRE(run_frames(1) == 1);
+	stages.remove_stage("shadow_maps");
+	allow_shadow_maps(4);
+	BOOST_TEST(with_shadow == 0u);
+}
+
+// A camera on request past the limit keeps its picture until there is a map for it, and then draws once more.
+BOOST_AUTO_TEST_CASE(ACameraOnRequestPastTheLimit_WaitsForAMap_WithoutDrawingEveryFrame)
+{
+	load_quads_level();
+	draw_shadow_maps();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const auto lit = mesh.reg->create();
+	auto& light = mesh.reg->emplace<scn::directional_light>(lit);
+	light.direction = { 0.f, -1.f, -1.f, 0.f };
+	light.cast_shadows = true;
+	// Only a camera that draws into a texture waits for a request: that of a window is drawn every frame.
+	for (const entt::entity camera : mesh.reg->view<scn::camera_component>()) {
+		auto& component = mesh.reg->get<scn::camera_component>(camera);
+		component.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, 64, 64 } };
+		component.color_targets.clear();
+		component.color_targets.push_back(res::tag{ res::tag::memory, "casters/colour" });
+		component.depth_target = res::tag{ res::tag::memory, "casters/depth" };
+		mesh.reg->get_or_emplace<scn::camera_pipeline>(camera).refresh = scn::camera_refresh::on_request;
+	}
+	allow_shadow_maps(0);
+	BOOST_REQUIRE(run_frames(12) == 12);
+
+	std::size_t drawn = 0;
+	std::size_t with_shadow = 0;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("shadow_maps", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+			++drawn;
+			with_shadow += packet.shadow ? 1 : 0;
+		}
+	});
+	BOOST_REQUIRE(run_frames(3) == 3);
+	BOOST_TEST(drawn == 0u);
+	allow_shadow_maps(4);
+	BOOST_REQUIRE(run_frames(3) == 3);
+	stages.remove_stage("shadow_maps");
+	BOOST_TEST(with_shadow > 0u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

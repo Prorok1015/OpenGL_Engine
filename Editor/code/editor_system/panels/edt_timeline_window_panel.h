@@ -1,6 +1,7 @@
 #pragma once
 #include "edt_data_document_panel.h"
 #include "edt_timeline_node_preview.h"
+#include "edt_timeline_targets.h"
 #include "edt_timeline_settings.h"
 #include "edt_timeline_window_model.h"
 #include <boost/json/object.hpp>
@@ -8,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -47,17 +49,34 @@ namespace edt
 			std::function<std::optional<timeline_node_preview::target>()> selected;
 			// The clip as it is now, as a file holds it.
 			std::function<std::vector<std::byte>()> bytes;
+			// What "+ Track" and "Animate" offer (timeline_offer_of).
+			std::function<timeline_offer(const scn::timeline_desc& clip)> targets;
 			// The name of the node at `target` under the object the window works with: empty when it has none or there is no
 			// such node, nullopt when there is no object.
 			std::function<std::optional<std::string>(const std::vector<std::string>& target)> node_name = nullptr;
 		};
 		void set_preview_port(preview_port port) { m_preview = std::move(port); }
+		// Shared by the windows, so keys are pasted from one clip into another.
+		void set_clipboard(std::shared_ptr<timeline_clipboard> clipboard) { m_clipboard = std::move(clipboard); }
+		// A track for `field` of `node` with its first key at the cursor, shown selected. False: refused (refusal()).
+		bool add_track(const timeline_target_node& node, const timeline_target_field& field);
+		// The item of the Inspector's "Animate" for this window's clip and the field of the node at `path`, `component` as the
+		// Inspector names it. True: a track was added.
+		bool draw_animate_item(const std::vector<std::uint64_t>& path, std::string_view component, std::string_view pointer);
 		// Why the last edit was refused; empty: it was not.
 		const std::string& refusal() const { return m_refusal; }
 		// Where the last frame drew them, in screen coordinates; nullopt: not drawn.
 		std::optional<point> key_position(key_id key) const;
 		std::optional<point> lane_position(std::size_t track, float time) const;
 		std::optional<point> ruler_position(float time) const;
+		std::optional<point> event_position(std::size_t event) const;
+		std::optional<point> events_lane_position(float time) const;
+		// The selected event's name (0) and data (1) fields.
+		std::optional<point> event_field_position(std::size_t field) const;
+		// What the data field of the selected event holds, written or not.
+		std::string event_data_text() const;
+		// The handle (0 or 1) of the bezier graph.
+		std::optional<point> bezier_handle_position(std::size_t handle) const;
 
 	protected:
 		void draw_body() override;
@@ -91,6 +110,8 @@ namespace edt
 			std::optional<float> shift{};
 			// A press on one of several selected keys that moves nothing selects that one.
 			std::optional<key_id> only{};
+			// The drag moves this event, not keys.
+			std::optional<std::size_t> event{};
 		};
 
 		// `own_edit`: the change since the last read is this window's, so the selection still names the same keys.
@@ -100,6 +121,10 @@ namespace edt
 		void draw_clip_header(bool read_only);
 		void draw_ruler(float names_width, float width);
 		void draw_preview_bar();
+		void draw_add_track(bool read_only);
+		void draw_target_node(std::size_t at);
+		// Adds a track with the value the field holds now, at the cursor of now.
+		bool add_track_of(const std::vector<std::uint64_t>& path, const std::string& component, const std::string& pointer);
 		void draw_names_hint();
 		// The live preview follows the document and the cursor.
 		void follow_preview();
@@ -118,7 +143,22 @@ namespace edt
 
 		template<typename Operation>
 		bool apply(Operation&& operation);
-		bool put_tracks(const boost::json::object& timeline);
+		// Takes one list ("tracks" or "events") of `timeline` into the document.
+		bool put_list(const boost::json::object& timeline, std::string_view list);
+		void handle_events_lane(bool read_only, point mouse);
+		void draw_event_panel(bool read_only);
+		void draw_interp();
+		void draw_bezier(const scn::timeline_interp& interp, const std::vector<timeline_edit::key_ref>& segments);
+		void copy_keys();
+		void cut_keys();
+		void paste_keys();
+		// The paste that was refused for the end of the clip, with the clip made longer: one record.
+		void draw_extend_and_paste();
+		// Why the last edit was refused; the offer to lengthen the clip for a paste belongs to its own refusal only.
+		void refuse(std::string why);
+		// Writes what was typed into the event's fields to the event it was typed for.
+		void commit_event_text();
+		void cancel_bezier_drag();
 
 		data_document& m_timeline;
 		timeline_window_model m_model;
@@ -136,10 +176,49 @@ namespace edt
 		float m_ruler_y = 0.0f;
 		snap_port m_snap;
 		preview_port m_preview;
+		// What the "+ Track" menu shows, taken when it opens.
+		timeline_offer m_offer;
+		timeline_offer m_animate_offer;
+		std::uint64_t m_animate_generation = 0;
+		std::optional<std::size_t> m_reveal_track;
 		std::uint64_t m_published_generation = 0;
 		double m_published_at = 0.0;
 		float m_shown_time = 0.0f;
 		std::optional<key_drag> m_drag;
+		std::shared_ptr<timeline_clipboard> m_clipboard = std::make_shared<timeline_clipboard>();
+		struct refused_paste
+		{
+			float time = 0.0f;
+			float duration = 0.0f;
+		};
+		std::optional<refused_paste> m_refused_paste;
+		std::vector<std::pair<std::size_t, point>> m_event_marks;
+		float m_events_y = 0.0f;
+		// The fields of the selected event as they are typed: of the event they were opened for.
+		struct event_text
+		{
+			std::size_t event = 0;
+			// The document they were read from: changed by anyone else, the index may name another event.
+			std::uint64_t generation = 0;
+			std::string name{};
+			std::string data{};
+			// Why the data is not written; the text stays as typed.
+			std::string data_error{};
+			bool name_typed = false;
+			bool data_typed = false;
+		};
+		std::optional<event_text> m_event_text;
+		std::array<std::optional<point>, 2> m_event_fields;
+		std::array<std::optional<point>, 2> m_bezier_handles;
+		struct bezier_drag
+		{
+			std::array<float, 4> before{};
+			std::vector<timeline_edit::key_ref> segments;
+			std::size_t handle = 0;
+			// As this gesture left the document: changed by anyone else, the indices are not these keys'.
+			std::uint64_t generation = 0;
+		};
+		std::optional<bezier_drag> m_bezier_drag;
 		bool m_drag_cancelled = false;
 		std::optional<box_corner> m_box_from;
 		// Every open row, also the ones scrolled out, with y from the top of the content.
