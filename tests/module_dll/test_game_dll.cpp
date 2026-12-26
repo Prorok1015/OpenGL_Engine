@@ -1,5 +1,6 @@
 #include "test_game_dll_api.h"
 #include <snk/application/app_module_entry.h>
+#include <snk/audio/aud_audio.h>
 #include <snk/command/cmd_types.h>
 #include <snk/common/ds/ds_store.hpp>
 #include <snk/desc/desc_base.hpp>
@@ -67,6 +68,13 @@ void request_once(entt::registry& reg, std::string_view level)
 
 void dll_menu(entt::registry& reg) { request_once(reg, dll_game::round_tag); }
 void dll_pause(entt::registry& reg) { scn::request_pause(reg, dll_game::pause_reason); }
+
+void dll_sound(entt::registry& reg)
+{
+	const aud::voice_id voice = aud::play(reg, res::tag{ std::string{ dll_game::sound_tag } }, { .volume = 0.5f });
+	aud::stop(reg, voice, 0.25f);
+	reg.emplace<dll_game::dll_component>(reg.create(), dll_game::dll_component{ static_cast<int>(voice.value) });
+}
 
 void dll_arena_blob(entt::registry& reg)
 {
@@ -389,6 +397,7 @@ private:
 		layer.systems().register_system<&dll_read_config>(std::string{ dll_game::config_system_name });
 		layer.systems().register_system<&dll_menu>(std::string{ dll_game::menu_system_name });
 		layer.systems().register_system<&dll_pause>(std::string{ dll_game::pause_system_name });
+		layer.systems().register_system<&dll_sound>(std::string{ dll_game::sound_system_name });
 		layer.systems().register_system<&dll_round>(std::string{ dll_game::round_system_name });
 		layer.systems().register_system<&dll_arena_blob>(std::string{ dll_game::arena_blob_system_name });
 		layer.systems().register_system<&dll_result>(std::string{ dll_game::result_system_name });

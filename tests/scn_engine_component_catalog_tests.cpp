@@ -47,7 +47,7 @@ namespace
 				{"__id":"00000000000000a4","name":"Sky","components":{"sky":{"__type":"skybox_desc"}}},
 				{"__id":"00000000000000a5","name":"Mesh","components":{"mesh":{"__type":"mesh_node_desc"},
 					"skin":{"__type":"skinning_desc","bone_count":2}}},
-				{"__id":"00000000000000a6","name":"Object","components":{"object":{"__type":"object_desc"}}},
+				{"__id":"00000000000000a6","name":"Object","components":{"object":{"__type":"object_desc"},"sound":{"__type":"audio_source_desc"}}},
 				{"__id":"00000000000000a7","name":"Bone","components":{"bone":{"__type":"bone_desc"}}},
 				{"__id":"00000000000000a8","name":"Animator","components":{"clips":{"__type":"animation_collection_desc"}}},
 				{"__id":"00000000000000a9","name":"Animated","components":{"node":{"__type":"animated_node_desc"}}},
