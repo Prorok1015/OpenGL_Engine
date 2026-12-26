@@ -1,0 +1,43 @@
+name: Probe 2023
+# Temporary (#2023): not for merging.
+on:
+  push:
+    branches: [probe/2023-code-page]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: snake-windows-x64-Release
+          run-id: 51793192002
+          github-token: ${{ github.token }}
+          path: dist
+      - name: The standard library alone
+        run: |
+          cl -nologo -std:c++20 -EHsc -utf-8 probe/std_path.cpp -Fe:std_path.exe
+          python probe/run.py std
+      - name: The release editor
+        if: always()
+        run: |
+          mkdir -p main && 7z x -y -omain dist/Snake-*-windows-x64.zip > /dev/null
+          python probe/run.py editor
+      - name: The packaged game
+        if: always()
+        run: python probe/run.py game
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-logs
+          path: logs
