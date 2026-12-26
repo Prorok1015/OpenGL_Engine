@@ -4,6 +4,7 @@
 #include "edt_data_document.h"
 #include "edt_agent_sessions.h"
 #include "edt_timeline_commands.h"
+#include "edt_timeline_edit.h"
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
@@ -67,7 +68,7 @@ namespace
 			ports.gesture_active = [this] { return gesture; };
 			ports.locked = [this] { return playing; };
 			ports.session_edit = [this](edt::data_document& clip, const cmd::origin& from, const std::function<bool()>& edit) {
-				return sessions.edit_document(clip, from, edit);
+				return sessions.edit_document(clip, from, edit, &edt::timeline_edit::problems_of);
 			};
 			sessions.set_document_busy([this](const edt::data_document&) { return typing; });
 			registrations = edt::register_timeline_commands(commands, std::move(ports));
@@ -390,6 +391,64 @@ BOOST_AUTO_TEST_CASE(ASessionsClipThatWasClosed_IsUnavailableToItsRollback)
 	const json::object entry = undone.value.as_object().at("documents").as_array()[0].as_object();
 	BOOST_TEST(entry.at("closed").as_bool());
 	BOOST_TEST(entry.at("unavailable").to_number<int>() == 1);
+}
+
+// A rollback never leaves a clip that cannot be saved: a person's key or event past the old duration stops it.
+BOOST_AUTO_TEST_CASE(ASessionsDuration_StaysWhileAPersonsKeyOrEventNeedsIt)
+{
+	for (const bool event : { false, true }) {
+		BOOST_TEST_CONTEXT((event ? "event" : "key")) {
+			const std::string name = event ? "event.anim.desc" : "key.anim.desc";
+			write(name, k_clip);
+			const json::object source{ { "source", json::string("res://" + name) } };
+			BOOST_REQUIRE(session("agent.session.begin", { { "label", "Longer" } }).ok);
+			json::object longer = source;
+			longer["duration"] = 10.0;
+			generation_of(run("timeline.clip.set", longer));
+			BOOST_REQUIRE(document->edit([event](json::value& shown) {
+				json::object& clip = shown.as_object();
+				if (event) {
+					clip["events"] = json::array{ json::object{ { "time", 8.0 }, { "name", "late" } } };
+				} else {
+					clip.at("tracks").as_array()[0].as_object().at("times").as_array().back() = 8.0;
+				}
+				return true;
+			}));
+			document->commit_pending();
+
+			const cmd::result undone = session("agent.session.rollback");
+			BOOST_REQUIRE_MESSAGE(undone.ok, undone.error);
+			const json::object entry = undone.value.as_object().at("documents").as_array()[0].as_object();
+			BOOST_TEST(entry.at("rolled_back").to_number<int>() == 0);
+			BOOST_REQUIRE(entry.contains("stopped_at"));
+			BOOST_TEST(std::string(entry.at("stopped_at").as_object().at("key").as_string()) == "/duration");
+			BOOST_TEST(edt::timeline_edit::problems_of(document->own()).empty());
+			BOOST_REQUIRE(session("agent.session.end").ok);
+			document = nullptr;
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(ASessionsClosedClips_AreEachNamed)
+{
+	write("second.anim.desc", k_clip);
+	BOOST_REQUIRE(session("agent.session.begin", { { "label", "Two" } }).ok);
+	generation_of(run("timeline.event.set", { { "time", 0.25 }, { "name", "a" } }));
+	const edt::document_id first = document->id();
+	generation_of(run("timeline.event.set", { { "source", "res://second.anim.desc" }, { "time", 0.25 }, { "name", "a" } }));
+	documents.close(first);
+	documents.close(document->id());
+	document = nullptr;
+
+	const cmd::result undone = session("agent.session.rollback");
+	BOOST_REQUIRE_MESSAGE(undone.ok, undone.error);
+	std::vector<std::string> named;
+	for (const json::value& entry : undone.value.as_object().at("documents").as_array()) {
+		BOOST_TEST(entry.as_object().at("closed").as_bool());
+		named.emplace_back(entry.as_object().at("source").as_string());
+	}
+	std::ranges::sort(named);
+	BOOST_TEST((named == std::vector<std::string>{ "res://clip.anim.desc", "res://second.anim.desc" }));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

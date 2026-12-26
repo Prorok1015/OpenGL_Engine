@@ -66,7 +66,8 @@ namespace {
 		"label":{"type":"string"},
 		"group":{"type":"integer","description":"the history group of the current step"},
 		"steps":{"type":"integer","description":"steps of the session: checkpoints + 1"},
-		"records":{"type":"integer","description":"undo records of the session in the history"}},"required":["open"]})json";
+		"records":{"type":"integer","description":"undo records of the session in the history of the scene"},
+		"documents":{"type":"integer","description":"data documents the session edited"}},"required":["open"]})json";
 }
 
 std::vector<edt::registration> edt::agent_sessions::register_commands(cmd::command_registry& commands)
@@ -104,7 +105,7 @@ std::vector<edt::registration> edt::agent_sessions::register_commands(cmd::comma
 		R"json({"type":"object","properties":{
 			"rolled_back":{"type":"integer"},"remaining":{"type":"integer","description":"edits still applied: the rollback stopped before them"},
 			"unavailable":{"type":"integer","description":"edits that went over the history limit and stay applied"},
-			"open":{"type":"boolean","description":"the session is still open: it stopped at a conflict"},
+			"open":{"type":"boolean","description":"the session is still open: it stopped at a conflict, or a person is editing a document of it"},
 			"failed":{"type":"boolean","description":"undoing threw: the history was cleared"},
 			"stopped_at":{"type":"object","properties":{"key":{"type":"string"},"label":{"type":"string","description":"the label of the later edit in the way: a person's, or a step of another session"},
 				"ref":{"type":"object","description":"the node, as node.get takes it"}},"required":["key"]},
@@ -157,7 +158,8 @@ void edt::agent_sessions::close_document_groups(const session& from)
 	}
 }
 
-bool edt::agent_sessions::edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit)
+bool edt::agent_sessions::edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit,
+	data_document_problems problems)
 {
 	session* current = find(from);
 	if (!current) return edit();
@@ -166,7 +168,8 @@ bool edt::agent_sessions::edit_document(data_document& document, const cmd::orig
 		return s.document == document.id() && s.group == open && s.loads == document.loads();
 	});
 	if (step == current->documents.end()) {
-		current->documents.push_back({ document.id(), document.begin_group(current->label, from), document.loads(), 0 });
+		current->documents.push_back({ document.id(), document.begin_group(current->label, from), document.loads(), 0,
+			std::string{ document.source().view() }, std::move(problems) });
 		step = std::prev(current->documents.end());
 	}
 	if (!edit()) {
@@ -255,7 +258,7 @@ cmd::result edt::agent_sessions::rollback(const cmd::call& call)
 		// The steps before the one it stopped in were not reached: all of their edits are still there.
 		const auto& history = scene.history();
 		for (std::size_t g = 0; g + 1 < current->groups.size(); ++g) {
-			for (const history_record& record : history.records()) {
+			for (const history_record& record : std::span{ history.records().data(), history.position() }) {
 				if (record.group == current->groups[g]) {
 					remaining += record.changes.size();
 				}
@@ -269,6 +272,7 @@ cmd::result edt::agent_sessions::rollback(const cmd::call& call)
 	if (!documents.empty()) out["documents"] = std::move(documents);
 	if (failed) {
 		// The history is gone, and the session with it.
+		close_document_groups(*current);
 		m_sessions.erase(key_of(call.from));
 		out["failed"] = true;
 		out["open"] = false;
@@ -315,20 +319,22 @@ json::array edt::agent_sessions::rollback_documents(session& from, bool& blocked
 		std::optional<rollback_result> stopped;
 		const bool busy = document && m_document_busy && m_document_busy(*document);
 		std::vector<document_step> kept;
+		std::string source;
 		for (auto step = from.documents.rbegin(); step != from.documents.rend(); ++step) {
 			if (step->document != id) continue;
+			source = step->source;
 			if (!document || step->loads != document->loads()) {
 				closed = true;
 				unavailable += step->edits;
 			} else if (busy || stopped) {
-				for (const history_record& record : document->history().records()) {
+				for (const history_record& record : std::span{ document->history().records().data(), document->history().position() }) {
 					if (record.group == step->group) remaining += record.changes.size();
 				}
 				unavailable += document->history().evicted(step->group);
 				kept.push_back(*step);
 				waits = true;
 			} else if (step->edits > 0) {
-				const rollback_result undone = document->rollback_group(step->group);
+				const rollback_result undone = document->rollback_group(step->group, step->problems);
 				rolled_back += undone.rolled_back;
 				remaining += undone.remaining;
 				unavailable += undone.unavailable;
@@ -345,7 +351,7 @@ json::array edt::agent_sessions::rollback_documents(session& from, bool& blocked
 		blocked = blocked || waits;
 
 		json::object entry{ { "rolled_back", rolled_back }, { "remaining", remaining }, { "unavailable", unavailable } };
-		if (document) entry["source"] = json::string(document->source().view());
+		entry["source"] = json::string(source);
 		if (closed) entry["closed"] = true;
 		if (busy) entry["busy"] = true;
 		if (failed) entry["failed"] = true;
@@ -366,7 +372,11 @@ cmd::result edt::agent_sessions::get(const cmd::call& call)
 	for (const history_record& record : scene_of(m_documents).history().records()) {
 		if (std::ranges::find(current->groups, record.group) != current->groups.end()) ++records;
 	}
+	std::vector<std::uint64_t> documents;
+	for (const document_step& step : current->documents) {
+		if (std::ranges::find(documents, step.document) == documents.end()) documents.push_back(step.document);
+	}
 	return cmd::result::success(json::object{
 		{ "open", true }, { "label", json::string(current->label) }, { "group", current->groups.back() },
-		{ "steps", current->groups.size() }, { "records", records } });
+		{ "steps", current->groups.size() }, { "records", records }, { "documents", documents.size() } });
 }

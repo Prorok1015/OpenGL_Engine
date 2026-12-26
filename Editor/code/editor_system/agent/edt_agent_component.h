@@ -75,7 +75,8 @@ namespace edt
 		agent_access* access() { return m_access.get(); }
 		agent_server* server() { return m_server.get(); }
 		// agent_sessions::edit_document; runs the edit as it is once shutdown() ran.
-		bool edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit);
+		bool edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit,
+			std::function<std::vector<std::string>(const boost::json::object&)> problems);
 		// The person's switch for the agent server's HTTP transport (the agents window, #449): on (a new token and connection
 		// file; a different port restarts it) or off (every session ends and is reported). The choice is kept in
 		// edt://settings/agent_server.json, only when it took effect. False when the port cannot be bound.

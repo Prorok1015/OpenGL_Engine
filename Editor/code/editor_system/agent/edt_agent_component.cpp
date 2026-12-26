@@ -161,9 +161,10 @@ void edt::agent_component::build()
 	m_server = std::make_unique<agent_server>(commands, m_ports.tasks, *m_access, std::move(options));
 }
 
-bool edt::agent_component::edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit)
+bool edt::agent_component::edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit,
+	std::function<std::vector<std::string>(const boost::json::object&)> problems)
 {
-	return m_sessions ? m_sessions->edit_document(document, from, edit) : edit();
+	return m_sessions ? m_sessions->edit_document(document, from, edit, std::move(problems)) : edit();
 }
 
 edt::agent_component::~agent_component()

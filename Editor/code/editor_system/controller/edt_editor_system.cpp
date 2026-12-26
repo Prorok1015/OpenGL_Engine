@@ -1,5 +1,6 @@
 #include "edt_editor_system.h"
 #include "edt_timeline_commands.h"
+#include "edt_timeline_edit.h"
 #include "edt_instance_material.h"
 #include "edt_font_status.h"
 #include "edt_text_commands.h"
@@ -836,7 +837,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		timeline_ports.person_is_typing = [this](const data_document& clip) { return m_asset_open->data_documents().person_is_typing_in(clip.id()); };
 		timeline_ports.locked = [this] { return m_play && m_play->active(); };
 		timeline_ports.session_edit = [this](data_document& clip, const cmd::origin& from, const std::function<bool()>& edit) {
-			return m_agent ? m_agent->edit_document(clip, from, edit) : edit();
+			return m_agent ? m_agent->edit_document(clip, from, edit, &timeline_edit::problems_of) : edit();
 		};
 		timeline_ports.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr;
 		timeline_ports.events = &m_context->events();

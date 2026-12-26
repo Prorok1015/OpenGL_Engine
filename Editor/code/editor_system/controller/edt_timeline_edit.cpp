@@ -223,6 +223,13 @@ namespace
 	}
 }
 
+std::vector<std::string> edt::timeline_edit::problems_of(const json::object& timeline)
+{
+	std::vector<std::string> out;
+	for (const scn::timeline_problem& problem : scn::timeline_problems(read(timeline))) out.push_back(problem.reason);
+	return out;
+}
+
 edt::timeline_edit::result edt::timeline_edit::add_track(json::object& timeline, const track_address& address,
 	scn::timeline_value_type type, float time, const json::value& value)
 {

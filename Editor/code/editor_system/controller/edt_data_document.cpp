@@ -25,6 +25,7 @@
 #include <limits>
 #include <optional>
 #include <string_view>
+#include <span>
 #include <unordered_set>
 #include <vector>
 
@@ -211,7 +212,7 @@ namespace
 			// A save between later records may have written what this one left in another form (a path into {guid, path}):
 			// their links are taken back first.
 			json::object state = m_document.history_state();
-			const std::vector<edt::history_record>& records = m_document.history().records();
+			const std::span records{ m_document.history().records().data(), m_document.history().position() };
 			for (auto record = records.rbegin(); record != records.rend(); ++record) {
 				for (auto change = record->changes.rbegin(); change != record->changes.rend(); ++change) {
 					const auto* later = dynamic_cast<const data_change*>(change->get());
@@ -219,11 +220,27 @@ namespace
 				}
 			}
 			unlink(state);
-			if (m_change.holds(state, false)) return std::nullopt;
+			if (m_change.holds(state, false) && !breaks_the_document()) return std::nullopt;
 			return m_keys.empty() ? std::string{ "/" } : m_keys.front();
 		}
 
 	private:
+		// Someone's later edit may rest on what this one made (a key past the duration the clip had before).
+		bool breaks_the_document() const
+		{
+			const edt::data_document::state_problems* problems = m_document.rollback_problems();
+			if (!problems) return false;
+			json::object undone = history_state();
+			if (!m_change.apply(undone, false)) return false;
+			std::vector<std::string> before = (*problems)(m_document.history_state());
+			for (const std::string& problem : (*problems)(undone)) {
+				const auto known = std::ranges::find(before, problem);
+				if (known == before.end()) return true;
+				before.erase(known);
+			}
+			return false;
+		}
+
 		void unlink(json::object& state) const
 		{
 			if (m_link_after && m_link_after->holds(state, false)) m_link_after->apply(state, false);
@@ -908,11 +925,12 @@ std::uint64_t edt::data_document::begin_group(std::string label, const cmd::orig
 	return m_history.begin_group(std::move(label), origin);
 }
 
-edt::rollback_result edt::data_document::rollback_group(std::uint64_t group)
+edt::rollback_result edt::data_document::rollback_group(std::uint64_t group, const state_problems& problems)
 {
 	commit_pending();
 	rollback_result result;
 	if (!m_open) return result;
+	m_rollback_problems = problems ? &problems : nullptr;
 	try {
 		m_history.rollback_group(group, result, {});
 		m_history_problem.clear();
@@ -922,6 +940,7 @@ edt::rollback_result edt::data_document::rollback_group(std::uint64_t group)
 		report_refused("rollback");
 		result.failed = true;
 	}
+	m_rollback_problems = nullptr;
 	commit_to_own();
 	if (result.rolled_back > 0) announce();
 	return result;

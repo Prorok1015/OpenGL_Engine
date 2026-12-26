@@ -2,6 +2,7 @@
 #include <snk/command/cmd_registry.h>
 #include <snk/editor/edt_registration.h>
 #include <boost/json/array.hpp>
+#include <boost/json/object.hpp>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -12,6 +13,7 @@ namespace edt
 {
 	class data_document;
 	class document_manager;
+	using data_document_problems = std::function<std::vector<std::string>(const boost::json::object& value)>;
 
 	// agent.session.begin/checkpoint/end/rollback/get (A5, #291; AI_INTEGRATION.md §3.4): the edits an agent makes in a
 	// session go into history groups of its own, so the session is one undo record per step and can be rolled back
@@ -32,8 +34,12 @@ namespace edt
 		void session_closed(const std::string& session_id);
 
 		// Runs `edit`, an edit of `document` recorded as `from`'s; with a session of the caller open it goes into the
-		// session's group of that document. Returns what `edit` returned.
-		bool edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit);
+		// session's group of that document. Returns what `edit` returned. `problems` judges the document's values for the
+		// rollback (data_document::state_problems).
+		// A document with several references can give a false conflict or an incoherent rollback (see the issue for it):
+		// only clips come here now.
+		bool edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit,
+			data_document_problems problems = {});
 		// A document a rollback must leave alone for now (a person is in the middle of an edit of it).
 		void set_document_busy(std::function<bool(const data_document&)> busy) { m_document_busy = std::move(busy); }
 
@@ -45,6 +51,8 @@ namespace edt
 			std::uint64_t group = 0;
 			std::uint64_t loads = 0;
 			std::size_t edits = 0;
+			std::string source;
+			data_document_problems problems;
 		};
 
 		struct session
