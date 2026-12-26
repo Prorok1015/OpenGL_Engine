@@ -136,13 +136,13 @@ def click(x, y):
     time.sleep(0.3)
     subprocess.run(["xdotool", "click", "1"], check=True)
     time.sleep(0.3)
-    subprocess.run(["xdotool", "mousemove", "800", "880"], check=True)
+    subprocess.run(["xdotool", "mousemove", "960", "1060"], check=True)
 
 
 def changed_box(before, after, left):
     """The box of what differs right of `left`: the tick of the checkbox."""
     text = subprocess.run(["convert", before, after, "-compose", "difference", "-composite", "-colorspace", "Gray", "-threshold", "15%",
-                           "-crop", f"{1600 - left}x900+{left}+0", "+repage", "-trim", "-format", "%w %h %X %Y", "info:"],
+                           "-crop", f"{1920 - left}x1080+{left}+0", "+repage", "-trim", "-format", "%w %h %X %Y", "info:"],
                           check=True, capture_output=True, text=True).stdout
     print("changed right of", left, ":", text)
     width, height, x, y = (int(float(value)) for value in text.split())
@@ -173,7 +173,7 @@ def take_shots():
         mcp.call("timeline_preview", {"ref": ref, "on": False})
         time.sleep(1.5)
         shot("3_preview_off_again")
-        x, y, width, height = changed_box(off, on, 1150)
+        x, y, width, height = changed_box(off, on, 1535)
         if width > 40 or height > 40:
             print("::warning::no single tick found; see the pictures")
             return

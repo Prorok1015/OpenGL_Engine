@@ -33,7 +33,7 @@ jobs:
         run: |
           tar xzf snake-linux-x64-Release.tar.gz
           cat Snake/main/COMMIT
-          LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1600x900x24 -noreset -nolisten tcp" \
+          LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1920x1080x24 -noreset -nolisten tcp" \
             python3 shots/preview_shots.py Snake/main "$RUNNER_TEMP/shots_out"
 
       - uses: actions/upload-artifact@v4
