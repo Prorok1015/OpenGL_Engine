@@ -237,7 +237,7 @@ namespace
 			if (std::optional<std::string> why = blocker()) return cmd::result::failure(cmd::codes::busy, std::move(*why));
 		}
 		std::size_t bytes = 0;
-		const std::string failed = exchange::write_tables(read.plan, [&](const res::tag& file, const std::string& text) {
+		const std::string failed = exchange::write_tables(read.plan.files, [&](const res::tag& file, const std::string& text) {
 			const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
 			if (!deps.resources.store_sync(file, std::vector<std::byte>(data, data + text.size()))) return false;
 			deps.resources.signal_changed(file);

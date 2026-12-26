@@ -232,7 +232,7 @@ BOOST_AUTO_TEST_CASE(ATableThatCannotBeWrittenPutsTheOthersBack_OrSaysWhichHoldT
 	BOOST_REQUIRE_EQUAL(plan.files.size(), 2u);
 
 	std::map<std::string, std::string> disk;
-	const std::string undone = edt::strings_exchange::write_tables(plan, [&](const res::tag& file, const std::string& text) {
+	const std::string undone = edt::strings_exchange::write_tables(plan.files, [&](const res::tag& file, const std::string& text) {
 		if (file == plan.files[1].file) return false;
 		disk[file.string()] = text;
 		return true;
@@ -241,7 +241,7 @@ BOOST_AUTO_TEST_CASE(ATableThatCannotBeWrittenPutsTheOthersBack_OrSaysWhichHoldT
 	BOOST_CHECK(disk.at(plan.files[0].file.string()) == plan.files[0].previous);
 
 	int writes = 0;
-	const std::string stuck = edt::strings_exchange::write_tables(plan, [&](const res::tag&, const std::string&) { return ++writes == 1; });
+	const std::string stuck = edt::strings_exchange::write_tables(plan.files, [&](const res::tag&, const std::string&) { return ++writes == 1; });
 	BOOST_CHECK(stuck.find(plan.files[0].file.string()) != std::string::npos);
 }
 
