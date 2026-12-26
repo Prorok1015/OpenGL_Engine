@@ -131,6 +131,8 @@ struct loc::localization::impl {
 	std::uint64_t told_generation = 0;
 	std::string told_language;
 	bool manifest_changed = true;
+	bool held = false;
+	bool show_once = false;
 	bool choose = false;
 	bool loading = false;
 
@@ -272,7 +274,7 @@ struct loc::localization::impl {
 		const bool waiting = std::ranges::any_of(requested, [](const requested_table& table) {
 			return !table.handle.is_ready() && !table.handle.has_error();
 		});
-		if (waiting) return;
+		if (waiting || (held && !std::exchange(show_once, false))) return;
 
 		loading = false;
 		catalog.clear();
@@ -423,6 +425,36 @@ void loc::localization::resume_preview()
 {
 	if (!std::exchange(m_impl->preview_suspended, false)) return;
 	m_impl->choose = true;
+}
+
+void loc::localization::hold_strings(bool held)
+{
+	m_impl->held = held;
+	m_impl->show_once = false;
+}
+
+bool loc::localization::strings_pending() const
+{
+	const impl& state = *m_impl;
+	return state.manifest.is_valid() && (state.choose || state.loading);
+}
+
+bool loc::localization::strings_ready() const
+{
+	const impl& state = *m_impl;
+	return !state.choose && state.loading && std::ranges::none_of(state.requested, [](const requested_table& table) {
+		return !table.handle.is_ready() && !table.handle.has_error();
+	});
+}
+
+const std::string& loc::localization::coming_language() const
+{
+	return m_impl->loading ? m_impl->next_language : m_impl->language;
+}
+
+void loc::localization::show_held_strings()
+{
+	m_impl->show_once = true;
 }
 
 bool loc::localization::settled() const

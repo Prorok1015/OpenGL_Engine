@@ -309,6 +309,24 @@ BOOST_FIXTURE_TEST_CASE(ThePseudoLocaleIsMadeFromTheBase_WithItsPlurals_AndIsNoL
 	BOOST_CHECK_EQUAL(cards(1000), "[1,000 çåŕðš~~~]");
 }
 
+BOOST_FIXTURE_TEST_CASE(HeldStringsAreShownOnlyWhenAsked, localization_fixture)
+{
+	loc::localization service(*rs, put_project(), "en");
+	settle(service);
+	const std::uint64_t shown = service.generation();
+	service.hold_strings(true);
+	BOOST_REQUIRE(service.set_language("ru"));
+	settle(service);
+	BOOST_CHECK_EQUAL(service.generation(), shown);
+	BOOST_CHECK(service.strings_pending());
+	BOOST_CHECK(service.strings_ready());
+	BOOST_CHECK_EQUAL(service.coming_language(), "ru");
+	service.show_held_strings();
+	service.update();
+	BOOST_CHECK_EQUAL(service.language(), "ru");
+	BOOST_CHECK(!service.strings_pending());
+}
+
 BOOST_AUTO_TEST_CASE(TheEventIsJsonWhateverTheCodeHolds)
 {
 	loc::strings_changed change{ "a\"b\\c", true };

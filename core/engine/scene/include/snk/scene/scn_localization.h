@@ -90,6 +90,16 @@ namespace loc
 		const std::string& preview() const;
 		bool preview_suspended() const;
 		void resume_preview();
+		// While held, what is loaded is not shown until show_held_strings(): a replay shows it in the recorded frame.
+		void hold_strings(bool held);
+		// A change is on its way: a language or a table is chosen or loading.
+		bool strings_pending() const;
+		// What is on its way is loaded: the next update() shows it.
+		bool strings_ready() const;
+		// The language that is on its way; the one shown when none is.
+		const std::string& coming_language() const;
+		// The next update() shows what is loaded, held or not.
+		void show_held_strings();
 		// Nothing is waiting to be read: what was set is shown.
 		bool settled() const;
 		// The project has a manifest, and its first tables are still loading.

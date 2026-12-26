@@ -1,10 +1,12 @@
 #include <snk/game/gs_input_replay.h>
+#include <snk/common/text_escape.h>
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/ecs/ecs_random.hpp>
 #include <snk/platform/plt_random_access_file.h>
 #include <snk/resource/res_system.h>
+#include <snk/scene/scn_localization.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_world_context.h>
@@ -344,6 +346,7 @@ void gs::input_recorder::end_frame()
 	m_edges_left = m_router.injected(m_options.set).size();
 	// What the frame wrote of itself (level_switched) shows its error here.
 	std::string error = m_writer.error();
+	if (error.empty() && m_strings) error = m_writer.strings_changed(*std::exchange(m_strings, std::nullopt));
 	m_checked = false;
 	if (error.empty() && m_options.check_every > 0 && m_writer.frames() % m_options.check_every == 0) {
 		error = m_writer.check(digest_of(m_contexts, *set));
@@ -356,6 +359,12 @@ void gs::input_recorder::end_frame()
 	} else if (m_writer.frames() >= k_recording_max_frames) {
 		finish("the recording reached its frame limit");
 	}
+}
+
+void gs::input_recorder::strings_changed(std::string_view language)
+{
+	// Before the first frame the replay waits for the language of the header.
+	if (m_stage == stage::running) m_strings = std::string(language);
 }
 
 void gs::input_recorder::close(std::string error)
@@ -398,6 +407,9 @@ gs::input_replayer::input_replayer(scn::context_manager& contexts, inp::input_ro
 {
 	if (!m_options.set_run) m_options.set_run = [](scn::context_set& set, const run_state& run) { apply(run, set); };
 	if (!m_options.clock) m_options.clock = [] { return std::chrono::steady_clock::now(); };
+	// A recording of version 1 does not say when its strings changed: they are shown as they load.
+	if (m_recording->version() < 2) m_options.strings = nullptr;
+	if (m_options.strings) m_options.strings->hold_strings(true);
 	m_contexts.set_level_switch_gate([this](scn::context_set& set) {
 		return set.name() != m_options.set || m_report.status != replay_status::running || (m_playing && m_next->level_switched);
 	}, this);
@@ -406,6 +418,12 @@ gs::input_replayer::input_replayer(scn::context_manager& contexts, inp::input_ro
 gs::input_replayer::~input_replayer()
 {
 	stop();
+	release_strings();
+}
+
+void gs::input_replayer::release_strings() noexcept
+{
+	if (loc::localization* strings = std::exchange(m_options.strings, nullptr)) strings->hold_strings(false);
 }
 
 gs::input_replayer::readiness gs::input_replayer::ready(const scn::context_set& set) const
@@ -419,6 +437,9 @@ gs::input_replayer::readiness gs::input_replayer::ready(const scn::context_set& 
 		case progress::ready: return readiness::ready;
 		}
 	}
+	if (m_next->strings && m_options.strings && m_options.strings->strings_pending() && !m_options.strings->strings_ready()) {
+		return readiness::wait;
+	}
 	return m_next->quiet && m_options.unfinished && m_options.unfinished() > 0 ? readiness::wait : readiness::ready;
 }
 
@@ -429,6 +450,7 @@ void gs::input_replayer::hold(scn::context_set& set)
 	if (now - *m_held_since > m_options.patience) {
 		finish(replay_status::stuck, std::format("frame {} waited {} s for {}, which the recorded run did not wait for", m_report.frames,
 			m_options.patience.count(), m_next->level_switched ? std::string{ "its level" }
+				: m_next->strings && m_options.strings && m_options.strings->strings_pending() ? std::string{ "its strings" }
 				: std::format("{} load(s) or task(s)", m_options.unfinished())));
 		return;
 	}
@@ -467,6 +489,17 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	case readiness::ready: break;
 	}
 	m_held_since.reset();
+
+	if (m_next->strings && m_options.strings) {
+		// Two languages set in a row may have shown the second alone: another one here is another run.
+		if (const std::string& coming = m_options.strings->coming_language(); coming != *m_next->strings) {
+			finish(replay_status::diverged, std::format("before frame {} the recorded run showed the strings of '{}', this one of '{}'",
+				m_report.frames, text_escape::escaped_text(*m_next->strings, k_recording_max_language),
+				text_escape::escaped_text(coming, k_recording_max_language)));
+			return;
+		}
+		m_options.strings->show_held_strings();
+	}
 
 	if (m_next->run) m_options.set_run(*set, *m_next->run);
 	if (const recorded_view* missing = set_views(m_next->views, m_contexts, *set)) {
@@ -548,6 +581,7 @@ void gs::input_replayer::finish(replay_status status, std::string message, bool 
 		m_report.message += std::format("; before frame {} the recorded run got what the file does not hold: {}", marks.front().frame, marks.front().text);
 	}
 	m_playing = false;
+	release_strings();
 	m_router.clear_substitute(this);
 	m_contexts.clear_level_switch_gate(this);
 	if (scn::context_set* set = m_contexts.find_set(m_options.set)) {

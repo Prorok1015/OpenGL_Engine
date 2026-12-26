@@ -30,11 +30,12 @@ CFG_VAR_DEF_FLOAT(cfg_ui_system_scale, "ui/system_scale", 0.f);
 
 namespace
 {
-	void deliver_strings_change(loc::localization& localization, scn::context_manager& contexts)
+	void deliver_strings_change(loc::localization& localization, scn::context_manager& contexts, gs::input_tape* tape)
 	{
 		localization.update();
 		loc::strings_changed event;
 		if (!localization.take_change(event)) return;
+		if (tape) tape->strings_changed(event.language);
 		contexts.for_each_set([&](scn::context_set& set) {
 			set.for_each([&](scn::world_context& world) {
 				contexts.emit<loc::strings_changed>(set.name(), world.get_name(), event);
@@ -94,7 +95,7 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 		}
 		if (c.storage.has_value<gs::setting_delivery>()) c.storage.require<gs::setting_delivery>().deliver(contexts);
 		if (window_size) scn::resize_displays(contexts, *window_size);
-		if (c.storage.has_value<loc::localization>()) deliver_strings_change(c.storage.require<loc::localization>(), contexts);
+		if (c.storage.has_value<loc::localization>()) deliver_strings_change(c.storage.require<loc::localization>(), contexts, tape.get());
 		contexts.update(c.dt);
 		if (tape) tape->end_frame();
 		// After everything that reads this frame, the tape too: the editor's Play stops on it, taking its worlds.

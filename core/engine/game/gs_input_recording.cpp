@@ -662,6 +662,11 @@ std::string gs::recording_writer::level_switched()
 	return put({ { "switched", m_frames - 1 } });
 }
 
+std::string gs::recording_writer::strings_changed(std::string_view language)
+{
+	return put({ { "strings", m_frames - 1 }, { "language", json::string_view(language) } });
+}
+
 std::string gs::recording_writer::check(const state_digest& digest)
 {
 	json::object worlds;
@@ -714,6 +719,14 @@ std::string gs::recording::read_line(const json::object& line, text_line where, 
 	if (line.contains("switched")) {
 		if (m_frames == 0 || from.whole("switched", 0) != m_frames - 1) return "a level switch that is not of the frame before it";
 		m_switches.insert(m_frames - 1);
+		return bad;
+	}
+	if (line.contains("strings")) {
+		if (m_version < 2) return "a line that is none of a recording's";
+		if (m_frames == 0 || from.whole("strings", 0) != m_frames - 1) return "a change of strings that is not of the frame before it";
+		std::string language = from.text("language");
+		if (language.size() > k_recording_max_language) return "a change of strings to no language";
+		if (!m_strings.emplace(m_frames - 1, std::move(language)).second) return "the strings change twice in one frame";
 		return bad;
 	}
 	if (line.contains("mark")) {
@@ -772,7 +785,12 @@ std::shared_ptr<const gs::recording> gs::recording::read(std::string text, std::
 		const json::value value = json::parse(all.substr(where.at, where.size), failed);
 		std::string problem;
 		if (failed || !value.is_object()) problem = "it is no JSON object";
-		else problem = number == 1 ? read_header(value.as_object(), out->m_header) : out->read_line(value.as_object(), where, frame);
+		else if (number > 1) problem = out->read_line(value.as_object(), where, frame);
+		else if (problem = read_header(value.as_object(), out->m_header); problem.empty()) {
+			// The header was read: the version is a whole number of those this engine knows.
+			std::string bad;
+			out->m_version = fields(value.as_object(), bad).whole("version", 0);
+		}
 		if (!problem.empty()) {
 			error = number == 1 ? problem : std::format("line {}: {}", number, problem);
 			return nullptr;
@@ -808,6 +826,8 @@ const gs::recorded_frame* gs::recording::cursor::next()
 	const json::object line = m_of->parsed(m_of->m_lines[m_line++]);
 	if (line.contains("f")) apply_frame(line, m_frame);
 	else repeat_frame(m_frame, unchanged_frame_of(line).value_or(0.f));
+	const auto strings = m_of->m_strings.find(m_index);
+	m_frame.strings = strings != m_of->m_strings.end() ? std::optional{ strings->second } : std::nullopt;
 	m_frame.level_switched = m_of->m_switches.contains(m_index++);
 	return &m_frame;
 }

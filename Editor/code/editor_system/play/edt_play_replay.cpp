@@ -296,6 +296,7 @@ void edt::play_replay::run_replay()
 		else if (run.mode == ecs::run_mode::play) play->resume();
 		else play->pause();
 	};
+	if (m_ports.strings) options.strings = m_ports.strings();
 	m_replayer = std::make_shared<gs::input_replayer>(*contexts, m_ports.router, m_recording, std::move(options));
 	m_state.at = phase::running;
 	m_ports.set_tape(m_replayer);

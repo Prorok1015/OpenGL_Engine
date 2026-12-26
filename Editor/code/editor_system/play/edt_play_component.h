@@ -23,6 +23,8 @@ namespace prj { struct project_context; }
 namespace cmd { struct log_read_filter; }
 namespace res { class resource_system; }
 
+namespace loc { class localization; }
+
 namespace edt
 {
 	class editor_context;
@@ -83,6 +85,7 @@ namespace edt
 			// The language set last is shown (or the project has none).
 			std::function<bool()> language_settled;
 			std::function<bool(const std::string&)> has_language;
+			std::function<loc::localization*()> strings;
 			std::function<std::size_t(const scn::context_set&)> unfinished;
 			// The unsaved level as Save would write it.
 			std::function<std::optional<std::string>()> unsaved_level_text;

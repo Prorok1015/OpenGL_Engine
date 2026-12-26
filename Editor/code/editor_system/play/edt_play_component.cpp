@@ -194,7 +194,7 @@ void edt::play_component::create_replay()
 			m_ports.context.problems().set("replay", { std::move(item) });
 		},
 		.set_language = m_ports.replay_language,
-		.language_settled = m_ports.language_settled, .has_language = m_ports.has_language,
+		.language_settled = m_ports.language_settled, .has_language = m_ports.has_language, .strings = m_ports.strings,
 		.project_root = m_ports.project->root };
 	m_replay = std::make_unique<play_replay>(std::move(to));
 	// Play takes a changed file at once (hot reload), and nothing of it is in the recording.

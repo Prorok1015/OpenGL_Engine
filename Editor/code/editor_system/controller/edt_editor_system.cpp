@@ -1433,6 +1433,9 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			const auto& languages = data.require<loc::localization>().languages();
 			return std::ranges::find(languages, code, &loc::language_info::code) != languages.end();
 		},
+		.strings = [&data]() -> loc::localization* {
+			return data.has_value<loc::localization>() ? &data.require<loc::localization>() : nullptr;
+		},
 		.unfinished = [this](const scn::context_set& play) {
 			const auto contexts = m_services.ctx_manager.lock();
 			return contexts && m_tasks ? gs::unfinished_work(*contexts, play, m_res, *m_tasks) : std::size_t{ 0 };

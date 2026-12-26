@@ -26,6 +26,11 @@ namespace scn { class context_manager; class context_set; }
 // Recording and replaying the input of a set of worlds (#567). Both sit at one point of the frame, between the devices and
 // gs::route_input. A recorded run is routed by the very state that goes into the file, never by the devices, so what a
 // replay hands over is what the run got.
+namespace loc
+{
+	class localization;
+}
+
 namespace gs
 {
 	// What the update stage is about to route and step with.
@@ -45,6 +50,8 @@ namespace gs
 		virtual ~input_tape();
 		virtual void begin_frame(tape_frame& frame) = 0;
 		virtual void end_frame() = 0;
+		// The strings changed (loc::strings_changed goes to the worlds in this frame).
+		virtual void strings_changed(std::string_view) {}
 		// Ends it without touching the worlds or the router: they are gone already.
 		virtual void abandon() noexcept = 0;
 	};
@@ -105,6 +112,7 @@ namespace gs
 
 		void begin_frame(tape_frame& frame) override;
 		void end_frame() override;
+		void strings_changed(std::string_view language) override;
 		void abandon() noexcept override { m_stage = stage::ended; }
 
 		// Something the file does not hold was done to the worlds: see recorded_mark.
@@ -137,6 +145,8 @@ namespace gs
 		std::string m_error;
 		recorded_frame m_frame;
 		bool m_in_frame = false;
+		// The strings changed and no frame says so yet (one that stood still takes none).
+		std::optional<std::string> m_strings;
 		bool m_held = false;
 		std::optional<std::chrono::steady_clock::time_point> m_held_since;
 		// The run state the last frame ended with; what differs before the next was set from outside.
@@ -197,6 +207,8 @@ namespace gs
 			std::function<void(scn::context_set&, const run_state&)> set_run{};
 			// Null: the steady clock.
 			std::function<std::chrono::steady_clock::time_point()> clock{};
+			// Holds what it loads until the frame the recording says; outlives the replay. Null: no strings.
+			loc::localization* strings = nullptr;
 		};
 
 		input_replayer(scn::context_manager& contexts, inp::input_router& router, std::shared_ptr<const gs::recording> recording, options options);
@@ -206,7 +218,11 @@ namespace gs
 
 		void begin_frame(tape_frame& frame) override;
 		void end_frame() override;
-		void abandon() noexcept override { m_report.status = replay_status::stopped; }
+		void abandon() noexcept override
+		{
+			m_report.status = replay_status::stopped;
+			release_strings();
+		}
 
 		// Before its end; the set runs on as it does.
 		void stop();
@@ -218,6 +234,7 @@ namespace gs
 		enum class readiness { ready, wait, never };
 
 		readiness ready(const scn::context_set& set) const;
+		void release_strings() noexcept;
 		void hold(scn::context_set& set);
 		void finish(replay_status status, std::string message, bool pause = true);
 
