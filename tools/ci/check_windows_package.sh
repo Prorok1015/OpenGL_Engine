@@ -248,23 +248,40 @@ if grep -E '\[(error|critical)\]' "${log}_no_config.stderr"; then echo "::error:
 game_project="${work}/package_project"
 cp -r Editor/data/templates/projects/empty "$game_project"
 "$python" - "$game_project/project.snkproj" <<'PY'
-import json, sys
+import json, os, struct, sys
 with open(sys.argv[1], encoding="utf-8") as handle:
     manifest = json.load(handle)
-manifest["package"] = {"version": "1.2.3"}
+manifest["package"] = {"version": "1.2.3", "icon": "game.ico"}
+# 32x32, all pixels one red.
+image = struct.pack("<IiiHHIIiiII", 40, 32, 64, 1, 32, 0, 32 * 32 * 4, 0, 0, 0, 0) + b"\x20\x10\xe0\xff" * (32 * 32) + bytes(4 * 32)
+with open(os.path.join(os.path.dirname(sys.argv[1]), "game.ico"), "wb") as handle:
+    handle.write(struct.pack("<HHHBBBBHHII", 0, 1, 1, 32, 32, 0, 0, 1, 32, len(image), 22) + image)
 with open(sys.argv[1], "w", encoding="utf-8") as handle:
     json.dump(manifest, handle, indent=4)
 PY
 # New Project stamps the engine's version and the editor gives the files their ids (EdtNewProjectCookTests); a copy of the
 # template gets both from the migration, which reads the types of the built module.
 (cd "${game_project}/code" && cmake --preset debuggame && cmake --build --preset debuggame)
+# As a person starts it by a double click: no --config, another working directory (the engine's folder is then an absolute
+# path with ".."), and no developer shell: the editor finds Visual Studio, CMake and its own SDK itself.
+elsewhere="${work}/elsewhere"
+mkdir -p "$elsewhere"
+as_a_person() {
+	local name keep=()
+	for name in SYSTEMROOT SystemRoot SYSTEMDRIVE SystemDrive WINDIR windir COMSPEC ComSpec PATHEXT TEMP TMP USERNAME USERPROFILE APPDATA \
+		LOCALAPPDATA PROGRAMDATA ProgramData ALLUSERSPROFILE PUBLIC PROGRAMFILES ProgramFiles 'ProgramFiles(x86)' ProgramW6432 \
+		COMMONPROGRAMFILES CommonProgramFiles 'CommonProgramFiles(x86)' CommonProgramW6432 NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE OS; do
+		if printenv "$name" > /dev/null; then keep+=("${name}=$(printenv "$name")"); fi
+	done
+	env -i "${keep[@]}" "PATH=/c/Windows/System32:/c/Windows:/c/Windows/System32/Wbem:/c/Windows/System32/WindowsPowerShell/v1.0" "$@"
+}
 rc=0
-(cd "$root" && timeout 300 bin/editor.exe --config config/editor.cfg --headless --project "$game_project" \
+(cd "$elsewhere" && as_a_person /usr/bin/timeout 300 "${root}/bin/editor.exe" --headless --project "$game_project" \
 	--trust-project --migrate > "${work}/package_migrate.stdout" 2> "${work}/package_migrate.stderr") || rc=$?
 tail -40 "${work}/package_migrate.stderr"
 if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --migrate exited with ${rc}"; exit 1; fi
 rc=0
-(cd "$root" && timeout 1800 bin/editor.exe --config config/editor.cfg --headless --project "$game_project" \
+(cd "$elsewhere" && as_a_person /usr/bin/timeout 1800 "${root}/bin/editor.exe" --headless --project "$game_project" \
 	--trust-project --package > "${work}/package.stdout" 2> "${work}/package.stderr") || rc=$?
 tail -60 "${work}/package.stderr"
 if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --package exited with ${rc}"; exit 1; fi
@@ -276,6 +293,8 @@ test -f "${packaged}/Empty Project.pak"
 if [[ -e "${game_project}/build/package/.snk-package-staging" ]]; then echo "::error::the staging folder was left"; exit 1; fi
 version="$(powershell -NoProfile -Command "(Get-Item '$(cygpath -w "${packaged}/Empty Project.exe")').VersionInfo.FileVersion" | tr -d '\r')"
 if [[ "$version" != "1.2.3.0" ]]; then echo "::error::the packaged exe says version '${version}', not 1.2.3.0"; exit 1; fi
+pixel="$(powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; [System.Drawing.Icon]::ExtractAssociatedIcon('$(cygpath -w "${packaged}/Empty Project.exe")').ToBitmap().GetPixel(16, 16).Name" | tr -d '\r')"
+if [[ "$pixel" != "ffe01020" ]]; then echo "::error::the packaged exe does not show the project's icon (its pixel is '${pixel}')"; exit 1; fi
 if find "$packaged" -iname 'snk_*.dll' -o -iname 'game*.dll' | grep -q .; then
 	echo "::error::the packaged game carries the engine or a module as a DLL"; exit 1
 fi
@@ -284,7 +303,9 @@ rc=0
 (cd "$packaged" && unset SNAKE_SDK_DIR && timeout 180 "./Empty Project.exe" --headless \
 	--set game/exit_after_level_loaded true resource/user_path "${work}/clean/user") || rc=$?
 if [[ $rc -ne 0 ]]; then echo "::error::the packaged game exited with ${rc} from a clean folder"; exit 1; fi
-# ---- 9. the project of the manual acceptance (branch wip/acceptance-0.3.0 only) ----
+# ---- 9. Cyrillic names (#2023) ----
+bash tools/ci/check_windows_utf8.sh "$root" "$work" projects/sandbox "$packaged" "Empty Project"
+# ---- 10. the project of the manual acceptance (branch wip/acceptance-0.3.0 only) ----
 # Built, migrated, packaged and run as section 8 does, then given to the person: the project without its build, and the game.
 acceptance="${work}/acceptance"
 mkdir -p "$acceptance"
@@ -293,7 +314,7 @@ cp -r acceptance/project "${acceptance}/Acceptance"
 test -f "${acceptance}/Acceptance/build/bin/game.dll"
 for command in --migrate --package; do
 	rc=0
-	(cd "$root" && timeout 1800 bin/editor.exe --config config/editor.cfg --headless --project "${acceptance}/Acceptance" \
+	(cd "$elsewhere" && as_a_person /usr/bin/timeout 1800 "${root}/bin/editor.exe" --headless --project "${acceptance}/Acceptance" \
 		--trust-project "$command" > "${work}/acceptance${command}.stdout" 2> "${work}/acceptance${command}.stderr") || rc=$?
 	tail -60 "${work}/acceptance${command}.stderr"
 	if [[ $rc -ne 0 ]]; then echo "::error::the acceptance project: editor.exe ${command} exited with ${rc}"; exit 1; fi
