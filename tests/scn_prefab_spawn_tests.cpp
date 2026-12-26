@@ -162,6 +162,7 @@ BOOST_AUTO_TEST_CASE(Spawn_EveryModel_PlaysItsClipOnItsOwnBones_AsItsInstanceSay
 	BOOST_REQUIRE(scn::play_animation(*reg, standing, "Walk"));
 	step();
 	BOOST_TEST(position_of(hand_of(standing)).x == 2.0f);
+	lvl.clear(); // the worlds go before the catalog they play against
 }
 
 BOOST_AUTO_TEST_CASE(Spawn_BuildsThePrefabUnderTheWorldRoot_WithNodePathsOfItsOwn)

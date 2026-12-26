@@ -98,6 +98,8 @@ struct systems_fixture : test_util::scene_env
 	static void emit_hierarchy(entt::registry& reg, entt::entity e) { reg.ctx().emplace<ecs::event<scn::hierarchy_updated>>().emit(e); }
 	static void emit_transform(entt::registry& reg, entt::entity e) { reg.ctx().emplace<ecs::event<scn::transform_updated>>().emit(e); }
 
+	// Outlives the worlds whose timeline players bind against it.
+	scn::component_catalog catalog;
 	scn::context_set lvl;
 	ecs::system_factory sf;
 };
@@ -419,7 +421,6 @@ struct anim_fixture : systems_fixture
 	// 0 to 10 along x in a second.
 	const scn::animation_clip_ref walk = clip("Walk", 1.0f, R"([{"target":["000000000000000b"],"component":"transform","path":"/position",
 		"type":"vec3","times":[0.0,1.0],"values":[0,0,0,10,0,0]}])");
-	scn::component_catalog catalog;
 	entt::registry* reg = nullptr;
 	entt::entity root = entt::null;
 	entt::entity bone = entt::null;
