@@ -1,3 +1,4 @@
+#include "edt_node_patch.h"
 #include "edt_viewport_panel.h"
 #include <snk/config/cfg_variables.h>
 #include <snk/render/rnd_render_system.h>
@@ -453,7 +454,7 @@ namespace edt
 			view, proj,
 			m_image_pos.x, m_image_pos.y,
 			m_viewport_size.x, m_viewport_size.y,
-			m_gizmo_op, m_rotate, &committed);
+			m_gizmo_op, m_rotate, &committed, [&reg] { end_timeline_previews(reg); });
 
 		if (committed && m_on_transform_committed && reg.valid(m_selection.get())) {
 			// Copied: the callback may reload the world and with it the component this path lives in.
@@ -579,6 +580,8 @@ namespace edt
 			}
 
 			if (activated) {
+				// The offsets the drag starts with are the authored ones.
+				end_timeline_previews(reg);
 				if (const auto start = ui_point_under_mouse(view, proj))
 					m_ui_drag.begin(reg, selected, primary, axis, *start);
 			}

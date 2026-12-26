@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -41,7 +42,12 @@ namespace edt
 			std::size_t unbound = 0;
 			// Why the preview ended by itself, or why the last version was not taken.
 			std::string reason;
+			// The name of the node previewed on.
+			std::string node_name;
 		};
+
+		// The node of the level whose player plays `clip`; nullopt: none.
+		std::optional<target> node_playing(const res::tag& clip) const;
 
 		// `locked`: Play runs, nothing is previewed.
 		timeline_node_preview(const editor_services& services, std::function<bool()> locked);
@@ -68,7 +74,9 @@ namespace edt
 		{
 			target node;
 			bool active = false;
-			bool temporary = false;
+			// Frames since the version was taken, and the tracks found unbound once its player was bound.
+			int age = 0;
+			std::size_t unbound = 0;
 			bool playing = false;
 			std::string reason;
 			res::tag clip;
@@ -78,6 +86,7 @@ namespace edt
 
 		bool take_version(std::uint64_t owner, preview& into, const std::vector<std::byte>& clip);
 		void apply(preview& shown, float time);
+		void count_unbound(preview& shown) const;
 		void end(preview& shown, std::string_view reason);
 		void erase(const res::tag& tag) const;
 

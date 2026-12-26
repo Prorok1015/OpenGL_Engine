@@ -405,9 +405,12 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 		auto timeline = std::make_shared<timeline_window_panel>(data, m_services, id, quiet);
 		timeline->set_snap_port({ m_timeline_snap, m_set_timeline_snap });
 		timeline->set_preview_port({ m_timeline_preview.get(),
-			[this]() -> std::optional<timeline_node_preview::target> {
+			[this, &data]() -> std::optional<timeline_node_preview::target> {
 				const selection& selected = m_context.selection().current();
-				if (selected.empty() || selected.document != m_context.documents().scene().id() || !selected.target.empty()) return std::nullopt;
+				// Nothing of the level selected: the node that plays this clip.
+				if (selected.empty() || selected.document != m_context.documents().scene().id() || !selected.target.empty()) {
+					return m_timeline_preview->node_playing(data.source());
+				}
 				return timeline_node_preview::target{ selected.world, { selected.path.begin(), selected.path.end() } };
 			},
 			[&data] {

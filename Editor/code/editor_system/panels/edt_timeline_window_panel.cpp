@@ -43,6 +43,8 @@ edt::timeline_window_panel::timeline_window_panel(data_document& document, edito
 	: data_document_panel(document, services, id, quiet)
 	, m_timeline(document)
 {
+	// Space and the arrows are the window's: keyboard navigation would press the focused widget with them.
+	m_flags |= ImGuiWindowFlags_NoNavInputs;
 }
 
 void edt::timeline_window_panel::refresh_model(bool own_edit)
@@ -196,7 +198,7 @@ void edt::timeline_window_panel::draw_preview_bar()
 	bool on = shown.active;
 	const std::optional<timeline_node_preview::target> selected = m_preview.selected ? m_preview.selected() : std::nullopt;
 	ImGui::BeginDisabled(!on && (!selected || !m_model.readable()));
-	if (ImGui::Checkbox("Preview on the selected node", &on)) {
+	if (ImGui::Checkbox("Preview", &on)) {
 		if (!on) {
 			preview.stop(id());
 		} else if (selected && m_preview.bytes) {
@@ -208,6 +210,8 @@ void edt::timeline_window_panel::draw_preview_bar()
 	}
 	ImGui::EndDisabled();
 	if (shown.active) {
+		ImGui::SameLine();
+		ImGui::TextDisabled("on %s", shown.node_name.c_str());
 		ImGui::SameLine();
 		if (ImGui::Button(shown.playing ? "Pause" : "Play")) preview.set_playing(id(), !shown.playing);
 		ImGui::SameLine();
@@ -551,7 +555,7 @@ void edt::timeline_window_panel::handle_keys(bool read_only)
 	}
 	if (pressed(ImGuiKey_Home)) m_model.set_cursor(0.0f);
 	if (pressed(ImGuiKey_End)) m_model.set_cursor(m_model.length());
-	if (pressed(ImGuiKey_Space) && m_preview.preview) {
+	if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && m_preview.preview) {
 		const timeline_node_preview::status shown = m_preview.preview->status_of(id());
 		if (shown.active) m_preview.preview->set_playing(id(), !shown.playing);
 	}

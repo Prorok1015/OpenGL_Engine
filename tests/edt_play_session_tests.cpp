@@ -506,6 +506,19 @@ std::vector<std::string> children_of_named(entt::registry& reg, std::string_view
 
 BOOST_FIXTURE_TEST_SUITE(edt_play_session_tests, play_fixture)
 
+BOOST_AUTO_TEST_CASE(what_only_the_editor_put_into_the_live_worlds_goes_before_play_starts)
+{
+	open_level();
+	int calls = 0;
+	bool locked_already = true;
+	edt::play_session session(state, services, world_ctrl, selection, events,
+		{ .before_start = [&] { ++calls; locked_already = state.edits_locked(); } });
+	BOOST_REQUIRE(session.start());
+	BOOST_TEST(calls == 1);
+	BOOST_TEST(!locked_already);
+	session.stop(edt::play_reason::user);
+}
+
 BOOST_AUTO_TEST_CASE(a_pause_asked_by_the_game_stops_play_after_the_frame_and_says_why)
 {
 	open_level();

@@ -7,6 +7,7 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/scn_model.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <entt/entt.hpp>
 #include <cstdlib>
@@ -80,6 +81,7 @@ bool edt::timeline_node_preview::take_version(std::uint64_t owner, preview& into
 	into.previous = into.clip;
 	into.clip = tag;
 	into.held = std::move(held);
+	into.age = 0;
 	into.reason.clear();
 	return true;
 }
@@ -91,7 +93,11 @@ void edt::timeline_node_preview::apply(preview& shown, float time)
 	entt::registry& reg = *node.registry;
 	if (!reg.all_of<scn::timeline_player>(node.entity)) {
 		reg.emplace<scn::timeline_player>(node.entity);
-		shown.temporary = true;
+		reg.emplace_or_replace<preview_temporary_player>(node.entity);
+	}
+	if (const std::shared_ptr<scn::timeline_desc> clip = shown.held.get()) {
+		const auto wrap = scn::wrap_of(reg.get<scn::timeline_player>(node.entity).wrap, clip->wrap);
+		time = static_cast<float>(held_time(wrap, clip->duration, time));
 	}
 	reg.patch<scn::timeline_player>(node.entity, [&](scn::timeline_player& player) {
 		player.preview = true;
@@ -115,46 +121,73 @@ std::string edt::timeline_node_preview::start(std::uint64_t owner, const target&
 	if (!found.registry) return "the node is not in the live world";
 	if (!found.runs_timeline) return std::format("the world '{}' does not run scn::timeline: add it to the world's systems", node.world);
 	stop(owner);
+	preview made;
+	made.node = node;
+	// Another window's preview goes only once this one has a clip to show.
+	if (!take_version(owner, made, clip)) return made.reason;
 	for (auto& [other, shown] : m_previews) {
 		if (shown.active && shown.node == node) end(shown, "another window previews this node now");
 	}
-	preview& made = m_previews[owner];
-	made = preview{};
-	made.node = node;
-	if (!take_version(owner, made, clip)) return made.reason;
 	made.active = true;
-	apply(made, time);
+	preview& placed = m_previews[owner] = std::move(made);
+	apply(placed, time);
 	return {};
+}
+
+namespace
+{
+	// The node's player while it still shows this preview; null: ended or taken from outside.
+	scn::timeline_player* shown_player(const live_node& node, const res::tag& clip)
+	{
+		if (!node.registry) return nullptr;
+		scn::timeline_player* player = node.registry->try_get<scn::timeline_player>(node.entity);
+		return player && player->preview && player->clip == clip ? player : nullptr;
+	}
 }
 
 void edt::timeline_node_preview::publish(std::uint64_t owner, const std::vector<std::byte>& clip)
 {
 	const auto found = m_previews.find(owner);
 	if (found == m_previews.end() || !found->second.active) return;
+	preview& shown = found->second;
+	if (!shown_player(find_node(m_services, shown.node), shown.clip)) return;
 	const float time = status_of(owner).time;
-	if (take_version(owner, found->second, clip)) apply(found->second, time);
+	if (take_version(owner, shown, clip)) apply(shown, time);
 }
 
 void edt::timeline_node_preview::seek(std::uint64_t owner, float time)
 {
 	const auto found = m_previews.find(owner);
 	if (found == m_previews.end() || !found->second.active) return;
-	found->second.playing = false;
-	const live_node node = find_node(m_services, found->second.node);
-	if (!node.registry || !node.registry->all_of<scn::timeline_player>(node.entity)) return;
+	preview& shown = found->second;
+	shown.playing = false;
+	const live_node node = find_node(m_services, shown.node);
+	const scn::timeline_player* player = shown_player(node, shown.clip);
+	const std::shared_ptr<scn::timeline_desc> clip = shown.held.get();
+	if (!player || !clip) return;
 	scn::pause_timeline(*node.registry, node.entity);
-	scn::seek_timeline(*node.registry, node.entity, time);
+	scn::seek_timeline(*node.registry, node.entity, held_time(scn::wrap_of(player->wrap, clip->wrap), clip->duration, time));
 }
 
 void edt::timeline_node_preview::set_playing(std::uint64_t owner, bool playing)
 {
 	const auto found = m_previews.find(owner);
 	if (found == m_previews.end() || !found->second.active || found->second.playing == playing) return;
-	found->second.playing = playing;
-	const live_node node = find_node(m_services, found->second.node);
-	if (!node.registry || !node.registry->all_of<scn::timeline_player>(node.entity)) return;
-	if (playing) scn::resume_timeline(*node.registry, node.entity);
-	else scn::pause_timeline(*node.registry, node.entity);
+	preview& shown = found->second;
+	const live_node node = find_node(m_services, shown.node);
+	const scn::timeline_player* player = shown_player(node, shown.clip);
+	const std::shared_ptr<scn::timeline_desc> clip = shown.held.get();
+	if (!player || !clip) return;
+	shown.playing = playing;
+	if (!playing) {
+		scn::pause_timeline(*node.registry, node.entity);
+		return;
+	}
+	// A once clip held at its end plays from the start again.
+	if (scn::wrap_of(player->wrap, clip->wrap) == scn::timeline_wrap::once && player->time >= clip->duration) {
+		scn::seek_timeline(*node.registry, node.entity, 0.0);
+	}
+	scn::resume_timeline(*node.registry, node.entity);
 }
 
 void edt::timeline_node_preview::end(preview& shown, std::string_view reason)
@@ -162,14 +195,14 @@ void edt::timeline_node_preview::end(preview& shown, std::string_view reason)
 	if (const live_node node = find_node(m_services, shown.node); node.registry) {
 		entt::registry& reg = *node.registry;
 		if (const auto* player = reg.try_get<scn::timeline_player>(node.entity)) {
-			// Only what this preview shows: another one (an agent's) may have taken the player since.
-			if (player->clip == shown.clip || !player->preview) {
+			// Another preview (an agent's) may have taken a player of the level since: that one is left alone.
+			if (player->clip == shown.clip || !player->preview || reg.all_of<preview_temporary_player>(node.entity)) {
 				reg.patch<scn::timeline_player>(node.entity, [&](scn::timeline_player& held) {
 					held.preview = false;
 					put_own_clip_back(reg, node.entity, held);
 					held.runtime.reset();
 				});
-				if (shown.temporary) reg.remove<scn::timeline_player>(node.entity);
+				drop_temporary_player(reg, node.entity);
 			}
 		}
 	}
@@ -179,8 +212,8 @@ void edt::timeline_node_preview::end(preview& shown, std::string_view reason)
 	shown.clip = res::tag{};
 	shown.held = {};
 	shown.active = false;
-	shown.temporary = false;
 	shown.playing = false;
+	shown.unbound = 0;
 	shown.reason = reason;
 }
 
@@ -210,8 +243,49 @@ void edt::timeline_node_preview::tick()
 			end(shown, "the node is gone");
 		} else if (!player->preview) {
 			end(shown, "the preview ended: the level was edited or the clip reached its end");
+		} else if (!(player->clip == shown.clip)) {
+			end(shown, "another preview took the node");
+		} else if (++shown.age == 2) {
+			// The player binds on the frame after it takes a version.
+			count_unbound(shown);
 		}
 	}
+}
+
+void edt::timeline_node_preview::count_unbound(preview& shown) const
+{
+	const live_node node = find_node(m_services, shown.node);
+	const std::shared_ptr<scn::timeline_desc> clip = shown.held.get();
+	if (!node.registry || !clip) return;
+	std::set<std::size_t> unbound;
+	// A track whose node is not there is parked without a problem: looked for here.
+	const scn::node_index& nodes = scn::node_index::get(*node.registry);
+	for (std::size_t i = 0; i < clip->tracks.size(); ++i) {
+		std::vector<std::uint64_t> path = shown.node.path;
+		for (const std::string& id : clip->tracks[i].target) path.push_back(desc::parse_node_id(id).value_or(0));
+		if (nodes.find(path) == entt::null) unbound.insert(i);
+	}
+	for (const scn::timeline_player_problem& problem : scn::timeline_player_problems(*node.registry)) {
+		if (problem.entity != node.entity || problem.warning || !problem.pointer.starts_with("/tracks/")) continue;
+		unbound.insert(static_cast<std::size_t>(std::strtoull(problem.pointer.c_str() + std::string_view{ "/tracks/" }.size(), nullptr, 10)));
+	}
+	shown.unbound = unbound.size();
+}
+
+std::optional<edt::timeline_node_preview::target> edt::timeline_node_preview::node_playing(const res::tag& clip) const
+{
+	std::optional<target> out;
+	scn::context_set* level = m_services.level_set();
+	if (!level || !clip.is_valid()) return out;
+	level->for_each([&](scn::world_context& world) {
+		const entt::registry& reg = world.state();
+		for (auto [entity, id, player] : reg.view<const scn::node_id_component, const scn::timeline_player>().each()) {
+			if (!out && !id.path.empty() && own_clip_of(reg, entity, player) == clip) {
+				out = target{ std::string{ world.get_name() }, { id.path.begin(), id.path.end() } };
+			}
+		}
+	});
+	return out;
 }
 
 edt::timeline_node_preview::status edt::timeline_node_preview::status_of(std::uint64_t owner) const
@@ -223,27 +297,16 @@ edt::timeline_node_preview::status edt::timeline_node_preview::status_of(std::ui
 	out.reason = shown.reason;
 	out.active = shown.active;
 	out.playing = shown.playing;
+	out.unbound = shown.unbound;
 	if (!shown.active) return out;
 	const live_node node = find_node(m_services, shown.node);
 	if (!node.registry) return out;
-	if (const auto* player = node.registry->try_get<scn::timeline_player>(node.entity)) out.time = static_cast<float>(player->time);
+	if (const auto* name = node.registry->try_get<scn::name_component>(node.entity)) out.node_name = name->name;
+	const auto* player = node.registry->try_get<scn::timeline_player>(node.entity);
 	const std::shared_ptr<scn::timeline_desc> clip = shown.held.get();
-	if (!clip) return out;
-	std::set<std::size_t> unbound;
-	// A track whose node is not there is parked without a problem: looked for here.
-	const scn::node_index& nodes = scn::node_index::get(*node.registry);
-	for (std::size_t i = 0; i < clip->tracks.size(); ++i) {
-		std::vector<std::uint64_t> path = shown.node.path;
-		for (const std::string& id : clip->tracks[i].target) {
-			const std::optional<std::uint64_t> parsed = desc::parse_node_id(id);
-			path.push_back(parsed.value_or(0));
-		}
-		if (nodes.find(path) == entt::null) unbound.insert(i);
+	// A loop's and a ping-pong's clock runs on: the cursor is given the place in the clip.
+	if (player && clip) {
+		out.time = static_cast<float>(scn::timeline_local_time(scn::wrap_of(player->wrap, clip->wrap), clip->duration, player->time));
 	}
-	for (const scn::timeline_player_problem& problem : scn::timeline_player_problems(*node.registry)) {
-		if (problem.entity != node.entity || problem.warning || !problem.pointer.starts_with("/tracks/")) continue;
-		unbound.insert(static_cast<std::size_t>(std::strtoull(problem.pointer.c_str() + std::string_view{ "/tracks/" }.size(), nullptr, 10)));
-	}
-	out.unbound = unbound.size();
 	return out;
 }

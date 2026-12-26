@@ -1311,11 +1311,7 @@ namespace {
 			if (!timeline) {
 				return failure(cmd::codes::failed, std::format("the clip '{}' did not load: there is nothing of it to show", clip.view()));
 			}
-			const double duration = timeline->duration;
-			if (at_time && *at_time >= duration) {
-				// A loop at its duration is at its start again: the moment just before it shows the end pose.
-				at_time = scn::wrap_of(wrap, timeline->wrap) == scn::timeline_wrap::loop ? std::nextafter(duration, 0.0) : duration;
-			}
+			if (at_time) at_time = edt::held_time(scn::wrap_of(wrap, timeline->wrap), timeline->duration, *at_time);
 		}
 		// Every start plays the clip from its beginning with a binding of its own: a once clip that ended previews again. The
 		// old binding is let go first (the world's replace signal), which puts back what it wrote.
@@ -1330,6 +1326,7 @@ namespace {
 				player.runtime.reset();
 			}
 		});
+		if (!on) edt::drop_temporary_player(*found.registry, found.entity);
 		if (at_time) {
 			// A scrub: the paused player writes the pose of that time once and holds it, without events.
 			scn::pause_timeline(*found.registry, found.entity);
@@ -1482,13 +1479,16 @@ std::size_t edt::end_finished_previews(scn::context_set& level)
 	std::size_t ended = 0;
 	level.for_each([&ended](scn::world_context& context) {
 		entt::registry& reg = context.state();
-		reg.view<scn::timeline_player>().each([&ended, &reg](entt::entity entity, scn::timeline_player& player) {
+		std::vector<entt::entity> finished;
+		reg.view<scn::timeline_player>().each([&finished, &reg](entt::entity entity, scn::timeline_player& player) {
 			if (player.preview && !player.playing) {
 				player.preview = false;
 				edt::put_own_clip_back(reg, entity, player);
-				++ended;
+				finished.push_back(entity);
 			}
 		});
+		for (const entt::entity entity : finished) edt::drop_temporary_player(reg, entity);
+		ended += finished.size();
 	});
 	return ended;
 }
