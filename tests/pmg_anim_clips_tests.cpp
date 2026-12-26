@@ -1218,6 +1218,21 @@ BOOST_AUTO_TEST_CASE(ANewInstanceOfAModelThatKeepsItsController_IsNoReasonToMigr
 	BOOST_TEST(named.find(" and plays ") != std::string::npos, named);
 }
 
+// The new editor saves a world as version 6 whether the project was migrated or not.
+BOOST_AUTO_TEST_CASE(ALevelSavedBeforeTheMigration_KeepsWhatItsModelsPlayed)
+{
+	const std::vector<project_case> cases = project_cases();
+	const auto one = std::ranges::find(cases, std::string_view{ "a model that is not written" }, &project_case::name);
+	BOOST_REQUIRE((one != cases.end()));
+	case_project project(*one, "a");
+	write_text(project.at("res/levels/saved.desc"), world_of("res://library/guard.prefab.desc", { "" }));
+	project.migrate();
+	const clips_fixture::played_world world(project, "res/levels/saved.desc");
+	BOOST_TEST(world.player(0xc0).clip.string().ends_with(".Run.anim.desc"));
+	BOOST_TEST((world.player(0xc0).wrap == scn::timeline_player_wrap::once));
+	BOOST_TEST(!project.planned(project.plan()));
+}
+
 // What the scan costs when a project is opened: the times go to the log (category "bench").
 BOOST_AUTO_TEST_CASE(AScanOfALevelOfManyInstances_LooksAtEachOnce)
 {

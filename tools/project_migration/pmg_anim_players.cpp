@@ -194,22 +194,23 @@ namespace
 		return key == k_controller_type ? k_player_type : key;
 	}
 
-	// Whether what a file says nothing about was put there with the engine that has no controllers: it never played otherwise. A
-	// world shows it by its version; a prefab does not, so there the step having run in the project decides.
+	// Whether what a file says nothing about was put there with the engine that has no controllers: it never played otherwise. Only
+	// after the step ran in the project: the new editor may save a level of 0.3 before that, and its models did play. Then a world
+	// that is still of 0.3 (from another branch) shows it by its version; a prefab shows nothing.
 	enum class origin { old, made_now, prefab_made_after };
 
 	origin origin_of(const scan_result& scan, const std::string& path, std::string_view unit)
 	{
 		// The step 5 -> 6 of world_desc came with the end of the controllers (#1474).
 		constexpr int first_world_without_controllers = 6;
+		const std::vector<std::string>& ran = scan.manifest.applied_steps;
 		const scanned_file* file = scan.find(path);
-		if (!file) return origin::old;
+		if (!file || std::ranges::find(ran, "engine.anim_clips") == ran.end()) return origin::old;
 		const auto object = std::ranges::find(file->objects, unit, &typed_object::pointer);
 		if (object != file->objects.end() && object->type == "world_desc") {
 			return object->version >= first_world_without_controllers ? origin::made_now : origin::old;
 		}
-		const std::vector<std::string>& ran = scan.manifest.applied_steps;
-		return std::ranges::find(ran, "engine.anim_clips") != ran.end() ? origin::prefab_made_after : origin::old;
+		return origin::prefab_made_after;
 	}
 }
 
