@@ -134,7 +134,8 @@ BOOST_AUTO_TEST_CASE(BindingsAreNumberedPerResourceTypeAndNotBySetTimesSixteen)
 	// Each set owns a block of the bindings of a type, in the order of the sets.
 	BOOST_TEST(*table.resolve(frame_set, 0, binding_type::ubo) == 0u);
 	BOOST_TEST(*table.resolve(frame_set, 1, binding_type::ubo) == 1u);
-	// The shadow block and map follow every set: a binding written as a number keeps what it had.
+	// The shadow block and map follow every set: a binding written as a number keeps what it had. 8 and 12 are a contract
+	// with the shaders of projects (docs/guides/shaders.md): a new slot of a set may not take them.
 	BOOST_TEST(*table.resolve(frame_set, 2, binding_type::ubo) == 8u);
 	BOOST_TEST(*table.resolve(frame_set, 0, binding_type::texture) == 12u);
 	BOOST_TEST(*table.resolve(pass_set, 0, binding_type::ubo) == 2u);
