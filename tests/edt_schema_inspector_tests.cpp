@@ -12,6 +12,7 @@
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_directional_light_desc.h>
+#include <snk/scene/scn_text_key.h>
 #include <glm/glm.hpp>
 #include <imgui.h>
 #include <algorithm>
@@ -1805,6 +1806,50 @@ BOOST_FIXTURE_TEST_CASE(ARevealedFieldIsFoundAndScrolledToOnce, schema_fixture)
 		BOOST_TEST(!scroll);
 		BOOST_TEST((std::ranges::find(drawn, "/limits/max") != drawn.end()));
 	}
+}
+
+BOOST_AUTO_TEST_CASE(AnArgumentChangesItsKindKeepingWhatItCan)
+{
+	using kind = ui::argument_kind;
+	BOOST_CHECK(ui::argument_kind_of(json::value("a")) == kind::text);
+	BOOST_CHECK(ui::argument_kind_of(json::value(2)) == kind::integer);
+	BOOST_CHECK(ui::argument_kind_of(json::value(2.5)) == kind::real);
+	BOOST_CHECK(!ui::argument_kind_of(json::value(true)));
+	BOOST_CHECK(ui::with_argument_kind(json::value("12"), kind::integer) == json::value(12));
+	BOOST_CHECK(ui::with_argument_kind(json::value("12 cards"), kind::integer) == json::value(0));
+	BOOST_CHECK(ui::with_argument_kind(json::value(2.6), kind::integer) == json::value(3));
+	BOOST_CHECK(ui::with_argument_kind(json::value(3), kind::real) == json::value(3.0));
+	BOOST_CHECK(ui::with_argument_kind(json::value(3.0), kind::text) == json::value("3"));
+	BOOST_CHECK(ui::with_argument_kind(json::value(-7), kind::text) == json::value("-7"));
+}
+
+BOOST_AUTO_TEST_CASE(TheArgumentsOfATextKey_AreAddedEditedRemovedAndResetOneByOne)
+{
+	const desc::type_schema* schema = descs->find_schema(scn::text_key_desc::__type);
+	BOOST_REQUIRE(schema);
+	BOOST_CHECK(spec_of(*schema, "args").kind == ui::widget::arguments);
+
+	mark_driver driver(*schema, descs->schemas(), parse(R"({ "args": { "name": "Ann" } })"), {});
+	driver.frames(3);
+	driver.type_into("/args#new_key", "count");
+	driver.press(ImGuiKey_Enter);
+	BOOST_CHECK(driver.overrides == parse(R"({ "args": { "count": 1 } })"));
+
+	driver.frames(2);
+	driver.type_into_number("/args/count#value", "5");
+	BOOST_CHECK(driver.overrides == parse(R"({ "args": { "count": 5 } })"));
+
+	driver.type_into("/args/name#value", "Bo");
+	driver.press(ImGuiKey_Enter);
+	BOOST_CHECK(driver.overrides == parse(R"({ "args": { "count": 5, "name": "Bo" } })"));
+
+	driver.frames(2);
+	driver.click("/args/name#reset");
+	BOOST_CHECK(driver.overrides == parse(R"({ "args": { "count": 5 } })"));
+
+	driver.frames(2);
+	driver.click("/args/count#remove");
+	BOOST_CHECK(driver.overrides.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -11,6 +11,7 @@
 #include <snk/model_codec/res_desc_binary_codec.h>
 #include <snk/model_codec/res_tag.h>
 #include <snk/resource/res_diagnostics.h>
+#include <snk/scene/scn_strings.h>
 #include <imgui.h>
 #include "misc/cpp/imgui_stdlib.h"
 #include <algorithm>
@@ -282,7 +283,8 @@ namespace
 		case widget::group: return value.is_object();
 		case widget::list: return value.is_array();
 		case widget::map: return value.is_object();
-		case widget::named: return value.is_object();
+		case widget::named:
+		case widget::arguments: return value.is_object();
 		case widget::hidden:
 		case widget::label:
 		case widget::json: return true;
@@ -872,6 +874,115 @@ namespace
 		return changed;
 	}
 
+	bool edit_argument_value(json::value& item, const std::string& item_pointer, const context& ctx)
+	{
+		using edt::schema_ui::argument_kind;
+		const argument_kind kind = *edt::schema_ui::argument_kind_of(item);
+		bool changed = false;
+		constexpr const char* k_kinds[] = { "text", "integer", "real" };
+		int chosen = static_cast<int>(kind);
+		ImGui::SetNextItemWidth(edt::em(80.0f));
+		if (ImGui::Combo("##kind", &chosen, k_kinds, static_cast<int>(std::size(k_kinds))) && chosen != static_cast<int>(kind)) {
+			item = edt::schema_ui::with_argument_kind(item, static_cast<argument_kind>(chosen));
+			changed = true;
+		}
+		report_target(ctx, item_pointer + "#kind");
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(edt::em(140.0f));
+		if (changed) {
+			ImGui::TextDisabled("%s", json::serialize(item).c_str());
+		} else if (kind == argument_kind::text) {
+			const std::string_view text = item.as_string();
+			std::string typed{ text };
+			const bool entered = ImGui::InputText("##value", &typed, ImGuiInputTextFlags_EnterReturnsTrue);
+			if ((entered || ImGui::IsItemDeactivatedAfterEdit()) && typed != text) {
+				item = json::string(typed);
+				changed = true;
+			}
+		} else if (kind == argument_kind::integer) {
+			std::int64_t number = item.to_number<std::int64_t>();
+			if (ImGui::DragScalar("##value", ImGuiDataType_S64, &number, 1.0f)) {
+				item = number;
+				changed = true;
+			}
+		} else {
+			double number = item.to_number<double>();
+			if (ImGui::DragScalar("##value", ImGuiDataType_Double, &number, 0.01f, nullptr, nullptr, "%.3f") && std::isfinite(number)) {
+				item = number;
+				changed = true;
+			}
+		}
+		report_target(ctx, item_pointer + "#value");
+		return changed;
+	}
+
+	bool edit_arguments(const char* label, const desc::field_schema& field, json::value& value, const std::string& pointer,
+		const context& ctx)
+	{
+		if (!ImGui::TreeNodeEx(label, ImGuiTreeNodeFlags_DefaultOpen)) {
+			return false;
+		}
+		show_tooltip(field, edt::schema_ui::describe_widget(field, false, false));
+		json::object& entries = value.as_object();
+		std::vector<std::string> names;
+		for (const auto& member : entries) names.emplace_back(member.key());
+		bool changed = false;
+		std::optional<std::string> remove;
+		for (const std::string& name : names) {
+			ImGui::PushID(name.c_str());
+			json::value& item = entries[name];
+			const std::string item_pointer = pointer + "/" + res::json_pointer_token(name);
+			ImGui::AlignTextToFramePadding();
+			ImGui::TextUnformatted(name.c_str());
+			ImGui::SameLine();
+			if (item.is_null()) {
+				ImGui::TextDisabled("taken away here");
+			} else {
+				if (edt::schema_ui::argument_kind_of(item)) {
+					changed |= edit_argument_value(item, item_pointer, ctx);
+				} else {
+					ImGui::TextDisabled("%s", json::serialize(item).c_str());
+				}
+				ImGui::SameLine();
+				if (ImGui::SmallButton("x")) remove = name;
+				report_target(ctx, item_pointer + "#remove");
+			}
+			if (ctx.origin && edt::schema_ui::set_here(*ctx.origin, item_pointer)) {
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Reset")) ctx.origin->requests.resets.push_back(item_pointer);
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Takes this argument out: the parent's is used.");
+				report_target(ctx, item_pointer + "#reset");
+			}
+			ImGui::PopID();
+		}
+		if (remove && entries.erase(*remove) > 0) changed = true;
+
+		edt::schema_ui::map_edit_state scratch;
+		edt::schema_ui::map_edit_state& state = ctx.map_state ? *ctx.map_state : scratch;
+		std::string& fresh = state.new_keys[ImGui::GetID("new_argument")];
+		std::vector<char> buffer(std::max<std::size_t>(fresh.size() + 64, edt::schema_ui::k_max_map_key + 1), '\0');
+		std::copy(fresh.begin(), fresh.end(), buffer.begin());
+		ImGui::SetNextItemWidth(edt::em(140.0f));
+		const bool entered = ImGui::InputTextWithHint("##new_argument", "new argument", buffer.data(), buffer.size(),
+			ImGuiInputTextFlags_EnterReturnsTrue);
+		if (ImGui::IsItemEdited() || entered) fresh = buffer.data();
+		report_target(ctx, pointer + "#new_key");
+		ImGui::SameLine();
+		const bool can_add = edt::schema_ui::map_key_problem(entries, fresh).empty() && !field.read_only;
+		ImGui::BeginDisabled(!can_add);
+		const bool clicked = ImGui::SmallButton("+");
+		report_target(ctx, pointer + "#add");
+		ImGui::EndDisabled();
+		// `count` chooses the plural form, so it starts as the number it has to be.
+		if ((clicked || entered) && can_add
+			&& edt::schema_ui::add_map_key(entries, fresh, fresh == loc::k_count_argument ? json::value(1) : json::value(""))) {
+			fresh.clear();
+			changed = true;
+		}
+		ImGui::TreePop();
+		return changed;
+	}
+
 	bool edit_json(const char* label, json::value& value, const context& ctx)
 	{
 		if (ctx.draw_json) {
@@ -1196,6 +1307,7 @@ namespace
 		}
 		case widget::json: changed = edit_json(label.c_str(), value, ctx); break;
 		case widget::named: changed = edit_named(label.c_str(), value, pointer, ctx); break;
+		case widget::arguments: changed = edit_arguments(label.c_str(), field, value, pointer, ctx); break;
 		case widget::hidden: break;
 		}
 		if (spec.disabled) {
@@ -1206,6 +1318,38 @@ namespace
 		}
 		return changed;
 	}
+}
+
+std::optional<edt::schema_ui::argument_kind> edt::schema_ui::argument_kind_of(const json::value& value)
+{
+	if (value.is_string()) return argument_kind::text;
+	if (value.is_int64() || value.is_uint64()) return argument_kind::integer;
+	if (value.is_double()) return argument_kind::real;
+	return std::nullopt;
+}
+
+json::value edt::schema_ui::with_argument_kind(const json::value& value, argument_kind kind)
+{
+	double number = 0.0;
+	if (const json::string* text = value.if_string()) {
+		const auto [end, error] = std::from_chars(text->data(), text->data() + text->size(), number);
+		if (error != std::errc{} || end != text->data() + text->size() || !std::isfinite(number)) number = 0.0;
+	} else if (value.is_number()) {
+		number = value.to_number<double>();
+	}
+	switch (kind) {
+	case argument_kind::text:
+		if (value.is_string()) return value;
+		if (value.is_double()) return json::string(std::format("{}", number));
+		return json::string(value.is_number() ? json::serialize(value) : std::string{});
+	case argument_kind::integer: {
+		if (value.is_int64() || value.is_uint64()) return value;
+		constexpr double k_limit = 9223372036854775808.0;
+		return json::value(number >= -k_limit && number < k_limit ? static_cast<std::int64_t>(std::llround(number)) : std::int64_t{ 0 });
+	}
+	case argument_kind::real: return json::value(number);
+	}
+	return value;
 }
 
 edt::schema_ui::widget_spec edt::schema_ui::describe_widget(const desc::field_schema& field, bool enum_known, bool nested_known)
@@ -1249,8 +1393,10 @@ edt::schema_ui::widget_spec edt::schema_ui::describe_widget(const desc::field_sc
 	case field_kind::structure: spec.kind = nested_known ? widget::group : widget::json; break;
 	case field_kind::array: spec.kind = widget::list; break;
 	case field_kind::map: spec.kind = widget::map; break;
-	// Named rows edit numbers only (a material's uniforms); free JSON by name (a text_key's args) stays JSON until #1967.
-	case field_kind::custom: spec.kind = field.keyed && !field.free_json ? widget::named : widget::json; break;
+	case field_kind::custom:
+		if (field.keyed) spec.kind = field.free_json ? widget::arguments : widget::named;
+		else spec.kind = widget::json;
+		break;
 	// Written only by saving the mesh with its binary file.
 	case field_kind::binary_ref:
 		spec.kind = widget::label;

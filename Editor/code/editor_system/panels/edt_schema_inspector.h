@@ -38,6 +38,7 @@ namespace edt::schema_ui
 		label,    // node_ref, entity, binary_ref: shown, not edited
 		json,     // custom, or a value the schema cannot draw: the generic JSON editor
 		named,    // a keyed custom field (material uniforms, #1461): a row per name, an editor by its count of numbers
+		arguments, // a keyed free JSON field (the args of a text_key): a row per name with a kind (text, integer, real)
 	};
 
 	// What a caller knows of one named value of a keyed field: a range for a number, HDR for a colour.
@@ -78,6 +79,14 @@ namespace edt::schema_ui
 	// The widget of one field from its kind and hints only. `enum_known`/`nested_known`: the enum_schema / the nested
 	// type_schema the field names is in the registry; without it the field falls back to the JSON editor.
 	widget_spec describe_widget(const desc::field_schema& field, bool enum_known, bool nested_known);
+
+	enum class argument_kind : std::uint8_t { text, integer, real };
+
+	// nullopt for what is no argument (null, a boolean, a list, an object).
+	std::optional<argument_kind> argument_kind_of(const boost::json::value& value);
+
+	// The same argument as another kind: a number is written out as text, a text that is a number is read, else 0.
+	boost::json::value with_argument_kind(const boost::json::value& value, argument_kind kind);
 
 	// The longest key a map row accepts.
 	inline constexpr std::size_t k_max_map_key = 256;
