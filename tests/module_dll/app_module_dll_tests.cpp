@@ -306,6 +306,10 @@ BOOST_AUTO_TEST_CASE(module_code_hears_the_end_of_a_clip_and_plays_idle_again)
 	const scn::animation_clip_ref jump = clip("jump", 0.5f);
 	reg.emplace<scn::animation_collection_component>(model, scn::animation_collection_component{ { idle, jump } });
 	BOOST_REQUIRE(scn::play_animation(reg, model, "jump", false)); // 0.5 s
+	// The layer loads the clip on its own resources; the time stands until it is there.
+	contexts().update(std::chrono::duration<float>(0.2f));
+	pump();
+	BOOST_REQUIRE(reg.get<scn::timeline_player>(model).time == 0.0);
 
 	// Under max_frame_dt (0.25 s): 0.2 + 0.2 stays inside the clip.
 	contexts().update(std::chrono::duration<float>(0.2f));

@@ -133,6 +133,7 @@ BOOST_AUTO_TEST_CASE(Spawn_EveryModel_PlaysItsClipOnItsOwnBones_AsItsInstanceSay
 	scn::init_timeline_system(sf);
 	level = load<scn::level_desc>(put("models.desc", R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
 		{"__type":"world_desc","__version":6,"name":"w","systems":["scn::timeline","scn::timeline_trs","scn::depth_system","scn::transform_system"]}]})"));
+	lvl.clear(); // the fixture's world has the same name
 	lvl.load_from_desc(*level, sf, *assembler);
 	reg = &lvl.get("w").state();
 	scn::attach_timeline_services(*reg, { &catalog, rs.get(), descs.get(), nullptr });
