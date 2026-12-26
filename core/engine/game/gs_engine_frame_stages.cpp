@@ -2,6 +2,7 @@
 #include <snk/window/wnd_window_system.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_display_resize.h>
+#include <snk/scene/scn_localization.h>
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_input_replay.h>
 #include <snk/game/gs_input_routing.h>
@@ -76,6 +77,7 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 		}
 		if (c.storage.has_value<gs::setting_delivery>()) c.storage.require<gs::setting_delivery>().deliver(contexts);
 		if (window_size) scn::resize_displays(contexts, *window_size);
+		if (c.storage.has_value<loc::localization>()) c.storage.require<loc::localization>().update();
 		contexts.update(c.dt);
 		if (tape) tape->end_frame();
 		// After everything that reads this frame, the tape too: the editor's Play stops on it, taking its worlds.
