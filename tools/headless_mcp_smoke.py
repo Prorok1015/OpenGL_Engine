@@ -337,6 +337,123 @@ def drive_migration(session, first_id, project, timeout):
     return next_id()
 
 
+def prepare_timeline(fixture, scratch):
+    """A copy of the fixture project (tools/headless/card_glow) and the answer that lets the agent save."""
+    project = os.path.join(scratch, "project")
+    shutil.copytree(fixture, project)
+    os.makedirs(os.path.join(project, ".git"), exist_ok=True)
+    answers_dir = os.path.join(scratch, "answers")
+    os.makedirs(answers_dir)
+    answers = os.path.join(answers_dir, "agent_policy.json")
+    with open(answers, "w", encoding="utf-8") as file:
+        json.dump({"commands": {"file.save_all": "allow"}}, file)
+    return project, answers
+
+
+def timeline_calls(session, first_id, timeout):
+    """(next_id, call): tools/call with retries while the editor is still loading."""
+    request_id = first_id
+
+    def next_id():
+        nonlocal request_id
+        request_id += 1
+        return request_id
+
+    def call(name, args, wait=0):
+        deadline = session.deadline(wait)
+        while True:
+            is_error, structured, text = call_tool(session, next_id(), name, args)
+            if not is_error:
+                print(f"tools/call {name}: ok")
+                return structured
+            if time.monotonic() > deadline:
+                raise SmokeFailure(f"{name} answered with an error: {text}")
+            time.sleep(0.5)
+
+    return next_id, call
+
+
+CLIP = "res://anim/agent.anim.desc"
+
+
+def edit_timeline(session, first_id, project, timeout):
+    """A new clip, a track and two more keys by timeline.*, saved. Headless: the answer file lets the agent save."""
+    next_id, call = timeline_calls(session, first_id, timeout)
+    clip = CLIP
+    call("desc_create", {"path": clip, "desc": {"__type": "timeline_desc", "duration": 1.0}}, timeout)
+    answer = call("timeline_track_add", {"source": clip, "component": "transform", "path": "/position", "type": "vec3",
+                                         "time": 0.0, "value": [0, 0, 0]}, timeout)
+    for moment, value in ((1.0, [1, 0, 0]), (0.5, [0, 1, 0])):
+        answer = call("timeline_key_set", {"source": clip, "track": 0, "time": moment, "value": value,
+                                           "generation": answer["generation"]})
+    read = call("timeline_read", {"source": clip, "tracks": [0]})
+    if [key.get("time") for key in read.get("keys", [])] != [0, 0.5, 1]:
+        raise SmokeFailure(f"timeline_read: expected keys at 0, 0.5 and 1, got {read.get('keys')!r}")
+
+    call("file_save_all", {}, timeout)
+    with open(os.path.join(project, "res", "anim", "agent.anim.desc"), encoding="utf-8") as file:
+        saved = json.load(file)
+    if saved["tracks"][0]["times"] != [0.0, 0.5, 1.0]:
+        raise SmokeFailure(f"the saved clip has the key times {saved['tracks'][0]['times']!r}")
+    if saved["tracks"][0]["values"] != [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0]:
+        raise SmokeFailure(f"the saved clip has the key values {saved['tracks'][0]['values']!r}")
+
+    if [key.get("value") for key in read.get("keys", [])] != [[0, 0, 0], [0, 1, 0], [1, 0, 0]]:
+        raise SmokeFailure(f"timeline_read: unexpected key values {read.get('keys')!r}")
+
+    return next_id()
+
+
+def preview_timeline(session, first_id, timeout):
+    """The saved clip previewed on a node of the level: the picture of the viewport changes while the preview lasts and
+    comes back after it. Needs a window: viewport.capture needs a display."""
+    next_id, call = timeline_calls(session, first_id, timeout)
+    clip = CLIP
+
+    # The start level may still be loading.
+    deadline = session.deadline(timeout)
+    ref = None
+    while ref is None:
+        items = call("scene_query", {"filter": {"name_glob": "Glow card"}}, timeout).get("items", [])
+        ref = next((item["ref"] for item in items if item.get("name") == "Glow card"), None)
+        if ref is None:
+            if time.monotonic() > deadline:
+                raise SmokeFailure("no node 'Glow card' in the level")
+            time.sleep(0.5)
+
+    def picture():
+        result = session.request(next_id(), "tools/call", {"name": "viewport_capture", "arguments": {"max_side": 320}})
+        if result.get("isError"):
+            raise SmokeFailure(f"viewport_capture answered with an error: {result}")
+        return json.dumps(result.get("content"), sort_keys=True)
+
+    def settled(wanted, what):
+        deadline = session.deadline(timeout)
+        while True:
+            taken = picture()
+            if wanted(taken):
+                return taken
+            if time.monotonic() > deadline:
+                raise SmokeFailure(f"viewport_capture: {what}")
+            time.sleep(0.25)
+
+    # The level has settled once two pictures in a row are the same.
+    last = [picture()]
+
+    def same_as_last(taken):
+        unchanged = taken == last[0]
+        last[0] = taken
+        return unchanged
+
+    before = settled(same_as_last, "the picture never stood still")
+    call("timeline_preview", {"ref": ref, "on": True, "clip": clip, "time": 0.5}, timeout)
+    settled(lambda taken: taken != before, "the preview changed nothing in the picture")
+    call("timeline_preview", {"ref": ref, "on": False})
+    settled(lambda taken: taken == before, "the picture did not come back after the preview")
+    print("viewport_capture: moved by the preview, and back")
+    return next_id()
+
+
 def run(arguments):
     editor_args = arguments.editor_args
     if editor_args and editor_args[0] == "--":
@@ -348,16 +465,26 @@ def run(arguments):
             scratch = tempfile.mkdtemp(prefix="snk_mcp_migrate_")
             project, answers = prepare_migration(arguments.migrate, scratch)
             editor_args = [*editor_args, "--project", project, "--allow-engine-version-mismatch", "--agent-policy", answers]
+        if arguments.timeline:
+            scratch = tempfile.mkdtemp(prefix="snk_mcp_timeline_")
+            project, answers = prepare_timeline(arguments.timeline, scratch)
+            editor_args = [*editor_args, "--project", project]
+            # Two editors: only a headless one takes the answers that let it save, only one with a window has pictures.
+            run_editor(arguments, [*editor_args, "--agent-policy", answers], project)
+            return run_editor(arguments, editor_args, project, windowed=True)
         return run_editor(arguments, editor_args, project)
     finally:
         if scratch:
             shutil.rmtree(scratch, ignore_errors=True)
 
 
-def run_editor(arguments, editor_args, project):
-    command = [arguments.editor, "--headless", "--mcp-stdio", *editor_args]
+def run_editor(arguments, editor_args, project, windowed=False):
+    command = [arguments.editor, "--mcp-stdio", *editor_args]
+    if not windowed:
+        command.insert(1, "--headless")
     print("$ " + " ".join(command))
-    session = EditorSession(command, arguments.stderr, arguments.request_timeout, arguments.overall_timeout)
+    stderr = arguments.stderr + ".window" if windowed and arguments.stderr else arguments.stderr
+    session = EditorSession(command, stderr, arguments.request_timeout, arguments.overall_timeout)
     try:
         init = session.request(1, "initialize", {
             "protocolVersion": PROTOCOL_VERSION,
@@ -385,6 +512,12 @@ def run_editor(arguments, editor_args, project):
             next_request = drive_play(session, next_request, arguments.request_timeout, arguments.stderr, arguments.play_until_log)
         if arguments.migrate:
             drive_migration(session, next_request, project, arguments.request_timeout)
+        if windowed:
+            preview_timeline(session, next_request, arguments.request_timeout)
+            # A windowed editor stays open when its stdin closes: it is stopped below.
+            return 0
+        if arguments.timeline:
+            edit_timeline(session, next_request, project, arguments.request_timeout)
 
         code = session.close_and_wait(arguments.exit_timeout)
         if code != 0:
@@ -408,6 +541,9 @@ def main():
                         help="with --play and --stderr: let Play run until the editor's log has a line like this (#1825)")
     parser.add_argument("--migrate", metavar="FIXTURE",
                         help="migrate a copy of this project folder (tests/data/projects/migration_v1) over MCP (#761)")
+    parser.add_argument("--timeline", metavar="FIXTURE",
+                        help="make, edit, save and preview a clip over MCP in a copy of this project folder (#1993); "
+                             "the second editor has a window, so under a display (xvfb-run)")
     parser.add_argument("--exit-timeout", type=float, default=30.0, help="seconds to wait for the exit after stdin closes")
     parser.add_argument("editor_args", nargs=argparse.REMAINDER, help="more arguments for the editor, after --")
     arguments = parser.parse_args()

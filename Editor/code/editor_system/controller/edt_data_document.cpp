@@ -8,6 +8,8 @@
 #include "edt_schema_inspector.h"
 #include "edt_version_notice.h"
 #include <snk/desc/desc_json_ops.h>
+#include <snk/desc/desc_json_same.h>
+#include <snk/desc/desc_schema_ops.h>
 #include <snk/desc/desc_system.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_editor_events.h>
@@ -25,6 +27,7 @@
 #include <limits>
 #include <optional>
 #include <string_view>
+#include <span>
 #include <unordered_set>
 #include <vector>
 
@@ -208,16 +211,48 @@ namespace
 		// A rollback out of order: what this edit left must still be there.
 		std::optional<std::string> undo_conflict() const override
 		{
-			if (m_change.holds(history_state(), false)) return std::nullopt;
+			// A save between later records may have written what this one left in another form (a path into {guid, path}):
+			// their links are taken back first.
+			json::object state = m_document.history_state();
+			const std::span records{ m_document.history().records().data(), m_document.history().position() };
+			for (auto record = records.rbegin(); record != records.rend(); ++record) {
+				for (auto change = record->changes.rbegin(); change != record->changes.rend(); ++change) {
+					const auto* later = dynamic_cast<const data_change*>(change->get());
+					if (later && later->serial() > serial()) later->unlink(state);
+				}
+			}
+			unlink(state);
+			if (m_change.holds(state, false) && !breaks_the_document()) return std::nullopt;
 			return m_keys.empty() ? std::string{ "/" } : m_keys.front();
 		}
 
 	private:
+		// Someone's later edit may rest on what this one made (a key past the duration the clip had before).
+		bool breaks_the_document() const
+		{
+			const edt::data_document::state_problems* problems = m_document.rollback_problems();
+			if (!problems) return false;
+			json::object undone = history_state();
+			if (!m_change.apply(undone, false)) return false;
+			std::vector<std::string> before = (*problems)(m_document.history_state());
+			for (const std::string& problem : (*problems)(undone)) {
+				const auto known = std::ranges::find(before, problem);
+				if (known == before.end()) return true;
+				before.erase(known);
+			}
+			return false;
+		}
+
+		void unlink(json::object& state) const
+		{
+			if (m_link_after && m_link_after->holds(state, false)) m_link_after->apply(state, false);
+		}
+
 		// The history's state as this record left it.
 		json::object history_state() const
 		{
 			json::object state = m_document.history_state();
-			if (m_link_after && m_link_after->holds(state, false)) m_link_after->apply(state, false);
+			unlink(state);
 			return state;
 		}
 
@@ -425,6 +460,7 @@ void edt::data_document::apply(const res::tag& file, loaded&& state)
 	m_saved_own = m_own;
 	commit_to_own();
 	m_history.clear();
+	++m_loads;
 	m_history_state = m_own;
 	m_history_problem.clear();
 	m_history.mark_saved();
@@ -626,19 +662,27 @@ edt::data_document::embedded_form edt::data_document::embedded_canonical() const
 
 bool edt::data_document::embedded_dirty() const
 {
-	if (m_own == m_saved_own) {
+	if (!differs(m_dirty, m_saved_own)) {
 		return false;
 	}
 	if (!m_embedded->dirty_cache || m_embedded->dirty_cache_generation != m_generation) {
-		m_embedded->dirty_cache = !(embedded_canonical_of(m_own) == m_embedded->saved_canonical);
+		m_embedded->dirty_cache = !desc::same_json(embedded_canonical_of(m_own), m_embedded->saved_canonical);
 		m_embedded->dirty_cache_generation = m_generation;
 	}
 	return *m_embedded->dirty_cache;
 }
 
+bool edt::data_document::differs(std::optional<comparison>& held, const json::object& other) const
+{
+	if (!held || held->generation != m_generation) {
+		held = comparison{ m_generation, !desc::same_json(m_own, other) };
+	}
+	return held->differs;
+}
+
 bool edt::data_document::has_pending_edit() const
 {
-	if (!m_open || m_own == m_committed_own) {
+	if (!m_open || !differs(m_pending, m_committed_own)) {
 		return false;
 	}
 	if (!m_embedded) {
@@ -647,7 +691,7 @@ bool edt::data_document::has_pending_edit() const
 	// The same asset chosen again, or a value that means what it did, is no step of the history. Asked several times a frame, and
 	// while a value is dragged: the canonical forms are made once per generation.
 	if (!m_embedded->pending_cache || m_embedded->pending_cache_generation != m_generation) {
-		m_embedded->pending_cache = !(embedded_canonical_of(m_own) == embedded_canonical_of(m_committed_own));
+		m_embedded->pending_cache = !desc::same_json(embedded_canonical_of(m_own), embedded_canonical_of(m_committed_own));
 		m_embedded->pending_cache_generation = m_generation;
 	}
 	return *m_embedded->pending_cache;
@@ -656,6 +700,8 @@ bool edt::data_document::has_pending_edit() const
 void edt::data_document::commit_to_own()
 {
 	m_committed_own = m_own;
+	m_dirty.reset();
+	m_pending.reset();
 	if (m_embedded) {
 		m_embedded->pending_cache.reset();
 	}
@@ -876,6 +922,56 @@ bool edt::data_document::edit(const std::function<bool(json::value&)>& draw)
 	return true;
 }
 
+bool edt::data_document::set_own_list(std::string_view key, json::array value)
+{
+	if (!m_open || m_embedded || !m_read_only.empty() || m_own.contains("__parent") || value.empty()) {
+		return false;
+	}
+	json::value wanted(std::move(value));
+	if (const json::value* held = m_own.if_contains(key); held && desc::json_equal(*held, wanted, desc::float_relative_tolerance)) {
+		return false;
+	}
+	m_own[key] = std::move(wanted);
+	++m_generation;
+	return true;
+}
+
+bool edt::data_document::edit_as(const cmd::origin& origin, std::string label, const std::function<bool(json::value&)>& draw)
+{
+	commit_pending();
+	if (!edit(draw)) return false;
+	record_change(m_committed_own, m_own, std::move(label), origin);
+	commit_to_own();
+	return true;
+}
+
+std::uint64_t edt::data_document::begin_group(std::string label, const cmd::origin& origin)
+{
+	commit_pending();
+	return m_history.begin_group(std::move(label), origin);
+}
+
+edt::rollback_result edt::data_document::rollback_group(std::uint64_t group, const state_problems& problems)
+{
+	commit_pending();
+	rollback_result result;
+	if (!m_open) return result;
+	m_rollback_problems = problems ? &problems : nullptr;
+	try {
+		m_history.rollback_group(group, result, {});
+		m_history_problem.clear();
+	} catch (const restore_refused&) {
+		m_history.clear();
+		m_history_state = m_own;
+		report_refused("rollback");
+		result.failed = true;
+	}
+	m_rollback_problems = nullptr;
+	commit_to_own();
+	if (result.rolled_back > 0) announce();
+	return result;
+}
+
 bool edt::data_document::edit_marked(const std::function<bool(json::value&, const schema_ui::field_origin&)>& draw)
 {
 	const desc::type_schema* type_schema = schema();
@@ -929,7 +1025,7 @@ bool edt::data_document::restore_own(json::object own)
 			own.erase(key);
 			if (const json::value* kept = m_own.if_contains(key)) own[key] = *kept;
 		}
-		if (!(own == m_own)) {
+		if (!desc::same_json(own, m_own)) {
 			m_own = std::move(own);
 			++m_generation;
 		}
@@ -942,7 +1038,7 @@ bool edt::data_document::restore_own(json::object own)
 			return false;
 		}
 	}
-	if (!(own == m_own)) {
+	if (!desc::same_json(own, m_own)) {
 		m_own = std::move(own);
 		++m_generation;
 	}
@@ -1227,8 +1323,9 @@ edt::save_result edt::data_document::write_checked(bool over)
 		return save_result::failure(form.error);
 	}
 	const std::vector<std::byte>& bytes = form.bytes;
-	if (bytes.size() > k_desc_file_limit) {
-		return save_result::failure(std::format("{} would be {} bytes: a data document holds at most {}", where(m_source), bytes.size(), k_desc_file_limit));
+	const std::size_t limit = document_size_limit(m_source.view());
+	if (bytes.size() > limit) {
+		return save_result::failure(std::format("{} would be {} bytes: a data document holds at most {}", where(m_source), bytes.size(), limit));
 	}
 	if (!writer->store_sync(m_source, bytes)) {
 		return save_result::failure(std::format("{} could not be written", where(m_source)));

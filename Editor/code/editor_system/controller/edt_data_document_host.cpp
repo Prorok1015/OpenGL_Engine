@@ -405,6 +405,7 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	} else if (kind == data_window_kind::by_type && data.type() == k_timeline_type) {
 		auto timeline = std::make_shared<timeline_window_panel>(data, m_services, id, quiet);
 		timeline->set_snap_port({ m_timeline_snap, m_set_timeline_snap });
+		timeline->set_width_port({ m_timeline_widths, m_set_timeline_widths });
 		timeline->set_clipboard(m_timeline_clipboard);
 		const auto node_of_clip = [this, &data]() -> std::optional<timeline_node_preview::target> {
 			const selection& selected = m_context.selection().current();
@@ -498,6 +499,14 @@ std::uint64_t edt::data_document_host::title_revision(document_id id, const data
 void edt::data_document_host::end_timeline_previews(std::string_view reason)
 {
 	if (m_timeline_preview) m_timeline_preview->end_all(reason);
+}
+
+bool edt::data_document_host::person_is_typing_in(document_id id) const
+{
+	const auto found = m_windows.find(id);
+	if (found == m_windows.end()) return false;
+	const auto* timeline = dynamic_cast<const timeline_window_panel*>(found->second.panel.get());
+	return timeline && timeline->has_typed_text();
 }
 
 void edt::data_document_host::draw_animate_menu(std::string_view component, std::string_view pointer)

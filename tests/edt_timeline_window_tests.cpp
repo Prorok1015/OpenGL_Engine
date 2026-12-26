@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
+#include "edt_timeline_edit.h"
 #include "edt_timeline_window_panel.h"
 #include "autosave/edt_autosave_restore.h"
 #include <snk/editor/edt_editor_services.h>
@@ -14,6 +15,8 @@
 #include <imgui.h>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -183,6 +186,45 @@ BOOST_FIXTURE_TEST_CASE(DraggingAKey_MovesItOnTheSnapStep_AsOneRecord, window_fi
 	BOOST_TEST(document.history().size() == 1u);
 	BOOST_REQUIRE(document.undo());
 	BOOST_TEST(json::serialize(document.own()) == opened);
+}
+
+// A drag writes its list past edit_component (#1994): the file saved must be the one edit_component would have made.
+BOOST_FIXTURE_TEST_CASE(SetOwnList_SavesTheSameBytesAsAnEditOfTheShownClip, clip_fixture)
+{
+	write("other.anim.desc", k_clip);
+	edt::data_document composed = make();
+	edt::data_document direct = make();
+	open(composed);
+	BOOST_REQUIRE(direct.open(res::tag{ "res://other.anim.desc" }).opened);
+	std::mt19937 random{ 1994 };
+	for (int step = 0; step < 200; ++step) {
+		const std::vector<edt::timeline_edit::key_ref> keys{ { 0, random() % 3 }, { 1, 0 } };
+		// Zero and far past the ends come up often: a drag that ends where it began, and one that is stopped.
+		const float shift = random() % 4 == 0 ? 0.0f : static_cast<float>(static_cast<int>(random() % 121) - 60) / 30.0f;
+		const auto moved_from = [&](const edt::data_document& document) {
+			json::object timeline = document.shown().as_object();
+			BOOST_REQUIRE(edt::timeline_edit::move_keys(timeline, keys, shift));
+			return timeline;
+		};
+		const json::object old_way = moved_from(composed);
+		const bool old_changed = composed.edit([&](json::value& shown) {
+			shown.as_object()["tracks"] = old_way.at("tracks");
+			return true;
+		});
+		const bool new_changed = direct.set_own_list("tracks", moved_from(direct).at("tracks").as_array());
+		BOOST_TEST_REQUIRE(new_changed == old_changed, "step " << step);
+		BOOST_TEST_REQUIRE(json::serialize(direct.own()) == json::serialize(composed.own()), "step " << step);
+		BOOST_TEST_REQUIRE(direct.is_dirty() == composed.is_dirty(), "step " << step);
+		if (step % 20 == 19) {
+			BOOST_REQUIRE(composed.save().saved);
+			BOOST_REQUIRE(direct.save().saved);
+			std::ifstream a(res_root / "clip.anim.desc", std::ios::binary);
+			std::ifstream b(res_root / "other.anim.desc", std::ios::binary);
+			const std::string first{ std::istreambuf_iterator<char>(a), std::istreambuf_iterator<char>() };
+			const std::string second{ std::istreambuf_iterator<char>(b), std::istreambuf_iterator<char>() };
+			BOOST_TEST_REQUIRE(first == second, "step " << step);
+		}
+	}
 }
 
 BOOST_FIXTURE_TEST_CASE(EscapeDuringADrag_PutsTheKeysBack_WithoutARecord, window_fixture)
@@ -730,8 +772,10 @@ BOOST_FIXTURE_TEST_CASE(TextTypedForAnEvent_GoesToThatEvent_WhateverIsClickedNex
 	};
 
 	type_into_the_name(0, "x");
+	BOOST_TEST(panel.has_typed_text());
 	click(*panel.event_position(1));
 	wait();
+	BOOST_TEST(!panel.has_typed_text());
 	BOOST_TEST(panel.model().clip().events[0].name != "first");
 	BOOST_TEST(panel.model().clip().events[1].name == "second");
 
@@ -760,6 +804,15 @@ BOOST_FIXTURE_TEST_CASE(DataThatDoesNotParse_StaysTyped_WhileTheEventIsSelected,
 	button(false);
 	BOOST_TEST(panel.model().clip().events[0].time == 0.7f, boost::test_tools::tolerance(1e-3f));
 	BOOST_TEST(panel.event_data_text() == "{ nope");
+
+	// An outside edit of the clip: the text goes with its event, and blocks nobody.
+	json::object outside = document.own();
+	outside["duration"] = 3.0;
+	BOOST_REQUIRE(document.restore_own(outside));
+	frames(3);
+	BOOST_TEST(panel.model().selected_event().has_value());
+	BOOST_TEST(panel.event_data_text() == "{ nope");
+	BOOST_TEST(!panel.has_typed_text());
 }
 
 BOOST_FIXTURE_TEST_CASE(EscapeDuringABezierDrag_PutsItBack_AndKeepsTheSelection, window_fixture)
@@ -809,6 +862,49 @@ BOOST_FIXTURE_TEST_CASE(AnOutsideEditDuringABezierDrag_IsNotOverwrittenByALaterE
 	press(ImGuiKey_Escape);
 
 	BOOST_TEST((document.own() == outside));
+}
+
+// A search hides the other tracks, and what it hides is not selected, so Delete leaves it alone.
+BOOST_FIXTURE_TEST_CASE(ASearch_ShowsOnlyItsTracks_AndDeleteLeavesTheHiddenOnes, window_fixture)
+{
+	click(key(0, 1));
+	wait();
+	panel.set_search("POWER");
+	frames(3);
+	BOOST_TEST(!panel.key_position({ 0, 1 }).has_value());
+	BOOST_TEST(panel.key_position({ 1, 0 }).has_value());
+	BOOST_TEST(panel.model().selection().empty());
+	press(ImGuiKey_Delete);
+	BOOST_TEST(times(0).size() == 3u);
+	panel.set_search("");
+	frames(3);
+	BOOST_TEST(panel.key_position({ 0, 1 }).has_value());
+}
+
+BOOST_FIXTURE_TEST_CASE(DraggingAColumnEdge_ChangesItsWidth_AndStoresItOnce, window_fixture)
+{
+	std::pair<float, float> stored{ 180.0f, 240.0f };
+	int stores = 0;
+	panel.set_width_port({ [&stored] { return stored; }, [&](float names, float side) {
+		stored = { names, side };
+		++stores;
+		return std::string{};
+	} });
+	frames(3);
+	const auto drag = [this](edt::timeline_window_panel::point from, float by) {
+		move_to(from);
+		button(true);
+		move_to({ from.x + by, from.y });
+		button(false);
+		frames(3);
+	};
+	const float lane = panel.lane_position(0, 0.0f)->x;
+	drag(*panel.names_edge_position(), 40.0f);
+	BOOST_TEST(stored.first == 220.0f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(panel.lane_position(0, 0.0f)->x > lane + 30.0f);
+	drag(*panel.panel_edge_position(), -30.0f);
+	BOOST_TEST(stored.second == 270.0f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(stores == 2);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

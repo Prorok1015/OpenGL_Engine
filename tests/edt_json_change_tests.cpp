@@ -70,7 +70,10 @@ struct random_edits
 
 	void edit_array(json::array& items, int depth)
 	{
-		if (!items.empty() && below(3) == 0) {
+		if (!items.empty() && below(4) == 0) {
+			// Every element at once: more than half changed.
+			for (json::value& item : items) edit(item, depth - 1);
+		} else if (!items.empty() && below(3) == 0) {
 			items.erase(items.begin() + below(items.size()));
 		} else if (!items.empty() && below(3) == 0) {
 			std::ranges::shuffle(items, rng);
@@ -110,6 +113,83 @@ BOOST_AUTO_TEST_CASE(RandomEdits_UndoAndRedoMatchTheFullSnapshots)
 			BOOST_REQUIRE_EQUAL(json::serialize(value), json::serialize(snapshots[i + 1]));
 		}
 	}
+}
+
+// A drag of a key of every track changes every element of "tracks": the record keeps the keys that moved, not the clip.
+BOOST_AUTO_TEST_CASE(AnElementOfEveryObjectOfAnArray_KeepsOnlyThose)
+{
+	json::array tracks;
+	for (int track = 0; track < 100; ++track) {
+		json::array times;
+		for (int key = 0; key < 100; ++key) times.emplace_back(key * 0.5);
+		tracks.emplace_back(json::object{ { "path", "/position" }, { "times", std::move(times) } });
+	}
+	const json::object before{ { "tracks", tracks } };
+	json::object after = before;
+	for (json::value& track : after.at("tracks").as_array()) track.as_object().at("times").as_array()[1] = 0.75;
+	const edt::json_change moved = edt::json_change::between(before, after);
+	BOOST_TEST(moved.held_values() == 200u);
+	json::object value = after;
+	BOOST_REQUIRE(moved.holds(value, false));
+	BOOST_REQUIRE(moved.apply(value, false));
+	BOOST_TEST((json::serialize(value) == json::serialize(before)));
+
+	// The first key of every track removed: each times array is one splice of one key.
+	json::object shorter = before;
+	for (json::value& track : shorter.at("tracks").as_array()) {
+		json::array& times = track.as_object().at("times").as_array();
+		times.erase(times.begin());
+	}
+	const edt::json_change removed = edt::json_change::between(before, shorter);
+	BOOST_TEST(removed.held_values() == 100u);
+	value = shorter;
+	BOOST_REQUIRE(removed.apply(value, false));
+	BOOST_TEST((json::serialize(value) == json::serialize(before)));
+}
+
+// An element is named by its index: another length of an array on the way, and the index may name another element.
+BOOST_AUTO_TEST_CASE(AStepUnderAnArray_DoesNotHoldAfterAnElementCameOrWent)
+{
+	const json::object before = json::parse(R"({"l":[{"t":1},{"t":2}]})").as_object();
+	const json::object after = json::parse(R"({"l":[{"t":1},{"t":3}]})").as_object();
+	const edt::json_change change = edt::json_change::between(before, after);
+	BOOST_TEST(change.holds(after, false));
+	BOOST_TEST(!change.holds(json::parse(R"({"l":[{"t":0},{"t":3},{"t":3}]})").as_object(), false));
+	BOOST_TEST(!change.holds(json::parse(R"({"l":[{"t":3}]})").as_object(), false));
+}
+
+// A few numbers of a long list are one stretch, not a step each.
+BOOST_AUTO_TEST_CASE(TheSecondHalfOfAList_IsOneStretch)
+{
+	json::array times;
+	for (int i = 0; i < 100; ++i) times.emplace_back(i * 1.0);
+	const json::object before{ { "times", times } };
+	json::object after = before;
+	for (std::size_t i = 60; i < 100; ++i) after.at("times").as_array()[i] = static_cast<double>(i) + 0.5;
+	const edt::json_change change = edt::json_change::between(before, after);
+	BOOST_TEST(change.held_values() == 80u);
+	json::object value = after;
+	BOOST_REQUIRE(change.apply(value, false));
+	BOOST_TEST((json::serialize(value) == json::serialize(before)));
+}
+
+// Changes at both ends of a list (a loop closed: its first and last key) keep the ends, not what lies between.
+BOOST_AUTO_TEST_CASE(ChangesAtBothEndsOfAList_DoNotKeepWhatLiesBetween)
+{
+	json::array times;
+	for (int i = 0; i < 1000; ++i) times.emplace_back(i * 1.0);
+	const json::object before{ { "times", times } };
+	json::object after = before;
+	for (const std::size_t i : { 0u, 1u, 4u, 999u }) after.at("times").as_array()[i] = static_cast<double>(i) + 0.5;
+	const edt::json_change change = edt::json_change::between(before, after);
+	// The first three changes are one stretch of five values, the last one is its own: of both sides.
+	BOOST_TEST(change.held_values() == 12u);
+	json::object value = after;
+	BOOST_REQUIRE(change.holds(value, false));
+	BOOST_REQUIRE(change.apply(value, false));
+	BOOST_TEST((json::serialize(value) == json::serialize(before)));
+	BOOST_REQUIRE(change.apply(value, true));
+	BOOST_TEST((json::serialize(value) == json::serialize(after)));
 }
 
 BOOST_AUTO_TEST_CASE(AGuidAddedBySave_StaysThroughUndo)

@@ -223,6 +223,13 @@ namespace
 	}
 }
 
+std::vector<std::string> edt::timeline_edit::problems_of(const json::object& timeline)
+{
+	std::vector<std::string> out;
+	for (const scn::timeline_problem& problem : scn::timeline_problems(read(timeline))) out.push_back(problem.reason);
+	return out;
+}
+
 edt::timeline_edit::result edt::timeline_edit::add_track(json::object& timeline, const track_address& address,
 	scn::timeline_value_type type, float time, const json::value& value)
 {
@@ -389,18 +396,31 @@ edt::timeline_edit::result edt::timeline_edit::remove_keys(json::object& timelin
 
 		json::array& stored_times = held["times"].get_array();
 		json::array& stored = held[list].get_array();
+		std::vector<bool> gone(times.size(), false);
+		for (std::size_t i = first; i < end; ++i) gone[selected[i].key] = true;
+		// The two segments at a key become one, with the interpolation of the left one; keys taken from the end take the
+		// segments before them.
+		std::size_t tail = times.size();
+		while (tail > 0 && gone[tail - 1]) --tail;
 		json::value* interp = held.if_contains("interp");
-		for (std::size_t i = first; i < end; ++i) {
-			const std::size_t key = selected[i].key;
-			stored_times.erase(stored_times.begin() + static_cast<std::ptrdiff_t>(key));
-			const auto from = stored.begin() + static_cast<std::ptrdiff_t>(key * per_key);
-			stored.erase(from, from + static_cast<std::ptrdiff_t>(per_key));
-			// The two segments at the key become one, with the interpolation of the left one.
-			if (interp && interp->is_array() && !interp->get_array().empty()) {
-				json::array& segments = interp->get_array();
-				segments.erase(segments.begin() + static_cast<std::ptrdiff_t>(std::min(key, segments.size() - 1)));
-			}
+		const bool per_segment = interp && interp->is_array() && !interp->get_array().empty();
+		std::vector<bool> segment_gone(per_segment ? interp->get_array().size() : 0, false);
+		for (std::size_t key = 0; key < times.size(); ++key) {
+			if (!gone[key] || !per_segment) continue;
+			const std::size_t segment = key < tail ? key : key - 1;
+			segment_gone[std::min(segment, segment_gone.size() - 1)] = true;
 		}
+		const auto kept = [](const json::array& from, const std::vector<bool>& drop, std::size_t each) {
+			json::array out;
+			out.reserve(from.size());
+			for (std::size_t i = 0; i < from.size(); ++i) {
+				if (i / each >= drop.size() || !drop[i / each]) out.push_back(from[i]);
+			}
+			return out;
+		};
+		stored_times = kept(stored_times, gone, 1);
+		stored = kept(stored, gone, per_key);
+		if (per_segment) interp->get_array() = kept(interp->get_array(), segment_gone, 1);
 		edited.emplace_back(track, std::move(held));
 		first = end;
 	}

@@ -60,6 +60,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 // timeline.preview (#1539): the editor's preview of a node's timeline player is a switch of the live world only. It is
@@ -1479,6 +1480,57 @@ BOOST_AUTO_TEST_CASE(TheInspectorsAnimateItem_AddsTheTrack_UnlessTheClipIsReadOn
 			BOOST_TEST(json::serialize(document.own()).find("scn.directional_light") != std::string::npos);
 		}
 	}
+}
+
+// A costly version is published less often during a drag (#1994); what the key was let go at arrives all the same.
+BOOST_AUTO_TEST_CASE(ADragOfAClipThatIsCostlyToPublish_PublishesWhereTheKeyWasLetGo)
+{
+	open_level();
+	edt::desc_file_layout layout;
+	layout.top_layer = [this] { return content; };
+	layout.layers = [this] { return std::vector<fs::path>{ content }; };
+	layout.open_level_files = [] { return std::vector<std::string>{}; };
+	edt::timeline_node_preview live(services, {});
+	edt::data_document document(services, layout);
+	BOOST_REQUIRE(document.open(res::tag::make("flip.anim.desc")).opened);
+	edt::timeline_window_panel panel(document, services, edt::document_id{ 7 });
+	std::string published;
+	const auto bytes = [&] {
+		std::this_thread::sleep_for(std::chrono::milliseconds(30));
+		published = json::serialize(document.own());
+		return bytes_of_text(published);
+	};
+	panel.set_preview_port({ &live, [] { return std::optional{ k_on_card }; }, bytes, {} });
+	BOOST_REQUIRE(live.start(7, k_on_card, bytes_of_text(json::serialize(document.own())), 0.0f) == "");
+
+	frames_of_imgui imgui;
+	const auto draw = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			ImGui::NewFrame();
+			panel.render();
+			ImGui::EndFrame();
+		}
+	};
+	draw(1);
+	ImGui::SetWindowPos(panel.get_title().c_str(), ImVec2(0.f, 0.f));
+	ImGui::SetWindowSize(panel.get_title().c_str(), ImVec2(800.f, 600.f));
+	panel.model().toggle_expanded("(owner)");
+	draw(3);
+	const auto at = panel.key_position({ 0, 1 });
+	BOOST_REQUIRE(at.has_value());
+	const auto move = [&](float x) {
+		ImGui::GetIO().AddMousePosEvent(x, at->y);
+		draw(2);
+	};
+	move(at->x);
+	ImGui::GetIO().AddMouseButtonEvent(0, true);
+	draw(2);
+	for (int step = 1; step <= 6; ++step) move(at->x - 20.0f * static_cast<float>(step));
+	ImGui::GetIO().AddMouseButtonEvent(0, false);
+	draw(3);
+
+	BOOST_TEST(panel.model().clip().tracks[0].times[1] < 1.0f);
+	BOOST_TEST(published == json::serialize(document.own()));
 }
 
 // A preview shows the unsaved clip from memory:// only: nothing of the project is written, so no mirror can be in the

@@ -42,6 +42,8 @@ namespace edt::timeline_edit
 		std::size_t key = 0;
 	};
 
+	// What is wrong with a timeline as a whole, the reasons of scn::timeline_problems.
+	std::vector<std::string> problems_of(const boost::json::object& timeline);
 	// A key's value: a number (float), a bool or 0/1 (bool), an array of numbers (vec2..4, color, quat w x y z), a
 	// value name (enum) or a tag (tag).
 	result add_track(boost::json::object& timeline, const track_address& address, scn::timeline_value_type type, float time,

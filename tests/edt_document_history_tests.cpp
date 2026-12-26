@@ -261,6 +261,22 @@ BOOST_AUTO_TEST_CASE(a_rollback_undoes_the_group_and_keeps_the_rest)
 	BOOST_TEST(!history.is_at_save_point());
 }
 
+BOOST_AUTO_TEST_CASE(a_rollback_refused_by_a_conflict_keeps_the_redo)
+{
+	const auto agent = cmd::origin::agent("s1");
+	const auto group = history.begin_group("Agent session", agent);
+	history.record("a", agent, change("a", { "x" }));
+	history.record("human", cmd::origin::ui(), change("h", { "x" }));
+	history.record("undone", cmd::origin::ui(), change("u", { "y" }));
+	BOOST_REQUIRE(history.undo());
+
+	const auto result = history.rollback_group(group);
+
+	BOOST_TEST(result.rolled_back == 0u);
+	BOOST_TEST(result.remaining == 1u);
+	BOOST_TEST(history.can_redo());
+}
+
 BOOST_AUTO_TEST_CASE(a_rollback_stops_before_an_edit_someone_changed_after)
 {
 	const auto agent = cmd::origin::agent("s1");

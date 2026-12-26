@@ -10,9 +10,16 @@ namespace edt
 	{
 		// The step keys snap to, in seconds; 0: off.
 		float snap = 1.0f / 30.0f;
+		// The widths of the window's columns, in pixels at the 13 px font (edt::em).
+		float names_width = 180.0f;
+		float panel_width = 240.0f;
 
 		bool operator==(const timeline_settings&) const = default;
 	};
+
+	inline constexpr float k_timeline_min_names_width = 80.0f;
+	inline constexpr float k_timeline_min_panel_width = 160.0f;
+	inline constexpr float k_timeline_max_column_width = 600.0f;
 
 	// A missing or bad file is the defaults.
 	timeline_settings load_timeline_settings(res::resource_system& resources);

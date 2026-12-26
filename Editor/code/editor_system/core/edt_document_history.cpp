@@ -178,25 +178,44 @@ edt::rollback_result edt::document_history::rollback_group(std::uint64_t group)
 	return result;
 }
 
+namespace
+{
+	// Two keys name the same thing, or one is a JSON pointer to what holds the other ("/" holds all).
+	bool keys_overlap(const std::string& a, const std::string& b)
+	{
+		if (a == b) return true;
+		if (!a.starts_with('/') || !b.starts_with('/')) return false;
+		const auto holds = [](const std::string& outer, const std::string& inner) {
+			return outer == "/" || (inner.size() > outer.size() && inner.starts_with(outer) && inner[outer.size()] == '/');
+		};
+		return holds(a, b) || holds(b, a);
+	}
+
+	bool touches(const std::vector<std::string>& keys, const std::string& key)
+	{
+		return std::ranges::any_of(keys, [&](const std::string& other) { return keys_overlap(key, other); });
+	}
+}
+
 void edt::document_history::rollback_group(std::uint64_t group, rollback_result& result, const std::function<void()>& before_first_undo)
 {
 	result = {};
 	if (group == 0) {
 		return;
 	}
-	drop_redo();
+	// Only what is applied is judged: the redo goes when something is rolled back, so a refused rollback leaves it.
 	if (const auto evicted = m_evicted.find(group); evicted != m_evicted.end()) {
 		result.unavailable = evicted->second;
 	}
 	// The label of the latest record of someone else after record `after` that changed `key`.
 	const auto changed_by = [&](const std::string& key, std::size_t after, const std::string& origin) {
-		for (std::size_t r = m_records.size(); r-- > after + 1;) {
+		for (std::size_t r = m_position; r-- > after + 1;) {
 			const auto& other = m_records[r];
 			if (other.group == group || origin_key(other.origin) == origin) {
 				continue;
 			}
 			for (const auto& change : other.changes) {
-				if (std::find(change->keys().begin(), change->keys().end(), key) != change->keys().end()) {
+				if (touches(change->keys(), key)) {
 					return other.label;
 				}
 			}
@@ -204,12 +223,10 @@ void edt::document_history::rollback_group(std::uint64_t group, rollback_result&
 		return std::string{};
 	};
 	const auto shares_key = [](const history_change& a, const history_change& b) {
-		return std::any_of(a.keys().begin(), a.keys().end(), [&](const std::string& key) {
-			return std::find(b.keys().begin(), b.keys().end(), key) != b.keys().end();
-		});
+		return std::ranges::any_of(a.keys(), [&](const std::string& key) { return touches(b.keys(), key); });
 	};
 	bool rolled = false;
-	for (std::size_t r = m_records.size(); r-- > 0;) {
+	for (std::size_t r = m_position; r-- > 0;) {
 		auto& entry = m_records[r];
 		if (entry.group != group) {
 			continue;
@@ -217,7 +234,7 @@ void edt::document_history::rollback_group(std::uint64_t group, rollback_result&
 		while (!entry.changes.empty() && !result.conflict_key) {
 			auto& change = *entry.changes.back();
 			// A later record of someone else that changed the same thing: undoing this edit would lose theirs.
-			for (std::size_t later = r + 1; later < m_records.size() && !result.conflict_key; ++later) {
+			for (std::size_t later = r + 1; later < m_position && !result.conflict_key; ++later) {
 				const auto& other = m_records[later];
 				if (other.group == group || origin_key(other.origin) == origin_key(entry.origin)) {
 					continue;
@@ -226,9 +243,7 @@ void edt::document_history::rollback_group(std::uint64_t group, rollback_result&
 					if (!shares_key(change, *other_change)) {
 						continue;
 					}
-					const auto key = std::find_if(change.keys().begin(), change.keys().end(), [&](const std::string& k) {
-						return std::find(other_change->keys().begin(), other_change->keys().end(), k) != other_change->keys().end();
-					});
+					const auto key = std::ranges::find_if(change.keys(), [&](const std::string& k) { return touches(other_change->keys(), k); });
 					result.conflict_key = *key;
 					result.conflict_label = other.label;
 					break;
@@ -243,8 +258,9 @@ void edt::document_history::rollback_group(std::uint64_t group, rollback_result&
 			if (result.conflict_key) {
 				break;
 			}
-			if (!rolled && before_first_undo) {
-				before_first_undo();
+			if (!rolled) {
+				drop_redo();
+				if (before_first_undo) before_first_undo();
 			}
 			change.undo();
 			entry.changes.pop_back();
@@ -252,6 +268,9 @@ void edt::document_history::rollback_group(std::uint64_t group, rollback_result&
 			rolled = true;
 		}
 		result.remaining += entry.changes.size();
+	}
+	if (!rolled && !result.conflict_key) {
+		drop_redo();
 	}
 	if (rolled) {
 		// What was saved is no state of the history any more.
