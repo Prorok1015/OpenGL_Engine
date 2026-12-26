@@ -40,6 +40,14 @@
 #include <string_view>
 #include <vector>
 
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define SNK_PMG_TESTS_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define SNK_PMG_TESTS_SANITIZED 1
+#endif
+#endif
+
 namespace json = boost::json;
 namespace fs = std::filesystem;
 namespace pmg = prj::migration;
@@ -1286,7 +1294,12 @@ BOOST_AUTO_TEST_CASE(AModelOfALibraryThatStoodStill_IsNamed)
 // What the scan costs when a project is opened: the times go to the log (category "bench").
 BOOST_AUTO_TEST_CASE(AScanOfALevelOfManyInstances_LooksAtEachOnce)
 {
-	for (const std::size_t count : { std::size_t{ 5000 }, std::size_t{ 20000 } }) {
+#ifdef SNK_PMG_TESTS_SANITIZED
+	constexpr std::size_t counts[] = { 1000, 4000 }; // the full counts take 37 s under ASan
+#else
+	constexpr std::size_t counts[] = { 5000, 20000 };
+#endif
+	for (const std::size_t count : counts) {
 		for (const std::string_view component : { "transform", "animation_controller_desc" }) {
 			clips_fixture project;
 			write_text(project.at(k_prefab), robot(R"({"default_animation":"Run"})"));
