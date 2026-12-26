@@ -1164,6 +1164,14 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			: std::string{ "The settings could not be written: they apply until the editor closes." };
 	};
 	m_asset_open->data_documents().set_timeline_snap([this] { return m_timeline_settings.snap; }, set_timeline_snap);
+	m_asset_open->data_documents().set_timeline_widths(
+		[this] { return std::pair{ m_timeline_settings.names_width, m_timeline_settings.panel_width }; },
+		[this](float names, float panel) -> std::string {
+			m_timeline_settings.names_width = names;
+			m_timeline_settings.panel_width = panel;
+			return save_timeline_settings(m_res, m_timeline_settings) ? std::string{}
+				: std::string{ "The settings could not be written: they apply until the editor closes." };
+		});
 	m_theme_settings->settings_panel().set_timeline(timeline_settings_port{ .get = [this] { return m_timeline_settings; }, .set_snap = set_timeline_snap });
 	install_autosave_recovery(headless);
 	if (m_asset_component) {

@@ -405,6 +405,7 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	} else if (kind == data_window_kind::by_type && data.type() == k_timeline_type) {
 		auto timeline = std::make_shared<timeline_window_panel>(data, m_services, id, quiet);
 		timeline->set_snap_port({ m_timeline_snap, m_set_timeline_snap });
+		timeline->set_width_port({ m_timeline_widths, m_set_timeline_widths });
 		timeline->set_clipboard(m_timeline_clipboard);
 		const auto node_of_clip = [this, &data]() -> std::optional<timeline_node_preview::target> {
 			const selection& selected = m_context.selection().current();

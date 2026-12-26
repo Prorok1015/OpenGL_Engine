@@ -41,6 +41,16 @@ namespace edt
 			std::function<std::string(float)> set;
 		};
 		void set_snap_port(snap_port port) { m_snap = std::move(port); }
+		// The widths of the names and of the key panel (timeline_settings); unset: the window keeps its own.
+		struct width_port
+		{
+			std::function<std::pair<float, float>()> get;
+			// Called when an edge is let go; the error, empty when they were stored.
+			std::function<std::string(float names, float panel)> set;
+		};
+		void set_width_port(width_port port) { m_widths = std::move(port); }
+		// Shows only the tracks whose node, component or field holds `text`, whatever the case of ASCII letters.
+		void set_search(std::string text) { m_search = std::move(text); }
 		// The live preview on a node (#1990): `selected` names the node Preview takes when it is switched on. Unset: the
 		// window has no preview.
 		struct preview_port
@@ -69,6 +79,9 @@ namespace edt
 		std::optional<point> key_position(key_id key) const;
 		std::optional<point> lane_position(std::size_t track, float time) const;
 		std::optional<point> ruler_position(float time) const;
+		// The draggable edges of the names column and of the key panel.
+		std::optional<point> names_edge_position() const { return m_names_edge; }
+		std::optional<point> panel_edge_position() const { return m_panel_edge; }
 		std::optional<point> event_position(std::size_t event) const;
 		std::optional<point> events_lane_position(float time) const;
 		// The selected event's name (0) and data (1) fields.
@@ -131,6 +144,9 @@ namespace edt
 		// The live preview follows the document and the cursor.
 		void follow_preview();
 		void draw_rows(float names_width, bool read_only);
+		void filter_tracks();
+		// A handle of `width` x `height` at the cursor; dragging it right adds `sign` times the distance to `column`.
+		std::optional<point> draw_edge(const char* id, float width, float height, float& column, float sign, float least);
 		void handle_canvas(bool read_only);
 		void handle_keys(bool read_only);
 		void draw_key_panel(bool read_only);
@@ -177,6 +193,11 @@ namespace edt
 		float m_lanes_width = 0.0f;
 		float m_ruler_y = 0.0f;
 		snap_port m_snap;
+		width_port m_widths;
+		timeline_settings m_columns_width;
+		std::optional<point> m_names_edge;
+		std::optional<point> m_panel_edge;
+		std::string m_search;
 		preview_port m_preview;
 		// What the "+ Track" menu shows, taken when it opens.
 		timeline_offer m_offer;

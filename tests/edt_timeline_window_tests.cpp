@@ -822,4 +822,47 @@ BOOST_FIXTURE_TEST_CASE(AnOutsideEditDuringABezierDrag_IsNotOverwrittenByALaterE
 	BOOST_TEST((document.own() == outside));
 }
 
+// A search hides the other tracks, and what it hides is not selected, so Delete leaves it alone.
+BOOST_FIXTURE_TEST_CASE(ASearch_ShowsOnlyItsTracks_AndDeleteLeavesTheHiddenOnes, window_fixture)
+{
+	click(key(0, 1));
+	wait();
+	panel.set_search("POWER");
+	frames(3);
+	BOOST_TEST(!panel.key_position({ 0, 1 }).has_value());
+	BOOST_TEST(panel.key_position({ 1, 0 }).has_value());
+	BOOST_TEST(panel.model().selection().empty());
+	press(ImGuiKey_Delete);
+	BOOST_TEST(times(0).size() == 3u);
+	panel.set_search("");
+	frames(3);
+	BOOST_TEST(panel.key_position({ 0, 1 }).has_value());
+}
+
+BOOST_FIXTURE_TEST_CASE(DraggingAColumnEdge_ChangesItsWidth_AndStoresItOnce, window_fixture)
+{
+	std::pair<float, float> stored{ 180.0f, 240.0f };
+	int stores = 0;
+	panel.set_width_port({ [&stored] { return stored; }, [&](float names, float side) {
+		stored = { names, side };
+		++stores;
+		return std::string{};
+	} });
+	frames(3);
+	const auto drag = [this](edt::timeline_window_panel::point from, float by) {
+		move_to(from);
+		button(true);
+		move_to({ from.x + by, from.y });
+		button(false);
+		frames(3);
+	};
+	const float lane = panel.lane_position(0, 0.0f)->x;
+	drag(*panel.names_edge_position(), 40.0f);
+	BOOST_TEST(stored.first == 220.0f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(panel.lane_position(0, 0.0f)->x > lane + 30.0f);
+	drag(*panel.panel_edge_position(), -30.0f);
+	BOOST_TEST(stored.second == 270.0f, boost::test_tools::tolerance(0.01f));
+	BOOST_TEST(stores == 2);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

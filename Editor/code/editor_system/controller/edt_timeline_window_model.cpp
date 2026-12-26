@@ -109,9 +109,17 @@ void edt::timeline_window_model::select_range(key_id key)
 	m_track = key.first;
 }
 
+void edt::timeline_window_model::set_hidden(std::vector<bool> hidden)
+{
+	m_hidden = std::move(hidden);
+	std::erase_if(m_selection, [this](const key_id& key) { return is_hidden(key.first); });
+	if (m_track && is_hidden(*m_track)) m_track.reset();
+}
+
 void edt::timeline_window_model::select_all()
 {
 	const auto whole = [this](std::size_t track) {
+		if (is_hidden(track)) return;
 		for (std::size_t i = 0; i < m_clip.tracks[track].times.size(); ++i) m_selection.insert({ track, i });
 	};
 	if (m_track) {
