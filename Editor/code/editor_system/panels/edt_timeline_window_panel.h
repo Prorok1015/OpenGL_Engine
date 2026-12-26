@@ -75,6 +75,8 @@ namespace edt
 		std::optional<point> event_field_position(std::size_t field) const;
 		// What the data field of the selected event holds, written or not.
 		std::string event_data_text() const;
+		// Typed into an event's fields and not written yet. Data that did not parse is not: it stays in the field.
+		bool has_typed_text() const { return m_event_text && (m_event_text->name_typed || m_event_text->data_typed); }
 		// The handle (0 or 1) of the bezier graph.
 		std::optional<point> bezier_handle_position(std::size_t handle) const;
 

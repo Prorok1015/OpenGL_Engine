@@ -2,6 +2,7 @@
 #include "edt_data_document.h"
 #include "edt_timeline_edit.h"
 #include "core/edt_agent_job_result.h"
+#include <snk/command/cmd_json_schema.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_float_text.h>
@@ -31,6 +32,12 @@ namespace
 	constexpr std::size_t k_read_events = 100;
 	constexpr std::size_t k_read_keys = 200;
 	constexpr std::size_t k_read_data_bytes = 2048;
+	// Of the rows of all three lists together; one row always goes, so a page is never empty.
+	constexpr std::size_t k_read_bytes = 64 * 1024;
+	constexpr std::size_t k_read_text_bytes = 512;
+	constexpr std::size_t k_read_target_ids = 64;
+	// The data of one event asked for by itself.
+	constexpr std::size_t k_read_one_data_bytes = 256 * 1024;
 
 	constexpr std::string_view k_generation_needed =
 		"pass `generation` as timeline.read or the last command answered it: a track, key or event number means nothing without it";
@@ -56,9 +63,16 @@ namespace
 		return std::format("{}.{}", document.id(), document.generation());
 	}
 
+	// A number past what an index can be names no item.
+	std::size_t index_of(const json::value& value)
+	{
+		const std::optional<std::int64_t> number = cmd::json_schema::integer_of(value);
+		return number && *number >= 0 ? static_cast<std::size_t>(*number) : static_cast<std::size_t>(-1);
+	}
+
 	std::size_t index_in(const json::object& args, std::string_view key)
 	{
-		return static_cast<std::size_t>(args.at(key).to_number<std::int64_t>());
+		return index_of(args.at(key));
 	}
 
 	std::vector<te::key_ref> keys_in(const json::value& list)
@@ -70,6 +84,30 @@ namespace
 		}
 		return out;
 	}
+
+	// Cut at the start of a UTF-8 sequence.
+	std::string_view short_text(std::string_view text)
+	{
+		if (text.size() <= k_read_text_bytes) return text;
+		std::size_t end = k_read_text_bytes;
+		while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) --end;
+		return text.substr(0, end);
+	}
+
+	// The rows of a read, counted against its byte limit.
+	struct read_budget
+	{
+		std::size_t used = 0;
+
+		bool take(json::array& rows, json::object row)
+		{
+			const std::size_t size = json::serialize(row).size();
+			if (!rows.empty() && used + size > k_read_bytes) return false;
+			used += size;
+			rows.push_back(std::move(row));
+			return true;
+		}
+	};
 
 	float number_in(const json::object& args, std::string_view key)
 	{
@@ -107,7 +145,12 @@ namespace
 			}
 			std::string reason;
 			edt::data_document* document = m_ports.open(source, reason);
-			if (!document) why = refused(cmd::codes::failed, shown(call, reason), "/source");
+			if (!document) {
+				why = refused(cmd::codes::failed, shown(call, reason), "/source");
+			} else if (document->type() != "timeline_desc") {
+				why = refused(cmd::codes::invalid_args, "the file is no timeline clip (its __type is not timeline_desc)", "/source");
+				return nullptr;
+			}
 			return document;
 		}
 
@@ -136,41 +179,52 @@ namespace
 			out["event_count"] = clip.events.size();
 
 			const json::value* tracks_json = timeline->if_contains("tracks");
-			json::array tracks;
-			const std::size_t first_track = std::min(from_of("tracks_from"), clip.tracks.size());
-			const std::size_t end_track = std::min(clip.tracks.size(), first_track + k_read_tracks);
-			for (std::size_t i = first_track; i < end_track; ++i) {
-				const scn::timeline_track& track = clip.tracks[i];
-				json::array target;
-				for (const std::string& id : track.target) target.emplace_back(shown(call, id));
-				json::object row{ { "track", i }, { "target", std::move(target) }, { "component", shown(call, track.component) },
-					{ "path", shown(call, track.path) }, { "type", desc::enum_item_name(track.type) }, { "keys", track.times.size() } };
-				if (!track.times.empty()) {
-					row["first"] = desc::float_json_number(track.times.front());
-					row["last"] = desc::float_json_number(track.times.back());
-				}
-				tracks.push_back(std::move(row));
-			}
-			out["tracks"] = std::move(tracks);
-			if (end_track < clip.tracks.size()) out["next_tracks_from"] = end_track;
-
-			json::array events;
 			const json::value* events_json = timeline->if_contains("events");
-			const std::size_t first_event = std::min(from_of("events_from"), clip.events.size());
-			const std::size_t end_event = std::min(clip.events.size(), first_event + k_read_events);
-			for (std::size_t i = first_event; i < end_event; ++i) {
-				json::object row{ { "event", i }, { "time", desc::float_json_number(clip.events[i].time) }, { "name", shown(call, clip.events[i].name) } };
+			const auto event_row = [&](std::size_t i, std::size_t data_limit) {
+				json::object row{ { "event", i }, { "time", desc::float_json_number(clip.events[i].time) },
+					{ "name", shown_short(call, clip.events[i].name) } };
 				const json::array* items = events_json ? events_json->if_array() : nullptr;
 				const json::object* item = items && i < items->size() ? (*items)[i].if_object() : nullptr;
 				if (const json::value* data = item ? item->if_contains("data") : nullptr) {
-					const std::string text = json::serialize(*data);
-					if (text.size() > k_read_data_bytes) row["data_left_out_bytes"] = text.size();
-					else row["data"] = shown(call, text);
+					const std::size_t size = json::serialize(*data).size();
+					if (size > data_limit) row["data_left_out_bytes"] = size;
+					else row["data"] = shown_value(call, *data);
 				}
-				events.push_back(std::move(row));
+				return row;
+			};
+			if (args.contains("event")) {
+				const std::size_t one = index_in(args, "event");
+				if (one >= clip.events.size()) return refused(cmd::codes::not_found, "no such event", "/event");
+				out["events"] = json::array{ event_row(one, k_read_one_data_bytes) };
+				out["tracks"] = json::array{};
+				return cmd::result::success(std::move(out));
+			}
+
+			read_budget budget;
+			json::array tracks;
+			std::size_t track = std::min(from_of("tracks_from"), clip.tracks.size());
+			for (const std::size_t end = std::min(clip.tracks.size(), track + k_read_tracks); track < end; ++track) {
+				const scn::timeline_track& held = clip.tracks[track];
+				json::array target;
+				for (std::size_t i = 0; i < std::min(held.target.size(), k_read_target_ids); ++i) target.emplace_back(shown_short(call, held.target[i]));
+				json::object row{ { "track", track }, { "target", std::move(target) }, { "component", shown_short(call, held.component) },
+					{ "path", shown_short(call, held.path) }, { "type", desc::enum_item_name(held.type) }, { "keys", held.times.size() } };
+				if (!held.times.empty()) {
+					row["first"] = desc::float_json_number(held.times.front());
+					row["last"] = desc::float_json_number(held.times.back());
+				}
+				if (!budget.take(tracks, std::move(row))) break;
+			}
+			out["tracks"] = std::move(tracks);
+			if (track < clip.tracks.size()) out["next_tracks_from"] = track;
+
+			json::array events;
+			std::size_t event = std::min(from_of("events_from"), clip.events.size());
+			for (const std::size_t end = std::min(clip.events.size(), event + k_read_events); event < end; ++event) {
+				if (!budget.take(events, event_row(event, k_read_data_bytes))) break;
 			}
 			out["events"] = std::move(events);
-			if (end_event < clip.events.size()) out["next_events_from"] = end_event;
+			if (event < clip.events.size()) out["next_events_from"] = event;
 
 			// Keys only when tracks are named: an imported clip holds thousands.
 			if (const json::value* named = args.if_contains("tracks")) {
@@ -182,38 +236,35 @@ namespace
 				bool more = false;
 				const json::array* items = tracks_json ? tracks_json->if_array() : nullptr;
 				for (const json::value& number : named->as_array()) {
-					const std::size_t i = static_cast<std::size_t>(number.to_number<std::int64_t>());
+					const std::size_t i = index_of(number);
 					if (i >= clip.tracks.size()) return refused(cmd::codes::not_found, "no such track", "/tracks");
-					const scn::timeline_track& track = clip.tracks[i];
+					const scn::timeline_track& held = clip.tracks[i];
 					const json::object* raw = items && i < items->size() ? (*items)[i].if_object() : nullptr;
-					const std::string_view list = track.type == scn::timeline_value_type::enum_ ? "enums"
-						: track.type == scn::timeline_value_type::tag ? "tags" : "values";
+					const std::string_view list = held.type == scn::timeline_value_type::enum_ ? "enums"
+						: held.type == scn::timeline_value_type::tag ? "tags" : "values";
 					const json::value* values = raw ? raw->if_contains(list) : nullptr;
-					const std::size_t stride = scn::is_stepped(track.type) && track.type != scn::timeline_value_type::bool_ ? 1 : scn::stride_of(track.type);
-					for (std::size_t key = 0; key < track.times.size() && !more; ++key) {
-						if (track.times[key] < from || track.times[key] > to) continue;
+					const std::size_t stride = scn::is_stepped(held.type) && held.type != scn::timeline_value_type::bool_ ? 1 : scn::stride_of(held.type);
+					for (std::size_t key = 0; key < held.times.size() && !more; ++key) {
+						if (held.times[key] < from || held.times[key] > to) continue;
 						if (passed++ < skip) continue;
-						if (keys.size() == k_read_keys) {
-							more = true;
-							break;
-						}
-						json::object row{ { "track", i }, { "key", key }, { "time", desc::float_json_number(track.times[key]) } };
+						json::object row{ { "track", i }, { "key", key }, { "time", desc::float_json_number(held.times[key]) } };
 						if (values && values->is_array() && (key + 1) * stride <= values->get_array().size()) {
 							const json::array& all = values->get_array();
 							if (stride == 1) {
-								row["value"] = all[key].is_string() ? json::value(shown(call, std::string_view{ all[key].get_string() })) : all[key];
+								row["value"] = shown_value(call, all[key]);
 							} else {
-								row["value"] = json::array(all.begin() + static_cast<std::ptrdiff_t>(key * stride),
-									all.begin() + static_cast<std::ptrdiff_t>((key + 1) * stride));
+								json::array value;
+								for (std::size_t at = key * stride; at < (key + 1) * stride; ++at) value.push_back(shown_value(call, all[at]));
+								row["value"] = std::move(value);
 							}
 						}
-						if (key + 1 < track.times.size()) {
+						if (key + 1 < held.times.size()) {
 							scn::timeline_interp_list one;
-							one.segments = { scn::interp_of(track, key) };
+							one.segments = { scn::interp_of(held, key) };
 							const json::value written = desc::json_codec<scn::timeline_interp_list>::to_json(one);
-							row["interp"] = written.is_array() && !written.get_array().empty() ? written.get_array().front() : written;
+							row["interp"] = shown_value(call, written.is_array() && !written.get_array().empty() ? written.get_array().front() : written);
 						}
-						keys.push_back(std::move(row));
+						more = keys.size() == k_read_keys || !budget.take(keys, std::move(row));
 					}
 				}
 				if (more) out["next_keys_from"] = skip + keys.size();
@@ -236,16 +287,19 @@ namespace
 			cmd::result why;
 			edt::data_document* document = clip_of(call, why);
 			if (!document) return why;
-			if (numbered && std::string_view{ generation->as_string() } != generation_of(*document)) {
+			if (generation && std::string_view{ generation->as_string() } != generation_of(*document)) {
 				cmd::result out = refused(cmd::codes::stale, "the clip changed since that generation: read it again", "/generation");
 				out.value = json::object{ { "generation", generation_of(*document) } };
 				return out;
+			}
+			if (call.from.kind == cmd::origin_kind::agent && m_ports.person_is_typing && m_ports.person_is_typing(*document)) {
+				return refused(cmd::codes::busy, "a person is typing into an event of this clip: try again when they are done");
 			}
 			if (!document->read_only_reason().empty()) return refused(cmd::codes::failed, shown(call, document->read_only_reason()));
 
 			te::result result{ "the clip cannot be edited", {} };
 			// What a person had pending stays a record of its own.
-			document->edit_as(call.from, std::string(command), [&](json::value& held) {
+			const bool changed = document->edit_as(call.from, std::string(command), [&](json::value& held) {
 				json::object* timeline = held.if_object();
 				if (!timeline) return false;
 				json::object copy = *timeline;
@@ -255,6 +309,9 @@ namespace
 				return true;
 			});
 			if (!result) return refused(cmd::codes::invalid_args, shown(call, result.error), result.pointer);
+			if (!changed) {
+				return cmd::result::success(json::object{ { "generation", generation_of(*document) }, { "index", result.index }, { "unchanged", true } });
+			}
 
 			const std::string target{ document->source().view() };
 			egLOG_INFO("agent", "{} {}", command, shown(call, target));
@@ -333,6 +390,30 @@ namespace
 			return edt::agent_shown_text(m_ports.log_filter, text, call.from);
 		}
 
+		std::string shown_short(const cmd::call& call, std::string_view text) const
+		{
+			return std::string(short_text(shown(call, text))) + (text.size() > k_read_text_bytes ? "..." : "");
+		}
+
+		// Every string of a value of the file, its keys included.
+		json::value shown_value(const cmd::call& call, const json::value& value) const
+		{
+			if (value.is_string()) return json::value(shown(call, std::string_view{ value.get_string() }));
+			if (const json::array* items = value.if_array()) {
+				json::array out;
+				for (const json::value& item : *items) out.push_back(shown_value(call, item));
+				return out;
+			}
+			if (const json::object* object = value.if_object()) {
+				json::object out;
+				for (const auto& member : *object) {
+					out[shown(call, std::string_view{ member.key().data(), member.key().size() })] = shown_value(call, member.value());
+				}
+				return out;
+			}
+			return value;
+		}
+
 		edt::timeline_command_ports m_ports;
 	};
 }
@@ -359,14 +440,15 @@ std::vector<edt::registration> edt::register_timeline_commands(cmd::command_regi
 			return impl->change(call, command, numbered, [&](json::object& timeline) { return operation(timeline, call.args.as_object()); });
 		};
 	};
-	const std::string saved = " Edits the open document (opened quietly when it is not): one record of its undo history; nothing is saved (file.save_all).";
+	const std::string saved = " (timeline.preview shows the saved file, not these unsaved edits.) Edits the open document (opened quietly when it is not): one record of its undo history; nothing is saved (file.save_all).";
 	const std::string numbers = " `generation` is required: as timeline.read or the last command answered it.";
 
 	add("timeline.read", "Read a timeline clip (.anim.desc) with its unsaved edits: duration, wrap, a summary of tracks and events; "
-		"the keys of the tracks named in `tracks`, within [from, to]. Answers are cut at 100 tracks, 100 events and 200 keys (next_*_from).",
+		"the keys of the tracks named in `tracks`, within [from, to]. Answers are cut at 100 tracks, 100 events, 200 keys and 64 KiB "
+		"(next_*_from). `event` answers that one event with its whole data.",
 		R"json({"type":"object","properties":{"source":{"type":"string","minLength":1},"tracks":{"type":"array","items":{"type":"integer","minimum":0}},
 			"from":{"type":"number"},"to":{"type":"number"},"tracks_from":{"type":"integer","minimum":0},"events_from":{"type":"integer","minimum":0},
-			"keys_from":{"type":"integer","minimum":0}},"required":["source"],"additionalProperties":false})json",
+			"keys_from":{"type":"integer","minimum":0},"event":{"type":"integer","minimum":0}},"required":["source"],"additionalProperties":false})json",
 		false, [impl](const cmd::call& call) { return impl->read(call); });
 	add("timeline.track.add", "Add a track with its first key: a field of the node at `target` (node ids under the player; none: its own node)." + saved,
 		R"json({"type":"object","properties":{"source":{"type":"string","minLength":1},"target":{"type":"array","items":{"type":"string","minLength":1}},
@@ -406,7 +488,8 @@ std::vector<edt::registration> edt::register_timeline_commands(cmd::command_regi
 		true, edit("timeline.interp.set", true, [](json::object& timeline, const json::object& args) {
 			return te::set_interps(timeline, keys_in(args.at("segments")), args.at("interp"));
 		}));
-	add("timeline.event.set", "Add an event, or with `event` change that one (`generation` then required). Without `data` it has none." + saved,
+	add("timeline.event.set", "Add an event, or with `event` change that one (`generation` then required). `data` is any JSON; left out, a changed event keeps "
+		"its data; null takes it away." + saved,
 		R"json({"type":"object","properties":{"source":{"type":"string","minLength":1},"event":{"type":"integer","minimum":0},
 			"time":{"type":"number"},"name":{"type":"string"},"data":{},"generation":{"type":"string"}},
 			"required":["source","time","name"],"additionalProperties":false})json",
@@ -414,7 +497,14 @@ std::vector<edt::registration> edt::register_timeline_commands(cmd::command_regi
 			const json::object& args = call.args.as_object();
 			return impl->change(call, "timeline.event.set", args.contains("event"), [&](json::object& timeline) {
 				const json::value* data = args.if_contains("data");
-				const json::value kept = data ? *data : json::value();
+				json::value kept = data ? *data : json::value();
+				if (!data && args.contains("event")) {
+					const json::value* events = timeline.if_contains("events");
+					const std::size_t at = index_in(args, "event");
+					if (events && events->is_array() && at < events->get_array().size() && events->get_array()[at].is_object()) {
+						if (const json::value* held = events->get_array()[at].get_object().if_contains("data")) kept = *held;
+					}
+				}
 				const std::string_view name{ args.at("name").as_string() };
 				return args.contains("event") ? te::set_event(timeline, index_in(args, "event"), number_in(args, "time"), name, kept)
 					: te::add_event(timeline, number_in(args, "time"), name, kept);

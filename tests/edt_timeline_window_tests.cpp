@@ -730,8 +730,10 @@ BOOST_FIXTURE_TEST_CASE(TextTypedForAnEvent_GoesToThatEvent_WhateverIsClickedNex
 	};
 
 	type_into_the_name(0, "x");
+	BOOST_TEST(panel.has_typed_text());
 	click(*panel.event_position(1));
 	wait();
+	BOOST_TEST(!panel.has_typed_text());
 	BOOST_TEST(panel.model().clip().events[0].name != "first");
 	BOOST_TEST(panel.model().clip().events[1].name == "second");
 
@@ -760,6 +762,15 @@ BOOST_FIXTURE_TEST_CASE(DataThatDoesNotParse_StaysTyped_WhileTheEventIsSelected,
 	button(false);
 	BOOST_TEST(panel.model().clip().events[0].time == 0.7f, boost::test_tools::tolerance(1e-3f));
 	BOOST_TEST(panel.event_data_text() == "{ nope");
+
+	// An outside edit of the clip: the text goes with its event, and blocks nobody.
+	json::object outside = document.own();
+	outside["duration"] = 3.0;
+	BOOST_REQUIRE(document.restore_own(outside));
+	frames(3);
+	BOOST_TEST(panel.model().selected_event().has_value());
+	BOOST_TEST(panel.event_data_text() == "{ nope");
+	BOOST_TEST(!panel.has_typed_text());
 }
 
 BOOST_FIXTURE_TEST_CASE(EscapeDuringABezierDrag_PutsItBack_AndKeepsTheSelection, window_fixture)

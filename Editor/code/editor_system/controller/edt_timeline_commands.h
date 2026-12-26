@@ -27,6 +27,8 @@ namespace edt
 		// The document of a clip, opened quietly when it is not open; null with the reason in `why`.
 		std::function<data_document*(const res::tag& source, std::string& why)> open = nullptr;
 		std::function<bool()> gesture_active = nullptr;
+		// Whether the clip's window holds typed text it has not written yet.
+		std::function<bool(const data_document&)> person_is_typing = nullptr;
 		// Play: nothing is edited.
 		std::function<bool()> locked = nullptr;
 		const cmd::log_read_filter* log_filter = nullptr;

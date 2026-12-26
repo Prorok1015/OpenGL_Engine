@@ -500,6 +500,14 @@ void edt::data_document_host::end_timeline_previews(std::string_view reason)
 	if (m_timeline_preview) m_timeline_preview->end_all(reason);
 }
 
+bool edt::data_document_host::person_is_typing_in(document_id id) const
+{
+	const auto found = m_windows.find(id);
+	if (found == m_windows.end()) return false;
+	const auto* timeline = dynamic_cast<const timeline_window_panel*>(found->second.panel.get());
+	return timeline && timeline->has_typed_text();
+}
+
 void edt::data_document_host::draw_animate_menu(std::string_view component, std::string_view pointer)
 {
 	const selection& selected = m_context.selection().current();

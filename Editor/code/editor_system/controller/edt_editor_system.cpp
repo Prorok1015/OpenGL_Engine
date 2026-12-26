@@ -833,6 +833,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			return data;
 		};
 		timeline_ports.gesture_active = [this] { return person_is_editing(); };
+		timeline_ports.person_is_typing = [this](const data_document& clip) { return m_asset_open->data_documents().person_is_typing_in(clip.id()); };
 		timeline_ports.locked = [this] { return m_play && m_play->active(); };
 		timeline_ports.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr;
 		timeline_ports.events = &m_context->events();

@@ -351,7 +351,8 @@ def prepare_timeline(fixture, scratch):
 
 
 def drive_timeline(session, first_id, project, timeout):
-    """A new clip, a track and two more keys by timeline.*, saved, then previewed on a node of the level. Returns the next free id."""
+    """A new clip, a track and two more keys by timeline.*, saved, then previewed on a node of the level: the picture of the
+    viewport changes while the preview lasts and comes back after it. Needs a display. Returns the next free id."""
     request_id = first_id
 
     def next_id():
@@ -398,8 +399,39 @@ def drive_timeline(session, first_id, project, timeout):
     if saved["tracks"][0]["times"] != [0.0, 0.5, 1.0]:
         raise SmokeFailure(f"the saved clip has the key times {saved['tracks'][0]['times']!r}")
 
+    if [key.get("value") for key in read.get("keys", [])] != [[0, 0, 0], [0, 1, 0], [1, 0, 0]]:
+        raise SmokeFailure(f"timeline_read: unexpected key values {read.get('keys')!r}")
+
+    def picture():
+        result = session.request(next_id(), "tools/call", {"name": "viewport_capture", "arguments": {"max_side": 320}})
+        if result.get("isError"):
+            raise SmokeFailure(f"viewport_capture answered with an error: {result}")
+        return json.dumps(result.get("content"), sort_keys=True)
+
+    def settled(wanted, what):
+        deadline = session.deadline(timeout)
+        while True:
+            taken = picture()
+            if wanted(taken):
+                return taken
+            if time.monotonic() > deadline:
+                raise SmokeFailure(f"viewport_capture: {what}")
+            time.sleep(0.25)
+
+    # The level has settled once two pictures in a row are the same.
+    last = [picture()]
+
+    def same_as_last(taken):
+        unchanged = taken == last[0]
+        last[0] = taken
+        return unchanged
+
+    before = settled(same_as_last, "the picture never stood still")
     call("timeline_preview", {"ref": ref, "on": True, "clip": clip, "time": 0.5}, timeout)
+    settled(lambda taken: taken != before, "the preview changed nothing in the picture")
     call("timeline_preview", {"ref": ref, "on": False})
+    settled(lambda taken: taken == before, "the picture did not come back after the preview")
+    print("viewport_capture: moved by the preview, and back")
     return next_id()
 
 
@@ -425,7 +457,9 @@ def run(arguments):
 
 
 def run_editor(arguments, editor_args, project):
-    command = [arguments.editor, "--headless", "--mcp-stdio", *editor_args]
+    command = [arguments.editor, "--mcp-stdio", *editor_args]
+    if not arguments.timeline:
+        command.insert(1, "--headless")
     print("$ " + " ".join(command))
     session = EditorSession(command, arguments.stderr, arguments.request_timeout, arguments.overall_timeout)
     try:
@@ -481,7 +515,8 @@ def main():
     parser.add_argument("--migrate", metavar="FIXTURE",
                         help="migrate a copy of this project folder (tests/data/projects/migration_v1) over MCP (#761)")
     parser.add_argument("--timeline", metavar="FIXTURE",
-                        help="make, edit, save and preview a clip over MCP in a copy of this project folder (#1993)")
+                        help="make, edit, save and preview a clip over MCP in a copy of this project folder (#1993); "
+                             "runs the editor with its window, so under a display (xvfb-run)")
     parser.add_argument("--exit-timeout", type=float, default=30.0, help="seconds to wait for the exit after stdin closes")
     parser.add_argument("editor_args", nargs=argparse.REMAINDER, help="more arguments for the editor, after --")
     arguments = parser.parse_args()
