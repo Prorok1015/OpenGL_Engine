@@ -19,6 +19,9 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 // The timeline window on skeletal clips (#1994): the shape of the clip of projects/sandbox's robot, one of about 1 MiB
 // and 65 bones of 300 keys. CPU time of an ImGui frame of the window and of an edit of it, one case a size; `Open` comes
@@ -45,6 +48,17 @@ constexpr clip_size one_mebibyte{ "one_mebibyte", 65, 155 };
 constexpr clip_size whole_skeleton{ "whole_skeleton", 65, 300 };
 constexpr float key_step = 1.0f / 30.0f;
 constexpr int measured_frames = 120;
+
+// Bytes the heap holds now; 0 where it cannot be asked.
+std::size_t heap_bytes()
+{
+#ifdef __GLIBC__
+	const struct mallinfo2 info = mallinfo2();
+	return info.uordblks + info.hblkhd;
+#else
+	return 0;
+#endif
+}
 
 std::string bone_clip(const clip_size& size)
 {
@@ -167,6 +181,7 @@ static void measure_clip(bench_fixture& bench, const clip_size& size)
 		work();
 		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 	};
+	const std::size_t heap_before = heap_bytes();
 	report["open_ms"] = timed([&] {
 		bench.open_clip();
 		bench.frame();
@@ -227,6 +242,23 @@ static void measure_clip(bench_fixture& bench, const clip_size& size)
 		BOOST_REQUIRE(document.undo());
 		bench.frame();
 	});
+
+	// The document as open, then with a full history: every record moves one key of every track, as a drag of them does.
+	report["heap_open_bytes"] = heap_bytes() - heap_before;
+	constexpr int records = 100;
+	report["hundred_edits_ms"] = timed([&] {
+		for (int record = 1; record <= records; ++record) {
+			BOOST_REQUIRE(document.edit([record](json::value& shown) {
+				for (json::value& track : shown.as_object().at("tracks").as_array()) {
+					track.as_object().at("times").as_array()[1] = static_cast<double>(key_step) * (1.0 + 0.004 * record);
+				}
+				return true;
+			}));
+			document.commit_pending();
+		}
+	});
+	report["history_records"] = document.history().size();
+	report["heap_with_history_bytes"] = heap_bytes() - heap_before;
 
 	const std::string text = json::serialize(report);
 	egLOG_INFO("bench", "timeline window: {}", text);
