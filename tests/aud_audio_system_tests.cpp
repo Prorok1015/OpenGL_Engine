@@ -1614,6 +1614,7 @@ BOOST_AUTO_TEST_CASE(TheFrameStage_TakesTheVolumes_AndSaysOnceThatTheSoundIsOff)
 		}
 		return heard;
 	};
+	contexts.level_set().set_mode(ecs::run_mode::edit); // as the editor's level is
 	hear(2);
 	BOOST_TEST(said.empty());
 	contexts.create_set("play");

@@ -220,6 +220,12 @@ jobs:
           python3 tools/ci/check_ui_sizes.py --self-test
           python3 tools/ci/check_ui_sizes.py
 
+      # A .desc written by hand in another style fails Coverage an hour later; this takes seconds. Fields and defaults stay there.
+      - name: Check the .desc files are in the engine's style
+        run: |
+          python3 tools/ci/check_desc_format.py --self-test
+          python3 tools/ci/check_desc_format.py --repo .
+
       # #2023: a tag's path through the code page of a Windows machine is garbled, or the call throws.
       - name: Check no tag's path goes through the code page
         run: |
