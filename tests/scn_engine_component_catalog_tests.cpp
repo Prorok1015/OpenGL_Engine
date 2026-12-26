@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/desc/desc_node_id.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -48,8 +49,7 @@ namespace
 					"skin":{"__type":"skinning_desc","bone_count":2}}},
 				{"__id":"00000000000000a6","name":"Object","components":{"object":{"__type":"object_desc"},"sound":{"__type":"audio_source_desc"}}},
 				{"__id":"00000000000000a7","name":"Bone","components":{"bone":{"__type":"bone_desc"}}},
-				{"__id":"00000000000000a8","name":"Animator","components":{"controller":{"__type":"animation_controller_desc"},
-					"clips":{"__type":"animation_collection_desc"}}},
+				{"__id":"00000000000000a8","name":"Animator","components":{"clips":{"__type":"animation_collection_desc"}}},
 				{"__id":"00000000000000a9","name":"Animated","components":{"node":{"__type":"animated_node_desc"}}},
 				{"__id":"00000000000000ac","name":"Player","components":{"player":{"__type":"timeline_player_desc"}}},
 				{"__id":"00000000000000aa","name":"Anchor","components":{"anchor":{"__type":"anchor_desc"}},
@@ -173,7 +173,7 @@ BOOST_AUTO_TEST_CASE(EveryComponentOfASpawnedWorldIsInTheCatalog)
 	BOOST_TEST(has_storage(reg, entt::type_hash<scn::skeleton_component>::value()));
 	BOOST_TEST(has_storage(reg, entt::type_hash<scn::animated_node_component>::value()));
 	BOOST_TEST(has_storage(reg, entt::type_hash<scn::mesh_component>::value()));
-	BOOST_TEST(has_storage(reg, entt::type_hash<scn::animation_controller_component>::value()));
+	BOOST_TEST(has_storage(reg, entt::type_hash<scn::animation_collection_component>::value()));
 	BOOST_TEST(has_storage(reg, entt::type_hash<scn::object_component>::value()));
 	BOOST_TEST(has_storage(reg, entt::type_hash<scn::sky_component>::value()));
 	BOOST_TEST(has_storage(reg, entt::type_hash<scn::bone_component>::value()));
@@ -293,7 +293,13 @@ BOOST_AUTO_TEST_CASE(Batch2ComponentsRoundTripWithoutResources)
 	source.emplace<scn::camera_component>(mesh, camera);
 	source.emplace<scn::mesh_component>(mesh, scn::mesh_component{ scn::mesh_view{ 3, 9, 12, 30 } });
 	source.emplace<scn::skinning_component>(mesh, scn::skinning_component{ res::tag{ "memory://skin" }, skeleton });
-	source.emplace<scn::animation_controller_component>(mesh, scn::animation_controller_component{ "run", 1.25f, 2.f, true, false, 4.f, 30.f });
+	scn::timeline_player player;
+	player.clip = res::tag{ "memory://run.anim.desc" };
+	player.playing = true;
+	player.speed = 2.f;
+	player.time = 1.25;
+	player.wrap = scn::timeline_player_wrap::once;
+	source.emplace<scn::timeline_player>(mesh, player);
 	scn::component_tracker tracker;
 	tracker.tracked_components["camera"] = scn::tracked_component_info{ "camera_desc", res::tag{ "memory://cam.desc" }, json::object{ { "fov", 60 } } };
 	source.emplace<scn::component_tracker>(mesh, tracker);
@@ -312,7 +318,7 @@ BOOST_AUTO_TEST_CASE(Batch2ComponentsRoundTripWithoutResources)
 	desc::read_context ctx;
 	ctx.entities = &ids;
 
-	for (std::string_view name : { "scn.camera", "scn.mesh", "scn.skinning", "scn.animation_controller", "scn.component_tracker" }) {
+	for (std::string_view name : { "scn.camera", "scn.mesh", "scn.skinning", "scn.timeline_player", "scn.component_tracker" }) {
 		const scn::component_entry* entry = catalog.find(name);
 		BOOST_REQUIRE(entry && entry->schema);
 		json::object data;
@@ -335,14 +341,12 @@ BOOST_AUTO_TEST_CASE(Batch2ComponentsRoundTripWithoutResources)
 	const auto& skin = target.get<scn::skinning_component>(mesh_restored);
 	BOOST_TEST(skin.skinning_tag.view() == "memory://skin");
 	BOOST_TEST(entt::to_integral(skin.skeleton_entity) == entt::to_integral(skeleton_restored));
-	const auto& anim = target.get<scn::animation_controller_component>(mesh_restored);
-	BOOST_TEST(anim.current_animation == "run");
-	BOOST_TEST(anim.current_time == 1.25f);
+	const auto& anim = target.get<scn::timeline_player>(mesh_restored);
+	BOOST_TEST(anim.clip.view() == "memory://run.anim.desc");
+	BOOST_TEST(anim.time == 1.25);
 	BOOST_TEST(anim.speed == 2.f);
 	BOOST_TEST(anim.playing);
-	BOOST_TEST(!anim.loop);
-	BOOST_TEST(anim.duration == 4.f);
-	BOOST_TEST(anim.ticks_per_second == 30.f);
+	BOOST_TEST((anim.wrap == scn::timeline_player_wrap::once));
 	const auto& tracked = target.get<scn::component_tracker>(mesh_restored).tracked_components;
 	BOOST_REQUIRE(tracked.contains("camera"));
 	BOOST_TEST(tracked.at("camera").type_name == "camera_desc");

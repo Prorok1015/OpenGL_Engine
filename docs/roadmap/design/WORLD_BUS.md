@@ -73,7 +73,7 @@ input → pre_update → fixed_update ×N → update → [apply_commands] → Д
 
 Почему здесь:
 
-- **«Монета → звук и UI» в одном кадре.** Подбор, урон и конец клипа (#563: `animation_controller_update` работает в `update`) происходят до точки, а реакция на них — в подписке или после точки.
+- **«Монета → звук и UI» в одном кадре.** Подбор, урон и конец клипа (#563: `scn::timeline` работает в `update`) происходят до точки, а реакция на них — в подписке или после точки.
 - **Фиксированные шаги.** События всех шагов кадра приходят одной пачкой, в порядке шагов.
 - **Честный Step.** Одна точка за кадр: кадр Step = одна доставка.
 
@@ -129,7 +129,7 @@ input → pre_update → fixed_update ×N → update → [apply_commands] → Д
 | Pause | нет | в очередь до лимита, доставка — при Resume/Step | не меняется (§3.2) |
 | Edit | нет | **отбрасывается** без предупреждения | пусто |
 
-- **Edit отбрасывает**, а не копит. Набор `level` в Edit никогда не доставляет, а системы `run_in_edit` в нём отправляют события (например, `animation_controller_update`). Очередь копилась бы до лимита и сыпала предупреждениями.
+- **Edit отбрасывает**, а не копит. Набор `level` в Edit никогда не доставляет, а системы `run_in_edit` в нём отправляют события (например, `scn::timeline`). Очередь копилась бы до лимита и сыпала предупреждениями.
 - **`context_manager::emit`:**
   - только главный поток и только вне `context_set::update` (ASSERT);
   - пост из задачи идёт через `then_main`;
@@ -145,7 +145,7 @@ input → pre_update → fixed_update ×N → update → [apply_commands] → Д
 | стадия `update`: `route_input` | `input_state`, `input_focus`, `action_map` → ctx | 0 |
 | `begin_frame_channel` набора | почта N-1 → inbox N | 1 кадр (почта) |
 | фаза `input`: `inp::update_actions` | `action_state` мира (только его действия), `action_event` → шина | 0 |
-| фаза `update`: `scn::animation_controller_update` | `scn::animation_finished` (конец клипа без loop, #563) → шина | 0 |
+| фаза `update`: `scn::timeline` | `scn::animation_finished` (конец клипа без loop, #563) → шина | 0 |
 | фазы `input`…`update` | `event_writer` → очередь | — |
 | **точка доставки** | подписчики, окно `event_reader` | 0 для подписчиков и систем после точки; 1 кадр для систем до неё |
 | игровые фазы `after(update)`, `post_update`…`late_update` | читают окно; поздние `emit` → следующая доставка | 1 кадр для поздних |

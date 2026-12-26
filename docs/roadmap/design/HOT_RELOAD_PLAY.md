@@ -190,7 +190,7 @@ reg.add_ctx<game_score>("game.score", schema);                   // ресурс
 
 | Категория | Компоненты | В снимке |
 |---|---|---|
-| Данные | `local_transform`, `name_component`, `node_id_component`, `animation_controller_component` (включая `current_time` — живое состояние), `animated_node_component`, `bone_component`, `object_component`, `scene_anchor_component`, `renderable`, `directional_light`, `mouse_controller_component`, `screen_anchor_component` (`entity_ref`), **`mesh_component`** (диапазоны вершин и индексов из `mesh_node_desc`, а не кэш), `camera_component` (без `m_viewport`: его раздаёт Game view) | по схеме |
+| Данные | `local_transform`, `name_component`, `node_id_component`, `timeline_player` (включая `time` — живое состояние), `animated_node_component`, `bone_component`, `object_component`, `scene_anchor_component`, `renderable`, `directional_light`, `mouse_controller_component`, `screen_anchor_component` (`entity_ref`), **`mesh_component`** (диапазоны вершин и индексов из `mesh_node_desc`, а не кэш), `camera_component` (без `m_viewport`: его раздаёт Game view) | по схеме |
 | Ссылки на ресурсы | `geometry_component`, `skeleton_component`, `sky_component`, `animation_collection_component`, `material_desc_component`, `prefab_instance`, `component_tracker` | по схеме, см. ниже |
 | Ссылки на сущности | `parent_component`, `children_component`, `skinning_component::skeleton_entity` | по схеме с видом поля `entity` |
 | Производные | `world_transform`, `bone_matrices_component`, `depth_level`, `screen_anchor_result` | нет; пересчитываются (§6, шаг 5) |

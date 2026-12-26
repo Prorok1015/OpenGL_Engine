@@ -2,6 +2,7 @@
 #include <snk/desc/desc_system.h>
 #include <snk/project_migration/pmg_assets.h>
 #include <snk/project_migration/pmg_geometry_check_cache.h>
+#include <snk/project/prj_manifest.h>
 #include <snk/project/prj_version.h>
 #include <snk/resource/res_asset_meta.h>
 #include <cstddef>
@@ -94,6 +95,12 @@ namespace prj::migration
 		// Why engine.geometry_blobs leaves such a desc in JSON arrays (geometry_conversion_problem, or too big for the
 		// scan); skipped_by lists it as not migrated. Empty otherwise.
 		std::string geometry_left;
+		// An animation_collection_desc inside holds a clip that engine.anim_clips can move to a .anim.desc, or an
+		// animation_controller_desc it can make a timeline_player_desc (#1474).
+		bool inline_clips = false;
+		// The clips and controllers it cannot move and the override records that change a clip by its place in the old list, with what to
+		// do; skipped_by lists the desc with it. Empty: none.
+		std::string clips_left;
 		// A material_desc object at version 1 (the file's root or an inline one) has shader stages the type step refuses
 		// (refused_material_stages): engine.material_shaders writes a .shader.desc for them before the type migrations, so
 		// the plan dry-runs the type steps on a copy whose refused materials have a placeholder "shader" instead (#1200).
@@ -113,6 +120,8 @@ namespace prj::migration
 		// What the last migration wrote (EPIC-58 2): the engine it ran with and every project step that ever ran.
 		std::string migrated_with;
 		std::vector<std::string> applied_steps;
+		// Its "prefab_limits", the defaults without them.
+		prj::prefab_spawn_limits prefab_limits;
 	};
 
 	struct scan_options

@@ -311,15 +311,6 @@ BOOST_AUTO_TEST_CASE(TheFovOfACamera_IsAnimatable_WithItsStringsAndTagsAround)
 	BOOST_TEST(reg.get<scn::camera_component>(root).fov == 60.0f, boost::test_tools::tolerance(1e-4f));
 }
 
-BOOST_AUTO_TEST_CASE(TheTimeOfAnAnimationController_IsAnimatable_NextToAString)
-{
-	const scn::component_entry* controller = catalog.find("scn.animation_controller");
-	BOOST_REQUIRE(controller && controller->schema);
-	const scn::animation_controller_component object;
-	BOOST_TEST(desc::resolve_field(*controller->schema, "/current_time").offset == offset_in(&object, &object.current_time));
-	BOOST_TEST(desc::resolve_field(*controller->schema, "/current_animation").offset == desc::k_not_animatable);
-}
-
 BOOST_AUTO_TEST_CASE(AnEnumTrack_PatchesItsField_OnlyWhenTheValueChanges)
 {
 	reg.emplace<scn::camera_component>(root);

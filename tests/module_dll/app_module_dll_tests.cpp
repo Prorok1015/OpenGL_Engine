@@ -30,7 +30,6 @@
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/scn_animation.h>
 #include <snk/scene/scn_animation_collection_desc.h>
-#include <snk/scene/scn_animation_job.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/scene/scn_schema_components.h>
@@ -273,35 +272,30 @@ BOOST_AUTO_TEST_CASE(module_code_switches_the_clips_of_a_model_with_play_animati
 	auto& reg = world->state();
 
 	const entt::entity model = reg.create();
-	scn::animation_collection_component collection;
-	collection.clips = load<scn::animation_collection_desc>(put("dll_clips.desc", R"({"__type":"animation_collection_desc","clips":[
-		{"__type":"animation_clip_desc","name":"idle","duration":20.0,"ticks_per_second":10.0},
-		{"__type":"animation_clip_desc","name":"walk","duration":10.0,"ticks_per_second":20.0},
-		{"__type":"animation_clip_desc","name":"jump","duration":6.0,"ticks_per_second":12.0}]})"))->clips;
-	reg.emplace<scn::animation_collection_component>(model, std::move(collection));
-	auto& controller = reg.emplace<scn::animation_controller_component>(model);
-	controller.current_animation = "idle";
-	controller.playing = true;
+	const scn::animation_clip_ref idle = clip("idle", 2.0f);
+	const scn::animation_clip_ref walk = clip("walk", 0.5f);
+	const scn::animation_clip_ref jump = clip("jump", 0.5f);
+	reg.emplace<scn::animation_collection_component>(model, scn::animation_collection_component{ { idle, walk, jump } });
+	BOOST_REQUIRE(scn::play_animation(reg, model, "idle"));
+	const auto& player = reg.get<scn::timeline_player>(model);
 
 	contexts().update(std::chrono::duration<float>(0.016f));
-	BOOST_TEST(controller.current_animation == "walk");
-	BOOST_TEST(controller.duration == 10.0f);
-	BOOST_TEST(controller.loop);
+	BOOST_TEST((player.clip == walk.timeline.get_tag()));
+	BOOST_TEST((player.wrap == scn::timeline_player_wrap::loop));
 
 	contexts().update(std::chrono::duration<float>(0.016f));
-	BOOST_TEST(controller.current_animation == "jump");
-	BOOST_TEST(controller.duration == 6.0f);
-	BOOST_TEST(controller.ticks_per_second == 12.0f);
-	BOOST_TEST(!controller.loop);
-	BOOST_TEST(controller.current_time == 0.0f);
+	BOOST_TEST((player.clip == jump.timeline.get_tag()));
+	BOOST_TEST((player.wrap == scn::timeline_player_wrap::once));
+	BOOST_TEST(player.playing);
+	BOOST_TEST(player.time == 0.0);
 }
 
 BOOST_AUTO_TEST_CASE(module_code_hears_the_end_of_a_clip_and_plays_idle_again)
 {
-	scn::init_animation_system(sf);
+	scn::init_timeline_system(sf);
 	loader.load(game_library(), root);
 	BOOST_REQUIRE(contexts().load_level(put("anim_end_lv.desc", R"({"__type":"level_desc","name":"lv","worlds":[
-		{"__type":"world_desc","name":"w0","systems":["scn::animation_controller_update","dll::back_to_idle"]}]})")));
+		{"__type":"world_desc","name":"w0","__version":6,"systems":["scn::timeline","scn::timeline_trs","dll::back_to_idle"]}]})")));
 	pump();
 	auto* world = contexts().level_set().find("w0");
 	BOOST_REQUIRE(world != nullptr);
@@ -309,25 +303,26 @@ BOOST_AUTO_TEST_CASE(module_code_hears_the_end_of_a_clip_and_plays_idle_again)
 	auto& reg = world->state();
 
 	const entt::entity model = reg.create();
-	scn::animation_collection_component collection;
-	collection.clips = load<scn::animation_collection_desc>(put("dll_end_clips.desc", R"({"__type":"animation_collection_desc","clips":[
-		{"__type":"animation_clip_desc","name":"idle","duration":20.0,"ticks_per_second":10.0},
-		{"__type":"animation_clip_desc","name":"jump","duration":6.0,"ticks_per_second":12.0}]})"))->clips;
-	reg.emplace<scn::animation_collection_component>(model, std::move(collection));
-	reg.emplace<scn::animation_controller_component>(model);
+	const scn::animation_clip_ref idle = clip("idle", 2.0f);
+	const scn::animation_clip_ref jump = clip("jump", 0.5f);
+	reg.emplace<scn::animation_collection_component>(model, scn::animation_collection_component{ { idle, jump } });
 	BOOST_REQUIRE(scn::play_animation(reg, model, "jump", false)); // 0.5 s
+	// The layer loads the clip on its own resources; the time stands until it is there.
+	contexts().update(std::chrono::duration<float>(0.2f));
+	pump();
+	BOOST_REQUIRE(reg.get<scn::timeline_player>(model).time == 0.0);
 
 	// Under max_frame_dt (0.25 s): 0.2 + 0.2 stays inside the clip.
 	contexts().update(std::chrono::duration<float>(0.2f));
 	contexts().update(std::chrono::duration<float>(0.2f));
-	BOOST_TEST(reg.get<scn::animation_controller_component>(model).current_animation == "jump");
+	BOOST_TEST((reg.get<scn::timeline_player>(model).clip == jump.timeline.get_tag()));
 	// The clip ends in this frame; the module's system after the delivery point hears it in the same frame.
 	contexts().update(std::chrono::duration<float>(0.2f));
-	const auto& controller = reg.get<scn::animation_controller_component>(model);
-	BOOST_TEST(controller.current_animation == "idle");
-	BOOST_TEST(controller.playing);
-	BOOST_TEST(controller.loop);
-	BOOST_TEST(controller.current_time == 0.0f);
+	const auto& player = reg.get<scn::timeline_player>(model);
+	BOOST_TEST((player.clip == idle.timeline.get_tag()));
+	BOOST_TEST(player.playing);
+	BOOST_TEST((player.wrap == scn::timeline_player_wrap::loop));
+	BOOST_TEST(player.time == 0.0);
 }
 
 // #1472 PR 3a: the module hears a timeline's marker events and its end through the world bus, like animation_finished.

@@ -2,6 +2,7 @@
 #include "edt_async_import_task.h"
 #include <snk/common/text_escape.h>
 #include <snk/editor/edt_problem_list.h>
+#include <boost/json.hpp>
 #include <algorithm>
 #include <cstddef>
 #include <format>
@@ -15,7 +16,7 @@ namespace edt {
 	// The Problems source of the import a person starts (File > Import Model): what the import could not bring in.
 	inline constexpr std::string_view k_import_problem_source = "import";
 
-	// Rows of one import in Problems; the textures past them are one more row that counts them.
+	// Rows of one import in Problems for its textures, and as many for its clips; those past them are one more row that counts them.
 	inline constexpr std::size_t k_import_problem_rows = 20;
 
 	// The row of one texture that was not loaded. The importer lists a skipped embedded texture as "*<index>: <why>" (#1206),
@@ -33,8 +34,28 @@ namespace edt {
 			model_name, text_escape::escaped_text(listed, 256));
 	}
 
-	// One warning per texture the model names that was not loaded (#1108): its material has no sampler for it. The names
-	// come from the model file, so they are shown escaped.
+	// The clips the import kept inside the prefab, by the name the model gives them (#1474): no .anim.desc could be made of
+	// them, so nothing plays them.
+	inline std::vector<std::string_view> clips_without_file(const boost::json::object& prefab)
+	{
+		std::vector<std::string_view> out;
+		const boost::json::value* components = prefab.if_contains("components");
+		const boost::json::object* by_type = components ? components->if_object() : nullptr;
+		const boost::json::value* collection = by_type ? by_type->if_contains("animation_collection_desc") : nullptr;
+		const boost::json::object* fields = collection ? collection->if_object() : nullptr;
+		const boost::json::value* clips = fields ? fields->if_contains("clips") : nullptr;
+		if (!clips || !clips->is_array()) return out;
+		for (const boost::json::value& clip : clips->as_array()) {
+			const boost::json::object* entry = clip.if_object();
+			if (!entry || !entry->contains("inline")) continue;
+			const boost::json::value* name = entry->if_contains("name");
+			out.push_back(name && name->is_string() ? std::string_view{ name->as_string() } : std::string_view{});
+		}
+		return out;
+	}
+
+	// One warning per texture the model names that was not loaded (#1108): its material has no sampler for it; then one per
+	// clip without a file. The names come from the model file, so they are shown escaped.
 	inline std::vector<problem> import_problems(const import_intermediate& imported, std::string_view model_name)
 	{
 		std::vector<problem> out;
@@ -51,6 +72,21 @@ namespace edt {
 			problem item;
 			item.severity = problem_severity::warning;
 			item.message = std::format("'{}': and {} more texture(s) were not loaded", model_name, rest);
+			out.push_back(std::move(item));
+		}
+		const std::vector<std::string_view> clips = clips_without_file(imported.prefab_json);
+		const std::size_t shown_clips = std::min(clips.size(), k_import_problem_rows);
+		for (std::size_t i = 0; i < shown_clips; ++i) {
+			problem item;
+			item.severity = problem_severity::warning;
+			item.message = std::format("'{}': the animation clip '{}' could not be written as a .anim.desc (the log says why): it will not play",
+				model_name, text_escape::escaped_text(clips[i], 256));
+			out.push_back(std::move(item));
+		}
+		if (clips.size() > shown_clips) {
+			problem item;
+			item.severity = problem_severity::warning;
+			item.message = std::format("'{}': and {} more animation clip(s) will not play", model_name, clips.size() - shown_clips);
 			out.push_back(std::move(item));
 		}
 		return out;

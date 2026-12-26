@@ -5,14 +5,14 @@
     "worlds" : [
         {
             "__type" : "world_desc",
-            "__version" : 5,
+            "__version" : 6,
             "name" : "3d_scene",
             "systems" : [
                 "inp::update_input_state",
                 "inp::update_actions",
                 "game::spin",
-                "scn::animation_controller_update",
-                "scn::animation_system_node",
+                "scn::timeline",
+                "scn::timeline_trs",
                 "scn::depth_system",
                 "scn::transform_system",
                 "scn::localize_text",

@@ -13,6 +13,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_transform_system.h>
 #include <snk/scene/scn_animation_job.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_camera_controller_system.h>
 #include <snk/input/inp_ecs_input_manager.h>
 #include <snk/desc/desc_system.h>
@@ -331,11 +332,12 @@ BOOST_AUTO_TEST_CASE(EditorLevelDesc_IsLaidOutAsTheDesignTable)
 	ecs::system_factory prod;
 	scn::init_transform_system(prod);
 	scn::init_animation_system(prod);
+	scn::init_timeline_system(prod);
 	scn::init_mouse_controller_system(prod);
 	inp::register_ecs_input_system(prod, std::make_shared<inp::ecs_input_manager>());
 
 	const std::vector<std::string> editor_level = {
-		"inp::update_input_state", "inp::update_actions", "scn::animation_controller_update", "scn::animation_system_node",
+		"inp::update_input_state", "inp::update_actions", "scn::timeline", "scn::timeline_trs",
 		"scn::depth_system", "scn::transform_system", "scn::animation_system_matrix",
 		"scn::update_camera_matrix_system" };
 
@@ -343,7 +345,7 @@ BOOST_AUTO_TEST_CASE(EditorLevelDesc_IsLaidOutAsTheDesignTable)
 		auto plan = ecs::build_system_plan(prod.registry(), list, { .validate_access = false });
 		BOOST_TEST(plan.diagnostics.empty());
 		BOOST_TEST(plan.names_in(ecs::phase::input) == (names{ "inp::update_input_state", "inp::update_actions" }), boost::test_tools::per_element());
-		BOOST_TEST(plan.names_in(ecs::phase::update) == (names{ "scn::animation_controller_update", "scn::animation_system_node" }), boost::test_tools::per_element());
+		BOOST_TEST(plan.names_in(ecs::phase::update) == (names{ "scn::timeline", "scn::timeline_trs" }), boost::test_tools::per_element());
 		BOOST_TEST(plan.names_in(ecs::phase::transform) == (names{ "scn::depth_system", "scn::transform_system" }), boost::test_tools::per_element());
 		BOOST_TEST(plan.names_in(ecs::phase::late_update) == (names{ "scn::animation_system_matrix" }), boost::test_tools::per_element());
 		BOOST_TEST(plan.names_in(ecs::phase::pre_update) == (names{ "scn::update_camera_matrix_system" }), boost::test_tools::per_element());

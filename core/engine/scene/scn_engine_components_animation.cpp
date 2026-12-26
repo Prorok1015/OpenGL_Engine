@@ -4,7 +4,6 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_animated_trs.h>
 #include <snk/scene/scn_material_params_override.h>
-#include <snk/scene/scn_animation_clip_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_timeline_player.h>
@@ -18,8 +17,6 @@
 
 namespace scn
 {
-	BOOST_DESCRIBE_STRUCT(animation_controller_component, (), (current_animation, current_time, speed, playing, loop,
-		duration, ticks_per_second))
 	BOOST_DESCRIBE_STRUCT(animation_collection_component, (), (clips))
 	BOOST_DESCRIBE_STRUCT(animated_node_component, (), (node_name))
 	BOOST_DESCRIBE_STRUCT(prefab_instance, (), (source_prefab, local_overrides, content_of))
@@ -30,15 +27,26 @@ namespace scn
 
 namespace desc
 {
-	// The elements of a vector of handles are custom fields: they go through the same tag-or-inline rule as one handle.
 	template<>
-	struct json_codec<res::res_handle<scn::animation_clip_desc>>
+	struct json_codec<scn::animation_clip_ref>
 	{
-		using handle = res::res_handle<scn::animation_clip_desc>;
-		static json::value to_json(const handle& clip) { return desc_ref_traits<handle>::to_json(clip); }
-		static bool from_json(handle& clip, const json::value& in, const read_context& ctx)
+		using timeline_traits = desc_ref_traits<res::res_handle<scn::timeline_desc>>;
+
+		static json::value to_json(const scn::animation_clip_ref& clip)
 		{
-			return desc_ref_traits<handle>::from_json(clip, in, ctx);
+			return json::object{ { "name", clip.name }, { "timeline", timeline_traits::to_json(clip.timeline) } };
+		}
+
+		static bool from_json(scn::animation_clip_ref& clip, const json::value& in, const read_context& ctx)
+		{
+			const json::object* data = in.if_object();
+			const json::value* name = data ? data->if_contains("name") : nullptr;
+			const json::value* timeline = data ? data->if_contains("timeline") : nullptr;
+			if (!name || !name->is_string() || !timeline || !timeline_traits::from_json(clip.timeline, *timeline, ctx)) {
+				return false;
+			}
+			clip.name = std::string{ name->as_string() };
+			return true;
 		}
 	};
 
@@ -145,7 +153,6 @@ bool desc::json_codec<std::unordered_map<std::string, scn::tracked_component_inf
 
 void scn::detail::register_animation_components(component_catalog& catalog)
 {
-	add_engine_component<animation_controller_component>(catalog, "scn.animation_controller");
 	add_engine_component<animation_collection_component>(catalog, "scn.animation_collection");
 	add_engine_component<animated_node_component>(catalog, "scn.animated_node");
 	add_engine_component<prefab_instance>(catalog, "scn.prefab_instance");

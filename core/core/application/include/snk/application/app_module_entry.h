@@ -18,7 +18,7 @@
 // makes. From 4.0 (#758) layout changes go through gs::detail::layout_revision (gs_module_layout.h) instead, until the
 // window of 4.0 closes. What each change did is in docs/abi/HISTORY.md (up to #1056) and docs/abi/changes/<issue>.md
 // (one file per change, so two changes never touch one line; tools/ci/check_abi_changes.py asks for it).
-#define SNK_MODULE_API_VERSION 0x0004'0005u // major << 16 | minor
+#define SNK_MODULE_API_VERSION 0x0005'0000u // major << 16 | minor
 
 // The key SNK_DECLARE_MODULE exports: snk/game/gs_module_layout.h defines it, whatever the order of the includes;
 // without that header a module reports 0, which the host refuses of a module in a library (check_library_module).

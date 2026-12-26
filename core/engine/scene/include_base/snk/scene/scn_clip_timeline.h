@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 #include <boost/json/object.hpp>
+#include <boost/json/value.hpp>
 #include <snk/common/snk_api.h>
 
 namespace scn
@@ -28,4 +29,15 @@ namespace scn
 	// compiles this file itself) and the project migration call it, never a game module.
 	SNK_API std::vector<std::byte> timeline_file_of_clip(const boost::json::object& clip, const clip_target_resolver& target_of,
 		std::size_t max_bytes, std::string& error, std::vector<std::string>& skipped_channels);
+
+	// The name of a clip's file beside the desc `owner_file` ("robot.prefab.desc"), without ".anim.desc": "robot.<clip>", the
+	// clip's name with '_' for anything but [A-Za-z0-9_-] and cut so that "_<number of 4 digits>.anim.desc" still fits a
+	// file name. Empty: the owner's name leaves no room. The model import and the project migration name the files by it,
+	// so a re-import of a migrated model writes the same ones.
+	SNK_API std::string clip_timeline_stem(std::string_view owner_file, std::string_view clip_name);
+
+	// The step 1 -> 2 of animation_collection_desc (#1474): a clip that was an element of "clips" becomes {"name", "inline":
+	// the clip as it was}, which nothing plays and nothing loses; a type step writes no files, so the project step
+	// engine.anim_clips turns "inline" into {"name", "timeline": a reference to a .anim.desc}.
+	SNK_API void migrate_animation_collection_v1(boost::json::object& collection);
 }

@@ -381,19 +381,12 @@ BOOST_AUTO_TEST_CASE(Gltf_MaterialColorBecomesAlbedoUniform)
 	BOOST_TEST((json::value_to<glm::vec4>(mat.at("uniforms").at("albedo")) == glm::vec4{ 1, 0, 0, 1 }));
 }
 
-BOOST_AUTO_TEST_CASE(Gltf_AnimationBecomesInlineClipAndMarksAnimatedNodes)
+BOOST_AUTO_TEST_CASE(Gltf_AnimationMarksAnimatedNodes)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	auto out = serialized(*prefab);
 	const auto& comps = out.at("components").as_object();
 	BOOST_TEST(comps.contains("animated_node_desc"));   // root "Parent" is the animated node
-	const auto& clip = comps.at("animation_collection_desc").at("clips").at(0).as_object();
-	BOOST_TEST(clip.at("name").as_string() == "Move");
-	BOOST_TEST(clip.at("channels").as_object().contains("Parent"));
-	const auto& pos = clip.at("channels").at("Parent").at("position").as_array();
-	BOOST_REQUIRE(pos.size() == 2u);
-	BOOST_TEST((json::value_to<glm::vec3>(pos[1].at("value")) == glm::vec3{ 10, 0, 0 }));
-	BOOST_TEST(pos[1].at("time").to_number<double>() == clip.at("duration").to_number<double>());
 }
 
 // EPIC-83 US-83-C (#1474): the clip is also a .anim.desc beside the prefab that loads without a problem, its track on the

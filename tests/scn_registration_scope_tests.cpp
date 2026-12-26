@@ -8,8 +8,8 @@ namespace {
 constexpr std::string_view scene_descs[] = {
 	"material_desc", "prefab_desc", "world_desc", "level_desc", "anchor_desc", "camera_desc",
 	"directional_light_desc", "screen_anchor_desc", "skybox_desc", "mesh_node_desc", "object_desc", "bone_desc",
-	"skinning_desc", "skin_weights_desc", "animation_controller_desc", "animated_node_desc",
-	"animation_clip_desc", "animation_collection_desc", "input_actions_desc", "timeline_desc", "timeline_player_desc",
+	"skinning_desc", "skin_weights_desc", "animated_node_desc",
+	"animation_collection_desc", "input_actions_desc", "timeline_desc", "timeline_player_desc",
 	"embedded_world_desc", "ui_root_desc", "ui_anchor_desc", "ui_capture_desc", "text_desc", "text_key_desc", "camera_pipeline_desc", "ui_clip_desc", "ui_image_desc", "ui_grid_desc", "ui_style_desc", "world_display_desc", "display_input_desc", "display_fit_desc", "text_effects_desc", "audio_source_desc",
 	"localization_desc", "string_table_desc",
 };
@@ -20,7 +20,7 @@ constexpr std::string_view scene_schemas[] = { "timeline_track", "timeline_marke
 constexpr std::string_view scene_spawners[] = {
 	"prefab_desc", "world_desc", "anchor_desc", "camera_desc", "directional_light_desc",
 	"screen_anchor_desc", "skybox_desc", "mesh_node_desc", "object_desc", "bone_desc", "skinning_desc",
-	"skin_weights_desc", "animation_controller_desc", "animated_node_desc",
+	"skin_weights_desc", "animated_node_desc",
 	"animation_collection_desc", "timeline_player_desc", "embedded_world_desc",
 	"ui_root_desc", "ui_anchor_desc", "ui_capture_desc", "text_desc", "text_key_desc", "camera_pipeline_desc", "ui_clip_desc", "ui_image_desc", "ui_grid_desc", "ui_style_desc", "world_display_desc", "display_input_desc", "display_fit_desc", "text_effects_desc", "audio_source_desc",
 };
@@ -45,10 +45,11 @@ BOOST_AUTO_TEST_SUITE(scn_registration_scope_tests)
 BOOST_FIXTURE_TEST_CASE(register_scene_types_registers_everything, scope_fixture)
 {
 	auto scope = scn::register_scene_types(descs, assembler, skinning);
-	constexpr std::size_t migrations = 12; // prefab_desc and world_desc v1 -> v2 -> v3 -> v4 -> v5, level_desc, camera_desc v1 -> v2, material_desc v1 -> v2 -> v3
+	constexpr std::size_t migrations = 14; // prefab_desc and world_desc v1 -> v2 -> v3 -> v4 -> v5, world_desc v5 -> v6, level_desc, camera_desc and animation_collection_desc v1 -> v2, material_desc v1 -> v2 -> v3
 	BOOST_CHECK_EQUAL(scope.size(), std::size(scene_descs) + std::size(scene_schemas) + std::size(scene_spawners) + migrations);
 	for (auto type : scene_schemas) BOOST_CHECK_MESSAGE(descs.find_schema(type) != nullptr, type);
-	for (auto type : { "prefab_desc", "world_desc" }) BOOST_CHECK_EQUAL(descs.current_version(type), 5);
+	BOOST_CHECK_EQUAL(descs.current_version("prefab_desc"), 5);
+	BOOST_CHECK_EQUAL(descs.current_version("world_desc"), 6);
 	BOOST_CHECK_EQUAL(descs.current_version("level_desc"), 2);
 	BOOST_CHECK_EQUAL(descs.current_version("camera_desc"), 2);
 	BOOST_CHECK_EQUAL(descs.current_version("material_desc"), 3);

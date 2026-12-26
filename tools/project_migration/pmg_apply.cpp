@@ -1178,6 +1178,8 @@ std::vector<prj::migration::skipped_file> prj::migration::skipped_by(const migra
 			skipped.push_back(skipped_file{ file.path, file.kind, file.reason, file.unknown_types });
 		} else if (!file.geometry_left.empty()) {
 			skipped.push_back(skipped_file{ file.path, file.kind, "its geometry stays in JSON arrays: " + file.geometry_left, {} });
+		} else if (!file.clips_left.empty()) {
+			skipped.push_back(skipped_file{ file.path, file.kind, file.clips_left, {} });
 		}
 	}
 	return skipped;
