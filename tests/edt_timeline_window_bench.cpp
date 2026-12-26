@@ -171,6 +171,22 @@ struct bench_fixture : test_util::scene_env
 
 constexpr int part_runs = 21;
 
+// Value of an environment variable, empty when it is not set. std::getenv is deprecated on MSVC (C4996).
+static std::string env_string(const char* name)
+{
+#ifdef _MSC_VER
+	char* buffer = nullptr;
+	std::size_t length = 0;
+	if (_dupenv_s(&buffer, &length, name) != 0 || buffer == nullptr) return {};
+	std::string value(buffer);
+	std::free(buffer);
+	return value;
+#else
+	const char* value = std::getenv(name);
+	return value != nullptr ? std::string(value) : std::string();
+#endif
+}
+
 // The median time of `work`; `before` runs ahead of each run and is not timed.
 template<class Before, class Work>
 double median_ms(const Before& before, const Work& work)
@@ -289,8 +305,8 @@ static void measure_clip(bench_fixture& bench, const clip_size& size)
 	ImGui::SetWindowSize(panel.get_title().c_str(), ImVec2(1600.f, 900.f));
 	bench.frames(5);
 	// For a profiler: nothing but frames at rest.
-	if (const char* rest = std::getenv("SNK_BENCH_REST_FRAMES")) {
-		bench.frames(std::atoi(rest));
+	if (const std::string rest = env_string("SNK_BENCH_REST_FRAMES"); !rest.empty()) {
+		bench.frames(std::atoi(rest.c_str()));
 		return;
 	}
 	report["collapsed_whole_clip"] = bench.measure();
@@ -377,8 +393,8 @@ static void measure_clip(bench_fixture& bench, const clip_size& size)
 	const std::string text = json::serialize(report);
 	egLOG_INFO("bench", "timeline window: {}", text);
 	BOOST_TEST_MESSAGE("timeline window: " << text);
-	const char* path = std::getenv("SNK_BENCH_JSON");
-	std::ofstream(path ? path : "bench_timeline_window.json", std::ios::binary | std::ios::app) << text << '\n';
+	const std::string path = env_string("SNK_BENCH_JSON");
+	std::ofstream(path.empty() ? "bench_timeline_window.json" : path, std::ios::binary | std::ios::app) << text << '\n';
 }
 
 BOOST_AUTO_TEST_SUITE(TimelineWindowBench, *tt::disabled())
