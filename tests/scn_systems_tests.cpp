@@ -464,6 +464,52 @@ BOOST_FIXTURE_TEST_CASE(Anim_BoneMatrixIsWorldTimesOffsetAtItsIndex, anim_fixtur
 	BOOST_TEST(m[0][3][3] == 0.0f);                           // index 0 has no bone: untouched
 }
 
+BOOST_FIXTURE_TEST_CASE(Anim_BonesOfAChainFillTheirOwnSkeleton_AlsoAfterTheChainMoved, anim_fixture)
+{
+	const entt::entity tip = node(*reg, node(*reg, bone, {}), {});
+	reg->emplace<scn::bone_component>(tip, scn::bone_component{ glm::mat4(1.0f), 0 });
+	const entt::entity other = node(*reg, entt::null, {});
+	reg->emplace<scn::bone_matrices_component>(other).matrices.resize(2, glm::mat4(0.0f));
+	step(0.1f);
+	const auto written = [this](entt::entity skeleton, std::size_t index) {
+		return reg->get<scn::bone_matrices_component>(skeleton).matrices[index][3][3] == 1.0f;
+	};
+	BOOST_TEST(written(root, 0));
+	BOOST_TEST(written(root, 1));
+	BOOST_TEST(!written(other, 0));
+	BOOST_TEST(!written(other, 1));
+
+	reg->get<scn::bone_matrices_component>(root).matrices.assign(2, glm::mat4(0.0f));
+	reg->get<scn::parent_component>(bone).parent = other;
+	step(0.1f);
+	BOOST_TEST(!written(root, 0));
+	BOOST_TEST(!written(root, 1));
+	BOOST_TEST(written(other, 0));
+	BOOST_TEST(written(other, 1));
+}
+
+// A pool is walked from the component added last: with the bone next to the root added last, the bones below it end their
+// climb at a bone whose root is known.
+BOOST_FIXTURE_TEST_CASE(Anim_BonesWalkedFromTheRootDown_FillTheirSkeleton, anim_fixture)
+{
+	reg->remove<scn::bone_component>(bone);
+	const entt::entity upper = node(*reg, root, {});
+	const entt::entity middle = node(*reg, upper, {});
+	const entt::entity lower = node(*reg, middle, {});
+	reg->emplace<scn::bone_component>(lower, scn::bone_component{ glm::mat4(1.0f), 2 });
+	reg->emplace<scn::bone_component>(middle, scn::bone_component{ glm::mat4(1.0f), 1 });
+	reg->emplace<scn::bone_component>(upper, scn::bone_component{ glm::mat4(1.0f), 0 });
+	const auto walked = reg->view<const scn::bone_component, const scn::world_transform>();
+	BOOST_REQUIRE((std::vector<entt::entity>(walked.begin(), walked.end()) == std::vector{ upper, middle, lower }));
+
+	auto& matrices = reg->get<scn::bone_matrices_component>(root).matrices;
+	matrices.assign(3, glm::mat4(0.0f));
+	step(0.1f);
+	for (std::size_t index = 0; index < 3; ++index) {
+		BOOST_TEST(matrices[index][3][3] == 1.0f, "bone " << index);
+	}
+}
+
 BOOST_FIXTURE_TEST_CASE(Anim_BoneWithOutOfRangeIndexIsIgnored, anim_fixture)
 {
 	reg->get<scn::bone_component>(bone).index = 7;

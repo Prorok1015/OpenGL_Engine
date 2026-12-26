@@ -22,8 +22,9 @@
 
 namespace app::modules {
 
-	// added -> registered -> initialized -> shut_down; unloaded is reached only through
-	// module_loader::unload(). register_services may be skipped (added -> initialized directly).
+	// added -> registered -> initialized -> shut_down; unloaded: module_loader::unload() took the module away, or
+	// shutdown_all_services() did, for one that came from a source. register_services may be skipped (added -> initialized
+	// directly).
 	enum class module_state
 	{
 		added,
@@ -131,6 +132,16 @@ namespace app::modules {
 			for (auto it = indices.rbegin(); it != indices.rend(); ++it) {
 				shutdown_entry(m_entries[*it], data);
 			}
+		}
+
+		// Removes a module that was shut down, with the code it came from.
+		void drop_entry(std::size_t index) {
+			entry& e = m_entries[index];
+			m_unloaded.emplace_back(e.module->name());
+			// The module before its source: erase() move-assigns members in declaration order.
+			e.module.reset();
+			e.source.reset();
+			m_entries.erase(m_entries.begin() + static_cast<std::ptrdiff_t>(index));
 		}
 
 		// Stable topological sort on depends_on() (Kahn): dependencies first, and among modules
@@ -460,11 +471,7 @@ namespace app::modules {
 			shutdown_entry(*e, data);
 			const std::size_t actual = data.size();
 
-			m_unloaded.emplace_back(name);
-			// The module before its source: erase() move-assigns members in declaration order.
-			e->module.reset();
-			e->source.reset();
-			m_entries.erase(m_entries.begin() + (e - m_entries.data()));
+			drop_entry(static_cast<std::size_t>(e - m_entries.data()));
 
 			if (actual != expected) {
 				fail(std::format("module_loader: module '{}' left the service storage asymmetric after shutdown: "
@@ -472,12 +479,20 @@ namespace app::modules {
 			}
 		}
 
-		// Shuts down only the modules that finished initialize_services, in reverse order.
+		// Shuts down only the modules that finished initialize_services, in reverse order. One that came from a source (a
+		// library or static_module_source) goes with its code at once, as in unload(): a module that shuts down later may
+		// remove the folder the library was loaded from, which Windows refuses while it is mapped (#1898).
 		void shutdown_all_services(ds::app_data_storage& data) {
 			ensure_sorted();
-			for (auto it = m_entries.rbegin(); it != m_entries.rend(); ++it) {
-				if (it->state == module_state::initialized) {
-					shutdown_entry(*it, data);
+			for (std::size_t i = m_entries.size(); i-- > 0;) {
+				if (m_entries[i].state != module_state::initialized) {
+					ASSERT_MSG(!m_entries[i].source, "module_loader: '{}' came from a source and is {}: load() keeps only initialized ones",
+						m_entries[i].module->name(), state_name(m_entries[i].state));
+					continue;
+				}
+				shutdown_entry(m_entries[i], data);
+				if (m_entries[i].source) {
+					drop_entry(i);
 				}
 			}
 		}

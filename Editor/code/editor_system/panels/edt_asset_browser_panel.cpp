@@ -772,6 +772,12 @@ namespace edt
 		ImGui::NextColumn();
 
 		// Right: current-directory contents
+		if (m_paths_revision) {
+			if (const std::uint64_t revision = m_paths_revision(); revision != m_seen_paths_revision) {
+				m_seen_paths_revision = revision;
+				m_needs_refresh = true;
+			}
+		}
 		if (m_needs_refresh || m_labels_have_icons != gui::ui_font_has_icons())
 			refresh_entries();
 

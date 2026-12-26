@@ -73,6 +73,21 @@ BOOST_AUTO_TEST_CASE(AnUnloadInTheMiddleOfADecode_LeavesNoPictureOfTheModule)
 	}
 }
 
+// #1898: at exit the library is closed while the renderer still has frames of work and its own shutdown ahead.
+BOOST_AUTO_TEST_CASE(TheShutdownOfAllModulesInTheMiddleOfADecode_LeavesNoPictureOfTheClosedLibrary)
+{
+	textures.begin_upload_frame();
+	load();
+	BOOST_REQUIRE(textures.id_of(g_decoding).is_valid());
+
+	loader.shutdown_all_services(storage);
+	BOOST_TEST(!test_util::resident(g_image_path));
+	test_util::pump(tasks);
+	textures.end_upload_frame();
+	BOOST_TEST(!ready(g_decoding));
+	BOOST_TEST(!ready(g_generated));
+}
+
 BOOST_AUTO_TEST_CASE(ThePicturesOfALoadedModule_AreDrawn_AndGoWithIt)
 {
 	textures.begin_upload_frame();

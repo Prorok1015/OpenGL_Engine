@@ -44,8 +44,8 @@ namespace rnd
 
 	// Turns a POD material_desc into a render-ready rnd::shader_config (samplers resolved,
 	// per-draw uniforms/defines/constants baked).
-	// A module fills this vtable (render_system::set_material_compiler) or calls it (get_material_compiler) (#1298): raised
-	// with any change of its bases or virtual functions (check_vtable_pins.py).
+	// A module cannot set one, the render system is hidden from it (#1903), but it can make and call one
+	// (make_default_material_compiler): raised with any change of its bases or virtual functions (check_vtable_pins.py).
 	inline constexpr std::uint32_t material_compiler_interface_abi_revision = 2;
 
 	// What the parameters of the compiled materials are drawn over (#1473): an object's own parameters reach only phong_params.
@@ -59,7 +59,7 @@ namespace rnd
 		virtual material_params_kind params_kind() const { return material_params_kind::custom; }
 	};
 
-	// The engine's compiler (phong parameters): a module wraps it to change part of the materials (#1542).
+	// The engine's compiler (phong parameters), for a compiler that wraps it to change part of the materials (#1542).
 	SNK_API std::shared_ptr<material_compiler_interface> make_default_material_compiler();
 
 	// Compiles `mat` once for reuse across frames: the pass variants are interned into `variants`. The result is `complete` only

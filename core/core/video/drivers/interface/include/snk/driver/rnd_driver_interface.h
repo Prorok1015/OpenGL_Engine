@@ -23,8 +23,8 @@ namespace rnd::driver
 	class vertex_array_interface;
 	class buffer_interface;
 
-	// Module code calls this vtable through render_system::get_driver() (#1298): raised with any change of its bases or
-	// virtual functions (check_vtable_pins.py).
+	// A code pass of a module is given the driver (rnd::pass_instance::execute, #1627): raised with any
+	// change of its bases or virtual functions (check_vtable_pins.py).
 	inline constexpr std::uint32_t driver_interface_abi_revision = 3;
 
 	// A box of a texture to write to: texels {x, y, z} .. +{width, height, depth} of one mip level, layer and cube face.

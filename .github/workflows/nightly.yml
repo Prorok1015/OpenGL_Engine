@@ -369,7 +369,7 @@ jobs:
             --run_test=AppEngineNullBackendBench/ExtractRenderDataOnHundredMeshes --log_level=message \
             2>&1 | tee "$BENCH_DIR/bench_extract.log"
 
-      # The baseline of today's skeleton systems for US-83-C (EPIC-83 section 10); report-only too.
+      # A skeleton played by the controller and by a timeline (US-83-C, EPIC-83 section 10); report-only too.
       - name: Run skeleton benchmark
         continue-on-error: true
         working-directory: build/ci-linux-gcc-release
@@ -561,14 +561,15 @@ jobs:
         run: cmake --build build/ci-linux-static --target snk_sdk --parallel
 
       # Its own Boost build directory (the static tree's compiles Boost with other definitions); the sources are shared.
+      # Release, as the engine a person installs: a Debug one takes modules that it refuses (#1920).
       - name: Configure (shared)
         run: |
-          cmake --preset ci-linux-gcc-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}/ci-linux-gcc-debug" \
+          cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}/ci-linux-gcc-release" \
             "-DFETCHCONTENT_SOURCE_DIR_BOOST=${FC_DIR}/boost-src"
 
       # The editor packages the game below.
       - name: Build SDK targets (shared) and the editor
-        run: cmake --build build/ci-linux-gcc-debug --target snk_sdk editor --parallel
+        run: cmake --build build/ci-linux-gcc-release --target snk_sdk editor --parallel
 
       - name: Compiler cache statistics
         if: always()
@@ -577,9 +578,9 @@ jobs:
       - name: Install SDK (static, shared, both into one prefix)
         run: |
           cmake --install build/ci-linux-static --prefix "${SDK_PREFIX_STATIC}" --component snake_sdk
-          cmake --install build/ci-linux-gcc-debug --prefix "${SDK_PREFIX_SHARED}" --component snake_sdk
+          cmake --install build/ci-linux-gcc-release --prefix "${SDK_PREFIX_SHARED}" --component snake_sdk
           cmake --install build/ci-linux-static --prefix "${SDK_PREFIX}" --component snake_sdk
-          cmake --install build/ci-linux-gcc-debug --prefix "${SDK_PREFIX}" --component snake_sdk
+          cmake --install build/ci-linux-gcc-release --prefix "${SDK_PREFIX}" --component snake_sdk
           find "${SDK_PREFIX}/lib" -maxdepth 2 | sort
 
       # The second install may only rewrite the headers and the package config, with the same content.
@@ -629,10 +630,10 @@ jobs:
 
       - name: Build and run the consumer against each engine
         run: |
-          # Each as its engine was built: the headers of a Debug engine declare members that a Release one does not have.
-          for built in static:Release shared:Debug; do
-            engine="${built%%:*}"
-            cmake -S tests/package_consumer -B "build/consumer-${engine}" -G Ninja "-DCMAKE_BUILD_TYPE=${built##*:}" \
+          # Release as both engines (the job without Assimp has a Debug one): the headers of a Debug engine declare members
+          # that a Release one does not have.
+          for engine in static shared; do
+            cmake -S tests/package_consumer -B "build/consumer-${engine}" -G Ninja -DCMAKE_BUILD_TYPE=Release \
               "-DCMAKE_PREFIX_PATH=${SDK_PREFIX}" "-DSNK_CONSUMER_ENGINE=${engine}" -DSNK_CONSUMER_HEADER_CHECK=ON
             cmake --build "build/consumer-${engine}"
             "build/consumer-${engine}/package_consumer"
@@ -672,8 +673,8 @@ jobs:
         timeout-minutes: 45
         run: |
           cmake --install build/ci-linux-static --prefix "${EDITOR_PREFIX}" --component snake_sdk
-          cmake --install build/ci-linux-gcc-debug --prefix "${EDITOR_PREFIX}" --component snake_sdk
-          cmake --install build/ci-linux-gcc-debug --prefix "${EDITOR_PREFIX}" --component editor
+          cmake --install build/ci-linux-gcc-release --prefix "${EDITOR_PREFIX}" --component snake_sdk
+          cmake --install build/ci-linux-gcc-release --prefix "${EDITOR_PREFIX}" --component editor
           tools/ci/check_linux_package.sh "${EDITOR_PREFIX}" "${RUNNER_TEMP}/linux_package" "${PACKAGE_OUT}" \
             core apps Editor build "${SDK_PREFIX}" "${SDK_PREFIX_STATIC}" "${SDK_PREFIX_SHARED}"
 

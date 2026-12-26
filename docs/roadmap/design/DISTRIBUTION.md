@@ -77,6 +77,7 @@ ADR-03 фиксирует VS 18 как среду разработки (`CHIMERA
 **Конфигурации (DebugGame).**
 - Движок поставляется одной конфигурацией: RelWithDebInfo, `/MD`, PDB рядом с DLL (`install(FILES $<TARGET_PDB_FILE:…>)`, `/DEBUG` в Release-линковке). **Заменено Р11 (#223):** основная конфигурация — Release с PDB, Debug-движок — отдельный zip; см. «Реализация #223» в конце.
 - Шаблон игры: `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL` для всех конфигураций. Конфигурация `DebugGame` = `/Od /Zi /MD`, без `_DEBUG`, `_ITERATOR_DEBUG_LEVEL=0`; `Release` = `/O2 /MD`.
+- GCC/Clang (#1920): бит `debug` в `build_info` ставится по отсутствию `NDEBUG`, а DebugGame = `-O0 -g`. Поэтому `snake_sdkConfig.cmake` сам определяет для DebugGame `NDEBUG` и `SNK_FORCE_ASSERTS`, если движок SDK собран в Release: `ASSERT_MSG` в коде игры работает, стандартный `assert` нет. С Debug-движком (дерево сборки) ничего не добавляется. Проекты менять не нужно. Проверка: `check_linux_package.sh` с Release-редактором («SDK package (Linux)», ночью).
 - Полный Debug движка (`/MDd`) — отдельный необязательный пакет для разработчиков движка: другой `build_info`, с обычным SDK не смешивается. Symbol server — позже.
 
 **MSVC.**

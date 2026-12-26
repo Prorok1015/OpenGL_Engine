@@ -1,8 +1,8 @@
 #include "edt_shader_editor_panel.h"
+#include "edt_window_fit.h"
 #include "edt_shader_source_document.h"
 #include "edt_ui_metrics.h"
 #include <imgui.h>
-#include <cfloat>
 
 namespace edt
 {
@@ -83,7 +83,7 @@ namespace edt
 	{
 		m_title = (m_ctx && m_ctx->is_open() ? "Shader: " + m_ctx->display_title() : std::string{ "Shader Editor" }) + "###shader_editor";
 		ImGui::SetNextWindowSize(ImVec2(em(720.f), em(520.f)), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowSizeConstraints(ImVec2(em(320.f), em(200.f)), ImVec2(FLT_MAX, FLT_MAX));
+		fit_next_window_to_screen(ImVec2(em(320.f), em(200.f)));
 	}
 
 	void shader_editor_panel::on_hidden()

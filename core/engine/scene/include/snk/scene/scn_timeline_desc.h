@@ -22,6 +22,21 @@ namespace scn
 	enum class timeline_wrap : std::uint8_t { once, loop, ping_pong };
 	BOOST_DESCRIBE_ENUM(timeline_wrap, once, loop, ping_pong)
 
+	// How a player wraps the clips it plays (#1474): as_clip leaves it to each clip's own `wrap`.
+	enum class timeline_player_wrap : std::uint8_t { as_clip, once, loop, ping_pong };
+	BOOST_DESCRIBE_ENUM(timeline_player_wrap, as_clip, once, loop, ping_pong)
+
+	constexpr timeline_wrap wrap_of(timeline_player_wrap player, timeline_wrap clip) noexcept
+	{
+		switch (player) {
+		case timeline_player_wrap::as_clip: return clip;
+		case timeline_player_wrap::once: return timeline_wrap::once;
+		case timeline_player_wrap::loop: return timeline_wrap::loop;
+		case timeline_player_wrap::ping_pong: return timeline_wrap::ping_pong;
+		}
+		return clip;
+	}
+
 	// The JSON names are float, vec2, vec3, vec4, color, quat, bool, enum and tag (desc::enum_names below).
 	enum class timeline_value_type : std::uint8_t { float_, vec2, vec3, vec4, color, quat, bool_, enum_, tag };
 	BOOST_DESCRIBE_ENUM(timeline_value_type, float_, vec2, vec3, vec4, color, quat, bool_, enum_, tag)
@@ -113,6 +128,11 @@ namespace desc
 	template<>
 	struct enum_names<scn::timeline_wrap> {
 		static constexpr std::string_view name = "timeline_wrap";
+	};
+
+	template<>
+	struct enum_names<scn::timeline_player_wrap> {
+		static constexpr std::string_view name = "timeline_player_wrap";
 	};
 
 	template<>
