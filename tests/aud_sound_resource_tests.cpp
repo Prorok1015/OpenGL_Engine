@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include <snk/audio/aud_sound_resource.h>
 #include <snk/desc/adapters/desc_adapter_t.h>
+#include <snk/desc/desc_schema.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_diagnostics.h>
 #include <algorithm>
@@ -116,6 +117,24 @@ BOOST_AUTO_TEST_CASE(TheLoadIsWrittenAsAuto)
 	const auto loaded = sound(sound_at("auto.sound.desc", R"("clips":["memory://t/mono.ogg"],"load":"auto")"));
 	BOOST_REQUIRE(loaded);
 	BOOST_TEST((loaded->settings().load == aud::sound_load::automatic));
+}
+
+// The editor draws a list of choices only for an enumeration the registry knows.
+BOOST_AUTO_TEST_CASE(TheValuesOfItsEnumerations_AreInTheSchema)
+{
+	const desc::type_schema* schema = descs->find_schema("sound_desc");
+	BOOST_REQUIRE(schema);
+	const auto values_of = [&](std::string_view key) {
+		std::vector<std::string> names;
+		const auto field = std::ranges::find(schema->fields, key, &desc::field_schema::key);
+		BOOST_REQUIRE((field != schema->fields.end()));
+		const desc::enum_schema* values = descs->schemas().find_enum(field->ref_type);
+		BOOST_REQUIRE(values);
+		for (const desc::enum_item& item : values->items) names.push_back(item.name);
+		return names;
+	};
+	BOOST_TEST((values_of("/category") == std::vector<std::string>{ "music", "sfx", "ui", "voice" }));
+	BOOST_TEST((values_of("/load") == std::vector<std::string>{ "auto", "memory", "stream" }));
 }
 
 BOOST_AUTO_TEST_CASE(TwoSoundsOfOneFile_ShareIt)
