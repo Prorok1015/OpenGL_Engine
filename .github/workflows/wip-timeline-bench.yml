@@ -49,3 +49,22 @@ jobs:
         with:
           name: timeline-bench
           path: bench_out
+
+      - name: Profile of the frames at rest (whole skeleton)
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y linux-tools-common "linux-tools-$(uname -r)"
+          sudo sysctl -w kernel.perf_event_paranoid=-1
+          cd build/ci-linux-gcc-release
+          SNK_BENCH_REST_FRAMES=3000 perf record -F 500 -e cpu-clock --call-graph dwarf -o "${RUNNER_TEMP}/perf.data" \
+            ./unit_tests --run_test=TimelineWindowBench/AClipOfAWholeSkeleton
+          perf report -i "${RUNNER_TEMP}/perf.data" --no-children -g none --percent-limit 1 > "$BENCH_DIR/rest_self.txt"
+          perf report -i "${RUNNER_TEMP}/perf.data" --children -g none --percent-limit 3 > "$BENCH_DIR/rest_children.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timeline-rest-profile
+          path: |
+            bench_out/rest_self.txt
+            bench_out/rest_children.txt
