@@ -112,13 +112,18 @@ namespace edt
 	enum class autosave_write_point { before_payload, before_meta, before_cleanup };
 	// Writes the record `file` below `cache_root`: the payload into a new file beside the old one, then `meta` naming it
 	// over the old meta, which is the commit, then the old payload goes. A crash leaves the old pair or the new one.
-	// Payloads of this record that no meta names are removed first. Empty on success, else why not. Any thread; one write
-	// or removal of a record at a time.
+	// Payloads of this record that no meta names are removed first, unless the meta cannot be read. Empty on success,
+	// else why not. Any thread; one write or removal of a record at a time. A text the hook returns refuses that step.
 	std::string write_autosave_files(const std::filesystem::path& cache_root, std::string_view file, std::span<const std::byte> data,
-		autosave_meta meta, const std::function<void(autosave_write_point)>& hook = {});
+		autosave_meta meta, const std::function<std::string(autosave_write_point)>& hook = {});
 	// Removes the meta and then every payload of the record; nothing there is success. Empty on success, else why not;
 	// never throws. Any thread.
 	std::string remove_autosave_files(const std::filesystem::path& cache_root, std::string_view file);
+	// The same, but nullopt and nothing done while another thread holds the record: the main thread does not wait.
+	std::optional<std::string> try_remove_autosave_files(const std::filesystem::path& cache_root, std::string_view file);
+	// The removal to run on another thread after whoever holds the record. It does nothing when a write of the record
+	// has started since this call.
+	std::function<std::string()> deferred_autosave_removal(const std::filesystem::path& cache_root, std::string_view file);
 	// Writes one small file (session.json) the same way. Empty on success, else why not; never throws. Any thread.
 	std::string write_autosave_file(const std::filesystem::path& cache_root, std::string_view file, std::string_view text);
 	// Removes one file below the cache folder; nothing there is success. Empty on success, else why not; never throws.

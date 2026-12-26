@@ -36,6 +36,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -43,6 +45,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 // Autosave (#1186): the dirty documents are written into cache://autosave/ an interval after their first unsaved edit,
@@ -223,7 +226,7 @@ BOOST_AUTO_TEST_CASE(AWriteThatFails_IsAProblemsWarning_UntilTheNextWriteSucceed
 	BOOST_TEST(listed[0].item.message.find("could not be autosaved") != std::string::npos);
 
 	fs::remove(cache / session_folder() / "scene");
-	edit_level();
+	// No new edit: a failed write is tried again by itself.
 	after(1s);
 	after(60s);
 	BOOST_TEST(written(untitled_file()));
@@ -901,15 +904,156 @@ BOOST_AUTO_TEST_CASE(AWriteCutShortAtAnyPointLeavesTheOldPairOrTheNewOne)
 		for (const point at : { point::before_payload, point::before_meta, point::before_cleanup }) {
 			BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, old_payload, meta_for(old_payload)), "");
 			BOOST_CHECK_THROW(edt::write_autosave_files(root.path(), file, new_payload, meta_for(new_payload),
-				[at](point reached) { if (reached == at) throw cut{}; }), cut);
+				[at](point reached) -> std::string { if (reached == at) throw cut{}; return {}; }), cut);
 			BOOST_CHECK_EQUAL(read_pair(file), at == point::before_cleanup ? "the new one" : "old");
 			BOOST_CHECK_LE(files_in(file), 3u);
+
+			BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, old_payload, meta_for(old_payload)), "");
+			const std::string answer = edt::write_autosave_files(root.path(), file, new_payload, meta_for(new_payload),
+				[at](point reached) { return reached == at ? std::string{ "refused" } : std::string{}; });
+			BOOST_CHECK_EQUAL(answer, at == point::before_cleanup ? "" : "refused");
+			BOOST_CHECK_EQUAL(read_pair(file), at == point::before_cleanup ? "the new one" : "old");
 		}
 		BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, new_payload, meta_for(new_payload)), "");
 		BOOST_CHECK_EQUAL(files_in(file), 2u);
 		BOOST_REQUIRE_EQUAL(edt::remove_autosave_files(root.path(), file), "");
 		BOOST_CHECK_EQUAL(files_in(file), 0u);
 	}
+}
+
+namespace
+{
+	std::vector<std::byte> bytes_of_text(std::string_view text)
+	{
+		const auto* first = reinterpret_cast<const std::byte*>(text.data());
+		return std::vector<std::byte>(first, first + text.size());
+	}
+
+	edt::autosave_meta meta_of_payload(const std::vector<std::byte>& payload)
+	{
+		edt::autosave_meta meta;
+		meta.payload_size = payload.size();
+		meta.payload_sha256 = cmn::sha256_hex(payload);
+		return meta;
+	}
+
+	// A pair as 0.3.0 writes it: the payload under the record's own name.
+	void put_old_pair(const fs::path& root, const std::string& file, std::string_view payload)
+	{
+		fs::create_directories((root / file).parent_path());
+		std::ofstream(root / file, std::ios::binary) << payload;
+		std::ofstream(root / edt::autosave_meta_of(file), std::ios::binary)
+			<< R"({"format":2,"source":"a.desc","kind":"data","generation":1,"saved_at":"t","session":"s","host":"h",)"
+			<< R"("payload_size":)" << payload.size() << R"(,"payload_sha256":""})";
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AMetaThatCannotBeRead_KeepsEveryPayload_WhenTheWriteThenFails)
+{
+	test_util::temp_dir root{ "edt_autosave_unread" };
+	const std::string file = edt::autosave_file_of(std::string(32, 'a'), "data", res::tag::make("a.desc"));
+	for (const bool old_format : { false, true }) {
+		fs::remove_all(root.path() / "autosave");
+		if (old_format) {
+			put_old_pair(root.path(), file, "old");
+		} else {
+			const std::vector<std::byte> old_payload = bytes_of_text("old");
+			BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, old_payload, meta_of_payload(old_payload)), "");
+		}
+		const auto meta = edt::parse_autosave_meta(read_file(root.path() / edt::autosave_meta_of(file)));
+		BOOST_REQUIRE(meta.has_value());
+		const fs::path payload = root.path() / edt::autosave_payload_of(file, *meta);
+		// Past the size a meta is read at: there, and not readable.
+		std::ofstream(root.path() / edt::autosave_meta_of(file), std::ios::binary | std::ios::app) << std::string(70 << 10, ' ');
+		const std::vector<std::byte> new_payload = bytes_of_text("new");
+		BOOST_CHECK_EQUAL(edt::write_autosave_files(root.path(), file, new_payload, meta_of_payload(new_payload),
+			[](edt::autosave_write_point point) {
+				return point == edt::autosave_write_point::before_meta ? std::string{ "refused" } : std::string{};
+			}), "refused");
+		BOOST_CHECK_EQUAL(read_file(payload), "old");
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AnOldPairIsReplacedWhole_ByAWriteOfFormat3)
+{
+	test_util::temp_dir root{ "edt_autosave_upgrade" };
+	const std::string file = edt::autosave_file_of(std::string(32, 'a'), "data", res::tag::make("a.desc"));
+	put_old_pair(root.path(), file, "old");
+	const std::vector<std::byte> payload = bytes_of_text("new");
+	BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, payload, meta_of_payload(payload)), "");
+	BOOST_CHECK(!fs::exists(root.path() / file));
+	const auto meta = edt::parse_autosave_meta(read_file(root.path() / edt::autosave_meta_of(file)));
+	BOOST_REQUIRE(meta.has_value());
+	BOOST_CHECK_EQUAL(read_file(root.path() / edt::autosave_payload_of(file, *meta)), "new");
+}
+
+BOOST_AUTO_TEST_CASE(ADocumentNamedLikeAPayloadOfAnother_KeepsItsRecord)
+{
+	test_util::temp_dir root{ "edt_autosave_prefix" };
+	const std::string session(32, 'a');
+	const std::string file = edt::autosave_file_of(session, "data", res::tag::make("a.desc"));
+	const std::string neighbour = edt::autosave_file_of(session, "data", res::tag::make("a.desc.0123456789abcdef"));
+	put_old_pair(root.path(), neighbour, "theirs");
+	const std::vector<std::byte> payload = bytes_of_text("mine");
+	BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, payload, meta_of_payload(payload)), "");
+	BOOST_CHECK_EQUAL(read_file(root.path() / neighbour), "theirs");
+	BOOST_REQUIRE_EQUAL(edt::remove_autosave_files(root.path(), file), "");
+	BOOST_CHECK_EQUAL(read_file(root.path() / neighbour), "theirs");
+}
+
+BOOST_AUTO_TEST_CASE(ARemovalDoesNotWaitForAWriter_AndTheOneRunLaterSparesANewerWrite)
+{
+	test_util::temp_dir root{ "edt_autosave_busy" };
+	const std::string file = edt::autosave_file_of(std::string(32, 'a'), "data", res::tag::make("a.desc"));
+	const std::vector<std::byte> payload = bytes_of_text("content");
+	std::promise<void> inside;
+	std::promise<void> release;
+	const std::shared_future<void> released = release.get_future().share();
+	std::thread writer([&] {
+		static_cast<void>(edt::write_autosave_files(root.path(), file, payload, meta_of_payload(payload),
+			[&](edt::autosave_write_point point) {
+				if (point == edt::autosave_write_point::before_meta) {
+					inside.set_value();
+					released.wait();
+				}
+				return std::string{};
+			}));
+	});
+	inside.get_future().wait();
+	BOOST_CHECK(!edt::try_remove_autosave_files(root.path(), file).has_value());
+	const std::function<std::string()> later = edt::deferred_autosave_removal(root.path(), file);
+	release.set_value();
+	writer.join();
+	BOOST_CHECK_EQUAL(later(), "");
+	BOOST_CHECK(!fs::exists(root.path() / edt::autosave_meta_of(file)));
+
+	const std::function<std::string()> overtaken = edt::deferred_autosave_removal(root.path(), file);
+	BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, payload, meta_of_payload(payload)), "");
+	BOOST_CHECK_EQUAL(overtaken(), "");
+	BOOST_CHECK(fs::exists(root.path() / edt::autosave_meta_of(file)));
+}
+
+BOOST_AUTO_TEST_CASE(WritesAndRemovalsOnTwoThreads_NeverLeaveAMetaWithoutItsPayload)
+{
+	test_util::temp_dir root{ "edt_autosave_threads" };
+	const std::string session(32, 'a');
+	const std::string file = edt::autosave_file_of(session, "data", res::tag::make("a.desc"));
+	const std::string dead = edt::autosave_file_of(std::string(32, 'b'), "data", res::tag::make("a.desc"));
+	const std::vector<std::byte> payload = bytes_of_text("content");
+	std::thread mover([&] {
+		for (int turn = 0; turn < 50; ++turn) {
+			static_cast<void>(edt::write_autosave_files(root.path(), dead, payload, meta_of_payload(payload)));
+			static_cast<void>(edt::write_autosave_files(root.path(), file, payload, meta_of_payload(payload)));
+			static_cast<void>(edt::remove_autosave_files(root.path(), dead));
+		}
+	});
+	for (int turn = 0; turn < 50; ++turn) {
+		static_cast<void>(edt::remove_autosave_files(root.path(), file));
+	}
+	mover.join();
+	const auto meta = edt::parse_autosave_meta(read_file(root.path() / edt::autosave_meta_of(file)));
+	if (meta) BOOST_CHECK_EQUAL(read_file(root.path() / edt::autosave_payload_of(file, *meta)), "content");
+	BOOST_CHECK(!fs::exists(root.path() / edt::autosave_meta_of(dead)));
 }
 
 BOOST_AUTO_TEST_CASE(ARecordOfTheOldFormatIsReplacedWhole_AndAnotherNameIsNotAPayload)

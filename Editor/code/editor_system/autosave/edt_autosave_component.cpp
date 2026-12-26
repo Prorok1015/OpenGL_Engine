@@ -283,6 +283,8 @@ void edt::autosave_component::finish_write(document_id id, const std::string& er
 		report(id, {}, {});
 	} else {
 		egLOG_WARN("editor/autosave", "cache://{} could not be written: {}", record.disk_file, error);
+		// Tried again an interval later, whether or not the document is edited meanwhile.
+		record.written_generation.reset();
 		report(id, record.disk_file, std::format("cache://{} could not be autosaved: {}", record.disk_file, error));
 	}
 	// Written under a cache folder that is no longer the project's: nothing will ever look for it there.
@@ -323,8 +325,22 @@ void edt::autosave_component::remove_files(const fs::path& root, const std::stri
 {
 	if (root.empty() || file.empty()) return;
 	try {
-		if (const std::string error = remove_autosave_files(root, file); !error.empty()) {
-			egLOG_WARN("editor/autosave", "cache://{} could not be removed: {}", file, error);
+		const auto warn = [file](const std::string& error) {
+			if (!error.empty()) egLOG_WARN("editor/autosave", "cache://{} could not be removed: {}", file, error);
+		};
+		// At exit there is no later: it waits for the writer.
+		if (!m_ports.jobs || m_shut) {
+			warn(remove_autosave_files(root, file));
+		} else if (const std::optional<std::string> done = try_remove_autosave_files(root, file)) {
+			warn(*done);
+		} else {
+			m_ports.jobs->start(ds::lane::io, ds::task_desc{ "Remove an autosave", "editor/autosave", false }, m_lifetime,
+				[remove = deferred_autosave_removal(root, file), warn](ds::task_context&) {
+					std::string error = remove();
+					warn(error);
+					return error;
+				},
+				[](ds::task_result<std::string>&) {});
 		}
 	} catch (...) {
 		// Called from shutdown() in a destructor: a failed log line must not end the program.

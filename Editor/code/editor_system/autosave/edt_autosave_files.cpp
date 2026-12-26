@@ -7,6 +7,7 @@
 #include <boost/json/parse.hpp>
 #include <boost/json/value.hpp>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <iterator>
@@ -107,25 +108,41 @@ namespace
 		return platform::beneath::remove_beneath(root, relative.parent_path(), relative.filename(), true);
 	}
 
-	// A record is written and removed by one thread at a time: a removal of another's payload of the same record would
-	// leave its meta naming nothing. Per record, so a level written on the io lane holds nothing else up.
-	std::unique_lock<std::mutex> hold_record(const fs::path& cache_root, std::string_view file)
+	struct record_state
+	{
+		std::mutex mutex;
+		// Writes that have started, so that a removal put off until later can tell that newer content has come.
+		std::atomic<std::uint64_t> writes = 0;
+	};
+
+	// The state of a record, shared by whoever writes or removes it now; its entry goes with the last of them.
+	std::shared_ptr<record_state> record_of(const fs::path& cache_root, std::string_view file)
 	{
 		static std::mutex guard;
-		static std::map<std::string, std::unique_ptr<std::mutex>, std::less<>> records;
+		static std::map<std::string, std::weak_ptr<record_state>, std::less<>> records;
 		const std::string key = fs_paths::utf8_of(cache_root) + '|' + std::string(file);
-		std::mutex* record = nullptr;
-		{
+		const std::lock_guard lock(guard);
+		auto& slot = records[key];
+		if (std::shared_ptr<record_state> held = slot.lock()) return held;
+		std::shared_ptr<record_state> made(new record_state, [key](record_state* state) {
 			const std::lock_guard lock(guard);
-			auto& slot = records[key];
-			if (!slot) slot = std::make_unique<std::mutex>();
-			record = slot.get();
-		}
-		return std::unique_lock{ *record };
+			const auto found = records.find(key);
+			if (found != records.end() && found->second.expired()) records.erase(found);
+			delete state;
+		});
+		slot = made;
+		return made;
 	}
 
-	// The name of the payload the meta of `file` on disk names; empty when no meta reads.
-	std::string named_payload(const fs::path& cache_root, std::string_view file)
+	// What the meta of `file` on disk tells. Not told: it is there and could not be read or parsed, so any payload of
+	// the record may be the one it names.
+	struct meta_look
+	{
+		bool told = false;
+		std::string payload;
+	};
+
+	meta_look look_at_meta(const fs::path& cache_root, std::string_view file)
 	{
 		const fs::path meta = fs_paths::path_from_utf8(edt::autosave_meta_of(file));
 		platform::beneath::read_request request;
@@ -134,27 +151,60 @@ namespace
 		request.leaf = meta.filename();
 		request.max_bytes = k_max_meta_bytes;
 		std::vector<std::byte> bytes;
-		if (platform::beneath::read_beneath(request, bytes).status != platform::beneath::read_status::ok) return {};
+		const platform::beneath::read_status status = platform::beneath::read_beneath(request, bytes).status;
+		if (status == platform::beneath::read_status::missing) return { true, {} };
+		if (status != platform::beneath::read_status::ok) return {};
 		const std::optional<edt::autosave_meta> read = edt::parse_autosave_meta(
 			std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
 		if (!read) return {};
 		const std::string_view leaf = edt::autosave_leaf_of(file);
-		if (read->payload.empty()) return std::string(leaf);
-		return edt::is_autosave_payload_of(leaf, read->payload) ? read->payload : std::string{};
+		if (read->payload.empty()) return { true, std::string(leaf) };
+		return { true, edt::is_autosave_payload_of(leaf, read->payload) ? read->payload : std::string{} };
 	}
 
-	// Every payload of the record but `keep`; the first that cannot be removed is told.
+	// Every payload of the record but `keep`; the first that cannot be removed is told. A name with a meta of its own is
+	// another record's: "a.desc.<16 hex>" can be a document's own name.
 	std::string remove_payloads(platform::beneath::pinned_root& root, const fs::path& folder, std::string_view leaf,
 		std::string_view keep)
 	{
 		const platform::beneath::list_result listed = platform::beneath::list_beneath(root, folder, k_max_entries);
-		std::string out;
+		if (!listed.error.empty()) return listed.error;
+		if (listed.truncated) return std::format("the folder holds more than {} files", k_max_entries);
+		std::vector<std::string> names;
+		names.reserve(listed.entries.size());
 		for (const platform::beneath::listed_entry& entry : listed.entries) {
-			const std::string name = fs_paths::utf8_of(fs::path(entry.name));
+			names.push_back(fs_paths::utf8_of(fs::path(entry.name)));
+		}
+		std::string out;
+		for (const std::string& name : names) {
 			if (name == keep || !edt::is_autosave_payload_of(leaf, name)) continue;
+			if (name != leaf && std::ranges::find(names, edt::autosave_meta_of(name)) != names.end()) continue;
 			if (std::string error = remove_one(root, folder / fs_paths::path_from_utf8(name)); out.empty()) out = std::move(error);
 		}
 		return out;
+	}
+
+	// The record is held by the caller.
+	std::string remove_record(const fs::path& cache_root, std::string_view file)
+	{
+		platform::beneath::pinned_root root{ cache_root };
+		const meta_look named = look_at_meta(cache_root, file);
+		if (std::string error = remove_one(root, fs_paths::path_from_utf8(edt::autosave_meta_of(file))); !error.empty()) {
+			return error;
+		}
+		const fs::path folder = fs_paths::path_from_utf8(file).parent_path();
+		const std::string_view leaf = edt::autosave_leaf_of(file);
+		std::string out;
+		// By name first: a folder that cannot be listed whole must not keep what the meta named.
+		if (!named.payload.empty()) {
+			std::error_code ec;
+			const fs::path own_meta = root.path() / folder / fs_paths::path_from_utf8(edt::autosave_meta_of(named.payload));
+			if (named.payload == leaf || !fs::exists(fs::symlink_status(own_meta, ec))) {
+				out = remove_one(root, folder / fs_paths::path_from_utf8(named.payload));
+			}
+		}
+		std::string swept = remove_payloads(root, folder, leaf, {});
+		return out.empty() ? swept : out;
 	}
 }
 
@@ -383,9 +433,11 @@ std::string edt::autosave_payload_of(std::string_view file, const autosave_meta&
 }
 
 std::string edt::write_autosave_files(const fs::path& cache_root, std::string_view file, std::span<const std::byte> data,
-	autosave_meta meta, const std::function<void(autosave_write_point)>& hook)
+	autosave_meta meta, const std::function<std::string(autosave_write_point)>& hook)
 {
-	const auto held = hold_record(cache_root, file);
+	const std::shared_ptr<record_state> record = record_of(cache_root, file);
+	++record->writes;
+	const std::lock_guard held(record->mutex);
 	const fs::path relative = fs_paths::path_from_utf8(file);
 	platform::beneath::pinned_root root{ cache_root };
 	if (std::string error = platform::beneath::make_folders_beneath(root, relative.parent_path()); !error.empty()) {
@@ -393,17 +445,25 @@ std::string edt::write_autosave_files(const fs::path& cache_root, std::string_vi
 	}
 	const std::string_view leaf = autosave_leaf_of(file);
 	// What the meta on disk names stays until the new meta is in place.
-	const std::string previous = named_payload(cache_root, file);
-	remove_payloads(root, relative.parent_path(), leaf, previous);
+	if (const meta_look previous = look_at_meta(cache_root, file); previous.told) {
+		static_cast<void>(remove_payloads(root, relative.parent_path(), leaf, previous.payload));
+	}
 
 	meta.format = k_autosave_meta_format;
 	meta.payload = std::format("{}.{:016x}", leaf, random_number());
 	const fs::path payload = relative.parent_path() / fs_paths::path_from_utf8(meta.payload);
-	if (hook) hook(autosave_write_point::before_payload);
+	if (hook) {
+		if (std::string refused = hook(autosave_write_point::before_payload); !refused.empty()) return refused;
+	}
 	if (std::string error = write_one(root, payload, data); !error.empty()) {
 		return error;
 	}
-	if (hook) hook(autosave_write_point::before_meta);
+	if (hook) {
+		if (std::string refused = hook(autosave_write_point::before_meta); !refused.empty()) {
+			static_cast<void>(remove_one(root, payload));
+			return refused;
+		}
+	}
 	const std::string text = autosave_meta_text(meta);
 	const auto* first = reinterpret_cast<const std::byte*>(text.data());
 	if (std::string error = write_one(root, fs_paths::path_from_utf8(autosave_meta_of(file)),
@@ -411,8 +471,8 @@ std::string edt::write_autosave_files(const fs::path& cache_root, std::string_vi
 		static_cast<void>(remove_one(root, payload));
 		return error;
 	}
-	if (hook) hook(autosave_write_point::before_cleanup);
-	remove_payloads(root, relative.parent_path(), leaf, meta.payload);
+	if (hook && !hook(autosave_write_point::before_cleanup).empty()) return {};
+	static_cast<void>(remove_payloads(root, relative.parent_path(), leaf, meta.payload));
 	return {};
 }
 
@@ -460,15 +520,43 @@ std::string edt::remove_autosave_tree(const fs::path& cache_root, std::string_vi
 std::string edt::remove_autosave_files(const fs::path& cache_root, std::string_view file)
 {
 	try {
-		const auto held = hold_record(cache_root, file);
-		platform::beneath::pinned_root root{ cache_root };
-		if (std::string error = remove_one(root, fs_paths::path_from_utf8(autosave_meta_of(file))); !error.empty()) {
-			return error;
-		}
-		return remove_payloads(root, fs_paths::path_from_utf8(file).parent_path(), autosave_leaf_of(file), {});
+		const std::shared_ptr<record_state> record = record_of(cache_root, file);
+		const std::lock_guard held(record->mutex);
+		return remove_record(cache_root, file);
 	} catch (const std::exception& error) {
 		return error.what();
 	} catch (...) {
 		return "an unknown error";
 	}
+}
+
+std::optional<std::string> edt::try_remove_autosave_files(const fs::path& cache_root, std::string_view file)
+{
+	try {
+		const std::shared_ptr<record_state> record = record_of(cache_root, file);
+		const std::unique_lock held(record->mutex, std::try_to_lock);
+		if (!held) return std::nullopt;
+		return remove_record(cache_root, file);
+	} catch (const std::exception& error) {
+		return error.what();
+	} catch (...) {
+		return "an unknown error";
+	}
+}
+
+std::function<std::string()> edt::deferred_autosave_removal(const fs::path& cache_root, std::string_view file)
+{
+	std::shared_ptr<record_state> record = record_of(cache_root, file);
+	const std::uint64_t writes = record->writes;
+	return [cache_root, file = std::string(file), record = std::move(record), writes]() -> std::string {
+		try {
+			const std::lock_guard held(record->mutex);
+			if (record->writes != writes) return {};
+			return remove_record(cache_root, file);
+		} catch (const std::exception& error) {
+			return error.what();
+		} catch (...) {
+			return "an unknown error";
+		}
+	};
 }
