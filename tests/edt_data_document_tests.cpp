@@ -1,3 +1,5 @@
+#include <array>
+#include <random>
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
@@ -166,6 +168,48 @@ struct data_document_test_access
 	static void record_change(data_document& document, const boost::json::object& before, const boost::json::object& after)
 	{
 		document.record_change(before, after);
+	}
+
+	// An edit recorded as `origin`'s (the agent's by default, into the group open for it): `change` of a copy of `own`.
+	static void agent_edit(data_document& document, const std::function<void(boost::json::object&)>& change,
+		const cmd::origin& origin = cmd::origin::agent("s1"))
+	{
+		document.commit_pending();
+		const boost::json::object before = document.own();
+		boost::json::object after = before;
+		change(after);
+		BOOST_REQUIRE(document.restore_own(after));
+		document.record_change(before, document.own(), "Edit", origin);
+		document.commit_to_own();
+	}
+
+	// What a save does to `own`: another form of it, no record.
+	static void save_rewrote(data_document& document, boost::json::object saved)
+	{
+		document.commit_pending();
+		document.m_own = std::move(saved);
+		document.m_saved_own = document.m_own;
+		document.commit_to_own();
+		document.m_history.mark_saved();
+	}
+
+	// A commit that finds nothing to record (an embedded value canonically equal to the last one).
+	static void changed_unrecorded(data_document& document, boost::json::object own)
+	{
+		document.m_own = std::move(own);
+		document.commit_to_own();
+	}
+
+	static std::uint64_t begin_agent_group(data_document& document)
+	{
+		return document.m_history.begin_group("Agent", cmd::origin::agent("s1"));
+	}
+
+	static rollback_result rollback(data_document& document, std::uint64_t group)
+	{
+		const rollback_result result = document.m_history.rollback_group(group);
+		document.commit_to_own();
+		return result;
 	}
 };
 
@@ -3262,6 +3306,316 @@ BOOST_AUTO_TEST_CASE(Embedded_Reload_WhenTheOwnerHasNoValueAnyMore_SaysWhy_AndKe
 	BOOST_TEST(reread.error == "the record is gone");
 	BOOST_TEST(document.embedded());
 	BOOST_TEST(document.shown().at("speed").to_number<double>() == 3.0);
+}
+
+// Records hold only what an edit changed (#1988).
+namespace {
+
+constexpr const char* k_items = R"({"__type":"test.config","speed":2.0,"goals":[1,2,3],"limits":{"min":5.0}})";
+
+bool set_goals(edt::data_document& document, json::array goals)
+{
+	return document.edit([&goals](json::value& shown) {
+		shown.as_object()["goals"] = goals;
+		return true;
+	});
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(ARollbackOfTheAgent_KeepsWhatThePersonEditedInBetween)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", k_items);
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	json::object expected = document.own();
+	expected["goals"] = json::array{ 3, 2, 1 };
+
+	const std::uint64_t group = access::begin_agent_group(document);
+	access::agent_edit(document, [](json::object& own) { own["speed"] = 4.0; });
+	BOOST_REQUIRE(set_goals(document, json::array{ 3, 2, 1 }));
+	document.commit_pending();
+	access::agent_edit(document, [](json::object& own) { own["limits"].as_object()["max"] = 9.0; });
+
+	const edt::rollback_result result = access::rollback(document, group);
+	BOOST_TEST(result.rolled_back == 2u);
+	BOOST_TEST(!result.conflict_key.has_value());
+	BOOST_TEST(json::serialize(document.own()) == json::serialize(expected));
+}
+
+BOOST_AUTO_TEST_CASE(ARollbackStops_BeforeAnArrayThePersonPermuted)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", k_items);
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+
+	const std::uint64_t group = access::begin_agent_group(document);
+	access::agent_edit(document, [](json::object& own) { own["goals"].as_array()[0] = 10; });
+	BOOST_REQUIRE(set_goals(document, json::array{ 3, 2, 10 }));
+	document.commit_pending();
+	const json::object kept = document.own();
+
+	const edt::rollback_result result = access::rollback(document, group);
+	BOOST_TEST(result.rolled_back == 0u);
+	BOOST_TEST(result.conflict_key.value_or("") == "/goals");
+	BOOST_TEST((document.own() == kept));
+}
+
+BOOST_AUTO_TEST_CASE(ARollbackStops_WhenThePersonAddedUnderWhatTheAgentCreated)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", R"({"__type":"test.config","speed":2.0})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+
+	const std::uint64_t group = access::begin_agent_group(document);
+	access::agent_edit(document, [](json::object& own) { own["limits"] = json::object{ { "min", 1.0 } }; });
+	access::agent_edit(document, [](json::object& own) { own["limits"].as_object()["max"] = 2.0; }, cmd::origin::ui());
+	const json::object kept = document.own();
+
+	const edt::rollback_result result = access::rollback(document, group);
+	BOOST_TEST(result.rolled_back == 0u);
+	BOOST_TEST(result.conflict_key.has_value());
+	BOOST_TEST((document.own() == kept));
+}
+
+BOOST_AUTO_TEST_CASE(UndoAndRedo_AfterASaveRewroteOwn_GiveWhatFullSnapshotsGave)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", k_items);
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const std::string opened = json::serialize(document.own());
+
+	BOOST_REQUIRE(set_goals(document, json::array{ 1, 2, 4 }));
+	document.commit_pending();
+	const std::string first = json::serialize(document.own());
+	BOOST_REQUIRE(set_speed(document, 7.0));
+	document.commit_pending();
+	const std::string second = json::serialize(document.own());
+
+	json::object rewritten = document.own();
+	rewritten.erase("goals");
+	rewritten.erase("limits");
+	access::save_rewrote(document, rewritten);
+
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(json::serialize(document.own()) == first);
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(json::serialize(document.own()) == opened);
+	BOOST_REQUIRE(document.redo());
+	BOOST_REQUIRE(document.redo());
+	BOOST_TEST(json::serialize(document.own()) == second);
+
+	BOOST_REQUIRE(document.undo());
+	json::object again = document.own();
+	again.erase("goals");
+	access::save_rewrote(document, again);
+	BOOST_REQUIRE(document.redo());
+	BOOST_TEST(json::serialize(document.own()) == second);
+}
+
+// The reference is what two full snapshots per record gave, through every way `own` changes without a record.
+BOOST_AUTO_TEST_CASE(RandomEditsSavesUndoAndRedo_MatchFullSnapshots)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", k_items);
+	std::mt19937 rng{ 1988 };
+	const auto below = [&rng](int n) { return std::uniform_int_distribution<int>(0, n - 1)(rng); };
+	const auto some_value = [&]() -> json::value {
+		switch (below(6)) {
+		case 0: return below(3);
+		case 1: return below(2) ? 0.0 : -0.0;
+		case 2: return json::value("s" + std::to_string(below(3)));
+		case 3: return json::array{ below(3), below(3) };
+		case 4: return json::object{ { "a", below(3) }, { "b", below(3) } };
+		default: return json::object{ { "a", "res://a" } };
+		}
+	};
+	const auto mutate = [&](json::object own) {
+		const std::array<const char*, 4> keys{ "speed", "goals", "limits", "extra" };
+		const char* key = keys[below(4)];
+		json::value* held = own.if_contains(key);
+		if (held && below(4) == 0) {
+			own.erase(key);
+		} else if (held && held->is_object() && below(2) == 0) {
+			held->get_object()[below(2) ? "a" : "c"] = some_value();
+		} else if (held && held->is_array() && !held->get_array().empty() && below(2) == 0) {
+			held->get_array()[below(static_cast<int>(held->get_array().size()))] = some_value();
+		} else {
+			own[key] = some_value();
+		}
+		return own;
+	};
+
+	for (int round = 0; round < 100; ++round) {
+		edt::data_document document = make();
+		BOOST_REQUIRE(document.open(file).opened);
+		std::vector<std::pair<json::object, json::object>> records;
+		std::size_t position = 0;
+		json::object expected = document.own();
+		for (int step = 0; step < 60; ++step) {
+			const int action = below(10);
+			if (action < 3) {
+				const json::object before = expected;
+				const json::object after = mutate(before);
+				if (after == before) continue;
+				access::agent_edit(document, [&after](json::object& own) { own = after; }, cmd::origin::ui());
+				records.resize(position);
+				records.emplace_back(before, after);
+				++position;
+				expected = after;
+			} else if (action < 5) {
+				expected = mutate(expected);
+				if (below(2)) access::save_rewrote(document, expected);
+				else access::changed_unrecorded(document, expected);
+			} else if (action < 8 && position > 0) {
+				BOOST_REQUIRE(document.undo());
+				const json::object& target = records[--position].first;
+				if (!(target == expected)) expected = target;
+			} else if (position < records.size()) {
+				BOOST_REQUIRE(document.redo());
+				const json::object& target = records[position++].second;
+				if (!(target == expected)) expected = target;
+			}
+			BOOST_REQUIRE_EQUAL(json::serialize(document.own()), json::serialize(expected));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(ASaveBetweenTwoEdits_RedoBringsBothBack)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", R"({"__type":"test.config","extra":"res://a"})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const std::string opened = json::serialize(document.own());
+	const auto extra = [](json::value value) { return [value](json::object& own) { own["extra"] = value; }; };
+
+	access::agent_edit(document, extra("res://b"), cmd::origin::ui());
+	json::object rewritten = document.own();
+	rewritten["extra"] = json::object{ { "path", "res://b" } };
+	access::save_rewrote(document, rewritten);
+	const std::string saved = json::serialize(document.own());
+	access::agent_edit(document, [](json::object& own) { own["extra"].as_object()["path"] = "res://c"; }, cmd::origin::ui());
+	const std::string last = json::serialize(document.own());
+
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(json::serialize(document.own()) == saved);
+	BOOST_TEST(!document.is_dirty());
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(json::serialize(document.own()) == opened);
+	BOOST_REQUIRE(document.redo());
+	BOOST_REQUIRE(document.redo());
+	BOOST_TEST(json::serialize(document.own()) == last);
+
+	BOOST_REQUIRE(document.undo());
+	access::save_rewrote(document, document.own());
+	BOOST_REQUIRE(document.undo());
+	BOOST_REQUIRE(document.redo());
+	BOOST_REQUIRE(document.redo());
+	BOOST_TEST(json::serialize(document.own()) == last);
+	BOOST_TEST(document.history_problem().empty());
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_UndoAndRedoAcrossASaveAndAnUnrecordedChange)
+{
+	using access = edt::data_document_test_access;
+	put("parent.desc", k_parent);
+	sink_log log;
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open_embedded({ embedded_config(), "Face", log.sink() }).opened);
+	// Compared as values: restore_own of an embedded value may move __version and __parent.
+	const json::object opened = document.own();
+
+	BOOST_REQUIRE(set_speed(document, 7.0));
+	document.commit_pending();
+	const json::object edited = document.own();
+	BOOST_REQUIRE(document.save().saved);
+	// A save writes an integral number as an integer and changes nothing else here.
+	json::object written = edited;
+	written["speed"] = 7;
+	BOOST_TEST_REQUIRE((document.own() == written), json::serialize(document.own()) << " after " << json::serialize(edited));
+	BOOST_TEST_REQUIRE(!(document.own() == edited));
+	json::object rewritten = document.own();
+	rewritten["extra"] = 1.0;
+	access::changed_unrecorded(document, rewritten);
+	BOOST_REQUIRE(set_speed(document, 8.0));
+	document.commit_pending();
+	const json::object last = document.own();
+
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST((document.own() == rewritten));
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST((document.own() == opened));
+	BOOST_REQUIRE(document.redo());
+	// As a full snapshot would: the edit as it was made, which the save only writes in another form.
+	BOOST_TEST((document.own() == edited));
+	BOOST_TEST(!document.is_dirty());
+	BOOST_REQUIRE(document.redo());
+	BOOST_TEST((document.own() == last));
+}
+
+BOOST_AUTO_TEST_CASE(ANewEditAfterUndoingThroughASave_KeepsTheLinkOfTheRecordBefore)
+{
+	using access = edt::data_document_test_access;
+	const res::tag file = put("config.desc", R"({"__type":"test.config","extra":"res://a","speed":1.0})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const std::string opened = json::serialize(document.own());
+
+	access::agent_edit(document, [](json::object& own) { own["extra"] = "res://b"; }, cmd::origin::ui());
+	json::object rewritten = document.own();
+	rewritten["extra"] = json::object{ { "path", "res://b" } };
+	rewritten["__version"] = 1;
+	access::save_rewrote(document, rewritten);
+	BOOST_REQUIRE(set_speed(document, 7.0));
+	document.commit_pending();
+	BOOST_REQUIRE(document.undo());
+	BOOST_REQUIRE(set_speed(document, 8.0));
+	document.commit_pending();
+
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST((document.own() == rewritten));
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(json::serialize(document.own()) == opened);
+	BOOST_TEST(document.history_problem().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ARefusedSave_LeavesTheHistoryAsItWas)
+{
+	const res::tag file = put("config.desc", k_items);
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const std::string opened = json::serialize(document.own());
+	BOOST_REQUIRE(set_speed(document, 7.0));
+	put("config.desc", R"({"__type":"test.config","speed":4.0})");
+
+	BOOST_REQUIRE(!document.save().saved);
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(json::serialize(document.own()) == opened);
+	BOOST_TEST(!document.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(UndoAfterAReload_GoesBackToTheFileAsReadThen)
+{
+	const res::tag file = put("config.desc", k_items);
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	BOOST_REQUIRE(set_speed(document, 7.0));
+	put("config.desc", R"({"__type":"test.config","goals":[8],"speed":4.0})");
+	rs->signal_changed(file);
+	pump();
+	BOOST_REQUIRE(document.reload().opened);
+	const std::string read = json::serialize(document.own());
+
+	BOOST_REQUIRE(set_goals(document, json::array{ 8, 9 }));
+	document.commit_pending();
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(json::serialize(document.own()) == read);
+	BOOST_TEST(!document.undo());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
