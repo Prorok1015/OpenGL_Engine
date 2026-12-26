@@ -21,7 +21,7 @@ namespace edt
 	class code_section;
 	class document_creator;
 	class document_create_form;
-	class font_import_form;
+	class asset_import_form;
 	class font_importer;
 	class image_import_form;
 	class material_creator;
@@ -214,7 +214,7 @@ namespace edt
 		std::unique_ptr<material_create_form> m_material_form;
 		bool m_material_requested = false;
 
-		std::unique_ptr<font_import_form> m_font_form;
+		std::unique_ptr<asset_import_form> m_font_form;
 		image_picker m_pick_font;
 		bool m_font_requested = false;
 		std::unique_ptr<image_import_form> m_image_form;
