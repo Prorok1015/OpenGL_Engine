@@ -168,6 +168,16 @@ BOOST_AUTO_TEST_CASE(Spawn_WithoutATransform_KeepsThePrefabRootsOwn_WithOne_Sets
 	BOOST_TEST((glm::vec3(reg->get<scn::world_transform>(identity).world[3]) == glm::vec3(0.0f)));
 }
 
+BOOST_AUTO_TEST_CASE(Spawn_OfAPrefabWithACyrillicName_NamesTheNodeAfterIt)
+{
+	const std::string name = "\xD0\x98\xD0\xB3\xD1\x80\xD0\xB0";
+	const auto held = rs->require_sync<scn::prefab_desc>(put(name + ".prefab.desc", SEGMENT));
+	BOOST_REQUIRE(held.is_ready());
+	const entt::entity root = scn::spawn_prefab(*reg, held.get_tag());
+	BOOST_REQUIRE(root != entt::null);
+	BOOST_TEST(reg->get<scn::name_component>(root).name == name);
+}
+
 BOOST_AUTO_TEST_CASE(Spawn_UnderAParent_ExtendsItsPath)
 {
 	const entt::entity first = scn::spawn_prefab(*reg, segment);
