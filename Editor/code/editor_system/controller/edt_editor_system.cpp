@@ -1429,6 +1429,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context) m_problems->follow_fonts();
 		if (m_context && data.has_value<rnd::text_services>()) m_problems->follow_atlas(data.require<rnd::text_services>());
 		if (m_context) m_problems->follow_texts();
+		if (m_context) m_problems->follow_localization();
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
 		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
 		if (!m_context || !data.has_value<gs::input_actions>()) return;
