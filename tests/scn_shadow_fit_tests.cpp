@@ -71,7 +71,7 @@ BOOST_AUTO_TEST_CASE(WalkingAndTurningFarFromTheOrigin_KeepsTheSizeOfTheMap)
 BOOST_AUTO_TEST_CASE(ASmallMoveOfTheCamera_KeepsTheTexelsInPlace)
 {
 	const std::uint32_t side = 1024;
-	const auto texel_of_origin = [side](const glm::mat4& camera) {
+	const auto texel_of_origin = [](const glm::mat4& camera) {
 		const auto fit = scn::detail::fit_shadow(camera, k_projection, k_down, 20.f);
 		BOOST_REQUIRE(fit.has_value());
 		const rnd::shadow_view_t shadow{ fit->view, fit->projection() };

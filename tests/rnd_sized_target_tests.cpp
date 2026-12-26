@@ -141,7 +141,7 @@ BOOST_AUTO_TEST_CASE(AFixedDepthTarget_IsDrawnAtItsSize_ReadByALaterPass_AndTheV
 	auto& world = add_view("shadowed", 0, rect, {});
 	auto& reg = world.state();
 	for (const entt::entity camera : reg.view<scn::camera_component>()) {
-		reg.emplace<scn::camera_pipeline>(camera, scn::camera_pipeline{ pipeline });
+		reg.emplace<scn::camera_pipeline>(camera).pipeline = pipeline;
 	}
 
 	const recorded_frame frame = capture_frame(4);
