@@ -7,6 +7,8 @@
 // engine.anim_clips (post, EPIC-83 US-83-C, #1474): what it needs to know of a desc, and the step.
 namespace prj::migration
 {
+	class desc_finder;
+
 	inline constexpr std::string_view k_clip_advice = "Import the model again to get its animation back";
 
 	// Types of the old skeleton player that no engine registers since 0.4 (animation_clip_desc, animation_controller_desc):
@@ -24,7 +26,8 @@ namespace prj::migration
 	};
 
 	// Reads both forms of animation_collection_desc: a clip as an element (version 1) or under "inline" (version 2).
-	anim_clips_state anim_clips_of(const boost::json::object& root);
+	// `finder`: a controller of an instance names a clip of the prefab it instantiates.
+	anim_clips_state anim_clips_of(const boost::json::object& root, const desc_finder& finder);
 
 	bool anim_clips_needed(const scan_result& scan);
 	void anim_clips_apply(project_step_context& context);

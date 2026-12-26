@@ -1,5 +1,6 @@
 #include <snk/project_migration/pmg_scan.h>
 #include "pmg_anim_clips.h"
+#include "pmg_desc_finder.h"
 #include <snk/project_migration/pmg_apply.h>
 #include <snk/project_migration/pmg_project_steps.h>
 #include <snk/project_migration/pmg_assets.h>
@@ -283,9 +284,11 @@ namespace
 	}
 
 	// `materials`: the text of every outdated desc with a material_desc at version 1, kept until the asset index exists:
-	// whether the type step refuses its stages may depend on the ID of its parent (mark_material_stages).
+	// whether the type step refuses its stages may depend on the ID of its parent (mark_material_stages). `models`: of every
+	// desc with a clip collection or an animation controller, for mark_anim_clips.
 	void scan_desc(prj::migration::scanned_file& file, const fs::path& project, const fs::path& path, const type_source& descs,
-		std::uintmax_t max_bytes, prj::migration::geometry_check_cache* checks, reference_texts& texts, reference_texts& materials)
+		std::uintmax_t max_bytes, prj::migration::geometry_check_cache* checks, reference_texts& texts, reference_texts& materials,
+		reference_texts& models)
 	{
 		if (too_big_geometry(file, path, max_bytes)) return;
 		std::string text;
@@ -300,9 +303,7 @@ namespace
 		}
 		if ((file.kind == file_class::current || file.kind == file_class::outdated) && (text.find("animation_collection_desc") != std::string::npos
 			|| text.find("animation_controller_desc") != std::string::npos)) {
-			prj::migration::anim_clips_state clips = prj::migration::anim_clips_of(root.as_object());
-			file.inline_clips = clips.convertible;
-			file.clips_left = std::move(clips.left);
+			models.emplace(file.path, text);
 		}
 		if (file.kind == file_class::outdated && holds_material_v1(file)) materials.emplace(file.path, text);
 		if (prj::migration::reads_references(file) && prj::migration::may_hold_references(text)) texts.emplace(file.path, std::move(text));
@@ -414,6 +415,7 @@ namespace
 		const prj::migration::scan_options& options;
 		reference_texts& texts;
 		reference_texts& materials;
+		reference_texts& models;
 
 		void refuse(const fs::path& path, std::string reason)
 		{
@@ -460,7 +462,7 @@ namespace
 				file.has_resource = owner != owners.end();
 				if (file.has_resource) file.resource_path = fs_paths::generic_utf8_of((path.parent_path() / fs_paths::path_from_utf8(owner->second)).lexically_relative(project));
 				if (extension == ".desc") {
-					scan_desc(file, project, path, descs, options.max_file_bytes, options.geometry_checks, texts, materials);
+					scan_desc(file, project, path, descs, options.max_file_bytes, options.geometry_checks, texts, materials, models);
 				} else {
 					file.kind = file.has_resource ? file_class::current : file_class::missing_resource;
 				}
@@ -499,9 +501,9 @@ namespace
 	};
 
 	void scan_root(prj::migration::scan_result& result, const fs::path& project, const fs::path& content_root, const type_source& descs,
-		const prj::migration::scan_options& options, reference_texts& texts, reference_texts& materials)
+		const prj::migration::scan_options& options, reference_texts& texts, reference_texts& materials, reference_texts& models)
 	{
-		root_walk walk{ result, project, descs, options, texts, materials };
+		root_walk walk{ result, project, descs, options, texts, materials, models };
 		std::error_code ec;
 		const fs::file_status status = fs::symlink_status(content_root, ec);
 		if (ec || status.type() == fs::file_type::not_found) return;
@@ -791,6 +793,29 @@ namespace
 		}
 	}
 
+	// scanned_file::inline_clips and clips_left: over the whole project, as an instance names a clip of its prefab's file.
+	void mark_anim_clips(prj::migration::scan_result& result, const fs::path& project, const prj::migration::project_assets& assets,
+		const reference_texts& models)
+	{
+		if (models.empty()) return;
+		const prj::migration::desc_finder finder(assets, [&project](const std::string& file) {
+			prj::project_file_text read = prj::read_project_file(project, fs_paths::path_from_utf8(file), prj::migration::k_max_desc_bytes);
+			if (!read.error.empty() || !read.exists) throw std::runtime_error(read.error.empty() ? file + " is gone" : read.error);
+			return std::move(read.text);
+		});
+		for (prj::migration::scanned_file& file : result.files) {
+			if (file.kind != file_class::current && file.kind != file_class::outdated) continue;
+			const auto text = models.find(file.path);
+			if (text == models.end()) continue;
+			boost::system::error_code error;
+			const json::value root = parse_desc_json(without_bom(text->second), error);
+			if (error || !root.is_object()) continue;
+			prj::migration::anim_clips_state clips = prj::migration::anim_clips_of(root.as_object(), finder);
+			file.inline_clips = clips.convertible;
+			file.clips_left = std::move(clips.left);
+		}
+	}
+
 	// `root` as engine.material_shaders leaves it, for the dry run only: each refused material gets a "shader" in place of
 	// its shader_* keys, which the type step does not resolve, so the rest of the file is checked by the type steps. Throws
 	// when a pointer no longer names an object (the file changed since the scan).
@@ -951,8 +976,9 @@ prj::migration::scan_result prj::migration::scan_project(const fs::path& root, c
 
 	reference_texts texts;
 	reference_texts materials;
+	reference_texts models;
 	for (const auto& content_root : manifest->content_roots) {
-		scan_root(result, project, normalized(project / content_root), types, options, texts, materials);
+		scan_root(result, project, normalized(project / content_root), types, options, texts, materials, models);
 	}
 	std::ranges::sort(result.files, {}, &scanned_file::path);
 
@@ -992,6 +1018,7 @@ prj::migration::scan_result prj::migration::scan_project(const fs::path& root, c
 	}
 	count_reference_fixes(result, types, assets, texts, options);
 	mark_material_stages(result, project, assets, materials);
+	mark_anim_clips(result, project, assets, models);
 	result.read_only_resources = assets.read_only_resources();
 	std::ranges::sort(result.read_only_resources, {}, [](const read_only_resource& file) {
 		return std::pair{ fs_paths::generic_utf8_of(file.layer), file.path };
