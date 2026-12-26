@@ -114,7 +114,7 @@ namespace scn::particles
 		// Back to the start, with nothing alive.
 		void restart();
 
-		// `place` takes the emitter's space to the one the particles live in: the node's world matrix for particles of the
+		// Deaths give their place back to `budget`. `place` takes the emitter's space to the one the particles live in: the node's world matrix for particles of the
 		// world, identity for those that follow the node. `budget` is how many more may be born among all emitters; births
 		// take from it. Without `emitting` only the living go on: a node that is gone.
 		void advance(const emitter_params& params, float seconds, const glm::mat4& place, std::size_t& budget, bool emitting = true);
@@ -138,6 +138,9 @@ namespace scn::particles
 		std::uint32_t m_serial = 0;
 		std::uint32_t m_limit = 0;
 		std::size_t m_refused = 0;
+		// The tan of the cone, taken once per angle.
+		float m_cone_angle = 0.f;
+		float m_cone_spread = 0.f;
 		bool m_burst_due = true;
 		bool m_prewarmed = false;
 	};

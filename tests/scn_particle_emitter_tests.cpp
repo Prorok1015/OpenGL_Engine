@@ -94,6 +94,30 @@ BOOST_AUTO_TEST_CASE(TheLimitsOfTheEmitterAndOfAllEmitters_Hold)
 	BOOST_TEST(most.living().size() == k_max_per_emitter);
 }
 
+BOOST_AUTO_TEST_CASE(ADeathGivesItsPlaceBack_AlsoWithinPrewarmAndOneLongFrame)
+{
+	emitter_params params = fountain();
+	params.lifetime = { 2.f, 2.f };
+	params.prewarm = 20.f;
+	emitter warm;
+	std::size_t budget = 1000;
+	warm.advance(params, 1.f, k_here, budget);
+	BOOST_TEST(warm.living().size() > 190u);
+	BOOST_TEST(warm.refused() == 0u);
+	BOOST_TEST(budget == 1000u - warm.living().size());
+}
+
+BOOST_AUTO_TEST_CASE(ALifetimeThatIsNoNumber_EndsAtTheNextStep)
+{
+	emitter_params params = fountain();
+	params.rate = 0.f;
+	params.burst = 20;
+	params.lifetime = { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::quiet_NaN() };
+	emitter of;
+	run(of, params, 2, 1.f / 60.f);
+	BOOST_TEST(of.living().empty());
+}
+
 BOOST_AUTO_TEST_CASE(AnEmitterThatDoesNotLoop_Finishes_AndOneThatIsNotEmitting_LetsItsParticlesLiveOut)
 {
 	emitter_params params = fountain();

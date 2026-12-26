@@ -15,7 +15,8 @@ namespace
 
 	float signed_unit(pcg32& random) { return random.unit() * 2.f - 1.f; }
 
-	// By rejection: no sine or cosine, whose last bit is the library's own.
+	// By rejection rather than by angles. A replay needs the same bits from one build, which it gets; the tan of a cone
+	// and the normalizing are the library's own, so another compiler may differ in the last bit.
 	glm::vec3 in_ball(pcg32& random)
 	{
 		for (;;) {
@@ -113,13 +114,15 @@ void scn::particles::emitter::step(const emitter_params& params, float seconds, 
 	for (std::size_t i = 0; i < m_particles.size();) {
 		particle& each = m_particles[i];
 		each.age += seconds;
-		if (each.age >= each.lifetime) {
+		// Not "age >= lifetime": a lifetime that is no number would then never end.
+		if (!(each.age < each.lifetime)) {
+			++budget;
 			if (each.child == 0 && params.on_death.count > 0) m_deaths.push_back(each.position);
 			each = m_particles.back();
 			m_particles.pop_back();
 			continue;
 		}
-		each.velocity = (each.velocity + params.gravity * seconds) / (1.f + (std::max)(params.drag, 0.f) * seconds);
+		each.velocity = (each.velocity + params.gravity * seconds) / (1.f + (std::max)(0.f, params.drag) * seconds);
 		each.position += each.velocity * seconds;
 		++i;
 	}
@@ -129,7 +132,7 @@ void scn::particles::emitter::step(const emitter_params& params, float seconds, 
 	if (std::exchange(m_burst_due, false)) {
 		for (std::uint32_t i = 0; i < (std::min)(params.burst, k_max_per_emitter); ++i) spawn(params, place, budget);
 	}
-	m_owed += (std::max)(params.rate, 0.f) * seconds;
+	m_owed += (std::max)(0.f, params.rate) * seconds;
 	// A rate far past the limit is not counted birth by birth.
 	m_owed = (std::min)(m_owed, static_cast<float>(k_max_per_emitter));
 	for (; m_owed >= 1.f; m_owed -= 1.f) spawn(params, place, budget);
@@ -171,8 +174,11 @@ void scn::particles::emitter::spawn(const emitter_params& params, const glm::mat
 	case emitter_shape::cone: {
 		glm::vec2 disk{ 2.f };
 		while (glm::dot(disk, disk) > 1.f) disk = { signed_unit(random), signed_unit(random) };
-		const float spread = std::tan(glm::radians(std::clamp(params.cone_angle, 0.f, 89.f)));
-		along = glm::normalize(glm::vec3{ disk.x * spread, 1.f, disk.y * spread });
+		if (params.cone_angle != m_cone_angle) {
+			m_cone_angle = params.cone_angle;
+			m_cone_spread = std::tan(glm::radians(std::clamp(params.cone_angle, 0.f, 89.f)));
+		}
+		along = glm::normalize(glm::vec3{ disk.x * m_cone_spread, 1.f, disk.y * m_cone_spread });
 		break;
 	}
 	case emitter_shape::box:
