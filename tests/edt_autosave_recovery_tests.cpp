@@ -779,6 +779,41 @@ BOOST_AUTO_TEST_CASE(TheRecordsThatFailACheck_AreRejected_WithTheirReason)
 #endif
 }
 
+BOOST_AUTO_TEST_CASE(APayloadOfAnotherRecord_OrALinkInItsPlace_IsRejected_AndLeftAloneByItsRemoval)
+{
+	const std::string other = other_session();
+	const std::vector<std::byte> payload = bytes_of("{\"a\":1}");
+	const std::string theirs = put_record(other, "data", "theirs.desc", payload);
+	edt::autosave_meta foreign = meta_of(other, "data", "mine.desc", payload);
+	foreign.format = edt::k_autosave_meta_format;
+	foreign.payload = "theirs.desc";
+	const std::string mine = edt::autosave_file_of(other, "data", res::tag::make("mine.desc"));
+	write_file(cache / edt::autosave_meta_of(mine), edt::autosave_meta_text(foreign));
+	std::vector<std::string> removed{ mine };
+#if !defined(_WIN32)
+	edt::autosave_meta linking = meta_of(other, "data", "linked.desc", payload);
+	linking.format = edt::k_autosave_meta_format;
+	linking.payload = "linked.desc.0123456789abcdef";
+	const std::string linked = edt::autosave_file_of(other, "data", res::tag::make("linked.desc"));
+	write_file(cache / edt::autosave_meta_of(linked), edt::autosave_meta_text(linking));
+	write_file(dir.path() / "outside.desc", "{\"a\":1}");
+	fs::create_symlink(dir.path() / "outside.desc", cache / edt::autosave_payload_of(linked, linking));
+	removed.push_back(linked);
+#endif
+
+	const edt::recovery_scan_result scan = edt::scan_autosave_sessions(scan_options());
+	BOOST_REQUIRE(scan.sessions.size() == 1u);
+	BOOST_TEST(scan.sessions[0].records.size() == 1u);
+	BOOST_TEST(scan.sessions[0].rejected.size() == removed.size());
+	for (const std::string& file : removed) {
+		static_cast<void>(edt::remove_autosave_files(cache, file));
+	}
+	BOOST_TEST(fs::exists(cache / theirs));
+#if !defined(_WIN32)
+	BOOST_TEST(fs::exists(dir.path() / "outside.desc"));
+#endif
+}
+
 BOOST_AUTO_TEST_CASE(MoreThan256Records_TheRestAreCountedNotRead)
 {
 	const std::string other = other_session();

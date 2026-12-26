@@ -342,7 +342,7 @@ namespace
 			const std::optional<edt::autosave_meta> meta = edt::parse_autosave_meta(
 				std::string_view(reinterpret_cast<const char*>(meta_bytes.data()), meta_bytes.size()));
 			if (!meta) {
-				reject("not a meta of format 2");
+				reject("not a meta of a known format");
 				return;
 			}
 			if (meta->session != session.id) {
