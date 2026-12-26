@@ -32,12 +32,12 @@
         "shadow" : {
             "format" : "D32F",
             "size" : "fixed",
-            "resolution" : 2048,
             "sampler" : {
                 "filter" : "linear",
                 "wrap" : "clamp_to_edge",
                 "compare" : true
-            }
+            },
+            "resolution" : 2048
         }
     },
     "passes" : [
