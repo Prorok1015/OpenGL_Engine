@@ -548,6 +548,12 @@ struct aud::audio_system::impl
 	// The time of the last frame, as far as it counts.
 	float frame_seconds = 0.f;
 	bool waiting_said = false;
+	void apply_master_gain()
+	{
+		if (output_mixer) output_mixer->set_master_gain(muted ? 0.f : volumes.master * volumes.master);
+	}
+
+	player_volumes volumes;
 	bool muted = false;
 	bool focused = true;
 	// Of the current set: its uses_sound is known to be on.
@@ -576,7 +582,17 @@ void aud::audio_system::set_output(std::unique_ptr<sound_output> output)
 
 void aud::audio_system::set_muted(bool muted)
 {
-	if (std::exchange(m_impl->muted, muted) != muted && m_impl->output_mixer) m_impl->output_mixer->set_master_gain(muted ? 0.f : 1.f);
+	if (std::exchange(m_impl->muted, muted) != muted) m_impl->apply_master_gain();
+}
+
+void aud::audio_system::set_volumes(const player_volumes& volumes)
+{
+	if (std::exchange(m_impl->volumes, volumes) == volumes) return;
+	m_impl->apply_master_gain();
+	if (!m_impl->output_mixer) return;
+	for (std::size_t group = 0; group < k_category_count; ++group) {
+		m_impl->output_mixer->set_group_gain(static_cast<category>(group), volumes.groups[group] * volumes.groups[group]);
+	}
 }
 
 void aud::audio_system::set_focused(bool focused)

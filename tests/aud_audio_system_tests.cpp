@@ -19,7 +19,10 @@
 #include <snk/ecs/ecs_random.hpp>
 #include <snk/ecs/ecs_system.h>
 #include <snk/game/gs_audio_frame_stage.h>
+#include <snk/game/gs_audio_settings.h>
+#include <snk/game/gs_game_settings_registry.h>
 #include <snk/game/gs_input_replay.h>
+#include <snk/game/gs_settings.h>
 #include <snk/input/inp_input_system.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_scene_switch.h>
@@ -28,6 +31,7 @@
 #include <snk/scene/scn_component_schema.h>
 #include <boost/describe.hpp>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -1387,6 +1391,7 @@ BOOST_AUTO_TEST_CASE(ADeviceThatPlaysIsLostAndMuted_ChangesNothingInTheGame)
 			}
 			card->play(960);
 			if (i == 100) env.audio->set_muted(true);
+			if (i == 120) env.audio->set_volumes({ .master = 0.5f });
 			if (i == 150) card->set(&test_util::sound_card::running, false);
 		}
 		return gs::digest_of(*env.mgr, set);
@@ -1484,7 +1489,7 @@ BOOST_AUTO_TEST_CASE(MutedSounds_GoOnUnheard)
 	BOOST_TEST(frames(3) > 0.25f + 1.5f * k_stair);
 }
 
-BOOST_AUTO_TEST_CASE(AGameWithoutFocus_IsMuted_UnlessItsConfigurationSaysNo)
+BOOST_AUTO_TEST_CASE(AGameWithoutFocus_IsMuted_UnlessThePlayerSwitchedThatOff)
 {
 	ds::app_data_storage storage;
 	app::frame_stage_registry stages;
@@ -1515,11 +1520,121 @@ BOOST_AUTO_TEST_CASE(AGameWithoutFocus_IsMuted_UnlessItsConfigurationSaysNo)
 	BOOST_TEST(hear(3) < k_quiet);
 	input.on_window_focus_gained(&window);
 	BOOST_TEST(near(hear(3), 0.25f));
-	cfg::set_variable("audio/mute_in_background", "false");
+
+	cfg::reset_layers_for_tests();
+	{
+		gs::game_settings_registry registry;
+		gs::game_settings settings;
+		registry.add("game", settings);
+		gs::audio_settings::declare(settings);
+		BOOST_TEST(settings.set(gs::setting_bool{ gs::find_setting(settings, "audio/mute_in_background") }, false));
+		storage.construct<gs::audio_settings>().update(registry);
+	}
 	input.on_window_focus_lost(&window);
 	BOOST_TEST(near(hear(3), 0.25f));
-	cfg::set_variable("audio/mute_in_background", "true");
+	cfg::reset_layers_for_tests();
 	storage.destruct<aud::audio_system>();
+}
+
+BOOST_AUTO_TEST_CASE(TheVolumesOfThePlayer_AreSquared_AndMultiplied_AndTheMuteComesBackToThem)
+{
+	entt::registry& w = world();
+	// Before anything was mixed: the first sound must not begin at the full volume.
+	audio->set_volumes({ .master = 0.5f });
+	aud::play(w, named("hum"));
+	float loudest = 0.f;
+	for (int i = 0; i < 6; ++i) loudest = std::max(loudest, frames(1, 0.004f));
+	BOOST_TEST(loudest < 0.0635f);
+	BOOST_TEST(near(frames(3), 0.0625f));
+
+	const auto groups = [](float music, float sfx) { return std::array<float, aud::k_category_count>{ music, sfx, 1.f, 1.f }; };
+	audio->set_volumes({ .master = 1.f, .groups = groups(1.f, 0.5f) });
+	BOOST_TEST(near(frames(3), 0.0625f));
+	audio->set_volumes({ .master = 1.f, .groups = groups(0.f, 1.f) });
+	BOOST_TEST(near(frames(3), 0.25f));
+	audio->set_volumes({ .master = 0.5f });
+	audio->set_muted(true);
+	BOOST_TEST(frames(3) < k_quiet);
+	audio->set_volumes({ .master = 0.8f });
+	BOOST_TEST(frames(3) < k_quiet);
+	audio->set_muted(false);
+	BOOST_TEST(near(frames(3), 0.16f));
+}
+
+BOOST_AUTO_TEST_CASE(AVolumeChangedWhileASoundPlays_DoesNotClick)
+{
+	auto output = std::make_unique<ear>(heard);
+	const std::vector<float>& block = output->buffer;
+	audio->set_output(std::move(output));
+	entt::registry& w = world();
+	aud::play(w, named("hum"));
+	settle();
+	float before = heard;
+	float steepest = 0.f;
+	for (const float master : { 0.f, 1.f, 0.3f, 0.9f, 0.f }) {
+		audio->set_volumes({ .master = master });
+		for (int i = 0; i < 2; ++i) {
+			frames(1);
+			for (std::size_t at = 1; at < block.size(); at += 2) {
+				steepest = std::max(steepest, std::abs(block[at] - before));
+				before = block[at];
+			}
+		}
+	}
+	BOOST_TEST(before < k_quiet);
+	BOOST_TEST(steepest < 0.002f);
+}
+
+BOOST_AUTO_TEST_CASE(TheFrameStage_TakesTheVolumes_AndSaysOnceThatTheSoundIsOff)
+{
+	cfg::reset_layers_for_tests();
+	std::vector<std::string> said;
+	const engine::log_sink_handle sink = engine::add_log_sink([&said](std::string_view, engine::log_level, std::string_view message) {
+		if (message.find("the sound is off") != std::string_view::npos) said.emplace_back(message);
+	});
+	ds::app_data_storage storage;
+	storage.construct<scn::context_manager>(*rs, *assembler, systems, hot);
+	auto& contexts = storage.require<scn::context_manager>();
+	auto& registry = storage.construct<gs::game_settings_registry>();
+	storage.construct<gs::audio_settings>();
+	storage.construct<aud::audio_system>(*rs, tasks).set_output(std::make_unique<ear>(heard));
+	gs::game_settings settings;
+	registry.add("game", settings);
+	gs::audio_settings::declare(settings);
+	const gs::setting_float master{ gs::find_setting(settings, "audio/master") };
+	BOOST_TEST(settings.set(master, 0.f));
+
+	app::frame_stage_registry stages;
+	gs::register_audio_frame_stage(stages);
+	app::stage_context context{ storage, std::chrono::duration<float>(k_frame) };
+	const auto hear = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			pump();
+			stages.run(context);
+		}
+		return heard;
+	};
+	hear(2);
+	BOOST_TEST(said.empty());
+	contexts.create_set("play");
+	entt::registry& w = contexts.create_context("play", "w", scn::context_kind::runtime).state();
+	aud::play(w, named("hum"));
+	BOOST_TEST(hear(5) < k_quiet);
+	BOOST_TEST_REQUIRE(said.size() == 1u);
+	BOOST_TEST(said[0] == "the sound is off: game/audio/master is 0");
+
+	BOOST_TEST(settings.set(master, 0.5f));
+	BOOST_TEST(near(hear(3), 0.0625f));
+	contexts.find_set("play")->set_mode(ecs::run_mode::edit);
+	hear(1);
+	contexts.find_set("play")->set_mode(ecs::run_mode::play);
+	hear(1);
+	BOOST_TEST(said.size() == 1u);
+
+	registry.remove(settings);
+	storage.destruct<aud::audio_system>();
+	storage.destruct<scn::context_manager>();
+	cfg::reset_layers_for_tests();
 }
 
 BOOST_AUTO_TEST_CASE(NoDeviceIsOpened_WithoutAWindow_InFixedTime_AndWhenTheConfigurationSaysSo)

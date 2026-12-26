@@ -1,9 +1,11 @@
 #pragma once
 #include <snk/audio/aud_audio_source.h>
+#include <snk/audio/aud_category.h>
 #include <snk/audio/aud_command_queue.h>
 #include <snk/audio/aud_mixer.h>
 #include <snk/common/snk_api.h>
 #include <entt/entity/entity.hpp>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -82,6 +84,16 @@ namespace aud
 		std::span<const world_sound_state> worlds;
 	};
 
+	// What the player chose, 0 to 1 each.
+	struct player_volumes
+	{
+		float master = 1.f;
+		// By category.
+		std::array<float, k_category_count> groups{ 1.f, 1.f, 1.f, 1.f };
+
+		bool operator==(const player_volumes&) const = default;
+	};
+
 	struct audio_stats
 	{
 		// Without those fading out.
@@ -127,7 +139,9 @@ namespace aud
 
 		// Null: a null_output.
 		void set_output(std::unique_ptr<sound_output> output);
-		// Everything goes on unheard; a change is spread over 20 ms.
+		// The gain is the square of a volume: the ear hears steps of a slider as more even then. A change is spread over 20 ms.
+		void set_volumes(const player_volumes& volumes);
+		// Everything goes on unheard, whatever the volumes; spread over 20 ms too.
 		void set_muted(bool muted);
 		// Whether the person is at the program's window. Without them no sound is expected, and the device stops after silence.
 		void set_focused(bool focused);
