@@ -62,7 +62,7 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<loc::localization_desc> = attrs(
 		f("base").tooltip("The language a missing string is taken from"),
-		f("languages").tooltip("The languages of the game and their string tables"));
+		f("languages").ref("localization_language").tooltip("The languages of the game and their string tables"));
 }
 
 namespace loc
