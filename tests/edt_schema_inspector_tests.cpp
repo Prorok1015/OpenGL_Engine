@@ -1821,6 +1821,15 @@ BOOST_AUTO_TEST_CASE(AnArgumentChangesItsKindKeepingWhatItCan)
 	BOOST_CHECK(ui::with_argument_kind(json::value(3), kind::real) == json::value(3.0));
 	BOOST_CHECK(ui::with_argument_kind(json::value(3.0), kind::text) == json::value("3"));
 	BOOST_CHECK(ui::with_argument_kind(json::value(-7), kind::text) == json::value("-7"));
+
+	const json::value beyond(std::uint64_t{ 9223372036854775808u });
+	BOOST_CHECK(!ui::argument_kind_of(beyond));
+	BOOST_CHECK(ui::argument_kind_of(json::value(std::uint64_t{ 7 })) == kind::integer);
+	BOOST_CHECK(ui::with_argument_kind(beyond, kind::integer) == json::value(0));
+	BOOST_CHECK(ui::with_argument_kind(json::value("9223372036854775807"), kind::integer)
+		== json::value(std::numeric_limits<std::int64_t>::max()));
+	BOOST_CHECK(ui::with_argument_kind(json::value("9223372036854775808"), kind::integer) == json::value(0));
+	BOOST_CHECK(ui::with_argument_kind(json::value(9223372036854775807.0), kind::integer) == json::value(0));
 }
 
 BOOST_AUTO_TEST_CASE(TheArgumentsOfATextKey_AreAddedEditedRemovedAndResetOneByOne)
@@ -1850,6 +1859,27 @@ BOOST_AUTO_TEST_CASE(TheArgumentsOfATextKey_AreAddedEditedRemovedAndResetOneByOn
 	driver.frames(2);
 	driver.click("/args/count#remove");
 	BOOST_CHECK(driver.overrides.empty());
+}
+
+BOOST_AUTO_TEST_CASE(AnInheritedArgumentIsTakenAwayByTheInstance_AndResetBringsItBack)
+{
+	const desc::type_schema* schema = descs->find_schema(scn::text_key_desc::__type);
+	BOOST_REQUIRE(schema);
+	mark_driver driver(*schema, descs->schemas(), parse(R"({ "args": { "name": "Ann", "huge": 18446744073709551615 } })"), {});
+	driver.frames(3);
+	BOOST_CHECK(!driver.targets.contains("/args/huge#value"));
+
+	driver.click("/args/name#remove");
+	BOOST_CHECK(driver.overrides == parse(R"({ "args": { "name": null } })"));
+
+	driver.targets.clear();
+	driver.frames(2);
+	BOOST_CHECK(!driver.targets.contains("/args/name#value"));
+	BOOST_REQUIRE(driver.targets.contains("/args/name#reset"));
+	driver.click("/args/name#reset");
+	BOOST_CHECK(driver.overrides.empty());
+	driver.frames(2);
+	BOOST_CHECK(driver.targets.contains("/args/name#value"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

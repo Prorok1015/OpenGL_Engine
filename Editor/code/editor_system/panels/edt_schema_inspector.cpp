@@ -1323,7 +1323,8 @@ namespace
 std::optional<edt::schema_ui::argument_kind> edt::schema_ui::argument_kind_of(const json::value& value)
 {
 	if (value.is_string()) return argument_kind::text;
-	if (value.is_int64() || value.is_uint64()) return argument_kind::integer;
+	if (value.is_int64()) return argument_kind::integer;
+	if (value.is_uint64() && std::in_range<std::int64_t>(value.as_uint64())) return argument_kind::integer;
 	if (value.is_double()) return argument_kind::real;
 	return std::nullopt;
 }
@@ -1332,6 +1333,9 @@ json::value edt::schema_ui::with_argument_kind(const json::value& value, argumen
 {
 	double number = 0.0;
 	if (const json::string* text = value.if_string()) {
+		std::int64_t whole = 0;
+		const auto [last, failed] = std::from_chars(text->data(), text->data() + text->size(), whole);
+		if (kind == argument_kind::integer && failed == std::errc{} && last == text->data() + text->size()) return json::value(whole);
 		const auto [end, error] = std::from_chars(text->data(), text->data() + text->size(), number);
 		if (error != std::errc{} || end != text->data() + text->size() || !std::isfinite(number)) number = 0.0;
 	} else if (value.is_number()) {
@@ -1343,7 +1347,7 @@ json::value edt::schema_ui::with_argument_kind(const json::value& value, argumen
 		if (value.is_double()) return json::string(std::format("{}", number));
 		return json::string(value.is_number() ? json::serialize(value) : std::string{});
 	case argument_kind::integer: {
-		if (value.is_int64() || value.is_uint64()) return value;
+		if (argument_kind_of(value) == argument_kind::integer) return value;
 		constexpr double k_limit = 9223372036854775808.0;
 		return json::value(number >= -k_limit && number < k_limit ? static_cast<std::int64_t>(std::llround(number)) : std::int64_t{ 0 });
 	}

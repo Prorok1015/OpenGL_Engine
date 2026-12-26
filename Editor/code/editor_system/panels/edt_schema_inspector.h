@@ -82,7 +82,8 @@ namespace edt::schema_ui
 
 	enum class argument_kind : std::uint8_t { text, integer, real };
 
-	// nullopt for what is no argument (null, a boolean, a list, an object).
+	// nullopt for what is no argument (null, a boolean, a list, an object) and for an integer a signed 64 bits cannot hold:
+	// the row shows it and does not edit it.
 	std::optional<argument_kind> argument_kind_of(const boost::json::value& value);
 
 	// The same argument as another kind: a number is written out as text, a text that is a number is read, else 0.
