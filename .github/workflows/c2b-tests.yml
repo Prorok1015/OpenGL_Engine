@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  TEST_SHA: 5bc0281738ef44fa83cfd53868d6273c97d1a043
+  TEST_SHA: 2819a9915930987721cd3bb5377981d06971ba0d
 
 jobs:
   tests:
@@ -70,6 +70,18 @@ jobs:
           done
           grep -ah 'scan of a level' "$OUT"/*.log || true
           exit $failed
+
+      # Everything else once, to see what the PR would turn red. Without the setup of the CI jobs some of it may fail here only.
+      - name: Run all of unit_tests
+        if: always()
+        continue-on-error: true
+        working-directory: src/build/ci-linux-gcc-debug
+        run: |
+          status=0
+          timeout 3000 ./unit_tests --log_level=error > "$OUT/all.log" 2>&1 || status=$?
+          grep -a 'error: \|fatal error' "$OUT/all.log" | cut -c1-300 | head -60 || true
+          tail -5 "$OUT/all.log"
+          exit $status
 
       - uses: actions/upload-artifact@v4
         if: always()
