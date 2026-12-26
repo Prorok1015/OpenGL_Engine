@@ -13,6 +13,8 @@
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_component_memory.h>
 #include <snk/scene/scn_ecs_assembler.h>
+#include <snk/scene/scn_localization.h>
+#include <snk/scene/scn_text_key.h>
 #include <snk/scene/scn_setting_changed.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_transform_system.h>
@@ -63,6 +65,9 @@ void scn::scene_init(ds::app_data_storage &store) {
   init_animation_system(sfactory);
   init_timeline_system(sfactory);
   init_transform_system(sfactory);
+  auto &localization = store.construct<loc::localization>(
+      resource, res::tag{loc::k_manifest}, loc::system_language());
+  init_localize_text_system(sfactory, localization);
   init_ui_grid_system(sfactory);
   init_ui_layout_system(sfactory);
   init_ui_pointer_system(sfactory);
@@ -121,6 +126,8 @@ void scn::scene_term(ds::app_data_storage &store) {
   store.require<scn::context_manager>().set_shader_object_reads(nullptr);
   store.require<scn::context_manager>().set_metrics(nullptr);
   store.destruct<scn::context_manager>();
+  // The engine module destructs it earlier, a host of scene_init alone here.
+  if (store.has_value<loc::localization>()) store.destruct<loc::localization>();
   [[maybe_unused]] auto &sfactory = store.require<ecs::system_factory>();
   store.destruct<scn::ecs_assembler>();
 }

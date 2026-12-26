@@ -9,6 +9,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <glm/gtc/matrix_transform.hpp>
 #include <functional>
 #include <string>
 #include <vector>
@@ -169,6 +170,34 @@ BOOST_AUTO_TEST_CASE(ACastingLight_ListsTheCasters_AndAnyOtherListsNone)
 	BOOST_REQUIRE(casters.size() == 2u);
 	BOOST_TEST(casters[0] == 0u);
 	BOOST_TEST(casters[1] > 0u);
+}
+
+// #1878: a light shines as its node is turned, and its shadows fall the same way.
+BOOST_AUTO_TEST_CASE(ATurnedLightNode_CastsAlongTheTurnedDirection)
+{
+	load_quads_level();
+	draw_shadow_maps();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const auto lit = mesh.reg->create();
+	mesh.reg->emplace<scn::world_transform>(lit).world = glm::rotate(glm::mat4{ 1.f }, glm::radians(90.f), glm::vec3{ 0.f, 1.f, 0.f });
+	auto& light = mesh.reg->emplace<scn::directional_light>(lit);
+	light.direction = { 0.f, -1.f, -1.f, 0.f };
+	light.cast_shadows = true;
+	std::vector<glm::vec3> cast_along;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("shadow_maps", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+			if (!packet.shadow) continue;
+			const glm::mat4& view = packet.shadow->view;
+			cast_along.push_back(-glm::vec3{ view[0][2], view[1][2], view[2][2] });
+		}
+	});
+	BOOST_REQUIRE(run_frames(1) == 1);
+	stages.remove_stage("shadow_maps");
+	BOOST_REQUIRE(!cast_along.empty());
+	const glm::vec3 turned = glm::normalize(glm::vec3{ -1.f, -1.f, 0.f });
+	for (const glm::vec3& along : cast_along) BOOST_TEST(glm::dot(along, turned) > 0.999f);
 }
 
 BOOST_AUTO_TEST_CASE(PastTheLimitOfMaps_ACameraDrawsWithoutShadows)

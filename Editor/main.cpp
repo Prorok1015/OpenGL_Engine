@@ -186,9 +186,14 @@ namespace
 	}
 }
 
-#if defined(_WIN32) && !defined(ENGINE_CONSOLE_MODE)
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #include <Windows.h>
+#endif
 
+#if defined(_WIN32) && !defined(ENGINE_CONSOLE_MODE)
 // Add SAL annotations to match the Windows header definition
 int WINAPI WinMain(
     _In_ HINSTANCE hInstance,         // The instance
@@ -240,6 +245,13 @@ int main(int argc, char* argv[])
 	if (mcp_stdio && protocol_fd < 0) {
 		egLOG_ERROR("app", "--mcp-stdio: stdout could not be taken for the protocol");
 	}
+#if defined(_WIN32)
+	// The manifest asks for UTF-8 (snk_utf8_code_page); Windows older than 10 1903 ignores it.
+	if (::GetACP() != CP_UTF8) {
+		egLOG_WARN("app", "this Windows cannot run the editor in UTF-8 (it needs Windows 10 1903 or later): files and folders "
+			"with letters outside English may not open");
+	}
+#endif
 
 	// The package's layout (bin/, config/editor.cfg): from the executable's folder, whatever the working directory (#160).
 	// An unknown executable path leaves no default rather than one relative to the working directory.
