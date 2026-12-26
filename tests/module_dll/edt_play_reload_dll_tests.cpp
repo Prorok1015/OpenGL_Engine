@@ -1,4 +1,6 @@
 #include <boost/test/unit_test.hpp>
+#include "../aud_test_ear.hpp"
+#include "../aud_test_wav.hpp"
 #include "../test_module_env.hpp"
 #include "../test_quad_geometry.hpp"
 #include "test_dll_project.hpp"
@@ -11,6 +13,10 @@
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
 #include "edt_world_controller.h"
+#include <snk/audio/aud_audio_system.h>
+#include <snk/audio/aud_command_queue.h>
+#include <snk/audio/aud_sound_resource.h>
+#include <snk/game/gs_audio_frame_stage.h>
 #include <snk/core/core_project_modules.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
@@ -38,7 +44,9 @@
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -600,6 +608,173 @@ BOOST_AUTO_TEST_CASE(a_despawn_queued_before_a_reload_in_play_is_carried_out_bef
 }
 
 // The new build fails to register: the previous copy is loaded again and Play goes on in it.
+// #1972: the worlds keep the numbers aud::play gave them across a reload, so the new set goes on counting: an old number stops
+// nothing of the new run.
+BOOST_AUTO_TEST_CASE(the_numbers_of_sounds_go_on_across_a_reload_in_play)
+{
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level(R"json({"__type":"level_desc","name":"lv","worlds":[{"__type":"world_desc","name":"w0","systems":["dll::sound"]}]})json");
+	BOOST_REQUIRE(play.start());
+	run_frame();
+	run_frame();
+	BOOST_TEST(contexts().find_set(edt::k_play_set)->sounds().last_voice() == 2u);
+
+	project.rebuild(g_v2_path);
+	const core::reload_report report = reload_play();
+	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
+	scn::context_set* set = contexts().find_set(edt::k_play_set);
+	BOOST_REQUIRE(set);
+	BOOST_TEST(set->sounds().last_voice() == 2u);
+	run_frame();
+	std::vector<int> numbers;
+	for (auto&& [e, component] : play_world()->state().view<dll_game::dll_component>().each()) numbers.push_back(component.value);
+	std::ranges::sort(numbers);
+	BOOST_TEST(numbers == (std::vector<int>{ 1, 2, 3 }), boost::test_tools::per_element());
+}
+
+// #1972: after a reload in Play the loops of the level start again, a short sound that was playing does not.
+BOOST_AUTO_TEST_CASE(a_short_sound_of_the_level_is_not_heard_again_after_a_reload_in_play)
+{
+	aud::register_sound_descs(*descs);
+	aud::register_sound_support(*rs, *descs);
+	rs->store(tag_of("tone.wav"), test_util::wav_of(0.1f, 5.f));
+	put("theme.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/tone.wav"],"loop":true,"load":"stream"})");
+	put("shout.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/tone.wav"]})");
+	put("wind.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/tone.wav"],"loop":true})");
+	aud::audio_system audio(*rs, tasks);
+	gs::audio_frame sounds;
+	const auto frames = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			run_frame();
+			pump();
+			sounds.run(contexts(), &audio, 0.016f);
+		}
+	};
+
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level(R"json({"__type":"level_desc","name":"lv","worlds":[{"__type":"world_desc","__version":5,"name":"w0","systems":["dll::move"],"children":[
+		{"__id":"00000000000000d1","name":"shout","components":{"sound":{"__type":"audio_source_desc","sound":"memory://t/shout.sound.desc"}}},
+		{"__id":"00000000000000d2","name":"wind","components":{"sound":{"__type":"audio_source_desc","sound":"memory://t/wind.sound.desc"}}}]}]})json");
+	frames(4);
+	BOOST_TEST(audio.stats().voices == 0u); // Edit
+	BOOST_REQUIRE(play.start());
+	frames(5);
+	BOOST_TEST(audio.stats().voices == 2u);
+	BOOST_TEST(aud::play_music(play_world()->state(), tag_of("theme.sound.desc")));
+	frames(4);
+	BOOST_TEST(audio.stats().music == 1u);
+
+	project.rebuild(g_v2_path);
+	const core::reload_report report = reload_play();
+	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
+	BOOST_REQUIRE((play.state() == edt::play_state::playing));
+	// Nothing of the first build is kept, and the music is the one of before.
+	BOOST_TEST(!test_util::resident(project.copy(0)));
+	frames(20);
+	BOOST_TEST(audio.stats().music == 1u);
+	BOOST_TEST(audio.stats().music_fading == 0u);
+	BOOST_TEST(audio.stats().sources == 2u);
+	BOOST_TEST(audio.stats().voices == 1u);
+	play.stop();
+	frames(2);
+	BOOST_TEST(audio.stats().voices == 0u);
+	BOOST_TEST(audio.stats().music == 0u);
+}
+
+// #1973: the music of Play stands while the module is swapped and goes on from its place, also when the new build is taken back.
+// When Play does not come back, neither does the music.
+BOOST_AUTO_TEST_CASE(the_music_goes_on_from_its_place_after_a_reload_in_play_and_ends_when_play_does_not_come_back)
+{
+	aud::register_sound_descs(*descs);
+	aud::register_sound_support(*rs, *descs);
+	rs->store(tag_of("climb.wav"), test_util::stairs());
+	const res::tag theme = put("theme.sound.desc",
+		R"({"__type":"sound_desc","__version":1,"clips":["memory://t/climb.wav"],"loop":true,"load":"stream"})");
+	aud::audio_system audio(*rs, tasks);
+	float heard = 0.f;
+	audio.set_output(std::make_unique<test_util::ear>(heard));
+	gs::audio_frame sounds;
+	// Which of the stairs is heard after `count` frames of 0.02 s; one lasts 5 frames.
+	const auto stair_after = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			run_frame();
+			pump();
+			heard = 0.f;
+			sounds.run(contexts(), &audio, 0.02f);
+		}
+		return std::lround(heard / test_util::k_stair);
+	};
+
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level();
+	BOOST_REQUIRE(play.start());
+	BOOST_REQUIRE(aud::play_music(play_world()->state(), theme, 0.f));
+	const long before = stair_after(10);
+	BOOST_TEST(before >= 1);
+
+	project.rebuild(g_v2_path);
+	const core::reload_report report = reload_play();
+	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
+	BOOST_TEST(!test_util::resident(project.copy(0)));
+	BOOST_TEST(stair_after(10) == before + 2);
+
+	project.rebuild(g_bad_restore_path);
+	trap_restore = true;
+	BOOST_REQUIRE((reload_play().status == core::reload_status::reloaded));
+	BOOST_REQUIRE(play.reloading());
+	BOOST_TEST(stair_after(7) == 0);
+	BOOST_TEST(audio.stats().music == 1u);
+	const core::reload_report reverted = host.revert(std::string{ dll_game::module_name }, gate.hooks());
+	play.end_revert(reverted);
+	trap_restore = false;
+	run_reload_polls();
+	BOOST_REQUIRE((play.state() == edt::play_state::playing));
+	BOOST_TEST(stair_after(10) == before + 4);
+
+	play.stop();
+	BOOST_TEST(stair_after(2) == 0);
+	BOOST_TEST(audio.stats().music == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(the_music_ends_when_the_build_play_cannot_be_restored_in_is_not_taken_back)
+{
+	aud::register_sound_descs(*descs);
+	aud::register_sound_support(*rs, *descs);
+	rs->store(tag_of("climb.wav"), test_util::stairs());
+	const res::tag theme = put("theme.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/climb.wav"],"loop":true})");
+	aud::audio_system audio(*rs, tasks);
+	gs::audio_frame sounds;
+	const auto frames = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			run_frame();
+			pump();
+			sounds.run(contexts(), &audio, 0.02f);
+		}
+	};
+
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level();
+	BOOST_REQUIRE(play.start());
+	BOOST_REQUIRE(aud::play_music(play_world()->state(), theme, 0.f));
+	frames(6);
+	BOOST_TEST(audio.stats().music == 1u);
+
+	project.rebuild(g_bad_restore_path);
+	trap_restore = true;
+	BOOST_REQUIRE((reload_play().status == core::reload_status::reloaded));
+	trap_restore = false;
+	frames(3);
+	BOOST_TEST(audio.stats().music == 1u);
+	play.end_revert(core::reload_report{ core::reload_status::refused, "nothing can take the build back" });
+	BOOST_TEST(!play.active());
+	frames(3);
+	BOOST_TEST(audio.stats().music == 0u);
+}
+
 BOOST_AUTO_TEST_CASE(play_keeps_its_world_when_the_reload_rolls_back_to_the_previous_build)
 {
 	project.build(g_module_path);

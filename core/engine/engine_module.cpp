@@ -1,4 +1,5 @@
 #include <snk/engine/engine_module.h>
+#include <snk/audio/aud_audio_system.h>
 #include <snk/audio/aud_sound_resource.h>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_service_init.h>
@@ -17,6 +18,7 @@
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/game/gs_capture_on_settled.h>
 #include <snk/game/gs_engine_frame_stages.h>
+#include <snk/game/gs_audio_frame_stage.h>
 #include <snk/game/gs_game_module.h>
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_saves.h>
@@ -62,6 +64,7 @@ void engine::engine_module::register_services(ds::app_data_storage& data)
 	scn::scene_init(data);//engine
 	aud::register_sound_descs(data.require<desc::desc_system>());
 	aud::register_sound_support(data.require<res::resource_system>(), data.require<desc::desc_system>());
+	data.construct<aud::audio_system>(data.require<res::resource_system>(), data.require<ds::task_system>());
 	data.construct<gs::input_actions>(data.require<res::resource_system>()).set_desc_system(&data.require<desc::desc_system>());
 	data.construct<gs::player_bindings>(data.require<gs::input_actions>());
 	data.construct<gs::saves>(data.require<res::save_service>());
@@ -75,6 +78,7 @@ void engine::engine_module::register_services(ds::app_data_storage& data)
 	data.construct<app::modules::module_layer_factory, gs::game_layer_factory>(data.require<scn::context_manager>(), &data.require<ds::task_system>());
 	auto& stages = data.require<app::frame_stage_registry>();
 	gs::register_scene_frame_stages(stages);
+	gs::register_audio_frame_stage(stages);
 	gs::register_platform_frame_stages(stages);
 	gs::register_capture_on_settled(stages);
 	if (data.require<app::deterministic_time>().enabled()) {
@@ -109,6 +113,7 @@ void engine::engine_module::initialize_services(ds::app_data_storage& data)
 		input_service->push_consumable_listener(m_content_scale_listener);
 	}
 	input::input_init(data);
+	gs::choose_sound_output(data);
 	// EPIC-58 section 7.2: a format of the player's written at another version than its steps lead to would read back as
 	// newer (bindings never saved again) or go through a step it needs not.
 	const auto& descs = data.require<desc::desc_system>();
@@ -149,6 +154,7 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 		data.require<rnd::render_system>().material_instances().release_instances();
 	}
 	scn::scene_term(data);
+	data.destruct<aud::audio_system>();
 	aud::unregister_sound_support(data.require<res::resource_system>());
 	aud::unregister_sound_descs(data.require<desc::desc_system>());
 	gui::gui_term(data);

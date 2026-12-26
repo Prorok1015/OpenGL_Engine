@@ -61,6 +61,7 @@ namespace edt
 			std::variant<keys_step, splice_step, value_step> change;
 		};
 
+		step& add_step(const std::vector<token>& path);
 		void collect(std::vector<token>& path, const boost::json::value& before, const boost::json::value& after);
 		void collect(std::vector<token>& path, const boost::json::object& before, const boost::json::object& after);
 
