@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_fixture_project.hpp"
 #include "test_scene_env.hpp"
+#include "test_temp_dir.hpp"
 #include <snk/project_migration/pmg_apply.h>
 #include <snk/project_migration/pmg_asset_steps.h>
 #include <snk/project_migration/pmg_project_steps.h>
@@ -454,11 +455,11 @@ BOOST_AUTO_TEST_CASE(ALevelOlderThanItsPrefab_TakesTheClipsAsTheyAreNow)
 BOOST_AUTO_TEST_CASE(APrefabOfAReadOnlyLayer_GivesItsClips_AndIsNotWritten)
 {
 	const test_util::temp_dir library("pmg_anim_clips_library");
-	const fs::path prefab = library.path / "models/guard.prefab.desc";
+	const fs::path prefab = library.path() / "models/guard.prefab.desc";
 	write_text(prefab, R"({"__type":"prefab_desc","__version":5,"components":{"animation_collection_desc":{"__type":"animation_collection_desc",
 		"__version":2,"clips":[{"name":"Idle","timeline":"res://models/guard.Idle.anim.desc"},{"name":"Old","inline":{"name":"Old"}}]}}})");
 	const std::string before = read_text(prefab);
-	read_only = { library.path };
+	read_only = { library.path() };
 	write_text(at("res/levels/guards.desc"), world_of("res://models/guard.prefab.desc", { starts_with_clip("Idle"), starts_with_clip("Old") }));
 	const pmg::migration_report report = migrate();
 	starts_with(record_of("res/levels/guards.desc", 0), json::value("res://models/guard.Idle.anim.desc"));
