@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_timeline_settings.h"
 #include "edt_world_problems.h"
 #include "edt_desc_problems.h"
 #include "edt_play_preflight.h"
@@ -252,6 +253,7 @@ namespace edt {
 		// The mesh modeller (EPIC-77, #1011): its window, its asset kinds and close question; the mesh documents belong to the document_manager.
 		std::unique_ptr<modeller_component> m_modeller;
 		modeller_settings m_modeller_settings;
+		timeline_settings m_timeline_settings;
 		// The GLSL editor (#1202): its window, the asset kinds of the shader sources and the close question; the documents belong to the document_manager.
 		std::unique_ptr<shader_editor_component> m_shader_editor;
 		// The Check button of the shader window (#1386): the line it shows.

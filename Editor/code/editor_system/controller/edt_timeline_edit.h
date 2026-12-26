@@ -58,6 +58,8 @@ namespace edt::timeline_edit
 	result move_keys(boost::json::object& timeline, std::span<const key_ref> keys, float shift);
 	// The last key of a track is not removed: a track without keys is not a track.
 	result remove_key(boost::json::object& timeline, std::size_t track, std::size_t key);
+	// The same for keys of one track or of several: all of them go, or none.
+	result remove_keys(boost::json::object& timeline, std::span<const key_ref> keys);
 	// `interp`: a name or {"bezier": [x1, y1, x2, y2]}, for the segment from key `segment` to the next.
 	result set_interp(boost::json::object& timeline, std::size_t track, std::size_t segment, const boost::json::value& interp);
 
