@@ -35,7 +35,7 @@ jobs:
           cat Snake/main/COMMIT
           export LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0
           for dpi in 96 144; do
-            if [ $dpi = 96 ]; then clicks="d616,551,1100,700 108,295 333,317"; else clicks="d895,798,1500,1000 173,413 470,446"; fi
+            if [ $dpi = 96 ]; then clicks="d616,551,1100,700 d600,71,900,71 48,225 864,175 383,259 677,281"; else clicks="d895,798,1500,1000 d700,77,1100,77 80,338 1219,233 494,359 912,392"; fi
             CLICKS="$clicks" xvfb-run -a -s "-screen 0 1920x1080x24 -noreset -nolisten tcp" \
               bash -c 'echo "Xft.dpi: $0" | xrdb -merge && python3 shots/timeline_shots.py Snake/main "$RUNNER_TEMP/shots_out/$0"' $dpi || failed=1
           done
