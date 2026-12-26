@@ -25,6 +25,16 @@ namespace
 		return text;
 	}
 
+	// A selectable with `text` over it: its label would end at a "##" of the string.
+	bool selectable_text(const char* id, const std::string& text)
+	{
+		const ImVec2 at = ImGui::GetCursorScreenPos();
+		const bool clicked = ImGui::Selectable(id, false, ImGuiSelectableFlags_AllowOverlap);
+		ImGui::SetCursorScreenPos(at);
+		ImGui::TextUnformatted(text.c_str());
+		return clicked;
+	}
+
 	bool contains_ascii_folded(std::string_view text, std::string_view wanted)
 	{
 		const auto same = [](char a, char b) {
@@ -62,7 +72,11 @@ void edt::strings_panel::on_render()
 		if (!m_problem.empty()) ImGui::TextWrapped("%s", m_problem.c_str());
 		return;
 	}
-	if (m_editing && m_edit.generation != document->generation()) m_editing = false;
+	if (m_editing && m_edit.generation != document->generation()) {
+		// Recorded by a save: the field stays with its cursor. Undone or read again: it goes.
+		m_editing = document->model().value(m_edit.language, m_edit.key, m_edit.form).value_or(std::string{}) == m_edit.text;
+		m_edit.generation = document->generation();
+	}
 	draw_toolbar(*document);
 	if (m_stale || m_built_generation != document->generation()) rebuild(*document);
 	m_edit.drawn = false;
@@ -100,10 +114,8 @@ void edt::strings_panel::draw_toolbar(strings_document& document)
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Overwrite")) m_ports.overwrite();
 	}
-	for (const std::string& language : document.model().languages()) {
-		if (const std::string why = document.model().read_only_reason(language); !why.empty()) {
-			ImGui::TextColored(colors().warning, "%s is read only: %s", language.c_str(), why.c_str());
-		}
+	for (const std::string& why : document.model().refusals()) {
+		ImGui::TextColored(colors().warning, "Read only: %s", why.c_str());
 	}
 	if (!m_problem.empty()) ImGui::TextColored(colors().error, "%s", m_problem.c_str());
 }
@@ -197,7 +209,7 @@ void edt::strings_panel::draw_table(strings_document& document)
 			ImGui::AlignTextToFramePadding();
 			if (shown.header) {
 				const bool open = m_open_keys.contains(shown.key);
-				if (ImGui::Selectable(std::format("{} {}", open ? "-" : "+", shown.key).c_str())) {
+				if (selectable_text("##fold", std::format("{} {}", open ? "-" : "+", shown.key))) {
 					if (open) m_open_keys.erase(shown.key);
 					else m_open_keys.insert(shown.key);
 					m_stale = true;
@@ -238,9 +250,11 @@ void edt::strings_panel::draw_cell(strings_document& document, const row& shown,
 	if (shown.header) {
 		if (model.missing(language, shown.key)) ImGui::TextDisabled("missing forms");
 		else ImGui::TextDisabled("%s", one_line(model.value(language, shown.key, k_other).value_or("")).c_str());
-	} else if (!model.takes_form(language, shown.key, shown.form) || !model.read_only_reason(language).empty()) {
+	} else if (const std::string locked = document.read_only_reason(language, shown.key);
+		!locked.empty() || !model.takes_form(language, shown.key, shown.form)) {
 		const std::optional<std::string> text = model.value(language, shown.key, shown.form);
 		ImGui::TextDisabled("%s", text ? one_line(*text).c_str() : "-");
+		if (!locked.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", locked.c_str());
 	} else if (m_editing && m_edit.key == shown.key && m_edit.language == language && m_edit.form == shown.form) {
 		m_edit.drawn = true;
 		ImGui::PushID(m_session);
@@ -262,7 +276,10 @@ void edt::strings_panel::draw_cell(strings_document& document, const row& shown,
 		const bool mismatched = model.mismatched(language, shown.key, shown.form);
 		if (mismatched) ImGui::PushStyleColor(ImGuiCol_Text, colors().warning);
 		else if (!text) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-		if (ImGui::Selectable(text ? std::format("{}##value", one_line(*text)).c_str() : "-##value")) {
+		const bool clicked = selectable_text("##value", text ? one_line(*text) : std::string{ "-" });
+		const bool hovered = ImGui::IsItemHovered();
+		const ImVec2 cell_min = ImGui::GetItemRectMin();
+		if (clicked) {
 			const std::string key = shown.key;
 			end_edit();
 			m_edit = { key, language, shown.form, model.value(language, key, shown.form).value_or(""), true, document.generation(), true };
@@ -270,12 +287,11 @@ void edt::strings_panel::draw_cell(strings_document& document, const row& shown,
 			++m_session;
 		}
 		if (mismatched || !text) ImGui::PopStyleColor();
-		if (mismatched && ImGui::IsItemHovered()) ImGui::SetTooltip("Its {names} are not the ones of the base string");
-	}
-	if (m_ports.on_cell) {
-		const ImVec2 min = ImGui::GetItemRectMin();
-		m_ports.on_cell(std::format("{}/{}/{}", shown.key, language, shown.form), min.x + edt::em(10.0f),
-			min.y + ImGui::GetFrameHeight() * 0.5f);
+		if (mismatched && hovered) ImGui::SetTooltip("Its {names} are not the ones of the base string");
+		if (m_ports.on_cell) {
+			m_ports.on_cell(std::format("{}/{}/{}", shown.key, language, shown.form), cell_min.x + edt::em(10.0f),
+				cell_min.y + ImGui::GetFrameHeight() * 0.5f);
+		}
 	}
 	ImGui::PopID();
 }

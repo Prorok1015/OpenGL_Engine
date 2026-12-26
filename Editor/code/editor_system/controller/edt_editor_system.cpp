@@ -967,7 +967,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		asset_ports.manifest_data = &data.require<prj::project_context>().data;
 		asset_ports.is_open_with_unsaved_changes = [this](const res::tag& tag) {
 			const res::tag& editor_copy = m_state.editor_tag;
-			return edt::is_open_with_unsaved_changes(m_context->documents().find_by_source(tag), m_context->documents().scene(),
+			return (m_strings && m_strings->has_unsaved(tag)) || edt::is_open_with_unsaved_changes(
+				m_context->documents().find_by_source(tag), m_context->documents().scene(),
 				editor_copy.is_valid() && editor_copy.relative() == tag.relative());
 		};
 		m_asset_component = std::make_unique<asset_component>(std::move(asset_ports));

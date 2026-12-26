@@ -37,32 +37,44 @@ namespace
 
 std::string edt::strings_exchange::parse_table(const project_tables& project, const table_file& file, table& out)
 {
-				if (std::ranges::count(project.tables, file.file, &table_file::file) > 1) {
-			return std::format("{} is named more than once by the manifest: a table is of one language",
-				shown(file.file.string()));
+	out.language = file.language;
+	out.file = file.file;
+	out.text = &file.text;
+	std::string why;
+	const auto refuse = [&why](std::string reason) {
+		if (why.empty()) why = std::move(reason);
+	};
+	if (std::ranges::count(project.tables, file.file, &table_file::file) > 1) {
+		refuse(std::format("{} is named more than once by the manifest: a table is of one language", shown(file.file.string())));
+	}
+	if (!file.error.empty()) {
+		refuse(shown(file.error));
+		return why;
+	}
+	boost::system::error_code ec;
+	json::value root = json::parse(file.text, ec);
+	if (ec || !root.is_object()) {
+		refuse(std::format("{} is not a JSON object", shown(file.file.string())));
+		return why;
+	}
+	if (has_infinite_number(root)) {
+		refuse(std::format("{} holds a number too large", shown(file.file.string())));
+		return why;
+	}
+	if (root.as_object().contains("__parent")) {
+		refuse(std::format("{} has a __parent: the strings it inherits would be lost or copied", shown(file.file.string())));
+	}
+	out.root = std::move(root.as_object());
+	if (const json::value* strings = out.root.if_contains("strings");
+		strings && !desc::json_codec<loc::string_table_entries>::from_json(out.strings, *strings)) {
+		refuse(std::format("{}: \"strings\" is not an object", shown(file.file.string())));
+	}
+	if (const json::value* notes = out.root.if_contains("notes"); notes && notes->is_object()) {
+		for (const auto& note : notes->as_object()) {
+			if (note.value().is_string()) out.notes.emplace(note.key(), note.value().as_string().c_str());
 		}
-		if (!file.error.empty()) return shown(file.error);
-		boost::system::error_code ec;
-		json::value root = json::parse(file.text, ec);
-		if (ec || !root.is_object()) return std::format("{} is not a JSON object", shown(file.file.string()));
-		if (has_infinite_number(root)) return std::format("{} holds a number too large", shown(file.file.string()));
-		if (root.as_object().contains("__parent")) {
-			return std::format("{} has a __parent: the strings it inherits would be lost or copied", shown(file.file.string()));
-		}
-				out.language = file.language;
-		out.file = file.file;
-		out.text = &file.text;
-		out.root = std::move(root.as_object());
-		if (const json::value* strings = out.root.if_contains("strings");
-			strings && !desc::json_codec<loc::string_table_entries>::from_json(out.strings, *strings)) {
-			return std::format("{}: \"strings\" is not an object", shown(file.file.string()));
-		}
-		if (const json::value* notes = out.root.if_contains("notes"); notes && notes->is_object()) {
-			for (const auto& note : notes->as_object()) {
-				if (note.value().is_string()) out.notes.emplace(note.key(), note.value().as_string().c_str());
-			}
-		}
-		return {};
+	}
+	return why;
 }
 
 std::string edt::strings_exchange::parse_tables(const project_tables& project, std::string_view language, std::vector<table>& out)

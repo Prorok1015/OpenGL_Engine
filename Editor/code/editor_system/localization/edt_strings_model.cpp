@@ -20,12 +20,10 @@ void edt::strings_model::load(strings_exchange::project_tables project, std::vec
 	}
 	for (const strings_exchange::table_file& file : m_project.tables) {
 		strings_exchange::table read;
-		std::string why = strings_exchange::parse_table(m_project, file, read);
-		if (why.empty() && std::ranges::find(read_only, file.file) != read_only.end()) {
-			why = std::format("{} is not a file of the project to write", strings_exchange::shown(file.file.string()));
+		read.refused = strings_exchange::parse_table(m_project, file, read);
+		if (read.refused.empty() && std::ranges::find(read_only, file.file) != read_only.end()) {
+			read.refused = std::format("{} is not a file of the project to write", strings_exchange::shown(file.file.string()));
 		}
-		if (!why.empty()) m_read_only.emplace_back(file.language, std::move(why));
-		if (read.text == nullptr) continue;
 		m_saved.push_back(read.strings.entries);
 		m_tables.push_back(std::move(read));
 	}
@@ -33,10 +31,44 @@ void edt::strings_model::load(strings_exchange::project_tables project, std::vec
 
 std::string edt::strings_model::read_only_reason(std::string_view language) const
 {
-	const auto found = std::ranges::find(m_read_only, language, &std::pair<std::string, std::string>::first);
-	if (found != m_read_only.end()) return found->second;
-	const bool has_table = std::ranges::any_of(m_tables, [&](const strings_exchange::table& each) { return each.language == language; });
-	return has_table ? std::string{} : std::string{ "the manifest names no table of this language" };
+	std::string why = "the manifest names no table of this language";
+	for (const strings_exchange::table& each : m_tables) {
+		if (each.language != language) continue;
+		if (each.refused.empty()) return {};
+		why = each.refused;
+	}
+	return why;
+}
+
+const edt::strings_exchange::table* edt::strings_model::target(std::string_view language, const std::string& key) const
+{
+	// table_for only reads; the tables are not changed through what it gives here.
+	auto& tables = const_cast<std::vector<strings_exchange::table>&>(m_tables);
+	return strings_exchange::table_for(tables, base(), language, key);
+}
+
+std::string edt::strings_model::read_only_reason(std::string_view language, const std::string& key) const
+{
+	const strings_exchange::table* into = target(language, key);
+	if (!into) return "the manifest names no table of this language";
+	if (!into->refused.empty()) return into->refused;
+	if (into->strings.unreadable.contains(key)) return "the table has an entry of this key it cannot read: fix it in the file";
+	return {};
+}
+
+std::vector<std::string> edt::strings_model::refusals() const
+{
+	std::vector<std::string> out;
+	for (const strings_exchange::table& each : m_tables) {
+		if (!each.refused.empty()) out.push_back(each.refused);
+	}
+	return out;
+}
+
+res::tag edt::strings_model::file_of(std::string_view language, const std::string& key) const
+{
+	const strings_exchange::table* into = target(language, key);
+	return into ? into->file : res::tag{};
 }
 
 std::vector<std::string> edt::strings_model::keys() const
@@ -44,6 +76,7 @@ std::vector<std::string> edt::strings_model::keys() const
 	std::set<std::string> out;
 	for (const strings_exchange::table& each : m_tables) {
 		for (const auto& [key, entry] : each.strings.entries) out.insert(key);
+		for (const auto& [key, value] : each.strings.unreadable) out.insert(key);
 	}
 	return { out.begin(), out.end() };
 }
@@ -111,9 +144,8 @@ bool edt::strings_model::mismatched(std::string_view language, const std::string
 
 std::string edt::strings_model::set(std::string_view language, const std::string& key, std::size_t form, const std::string& text)
 {
-	if (std::string why = read_only_reason(language); !why.empty()) return why;
+	if (std::string why = read_only_reason(language, key); !why.empty()) return why;
 	strings_exchange::table* into = strings_exchange::table_for(m_tables, base(), language, key);
-	if (into->strings.unreadable.contains(key)) return "the table has an entry of this key it cannot read: fix it in the file";
 
 	const auto found = into->strings.entries.find(key);
 	change step;
@@ -142,7 +174,7 @@ std::vector<res::tag> edt::strings_model::base_tables() const
 	std::vector<res::tag> out;
 	if (!read_only_reason(base()).empty()) return out;
 	for (const strings_exchange::table& each : m_tables) {
-		if (each.language == base()) out.push_back(each.file);
+		if (each.language == base() && each.refused.empty()) out.push_back(each.file);
 	}
 	return out;
 }
@@ -150,7 +182,11 @@ std::vector<res::tag> edt::strings_model::base_tables() const
 std::string edt::strings_model::add_key(const std::string& key, const std::string& base_text, bool plural_key, const res::tag& table)
 {
 	if (std::string why = read_only_reason(base()); !why.empty()) return why;
-	if (key.find_first_not_of(" \t\r\n") == std::string::npos) return "the key is empty";
+	if (key.empty()) return "the key is empty";
+	if (std::ranges::any_of(key, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == '\x7f'; })) {
+		return "the key has a line break, a tab or another control character";
+	}
+	if (key.front() == ' ' || key.back() == ' ') return "the key begins or ends with a space";
 	if (key.size() > k_max_new_key) return std::format("the key is longer than {} bytes", k_max_new_key);
 	for (const strings_exchange::table& each : m_tables) {
 		if (each.strings.entries.contains(key) || each.strings.unreadable.contains(key)) {
@@ -158,7 +194,7 @@ std::string edt::strings_model::add_key(const std::string& key, const std::strin
 		}
 	}
 	const auto into = std::ranges::find_if(m_tables, [&](const strings_exchange::table& each) {
-		return each.file == table && each.language == base();
+		return each.file == table && each.language == base() && each.refused.empty();
 	});
 	if (into == m_tables.end()) return "no table of the base language";
 

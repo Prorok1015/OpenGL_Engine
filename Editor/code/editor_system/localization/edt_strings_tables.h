@@ -44,6 +44,8 @@ namespace edt::strings_exchange
 		loc::string_table_entries strings;
 		std::map<std::string, std::string> notes;
 		std::set<std::string> changed;
+		// Not empty: why it is never written. It keeps its place among the tables of its language.
+		std::string refused = {};
 	};
 
 	struct changed_table
@@ -54,7 +56,7 @@ namespace edt::strings_exchange
 	};
 
 	// Empty, or why the file cannot be read and written back: unreadable, not a table, one with a __parent, or one the
-	// manifest names twice.
+	// manifest names twice. `out` gets what could be read even then.
 	std::string parse_table(const project_tables& project, const table_file& file, table& out);
 	// The tables of the base and of `language` only: a broken table of another one is not in the way.
 	std::string parse_tables(const project_tables& project, std::string_view language, std::vector<table>& out);

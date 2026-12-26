@@ -57,8 +57,10 @@ namespace edt
 		const std::string& title() const override { return m_title; }
 		const res::tag& source() const override { return m_manifest; }
 		bool is_dirty() const override { return m_model.dirty() || typed_differs(); }
-		// The file has edits that are not saved, the typing taken in.
-		bool has_unsaved(const res::tag& file);
+		// The file has edits that are not saved, or what is typed goes into it. Records nothing.
+		bool has_unsaved(const res::tag& file) const;
+		// Empty, or why the cell cannot be edited: its table, or that table open with edits elsewhere.
+		std::string read_only_reason(std::string_view language, const std::string& key) const;
 		std::uint64_t generation() const override { return m_generation; }
 		bool can_save() const override { return true; }
 		save_result save() override { return write(false); }
@@ -94,6 +96,8 @@ namespace edt
 		std::uint64_t m_generation = 1;
 		bool m_disk_changed = false;
 		bool m_manifest_changed = false;
+		// The manifest changed under unsaved edits: the tables are read again once they are saved.
+		bool m_manifest_stale = false;
 		bool m_conflicted = false;
 	};
 }

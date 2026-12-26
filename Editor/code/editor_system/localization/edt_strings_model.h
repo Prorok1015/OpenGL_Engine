@@ -23,8 +23,14 @@ namespace edt
 		const std::string& base() const { return m_project.base; }
 		// The base first, then as the manifest names them.
 		const std::vector<std::string>& languages() const { return m_languages; }
-		// Empty, or why the column of `language` cannot be edited.
+		// Empty, or why nothing of the column of `language` can be edited.
 		std::string read_only_reason(std::string_view language) const;
+		// Empty, or why the string of `key` cannot be: of the table it would be written into.
+		std::string read_only_reason(std::string_view language, const std::string& key) const;
+		// Why tables are not written, one line a table.
+		std::vector<std::string> refusals() const;
+		// The table the string of `key` is written into; an empty tag when the language has none.
+		res::tag file_of(std::string_view language, const std::string& key) const;
 		// The keys of all tables, in order of the alphabet.
 		std::vector<std::string> keys() const;
 		bool plural(const std::string& key) const;
@@ -77,6 +83,7 @@ namespace edt
 			std::string label;
 		};
 
+		const strings_exchange::table* target(std::string_view language, const std::string& key) const;
 		void apply(const change& step, const std::optional<loc::string_entry>& entry);
 		std::optional<loc::string_entry> saved_entry(std::size_t table, const std::string& key) const;
 
@@ -85,8 +92,6 @@ namespace edt
 		std::vector<strings_exchange::table> m_tables;
 		// The entries as the files have them, a table of m_tables each.
 		std::vector<loc::string_table> m_saved;
-		// Language and reason.
-		std::vector<std::pair<std::string, std::string>> m_read_only;
 		std::vector<change> m_done;
 		std::vector<change> m_undone;
 	};

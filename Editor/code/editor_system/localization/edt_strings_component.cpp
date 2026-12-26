@@ -39,7 +39,7 @@ void edt::strings_component::install(std::vector<registration>& out)
 	m_panel->set_open(false);
 	out.push_back(m_ports.context.panels().add({
 		.id = m_panel->get_id(), .title = m_panel->get_title(), .slot = dock_slot::floating, .open_by_default = false, .panel = m_panel }));
-	out.push_back(m_ports.context.asset_kinds().add({ .id = "string_tables", .suffix = "localization.desc", .icon = "[S]",
+	out.push_back(m_ports.context.asset_kinds().add({ .id = "string_tables", .suffix = "/localization.desc", .icon = "[S]",
 		.open = [this](editor_context&, const res::tag&) { open(); } }));
 	out.push_back(m_ports.context.actions().add({ .id = "localization.table", .label = "String Tables...", .menu_path = "Project",
 		.execute = no_args([this] { open(); }), .expose_as_tool = false, .category = cmd::agent_category::not_for_agents }));
@@ -145,7 +145,7 @@ void edt::strings_component::drop_dirty()
 
 bool edt::strings_component::has_unsaved(const res::tag& file) const
 {
-	strings_document* open_document = document();
+	const strings_document* open_document = document();
 	return open_document && open_document->has_unsaved(file);
 }
 

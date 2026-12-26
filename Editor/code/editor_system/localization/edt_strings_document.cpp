@@ -35,6 +35,7 @@ std::string edt::strings_document::reload()
 	watch();
 	m_disk_changed = false;
 	m_manifest_changed = false;
+	m_manifest_stale = false;
 	m_conflicted = false;
 	changed();
 	return {};
@@ -70,7 +71,12 @@ void edt::strings_document::tick()
 {
 	const bool manifest = std::exchange(m_manifest_changed, false);
 	// A save of its own is told too: only what differs from what was read or written counts.
-	if (!(std::exchange(m_disk_changed, false) && differs_from_disk()) && !manifest) return;
+	const bool differs = std::exchange(m_disk_changed, false) && differs_from_disk();
+	// Undone to clean under the banner: the files are read again.
+	if (!differs && !manifest && !(m_conflicted && !is_dirty())) return;
+	// Before the field closes for the banner: what it holds is an edit that can be undone.
+	flush();
+	m_manifest_stale = m_manifest_stale || manifest;
 	if (!is_dirty()) {
 		if (const std::string why = reload(); !why.empty()) egLOG_WARN("editor", "the string tables were not read again: {}", why);
 		return;
@@ -97,10 +103,18 @@ std::string edt::strings_document::flush()
 	return differs ? set(typed->language, typed->key, typed->form, typed->text) : std::string{};
 }
 
-bool edt::strings_document::has_unsaved(const res::tag& file)
+bool edt::strings_document::has_unsaved(const res::tag& file) const
 {
-	flush();
-	return m_model.dirty(file);
+	return m_model.dirty(file) || (typed_differs() && m_model.file_of(m_typed->language, m_typed->key) == file);
+}
+
+std::string edt::strings_document::read_only_reason(std::string_view language, const std::string& key) const
+{
+	std::string why = m_model.read_only_reason(language, key);
+	if (!why.empty() || !m_ports.edited_elsewhere) return why;
+	const res::tag file = m_model.file_of(language, key);
+	if (m_ports.edited_elsewhere(file)) why = std::format("{} has unsaved changes in another window", file.string());
+	return why;
 }
 
 std::string edt::strings_document::set(std::string_view language, const std::string& key, std::size_t form, const std::string& text)
@@ -189,5 +203,8 @@ edt::save_result edt::strings_document::write(bool over)
 	m_model.mark_saved(plan.files);
 	m_conflicted = false;
 	changed();
+	if (m_manifest_stale) {
+		if (const std::string why = reload(); !why.empty()) egLOG_WARN("editor", "the string tables were not read again: {}", why);
+	}
 	return save_result::ok();
 }

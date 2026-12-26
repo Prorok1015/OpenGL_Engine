@@ -283,4 +283,94 @@ BOOST_FIXTURE_TEST_CASE(ASaveFromAnOpenCellWritesIt_AndAMoveToAnotherCellKeepsEa
 	BOOST_CHECK(!document.is_dirty());
 }
 
+BOOST_AUTO_TEST_CASE(ARefusedBaseTableKeepsItsPlace_AndTheOthersStayEditable)
+{
+	edt::strings_exchange::project_tables tables;
+	tables.base = "en";
+	tables.languages = { "en", "ru" };
+	tables.tables.push_back({ "en", res::tag{ "res://a.en.desc" },
+		R"({"__type": "string_table_desc", "__parent": "res://p.desc", "language": "en", "strings": {"a": "A"}})" });
+	tables.tables.push_back({ "en", res::tag{ "res://b.en.desc" }, table("en", R"({"b": "B", "broken": 5})") });
+	tables.tables.push_back({ "ru", res::tag{ "res://a.ru.desc" }, table("ru", "{}") });
+	tables.tables.push_back({ "ru", res::tag{ "res://b.ru.desc" }, table("ru", "{}") });
+	edt::strings_model model;
+	model.load(tables, {});
+
+	BOOST_CHECK(model.value("en", "a", k_other) == "A");
+	BOOST_CHECK(model.file_of("ru", "b") == res::tag{ "res://b.ru.desc" });
+	BOOST_CHECK(model.read_only_reason("en").empty());
+	BOOST_CHECK(!model.set("en", "a", k_other, "x").empty());
+	BOOST_CHECK(model.set("en", "b", k_other, "x").empty());
+	BOOST_CHECK(!model.read_only_reason("en", "broken").empty());
+	BOOST_CHECK(model.base_tables() == std::vector<res::tag>{ res::tag{ "res://b.en.desc" } });
+}
+
+BOOST_AUTO_TEST_CASE(AKeyNobodyCouldTypeAgainIsRefused)
+{
+	edt::strings_model model;
+	model.load(project(), {});
+	const res::tag into = model.base_tables().at(0);
+	for (const std::string& key : { std::string("x\ny"), std::string("\x01"), std::string("a\0b", 3), std::string("tail "),
+			std::string(" head") }) {
+		BOOST_CHECK(!model.add_key(key, "x", false, into).empty());
+	}
+	BOOST_CHECK(!model.dirty());
+}
+
+BOOST_FIXTURE_TEST_CASE(WhatIsTypedOutlivesAChangeOnDisk_AndAskingDoesNotRecordIt, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	const res::tag russian_tag{ "res://locale/ui.ru.strings.desc" };
+	document.type("ru", "play", k_other, "Halfway");
+	BOOST_CHECK(document.has_unsaved(russian_tag));
+	BOOST_CHECK(!document.has_unsaved(res::tag{ "res://locale/ui.en.strings.desc" }));
+	BOOST_CHECK(!document.model().dirty());
+
+	write_text(res_root / "locale" / "ui.ru.strings.desc", table("ru", R"({"play": "Theirs"})"));
+	rs->signal_changed(russian_tag);
+	pump();
+	document.tick();
+	BOOST_CHECK(document.conflicted());
+	BOOST_CHECK(document.model().value("ru", "play", k_other) == "Halfway");
+	BOOST_CHECK(document.undo());
+	document.tick();
+	rs->signal_changed(russian_tag);
+	pump();
+	document.tick();
+	BOOST_CHECK(!document.conflicted());
+	BOOST_CHECK(document.model().value("ru", "play", k_other) == "Theirs");
+}
+
+BOOST_FIXTURE_TEST_CASE(AManifestChangedUnderEditsIsReadAfterTheSave, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	BOOST_REQUIRE(document.set("ru", "play", k_other, "Играть").empty());
+	write_text(res_root / "locale" / "localization.desc", R"({"__type": "localization_desc", "base": "en", "languages": [
+		{"code": "en", "name": "English", "tables": ["res://locale/ui.en.strings.desc"]},
+		{"code": "ru", "name": "Russian", "tables": ["res://locale/ui.ru.strings.desc"]},
+		{"code": "de", "name": "Deutsch", "tables": []}]})");
+	rs->signal_changed(res::tag{ "res://locale/localization.desc" });
+	pump();
+	document.tick();
+	BOOST_REQUIRE(document.save().saved);
+	BOOST_CHECK_EQUAL(document.model().languages().size(), 3u);
+}
+
+BOOST_FIXTURE_TEST_CASE(ASavedCellStaysOpenForMoreTyping, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	panel_driver driver(document);
+	driver.click("play/ru/3");
+	driver.type("One");
+	BOOST_REQUIRE(document.save().saved);
+	driver.frames(2);
+	driver.type(" more");
+	BOOST_CHECK(document.is_dirty());
+	BOOST_REQUIRE(document.save().saved);
+	BOOST_CHECK(read_text(res_root / "locale" / "ui.ru.strings.desc").find("One more") != std::string::npos);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
