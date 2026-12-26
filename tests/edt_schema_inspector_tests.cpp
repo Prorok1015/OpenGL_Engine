@@ -249,6 +249,18 @@ BOOST_AUTO_TEST_CASE(AMultilineTextField_IsDrawnAsTextAndLeavesTheValueAlone)
 	BOOST_CHECK_EQUAL(std::string(value.at("text").as_string()), "first\nsecond");
 }
 
+BOOST_AUTO_TEST_CASE(TheArgumentsOfATextKey_AreAJsonField_NotRowsOfNumbers)
+{
+	const desc::type_schema* schema = descs->find_schema("text_key_desc");
+	BOOST_REQUIRE(schema != nullptr);
+	imgui_ctx imgui;
+	json::value value = json::parse(R"({"key":"cards","args":{"count":3,"name":"Ann"}})");
+	bool changed = true;
+	const drawn_list drawn = draw_twice(imgui, *schema, descs->schemas(), value, &changed);
+	BOOST_CHECK(widget_at(drawn, "/args") == ui::widget::json);
+	BOOST_CHECK(!changed);
+}
+
 BOOST_AUTO_TEST_CASE(DescribeWidget_PicksTheWidgetFromTheKind)
 {
 	const auto& schema = widget_schema();

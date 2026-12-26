@@ -152,12 +152,23 @@ namespace edt
 		}
 	}
 
+	void inspector_panel::transform_menu(const char* label, const char* pointer)
+	{
+		if (!m_field_menu) return;
+		if (schema_ui::label_right_clicked(label)) ImGui::OpenPopup(pointer);
+		if (ImGui::BeginPopup(pointer)) {
+			m_field_menu("transform", pointer);
+			ImGui::EndPopup();
+		}
+	}
+
 	bool inspector_panel::render_schema_component(const std::string& key, scn::prefab_desc::prefab_comp_node& comp, const desc::type_schema& schema)
 	{
 		const desc::schema_registry& registry = descs()->schemas();
 		auto ctx = make_schema_context(registry, [this](const std::string& label, boost::json::value& value) {
 			return render_generic_json_value(label, value);
 		}, m_map_state, m_asset_source ? m_asset_source() : nullptr, colors());
+		if (m_field_menu) ctx.field_menu = [this, &schema](std::string_view pointer) { m_field_menu(schema.name, pointer); };
 		const std::string parent_name = comp.parent_desc.is_valid() ? std::string{ comp.parent_desc.get_tag().view() } : std::string{};
 		return schema_ui::edit_component_marked(schema, registry, parent_json(key, comp), comp.overrides, parent_name, {},
 			[&](boost::json::value& shown, const schema_ui::field_origin& origin) {
@@ -225,6 +236,7 @@ namespace edt
 		auto ctx = make_schema_context(registry, [this](const std::string& label, boost::json::value& value) {
 			return render_generic_json_value(label, value);
 		}, m_map_state, m_asset_source ? m_asset_source() : nullptr, colors());
+		if (m_field_menu) ctx.field_menu = [this, &schema](std::string_view pointer) { m_field_menu(schema.name, pointer); };
 		if (offers_open_material(schema.name, m_owner != nullptr, static_cast<bool>(m_instance_hooks.open_material), "/material")) {
 			ctx.offers_open = [](std::string_view pointer) { return offers_open_material("mesh_node_desc", true, true, pointer); };
 			ctx.open_reference = [this, &key](std::string_view) {
@@ -305,8 +317,11 @@ namespace edt
 		if (transform_header()) {
 			bool transform_changed = false;
 			if (ImGui::DragFloat3("Position", &node.position.x, 0.01f)) transform_changed = true;
+			transform_menu("Position", "/position");
 			if (ImGui::DragFloat3("Rotation", &node.rotation.x, 0.5f))  transform_changed = true;
+			transform_menu("Rotation", "/rotation");
 			if (ImGui::DragFloat3("Scale",    &node.scale.x,    0.01f, 0.001f, 100.f)) transform_changed = true;
+			transform_menu("Scale", "/scale");
 			if (transform_changed) {
 				node.has_transform = true; // typed values, even 0/0/0, are the user's placement
 				changed = true;
@@ -434,8 +449,11 @@ namespace edt
 			oe::effective_transform(*m_owner, m_target, base, pos, rot, scl);
 			bool edited = false;
 			if (ImGui::DragFloat3("Position", &pos.x, 0.01f)) edited = true;
+			transform_menu("Position", "/position");
 			if (ImGui::DragFloat3("Rotation", &rot.x, 0.5f))  edited = true;
+			transform_menu("Rotation", "/rotation");
 			if (ImGui::DragFloat3("Scale",    &scl.x, 0.01f, 0.001f, 100.f)) edited = true;
+			transform_menu("Scale", "/scale");
 			if (edited) {
 				oe::write_transform(*m_owner, m_target, base, pos, rot, scl);
 				changed = true;
