@@ -289,6 +289,7 @@ namespace edt
 			ecs::run_mode mode = ecs::run_mode::play;
 			std::uint64_t frames_run = 0;
 			std::uint32_t pending_steps = 0;
+			std::uint64_t last_sound = 0;
 			scn::snapshot_report report{};
 			std::size_t bus_events = 0;
 			// The set's mail not delivered yet (#668): dropped, the outboxes and the external posts go with the worlds.

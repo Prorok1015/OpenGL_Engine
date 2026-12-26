@@ -14,6 +14,7 @@
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_directional_light_desc.h>
 #include <snk/scene/scn_input_actions_desc.h>
+#include <snk/scene/scn_strings_desc.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/render/rnd_material_migration.h>
 #include <snk/scene/scn_mesh_node_desc.h>
@@ -34,6 +35,7 @@
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_style.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/audio/aud_audio_source.h>
 
 scn::registration_scope::registration_scope(desc::desc_system& desc_sys, ecs_assembler& assembler)
 	: m_desc_sys(&desc_sys)
@@ -152,6 +154,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<ui_style_desc>(ui_style_desc::__type, true);
 	scope.desc<text_desc>(text_desc::__type, true);
 	scope.desc<text_effects_desc>(text_effects_desc::__type, true);
+	scope.desc<aud::audio_source_desc>(aud::audio_source_desc::__type, true);
 	scope.desc<skybox_desc>(skybox_desc::__type, true);
 	scope.desc<mesh_node_desc>(mesh_node_desc::__type);
 	scope.desc<object_desc>(object_desc::__type);
@@ -163,6 +166,12 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<animation_clip_desc>(animation_clip_desc::__type);
 	scope.desc<animation_collection_desc>(animation_collection_desc::__type);
 	scope.desc<input_actions_desc>(input_actions_desc::__type);
+	scope.schema(desc::schema_generator<loc::localization_language>::make("localization_language", 1, desc::schema_kind::structure));
+	scope.desc<loc::localization_desc>(loc::localization_desc::__type);
+	scope.desc<loc::string_table_desc>(loc::string_table_desc::__type);
+	// Documents, so the editor creates and opens them; `strings` is a custom field, described by its json_codec.
+	desc_sys.mark_document(loc::localization_desc::__type, desc::schema_generator<loc::localization_desc>::codec_fields());
+	desc_sys.mark_document(loc::string_table_desc::__type, desc::schema_generator<loc::string_table_desc>::codec_fields());
 	// A document (#1472): the editor opens a .anim.desc as data. The schemas of its list elements come first, and their
 	// custom fields (interp, data) are described by their codecs.
 	scope.schema(desc::schema_generator<timeline_track>::make("timeline_track", 1, desc::schema_kind::structure),
@@ -238,6 +247,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<ui_style_desc>(scope, ui_style_desc::__type, assemble_ui_style);
 	simple_spawner<text_desc>(scope, text_desc::__type, assemble_text);
 	simple_spawner<text_effects_desc>(scope, text_effects_desc::__type, assemble_text_effects);
+	simple_spawner<aud::audio_source_desc>(scope, aud::audio_source_desc::__type, aud::assemble_audio_source);
 	simple_spawner<skybox_desc>(scope, skybox_desc::__type, assemble_skybox);
 	simple_spawner<mesh_node_desc>(scope, mesh_node_desc::__type, assemble_mesh_node);
 	simple_spawner<object_desc>(scope, object_desc::__type, assemble_object);

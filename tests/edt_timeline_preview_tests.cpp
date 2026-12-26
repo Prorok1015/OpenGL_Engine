@@ -174,6 +174,13 @@ struct preview_fixture : test_util::scene_env
 		attach();
 	}
 
+	// What "+ Track" offers is read from the game layer's catalog; before open_level, whose worlds are the layer's.
+	void use_game_layer()
+	{
+		scn::register_engine_components(mgr->catalog());
+		mgr->set_game_layer(&mgr->create_layer());
+	}
+
 	void attach()
 	{
 		scn::attach_timeline_services(world(), { &*catalog, rs.get(), descs.get(), nullptr });
@@ -1165,6 +1172,7 @@ BOOST_AUTO_TEST_CASE(TheWindow_PublishesAtMostSoOftenDuringADrag_AndSpaceToggles
 // What "+ Track" offers is what a bind takes (#1991).
 BOOST_AUTO_TEST_CASE(EveryOfferedFieldOfANode_BindsAsATrack_AndATakenOneIsRefused)
 {
+	use_game_layer();
 	open_level();
 	scn::timeline_desc empty;
 	const auto nodes = edt::timeline_targets(services, "w0", { k_card }, empty);
@@ -1209,6 +1217,7 @@ BOOST_AUTO_TEST_CASE(EveryOfferedFieldOfANode_BindsAsATrack_AndATakenOneIsRefuse
 BOOST_AUTO_TEST_CASE(AColourTrackOfAMaterial_StartsFromWhatIsDrawnNow)
 {
 	std::ofstream(content / "red.desc", std::ios::binary) << R"({"__type":"material_desc","__version":2,"uniforms":{"albedo":[1,0,0,1]}})";
+	use_game_layer();
 	open_level();
 	const auto red = rs->require_sync<scn::material_desc>(res::tag::make("red.desc"));
 	BOOST_REQUIRE(red.is_ready());
@@ -1235,6 +1244,7 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 		"fragment":"res://shaders/scene.frag","parameters":[{"name":"emissive","type":"color","default":[0.5,0,0,1]}]})";
 	std::ofstream(content / "textured.desc", std::ios::binary) << R"({"__type":"material_desc","__version":2,"shader":"res://glow.shader.desc",
 		"defines":["USE_TXM_AS_DIFFUSE"],"uniforms":{"albedo":[1,0,0,1],"emissive":[0,1,0],"shininess":8}})";
+	use_game_layer();
 	open_level();
 	desc::schema_registry resolve;
 	const auto binding = desc::bind_runtime(desc::parse_type_schema(json::parse(R"json({
@@ -1370,6 +1380,7 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 
 BOOST_AUTO_TEST_CASE(TheOffer_IsOfTheObjectThatPlays_AndRefusedInPlayAndUnderAnotherPreview)
 {
+	use_game_layer();
 	open_level(true, false, R"({"__id":"00000000000000b1","name":""})");
 	bool playing = false;
 	edt::timeline_node_preview live(services, [&playing] { return playing; });
@@ -1403,6 +1414,7 @@ BOOST_AUTO_TEST_CASE(TheOffer_IsOfTheObjectThatPlays_AndRefusedInPlayAndUnderAno
 BOOST_AUTO_TEST_CASE(TheInspectorsAnimateItem_AddsTheTrack_UnlessTheClipIsReadOnly)
 {
 	std::ofstream(content / "child.anim.desc", std::ios::binary) << R"({"__type":"timeline_desc","__parent":"res://flip.anim.desc"})";
+	use_game_layer();
 	open_level();
 	edt::desc_file_layout layout;
 	layout.top_layer = [this] { return content; };
@@ -1446,6 +1458,70 @@ BOOST_AUTO_TEST_CASE(TheInspectorsAnimateItem_AddsTheTrack_UnlessTheClipIsReadOn
 			BOOST_TEST(json::serialize(document.own()).find("scn.directional_light") != std::string::npos);
 		}
 	}
+}
+
+// A preview shows the unsaved clip from memory:// only: nothing of the project is written, so no mirror can be in the
+// usage index, a package or the recent files.
+BOOST_AUTO_TEST_CASE(PreviewingAnEditedClip_WritesNoFileOfTheProject_AndClosingTheWindowFreesItsMirrors)
+{
+	open_level();
+	edt::desc_file_layout layout;
+	layout.top_layer = [this] { return content; };
+	layout.layers = [this] { return std::vector<fs::path>{ content }; };
+	layout.open_level_files = [] { return std::vector<std::string>{}; };
+	edt::data_document document(services, layout);
+	BOOST_REQUIRE(document.open(res::tag::make("flip.anim.desc")).opened);
+	edt::timeline_node_preview live(services, {});
+	edt::timeline_window_panel panel(document, services, edt::document_id{ 7 });
+	const auto bytes = [&document] { return bytes_of_text(json::serialize(document.own())); };
+	panel.set_preview_port({ &live, [] { return std::optional{ k_on_card }; }, bytes, {} });
+	const auto files = [this] {
+		std::vector<std::string> out;
+		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(content)) out.push_back(entry.path().generic_string());
+		std::ranges::sort(out);
+		return out;
+	};
+	const std::vector<std::string> files_before = files();
+	const std::string clip_before = read_file(content / "flip.anim.desc");
+
+	frames_of_imgui imgui;
+	const auto draw = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			ImGui::NewFrame();
+			panel.render();
+			ImGui::EndFrame();
+		}
+	};
+	draw(2);
+	BOOST_REQUIRE(live.start(7, k_on_card, bytes(), 0.0f) == "");
+	draw(2);
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		shown.as_object()["duration"] = 2.0;
+		return true;
+	}));
+	draw(3);
+	BOOST_TEST(mirrors(*ram) >= 1u);
+
+	panel.set_open(false);
+	draw(2);
+	BOOST_TEST(!live.status_of(7).active);
+	BOOST_TEST(mirrors(*ram) == 0u);
+	BOOST_TEST((read_file(content / "flip.anim.desc") == clip_before));
+	BOOST_TEST((files() == files_before));
+}
+
+BOOST_AUTO_TEST_CASE(ProblemsOfAPreviewMirror_AreNoRows)
+{
+	open_level();
+	edt::timeline_node_preview live(services, {});
+	const std::string clip = R"({"__type":"timeline_desc","duration":1.0,"tracks":[
+		{"target":[],"component":"no.such","path":"/x","type":"float","times":[0.0],"values":[1]}]})";
+	BOOST_REQUIRE(live.start(1, k_on_card, bytes_of_text(clip), 0.0f) == "");
+	frame(0.0f);
+	std::vector<scn::timeline_player_problem> found = scn::timeline_player_problems(world());
+	BOOST_REQUIRE(!found.empty());
+	edt::drop_mirror_problems(found);
+	BOOST_TEST(found.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

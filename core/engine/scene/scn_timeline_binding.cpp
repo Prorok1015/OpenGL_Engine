@@ -1,6 +1,7 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include "scn_timeline_binding_detail.h"
+#include "scn_timeline_sample_detail.h"
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_base.hpp>
@@ -26,6 +27,7 @@
 #include <atomic>
 #include <cmath>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <format>
 #include <limits>
@@ -45,10 +47,29 @@ namespace json = boost::json;
 
 struct scn::bound_timeline
 {
+	// What a track writes, resolved once per clip and world: the same for every binding of the clip.
+	struct track_info
+	{
+		const component_entry* entry = nullptr;
+		// Enum and tag tracks: the field's ops and where the structure holding it starts (component_entry::patch_field).
+		const desc::field_ops* leaf = nullptr;
+		std::size_t target = 0;
+		std::uint32_t parent_offset = desc::k_not_animatable;
+		std::uint32_t offset = desc::k_not_animatable;
+		std::uint8_t trs_bit = 0;
+		// A track of the pseudo-component "material": its slot of material_params_override (#1473).
+		std::uint8_t material_slot = 0;
+		bool trs = false;
+		bool material = false;
+		bool blob = false;
+		bool disabled = false;
+		// The JSON of each key of an enum or tag track.
+		std::vector<json::value> step_values;
+	};
+
 	// A distinct `target` of the timeline: tracks of one node share it, so a spawn looks each node up once.
 	struct target_state
 	{
-		std::vector<std::uint64_t> ids;
 		entt::entity entity = entt::null;
 		// The node_index::spawn_generation the entity was looked up at.
 		std::uint64_t looked_at = std::numeric_limits<std::uint64_t>::max();
@@ -56,15 +77,23 @@ struct scn::bound_timeline
 
 	struct track_state
 	{
+		// In the clip_table the binding holds.
+		const track_info* info = nullptr;
+		// Where the track writes; parked while the node or its component is missing.
+		entt::sparse_set* pool = nullptr;
+		entt::entity entity = entt::null;
+		bool parked = true;
 		bool disabled = false;
-
-		// Resolved once per bind of the timeline: what the track writes.
-		const component_entry* entry = nullptr;
-		bool trs = false;
-		std::uint8_t trs_bit = 0;
-		// A track of the pseudo-component "material": its slot of material_params_override (#1473).
-		bool material = false;
-		std::uint8_t material_slot = 0;
+		bool material_wrote = false;
+		// A transition's start value (detail::begin_blend_bases): read on the track's first weighted write, x, y, z, w of a
+		// quat. `base_checked`: that write came, `from_base`: its field had a value to take.
+		bool base_checked = false;
+		bool from_base = false;
+		std::size_t hint = 0;
+		std::array<float, 4> base{};
+		// The track of the clip left that writes the field too (its index there): while it writes, the field blends from
+		// it; once it parks or goes off, the field takes its start value then.
+		std::size_t base_partner = std::numeric_limits<std::size_t>::max();
 		// The material the check "does it draw with the parameter at all" was made against: made again when the object gets
 		// another (a reload, another mlt_desc) or its material is edited (material_desc_component::dirty).
 		// Weak: a track does not keep an unloaded material alive.
@@ -74,37 +103,55 @@ struct scn::bound_timeline
 		std::uint64_t checked_reads = 0;
 		// What this track wrote last: a rebind without it takes the slot off only if no one wrote it since.
 		glm::vec4 material_last{ 0.0f };
-		bool material_wrote = false;
-		bool blob = false;
-		std::uint32_t offset = desc::k_not_animatable;
-		std::size_t target = 0;
-		// Enum and tag tracks: the field's ops and where the structure holding it starts (component_entry::patch_field).
-		const desc::field_ops* leaf = nullptr;
-		std::uint32_t parent_offset = desc::k_not_animatable;
-		// The JSON of each key of an enum or tag track, and the descs a desc_ref track's keys name, loaded at the bind.
-		std::vector<json::value> step_values;
-		std::vector<res::res_handle<desc::desc_base>> held;
-
-		// Where the track writes; parked while the node or its component is missing.
-		bool parked = true;
-		entt::entity entity = entt::null;
-		entt::sparse_set* pool = nullptr;
-
-		std::size_t hint = 0;
-		// A transition's start value (detail::begin_blend_bases): read on the track's first weighted write, x, y, z, w of a
-		// quat. `base_checked`: that write came, `from_base`: its field had a value to take.
-		bool base_checked = false;
-		bool from_base = false;
-		std::array<float, 4> base{};
-		// The track of the clip left that writes the field too (its index there): while it writes, the field blends from
-		// it; once it parks or goes off, the field takes its start value then.
-		std::size_t base_partner = std::numeric_limits<std::size_t>::max();
 		// Enum and tag tracks: the key last written, and the entity in `shadow` whose component holds what that write left in
 		// the field, to see without allocating that someone else changed it.
 		std::size_t last_key = std::numeric_limits<std::size_t>::max();
 		entt::entity shadow = entt::null;
 		entt::sparse_set* shadow_pool = nullptr;
 	};
+
+	// Transform tracks of one node that follow each other, as the clips of a skeleton have them. A frame that writes whole
+	// values and keeps none (no blend, no preview) reads only this, not the track_state of each: with many skeletons those
+	// do not fit the cache.
+	struct pose_run
+	{
+		entt::entity entity = entt::null;
+		std::uint32_t first = 0;
+		std::uint8_t count = 0;
+		// The tracks have the same times: one look for the segment serves them all.
+		bool same_times = false;
+		// Every track of the run is placed on `entity` since the last spawn.
+		bool live = false;
+		std::array<std::uint8_t, 3> channels{};
+		std::array<std::uint32_t, 3> hints{};
+	};
+
+	// A clip resolved against a catalog. The bindings of the clip in one world share it and own it together: the last one
+	// to go takes it along. Nothing of a single binding belongs here.
+	struct clip_table
+	{
+		// Held, so the address stays the clip's own while the table lives: a reloaded clip is another object.
+		std::shared_ptr<const timeline_desc> timeline;
+		const component_catalog* catalog = nullptr;
+		std::uint64_t catalog_version = 0;
+		std::uint64_t layer_generation = 0;
+		std::uint64_t material_generation = 0;
+		bool with_descs = false;
+		bool with_resources = false;
+		// A track of the pseudo-component "material": only such a clip minds the generation above.
+		bool has_material = false;
+
+		std::vector<track_info> tracks;
+		// The node ids of each distinct target.
+		std::vector<std::vector<std::uint64_t>> targets;
+		std::vector<pose_run> runs;
+		std::vector<timeline_bind_error> errors;
+		// What the keys of desc_ref tracks name: each binding loads and holds them itself.
+		std::vector<res::tag> refs;
+	};
+
+	// In the world's ctx: the tables its bindings hold now.
+	struct clip_tables;
 
 	// Where a value a preview overwrites lives: one per entity and field, or per channel of its local_transform.
 	struct kept_key
@@ -132,6 +179,7 @@ struct scn::bound_timeline
 	~bound_timeline();
 
 	std::shared_ptr<const timeline_desc> timeline;
+	std::shared_ptr<const clip_table> table;
 	std::uint64_t layer_generation = 0;
 	// The world's material_params_state::generation at the bind: another material compiler binds again (#1473).
 	std::uint64_t material_generation = 0;
@@ -143,7 +191,14 @@ struct scn::bound_timeline
 	entt::entity root = entt::null;
 	std::vector<target_state> targets;
 	std::vector<track_state> tracks;
+	std::vector<pose_run> runs;
+	// The node_index::spawn_generation the runs are live for.
+	std::uint64_t runs_placed_at = std::numeric_limits<std::uint64_t>::max();
 	std::vector<timeline_bind_error> errors;
+	// The descs the keys of desc_ref tracks name.
+	std::vector<res::res_handle<desc::desc_base>> loaded_refs;
+	// The path of the target looked up last: one buffer for all of them.
+	std::vector<std::uint64_t> lookup_path;
 	desc::desc_system* descs = nullptr;
 	bool keep_originals = false;
 	// A transition of the player (detail::begin_blend_bases): a weighted write blends from the field's start value, of
@@ -162,6 +217,9 @@ struct scn::bound_timeline
 namespace
 {
 	using track_state = scn::bound_timeline::track_state;
+	using track_info = scn::bound_timeline::track_info;
+	using clip_table = scn::bound_timeline::clip_table;
+	using pose_run = scn::bound_timeline::pose_run;
 	using kept_key = scn::bound_timeline::kept_key;
 	using kept_store = scn::bound_timeline::kept_store;
 
@@ -315,6 +373,13 @@ namespace
 		std::unique_ptr<kept_store> store;
 	};
 }
+
+struct scn::bound_timeline::clip_tables
+{
+	std::unordered_map<const timeline_desc*, std::weak_ptr<const clip_table>> by_clip;
+	// The size at which the entries of tables that are gone are dropped.
+	std::size_t sweep_at = 16;
+};
 
 struct scn::bound_timeline::kept_store
 {
@@ -659,24 +724,65 @@ namespace
 
 	constexpr std::size_t k_no_key = std::numeric_limits<std::size_t>::max();
 
-	void fail(scn::bound_timeline& bound, std::size_t index, std::string_view field, std::string reason)
+	void log_off(const scn::timeline_bind_error& error)
 	{
-		track_state& state = bound.tracks[index];
-		state.disabled = true;
-		scn::timeline_bind_error error{ index, std::format("/tracks/{}{}", index, field), std::move(reason) };
-		egLOG_WARN("timeline", "track {} of a timeline is off: {} ({})", index, error.reason, error.pointer);
-		bound.errors.push_back(std::move(error));
+		egLOG_WARN("timeline", "track {} of a timeline is off: {} ({})", error.track, error.reason, error.pointer);
 	}
 
-	std::size_t target_of(scn::bound_timeline& bound, std::vector<std::uint64_t> ids)
+	void fail(scn::bound_timeline& bound, std::size_t index, std::string_view field, std::string reason)
 	{
-		for (std::size_t i = 0; i < bound.targets.size(); ++i) {
-			if (bound.targets[i].ids == ids) {
-				return i;
+		bound.tracks[index].disabled = true;
+		bound.errors.push_back({ index, std::format("/tracks/{}{}", index, field), std::move(reason) });
+		log_off(bound.errors.back());
+	}
+
+	// Each binding of the clip logs it (bind_all).
+	void fail(clip_table& table, std::size_t index, std::string_view field, std::string reason)
+	{
+		table.tracks[index].disabled = true;
+		table.errors.push_back({ index, std::format("/tracks/{}{}", index, field), std::move(reason) });
+	}
+
+	// What one bind works with: the ids of the track at hand, and the targets found so far by the hash of their ids.
+	struct bind_scratch
+	{
+		static constexpr std::uint32_t k_none = std::numeric_limits<std::uint32_t>::max();
+
+		std::vector<std::uint64_t> ids;
+		// A target per bucket, and for a target the one before it in its bucket.
+		std::vector<std::uint32_t> buckets;
+		std::vector<std::uint32_t> before;
+		std::size_t last = 0;
+
+		explicit bind_scratch(std::size_t tracks) : buckets(std::bit_ceil(tracks + 1), k_none) {}
+
+		std::uint32_t& bucket()
+		{
+			std::uint64_t seed = ids.size();
+			for (const std::uint64_t id : ids) {
+				seed = (seed ^ id) * 0x9e3779b97f4a7c15ull;
+				seed ^= seed >> 32;
+			}
+			return buckets[static_cast<std::size_t>(seed) & (buckets.size() - 1)];
+		}
+	};
+
+	std::size_t target_of(clip_table& table, bind_scratch& scratch)
+	{
+		// The tracks of a node usually follow each other.
+		if (!table.targets.empty() && table.targets[scratch.last] == scratch.ids) {
+			return scratch.last;
+		}
+		std::uint32_t& head = scratch.bucket();
+		for (std::uint32_t at = head; at != bind_scratch::k_none; at = scratch.before[at]) {
+			if (table.targets[at] == scratch.ids) {
+				return scratch.last = at;
 			}
 		}
-		bound.targets.push_back({ std::move(ids) });
-		return bound.targets.size() - 1;
+		scratch.last = table.targets.size();
+		table.targets.push_back(scratch.ids);
+		scratch.before.push_back(std::exchange(head, static_cast<std::uint32_t>(scratch.last)));
+		return scratch.last;
 	}
 
 	// Reported, the track stays on.
@@ -688,27 +794,26 @@ namespace
 	}
 
 	// The schema part: what the track's component and path are, checked against the track's type.
-	void resolve_track(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx, std::size_t index)
+	void resolve_track(clip_table& table, const scn::timeline_bind_context& ctx, bind_scratch& scratch, std::size_t index)
 	{
 		const scn::timeline_track& track = ctx.timeline->tracks[index];
-		track_state& state = bound.tracks[index];
+		track_info& state = table.tracks[index];
 		if (track.invalid) {
 			// The load already warned about it.
 			state.disabled = true;
-			bound.errors.push_back({ index, std::format("/tracks/{}", index), "the track has a problem the load reported" });
+			table.errors.push_back({ index, std::format("/tracks/{}", index), "the track has a problem the load reported" });
 			return;
 		}
-		std::vector<std::uint64_t> ids;
-		ids.reserve(track.target.size());
+		scratch.ids.clear();
 		for (std::size_t i = 0; i < track.target.size(); ++i) {
 			const std::optional<std::uint64_t> id = desc::parse_node_id(track.target[i]);
 			if (!id) {
-				fail(bound, index, std::format("/target/{}", i), std::format("'{}' is no node id", track.target[i]));
+				fail(table, index, std::format("/target/{}", i), std::format("'{}' is no node id", track.target[i]));
 				return;
 			}
-			ids.push_back(*id);
+			scratch.ids.push_back(*id);
 		}
-		state.target = target_of(bound, std::move(ids));
+		state.target = target_of(table, scratch);
 
 		if (track.component == scn::transform_pseudo_component) {
 			state.trs = true;
@@ -719,7 +824,7 @@ namespace
 			} else if (track.path == "/scale" && track.type == scn::timeline_value_type::vec3) {
 				state.trs_bit = scn::k_trs_scale;
 			} else {
-				fail(bound, index, "/path", std::format("a transform track is /position (vec3), /rotation (quat) or /scale (vec3), not {}", track.path));
+				fail(table, index, "/path", std::format("a transform track is /position (vec3), /rotation (quat) or /scale (vec3), not {}", track.path));
 			}
 			return;
 		}
@@ -727,19 +832,19 @@ namespace
 			state.material = true;
 			const std::optional<scn::material_param_slot> param = scn::material_param_of(track.path);
 			if (!param) {
-				fail(bound, index, "/path", std::format("a material track is /uniforms/albedo or /uniforms/emissive (color), /uniforms/shininess or /uniforms/alpha_cutoff (float), not {}: a material's own parameters come with #1461", track.path));
+				fail(table, index, "/path", std::format("a material track is /uniforms/albedo or /uniforms/emissive (color), /uniforms/shininess or /uniforms/alpha_cutoff (float), not {}: a material's own parameters come with #1461", track.path));
 				return;
 			}
 			const bool color_slot = param->type == scn::timeline_value_type::color;
 			if (track.type != param->type && !(color_slot && track.type == scn::timeline_value_type::vec4)) {
-				fail(bound, index, "/type", std::format("'{}' of a material is a {}, the track's keys do not fit it", track.path, color_slot ? "color" : "float"));
+				fail(table, index, "/type", std::format("'{}' of a material is a {}, the track's keys do not fit it", track.path, color_slot ? "color" : "float"));
 				return;
 			}
 			if (ctx.registry) {
 				if (const auto* layout = ctx.registry->ctx().find<scn::material_params_layout>(); layout && layout->state && !layout->state->phong) {
 					// Refused for now: the engine's compiler coming back (a new generation) must rebind it.
-					bound.has_material = true;
-					fail(bound, index, "/component", "the world's materials are made by a module's material compiler: in v1 an object's own material parameters are drawn only with the engine's phong_params (EPIC-83 section 7)");
+					table.has_material = true;
+					fail(table, index, "/component", "the world's materials are made by a module's material compiler: in v1 an object's own material parameters are drawn only with the engine's phong_params (EPIC-83 section 7)");
 					return;
 				}
 			}
@@ -747,7 +852,7 @@ namespace
 			// The derived component's entry: a preview keeps its slots in the world's store, watched like any component. Only a
 			// preview needs it.
 			state.entry = ctx.catalog ? ctx.catalog->find(scn::material_params_override_name) : nullptr;
-			bound.has_material = true;
+			table.has_material = true;
 			return;
 		}
 
@@ -755,7 +860,7 @@ namespace
 		state.entry = field.entry;
 		state.blob = field.blob;
 		if (!field.reason.empty()) {
-			fail(bound, index, field.at, field.reason);
+			fail(table, index, field.at, field.reason);
 			return;
 		}
 		if (!scn::is_written_through_entry(track.type)) {
@@ -769,7 +874,7 @@ namespace
 			state.step_values.reserve(track.enums.size());
 			for (std::size_t i = 0; i < track.enums.size(); ++i) {
 				if (field.leaf->enumeration && !field.leaf->enumeration->find(track.enums[i])) {
-					fail(bound, index, std::format("/enums/{}", i), std::format("'{}' is no value of {}", track.enums[i], field.leaf->enumeration->name));
+					fail(table, index, std::format("/enums/{}", i), std::format("'{}' is no value of {}", track.enums[i], field.leaf->enumeration->name));
 					return;
 				}
 				state.step_values.emplace_back(std::string_view(track.enums[i]));
@@ -780,7 +885,7 @@ namespace
 		for (const res::tag& tag : track.tags) {
 			state.step_values.emplace_back(tag.view());
 			if (field.kind == desc::field_kind::desc_ref && ctx.resources && tag.is_valid()) {
-				state.held.push_back(ctx.resources->require<desc::desc_base>(tag));
+				table.refs.push_back(tag);
 			}
 		}
 	}
@@ -799,11 +904,13 @@ namespace
 		if (!reg.valid(ctx.root)) {
 			return state.entity;
 		}
-		if (state.ids.empty()) {
+		const std::vector<std::uint64_t>& ids = bound.table->targets[target];
+		if (ids.empty()) {
 			state.entity = ctx.root;
 		} else if (const auto* root_id = reg.try_get<scn::node_id_component>(ctx.root)) {
-			std::vector<std::uint64_t> path = root_id->path;
-			path.insert(path.end(), state.ids.begin(), state.ids.end());
+			std::vector<std::uint64_t>& path = bound.lookup_path;
+			path.assign(root_id->path.begin(), root_id->path.end());
+			path.insert(path.end(), ids.begin(), ids.end());
 			state.entity = scn::node_index::get(reg).find(path);
 		}
 		return state.entity;
@@ -812,11 +919,11 @@ namespace
 	entt::sparse_set* pool_of(entt::registry& reg, const track_state& state)
 	{
 		// A component without a C++ type lives in a pool of desc::dyn_blob under its own id: the same lookup finds it.
-		if (state.material) {
+		if (state.info->material) {
 			// A material track writes an object that draws a material: without one it waits, parked.
 			return reg.storage(entt::type_hash<scn::material_desc_component>::value());
 		}
-		return reg.storage(state.trs ? entt::type_hash<scn::local_transform>::value() : state.entry->id);
+		return reg.storage(state.info->trs ? entt::type_hash<scn::local_transform>::value() : state.info->entry->id);
 	}
 
 	void forget_place(track_state& state)
@@ -830,7 +937,7 @@ namespace
 	// Where a track writes this frame: its node (looked up again after a spawn) and the component on it. False: parked.
 	bool place(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx, std::uint64_t spawn, track_state& state)
 	{
-		const entt::entity entity = target_entity(bound, ctx, spawn, state.target);
+		const entt::entity entity = target_entity(bound, ctx, spawn, state.info->target);
 		if (entity != state.entity) {
 			const entt::entity before = state.entity;
 			forget_place(state);
@@ -839,8 +946,8 @@ namespace
 			state.base_checked = false;
 			state.from_base = false;
 			// A preview's values on the node the track left go back now, once no other track of the timeline writes it.
-			const bool still_written = std::ranges::any_of(bound.tracks, [before](const track_state& other) { return other.entity == before; });
-			if (before != entt::null && !bound.held.empty() && !still_written) {
+			if (before != entt::null && !bound.held.empty()
+				&& std::ranges::none_of(bound.tracks, [before](const track_state& other) { return other.entity == before; })) {
 				release_kept(bound, [before](const kept_key& key) { return key.entity == before; });
 			}
 		}
@@ -862,7 +969,7 @@ namespace
 	}
 
 	// Two tracks writing the same bytes of a node would take turns: the later one is off.
-	bool overlaps(const track_state& a, const scn::timeline_track& first, const track_state& b, const scn::timeline_track& second)
+	bool overlaps(const track_info& a, const scn::timeline_track& first, const track_info& b, const scn::timeline_track& second)
 	{
 		if (a.target != b.target || a.trs != b.trs || a.material != b.material) {
 			return false;
@@ -882,21 +989,136 @@ namespace
 		return a.offset < b.offset + scn::timeline_field_bytes(second.type) && b.offset < a.offset + scn::timeline_field_bytes(first.type);
 	}
 
-	void refuse_overlaps(scn::bound_timeline& bound, const scn::timeline_desc& timeline)
+	void refuse_overlaps(clip_table& table)
 	{
-		for (std::size_t later = 1; later < bound.tracks.size(); ++later) {
-			for (std::size_t earlier = 0; earlier < later && !bound.tracks[later].disabled; ++earlier) {
-				const track_state& first = bound.tracks[earlier];
-				if (first.disabled || !overlaps(first, timeline.tracks[earlier], bound.tracks[later], timeline.tracks[later])) {
-					continue;
-				}
-				fail(bound, later, "/path", std::format("'{}' of '{}' overlaps what /tracks/{}/path ('{}') writes on the same node",
-					timeline.tracks[later].path, timeline.tracks[later].component, earlier, timeline.tracks[earlier].path));
+		constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+		// The tracks that are on, chained by their node from the last to the first.
+		std::vector<std::size_t> last_of(table.targets.size(), none);
+		std::vector<std::size_t> before(table.tracks.size(), none);
+		for (std::size_t later = 0; later < table.tracks.size(); ++later) {
+			const track_info& state = table.tracks[later];
+			if (state.disabled) {
+				continue;
 			}
+			std::size_t first = none;
+			for (std::size_t earlier = last_of[state.target]; earlier != none; earlier = before[earlier]) {
+				if (overlaps(table.tracks[earlier], table.timeline->tracks[earlier], state, table.timeline->tracks[later])) {
+					first = earlier;
+				}
+			}
+			if (first != none) {
+				fail(table, later, "/path", std::format("'{}' of '{}' overlaps what /tracks/{}/path ('{}') writes on the same node",
+					table.timeline->tracks[later].path, table.timeline->tracks[later].component, first, table.timeline->tracks[first].path));
+				continue;
+			}
+			before[later] = std::exchange(last_of[state.target], later);
+		}
+	}
+
+	void find_runs(clip_table& table)
+	{
+		const auto fits = [&](std::size_t index) {
+			return table.tracks[index].trs && !table.tracks[index].disabled && scn::detail::has_samples(table.timeline->tracks[index]);
+		};
+		for (std::size_t first = 0; first < table.tracks.size();) {
+			if (!fits(first)) {
+				++first;
+				continue;
+			}
+			pose_run run;
+			run.first = static_cast<std::uint32_t>(first);
+			run.same_times = true;
+			std::size_t next = first;
+			// No more than three: a node has three channels, and two tracks of one channel do not both stay on.
+			while (next < table.tracks.size() && run.count < run.hints.size() && fits(next) && table.tracks[next].target == table.tracks[first].target) {
+				run.same_times = run.same_times && table.timeline->tracks[next].times == table.timeline->tracks[first].times;
+				run.channels[run.count] = table.tracks[next].trs_bit;
+				++run.count;
+				++next;
+			}
+			table.runs.push_back(run);
+			first = next;
 		}
 	}
 
 	void check_material(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track);
+
+	bool writes_now(const track_state& other)
+	{
+		return !other.disabled && !other.parked && other.entity != entt::null;
+	}
+
+	// The table of the clip in this world: one that a binding holds already, or a new one.
+	std::shared_ptr<const clip_table> table_of(const scn::timeline_bind_context& ctx)
+	{
+		const std::uint64_t catalog_version = ctx.catalog ? ctx.catalog->version() : 0;
+		const std::uint64_t material_generation = material_generation_of(ctx.registry);
+		scn::bound_timeline::clip_tables* tables = ctx.registry ? &ctx.registry->ctx().emplace<scn::bound_timeline::clip_tables>() : nullptr;
+		if (tables) {
+			if (const auto it = tables->by_clip.find(ctx.timeline.get()); it != tables->by_clip.end()) {
+				std::shared_ptr<const clip_table> known = it->second.lock();
+				if (known && known->catalog == ctx.catalog && known->catalog_version == catalog_version && known->layer_generation == ctx.layer_generation
+					&& (!known->has_material || known->material_generation == material_generation)
+					&& known->with_descs == (ctx.descs != nullptr) && known->with_resources == (ctx.resources != nullptr)) {
+					return known;
+				}
+			}
+		}
+		// Not make_shared: the entry left in clip_tables would keep the memory of a table that is gone.
+		std::unique_ptr<clip_table> made = std::make_unique<clip_table>();
+		made->timeline = ctx.timeline;
+		made->catalog = ctx.catalog;
+		made->catalog_version = catalog_version;
+		made->layer_generation = ctx.layer_generation;
+		made->material_generation = material_generation;
+		made->with_descs = ctx.descs != nullptr;
+		made->with_resources = ctx.resources != nullptr;
+		made->tracks.resize(ctx.timeline->tracks.size());
+		bind_scratch scratch(made->tracks.size());
+		for (std::size_t i = 0; i < made->tracks.size(); ++i) {
+			resolve_track(*made, ctx, scratch, i);
+		}
+		refuse_overlaps(*made);
+		find_runs(*made);
+		std::shared_ptr<const clip_table> table = std::move(made);
+		if (tables) {
+			if (tables->by_clip.size() >= tables->sweep_at) {
+				std::erase_if(tables->by_clip, [](const auto& known) { return known.second.expired(); });
+				tables->sweep_at = std::max<std::size_t>(16, tables->by_clip.size() * 2);
+			}
+			tables->by_clip[ctx.timeline.get()] = table;
+		}
+		return table;
+	}
+
+	// Places the tracks and leaves the runs ready, so the first frame writes them in one pass already.
+	void place_all(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx)
+	{
+		const std::uint64_t spawn = scn::node_index::get(*ctx.registry).spawn_generation();
+		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
+			track_state& state = bound.tracks[i];
+			if (state.disabled) {
+				continue;
+			}
+			// The transform tracks of a node stand at one place.
+			if (const track_state* before = i > 0 ? &bound.tracks[i - 1] : nullptr;
+				before && !before->disabled && before->info->trs && state.info->trs && before->info->target == state.info->target) {
+				state.entity = before->entity;
+				state.pool = before->pool;
+				state.parked = before->parked;
+				continue;
+			}
+			if (place(bound, ctx, spawn, state) && state.info->material) {
+				// At the bind already, so tween() and the first frame see the warning.
+				check_material(bound, *ctx.registry, i, state, ctx.timeline->tracks[i]);
+			}
+		}
+		for (pose_run& run : bound.runs) {
+			run.entity = bound.tracks[run.first].entity;
+			run.live = writes_now(bound.tracks[run.first]);
+		}
+		bound.runs_placed_at = spawn;
+	}
 
 	void bind_all(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx)
 	{
@@ -911,8 +1133,8 @@ namespace
 		std::vector<material_slot> material_slots;
 		if (!bound.keep_originals && ctx.registry && bound.registry == ctx.registry) {
 			for (const track_state& state : bound.tracks) {
-				if (state.material && state.material_wrote && state.entity != entt::null) {
-					material_slots.push_back({ state.entity, state.material_slot, state.material_last });
+				if (state.info->material && state.material_wrote && state.entity != entt::null) {
+					material_slots.push_back({ state.entity, state.info->material_slot, state.material_last });
 				}
 			}
 		}
@@ -928,30 +1150,41 @@ namespace
 		bound.has_material = false;
 		bound.targets.clear();
 		bound.tracks.clear();
+		bound.loaded_refs.clear();
+		bound.table.reset();
+		bound.runs.clear();
 		bound.shadow.clear();
 		if (!ctx.timeline) {
 			return;
 		}
-		bound.tracks.resize(ctx.timeline->tracks.size());
-		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
-			resolve_track(bound, ctx, i);
+		bound.table = table_of(ctx);
+		const clip_table& table = *bound.table;
+		bound.has_material = table.has_material;
+		bound.errors = table.errors;
+		for (const scn::timeline_bind_error& error : bound.errors) {
+			// The load warned about an invalid track.
+			if (!ctx.timeline->tracks[error.track].invalid) {
+				log_off(error);
+			}
 		}
-		refuse_overlaps(bound, *ctx.timeline);
+		for (const res::tag& ref : table.refs) {
+			bound.loaded_refs.push_back(ctx.resources->require<desc::desc_base>(ref));
+		}
+		bound.targets.resize(table.targets.size());
+		bound.runs = table.runs;
+		bound.tracks.resize(table.tracks.size());
+		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
+			bound.tracks[i].info = &table.tracks[i];
+			bound.tracks[i].disabled = table.tracks[i].disabled;
+		}
 		if (!ctx.registry) {
 			return;
 		}
-		const std::uint64_t spawn = scn::node_index::get(*ctx.registry).spawn_generation();
-		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
-			track_state& state = bound.tracks[i];
-			if (!state.disabled && place(bound, ctx, spawn, state) && state.material) {
-				// At the bind already, so tween() and the first frame see the warning.
-				check_material(bound, *ctx.registry, i, state, ctx.timeline->tracks[i]);
-			}
-		}
+		place_all(bound, ctx);
 		for (const material_slot& dropped : material_slots) {
 			const auto [entity, slot, last] = dropped;
 			const bool written = std::ranges::any_of(bound.tracks, [entity, slot](const track_state& state) {
-				return state.material && !state.disabled && state.entity == entity && state.material_slot == slot;
+				return state.info->material && !state.disabled && state.entity == entity && state.info->material_slot == slot;
 			});
 			auto* own = written || !ctx.registry->valid(entity) ? nullptr : ctx.registry->try_get<scn::material_params_override>(entity);
 			// Someone wrote the slot after this binding (a tween, another player): theirs stays.
@@ -971,20 +1204,20 @@ namespace
 	desc::dyn_blob* blob_of(const track_state& state)
 	{
 		auto* blob = static_cast<desc::dyn_blob*>(state.pool->value(state.entity));
-		return blob->bytes.size() == state.entry->schema->schema->layout.size ? blob : nullptr;
+		return blob->bytes.size() == state.info->entry->schema->schema->layout.size ? blob : nullptr;
 	}
 
 	// The address of a numeric field; null for a blob of another layout (and for a transform track, which has none).
 	std::byte* number_address(const track_state& state)
 	{
-		if (state.trs || state.material) {
+		if (state.info->trs || state.info->material) {
 			return nullptr;
 		}
-		if (state.blob) {
+		if (state.info->blob) {
 			desc::dyn_blob* blob = blob_of(state);
-			return blob ? blob->bytes.data() + state.offset : nullptr;
+			return blob ? blob->bytes.data() + state.info->offset : nullptr;
 		}
-		return static_cast<std::byte*>(state.pool->value(state.entity)) + state.offset;
+		return static_cast<std::byte*>(state.pool->value(state.entity)) + state.info->offset;
 	}
 
 	// Another preview keeps bytes of the same component of the node that overlap these, under another key: one of them
@@ -1009,11 +1242,11 @@ namespace
 	kept_value* keep_number(scn::bound_timeline& bound, entt::registry& reg, const track_state& state, std::size_t size, std::size_t index,
 		std::string& refused)
 	{
-		if (!bound.keep_originals || state.material) {
+		if (!bound.keep_originals || state.info->material) {
 			return nullptr;
 		}
-		if (state.trs) {
-			return acquire(bound, reg, channel_key(state.entity, state.trs_bit), nullptr, [&](kept_value& value, kept_store& store) {
+		if (state.info->trs) {
+			return acquire(bound, reg, channel_key(state.entity, state.info->trs_bit), nullptr, [&](kept_value& value, kept_store& store) {
 				const auto* local = reg.try_get<scn::local_transform>(state.entity);
 				if (!local) {
 					return false;
@@ -1029,25 +1262,25 @@ namespace
 				if (read_pose(local->local, now) == pose_read::flat) {
 					now.rotation = rest->second.at.rotation;
 				}
-				value.original = bytes_of(channel_floats(now, state.trs_bit));
+				value.original = bytes_of(channel_floats(now, state.info->trs_bit));
 				return true;
 			});
 		}
-		const kept_key key{ state.entity, state.entry->id, 0, state.offset, static_cast<std::uint32_t>(size), nullptr };
+		const kept_key key{ state.entity, state.info->entry->id, 0, state.info->offset, static_cast<std::uint32_t>(size), nullptr };
 		if (const kept_value* other = overlapping(reg, key)) {
-			refused = std::format("another preview on this node writes bytes of '{}' that overlap these ({})", state.entry->name, other->writer);
+			refused = std::format("another preview on this node writes bytes of '{}' that overlap these ({})", state.info->entry->name, other->writer);
 			return nullptr;
 		}
-		return acquire(bound, reg, key, state.entry, [&](kept_value& value, kept_store&) {
+		return acquire(bound, reg, key, state.info->entry, [&](kept_value& value, kept_store&) {
 			const std::byte* address = number_address(state);
 			if (!address) {
 				return false;
 			}
 			value.writer = std::format("/tracks/{}/path of '{}'", index, bound.timeline ? bound.timeline->get_tag().view() : std::string_view{});
 			std::memcpy(value.original.data(), address, size);
-			value.blob = state.blob;
-			value.layout_size = state.blob ? state.entry->schema->schema->layout.size : 0;
-			value.schema = state.entry->schema;
+			value.blob = state.info->blob;
+			value.layout_size = state.info->blob ? state.info->entry->schema->schema->layout.size : 0;
+			value.schema = state.info->entry->schema;
 			return true;
 		});
 	}
@@ -1250,13 +1483,13 @@ namespace
 	std::array<float, 4> field_now(entt::registry& reg, const track_state& state, const scn::timeline_track& track, const std::byte* address)
 	{
 		std::array<float, 4> out{};
-		if (state.trs) {
-			return channel_now(reg, state.entity, state.trs_bit);
+		if (state.info->trs) {
+			return channel_now(reg, state.entity, state.info->trs_bit);
 		}
-		if (state.material) {
-			return material_now(reg, state.entity, state.material_slot);
+		if (state.info->material) {
+			return material_now(reg, state.entity, state.info->material_slot);
 		}
-		if (track.type == scn::timeline_value_type::quat && !state.blob) {
+		if (track.type == scn::timeline_value_type::quat && !state.info->blob) {
 			glm::quat now;
 			std::memcpy(&now, address, sizeof(glm::quat));
 			return { now.x, now.y, now.z, now.w };
@@ -1265,30 +1498,25 @@ namespace
 		return out;
 	}
 
-	bool writes_now(const track_state& other)
-	{
-		return !other.disabled && !other.parked && other.entity != entt::null;
-	}
-
 	// The track of `against` that writes what this track writes too (the same node and channel, or bytes of the same
 	// component), or max.
 	std::size_t written_by(const scn::bound_timeline& against, const track_state& state, const scn::timeline_track& track)
 	{
 		for (std::size_t i = 0; i < against.tracks.size(); ++i) {
 			const track_state& other = against.tracks[i];
-			if (!writes_now(other) || other.entity != state.entity || other.trs != state.trs || other.material != state.material) {
+			if (!writes_now(other) || other.entity != state.entity || other.info->trs != state.info->trs || other.info->material != state.info->material) {
 				continue;
 			}
-			if (state.material) {
-				if (other.material_slot == state.material_slot) {
+			if (state.info->material) {
+				if (other.info->material_slot == state.info->material_slot) {
 					return i;
 				}
 				continue;
 			}
-			if (state.trs ? other.trs_bit == state.trs_bit
-					: other.entry && state.entry && other.entry->id == state.entry->id && !other.leaf && against.timeline
-						&& i < against.timeline->tracks.size() && other.offset < state.offset + scn::timeline_field_bytes(track.type)
-						&& state.offset < other.offset + scn::timeline_field_bytes(against.timeline->tracks[i].type)) {
+			if (state.info->trs ? other.info->trs_bit == state.info->trs_bit
+					: other.info->entry && state.info->entry && other.info->entry->id == state.info->entry->id && !other.info->leaf && against.timeline
+						&& i < against.timeline->tracks.size() && other.info->offset < state.info->offset + scn::timeline_field_bytes(track.type)
+						&& state.info->offset < other.info->offset + scn::timeline_field_bytes(against.timeline->tracks[i].type)) {
 				return i;
 			}
 		}
@@ -1333,7 +1561,7 @@ namespace
 		}
 		state.checked_material = material;
 		state.checked_reads = reads;
-		std::string why = material_ignores(*material, state.material_slot, track, programs);
+		std::string why = material_ignores(*material, state.info->material_slot, track, programs);
 		const auto said = std::ranges::find_if(bound.errors, [index](const scn::timeline_bind_error& error) { return error.warning && error.track == index; });
 		// An edited material stays dirty until it is drawn: the same warning is not logged again every frame till then.
 		if (said != bound.errors.end() ? said->reason == why : why.empty()) {
@@ -1352,7 +1580,7 @@ namespace
 	void write_material(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state,
 		const scn::timeline_track& track, float t, float weight)
 	{
-		if (bound.keep_originals && !state.entry) {
+		if (bound.keep_originals && !state.info->entry) {
 			fail(bound, index, "/component", std::format("a preview keeps the slot in the world: the catalog has no '{}'", scn::material_params_override_name));
 			return;
 		}
@@ -1368,24 +1596,24 @@ namespace
 		}
 		kept_value* kept = nullptr;
 		if (bound.keep_originals) {
-			const kept_key key{ state.entity, state.entry->id, 0, state.material_slot * static_cast<std::uint32_t>(sizeof(glm::vec4)),
+			const kept_key key{ state.entity, state.info->entry->id, 0, state.info->material_slot * static_cast<std::uint32_t>(sizeof(glm::vec4)),
 				static_cast<std::uint32_t>(sizeof(glm::vec4)), nullptr };
-			kept = acquire(bound, reg, key, state.entry, [&](kept_value& value, kept_store&) {
+			kept = acquire(bound, reg, key, state.info->entry, [&](kept_value& value, kept_store&) {
 				value.material = true;
-				if (const auto* own = reg.try_get<scn::material_params_override>(state.entity); own && (own->mask & (1u << state.material_slot)) != 0) {
+				if (const auto* own = reg.try_get<scn::material_params_override>(state.entity); own && (own->mask & (1u << state.info->material_slot)) != 0) {
 					value.had_bit = true;
-					std::memcpy(value.original.data(), &own->values[state.material_slot], sizeof(glm::vec4));
+					std::memcpy(value.original.data(), &own->values[state.info->material_slot], sizeof(glm::vec4));
 				}
 				return true;
 			});
 		}
 		auto& own = reg.get_or_emplace<scn::material_params_override>(state.entity);
-		own.values[state.material_slot] = glm::vec4{ numbers[0], numbers[1], numbers[2], numbers[3] };
-		own.mask |= 1u << state.material_slot;
-		state.material_last = own.values[state.material_slot];
+		own.values[state.info->material_slot] = glm::vec4{ numbers[0], numbers[1], numbers[2], numbers[3] };
+		own.mask |= 1u << state.info->material_slot;
+		state.material_last = own.values[state.info->material_slot];
 		state.material_wrote = true;
 		if (kept) {
-			note_written(*kept, bytes_at(reinterpret_cast<const std::byte*>(&own.values[state.material_slot]), sizeof(glm::vec4)));
+			note_written(*kept, bytes_at(reinterpret_cast<const std::byte*>(&own.values[state.info->material_slot]), sizeof(glm::vec4)));
 		}
 	}
 
@@ -1394,12 +1622,12 @@ namespace
 	bool write_numbers(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track,
 		float t, float weight, bool steps, std::string& refused)
 	{
-		if (state.material) {
+		if (state.info->material) {
 			write_material(bound, reg, index, state, track, t, weight);
 			return true;
 		}
 		std::byte* address = number_address(state);
-		if (!state.trs && !address) {
+		if (!state.info->trs && !address) {
 			return false;
 		}
 		if (track.type == scn::timeline_value_type::bool_ && !steps) {
@@ -1438,18 +1666,18 @@ namespace
 					rotation = glm::slerp(glm::normalize(from), glm::normalize(rotation), weight);
 				}
 			}
-			if (state.trs) {
+			if (state.info->trs) {
 				// The channel's last write is noted once the transform phase made it (finish_transforms).
 				auto& trs = trs_of(reg, state.entity);
 				trs.rotation = rotation;
-				trs.mask = static_cast<std::uint8_t>(trs.mask | state.trs_bit);
-			} else if (state.blob) {
+				trs.mask = static_cast<std::uint8_t>(trs.mask | state.info->trs_bit);
+			} else if (state.info->blob) {
 				const std::array<float, 4> stored{ rotation.x, rotation.y, rotation.z, rotation.w };
 				std::memcpy(address, stored.data(), sizeof(stored));
 			} else {
 				std::memcpy(address, &rotation, sizeof(glm::quat));
 			}
-			if (kept && !state.trs) {
+			if (kept && !state.info->trs) {
 				note_written(*kept, bytes_at(address, size));
 			}
 			return true;
@@ -1460,10 +1688,10 @@ namespace
 				numbers[i] = from[i] + (numbers[i] - from[i]) * weight;
 			}
 		}
-		if (state.trs) {
+		if (state.info->trs) {
 			auto& trs = trs_of(reg, state.entity);
-			(state.trs_bit == scn::k_trs_position ? trs.position : trs.scale) = glm::vec3{ numbers[0], numbers[1], numbers[2] };
-			trs.mask = static_cast<std::uint8_t>(trs.mask | state.trs_bit);
+			(state.info->trs_bit == scn::k_trs_position ? trs.position : trs.scale) = glm::vec3{ numbers[0], numbers[1], numbers[2] };
+			trs.mask = static_cast<std::uint8_t>(trs.mask | state.info->trs_bit);
 			return true;
 		}
 		std::memcpy(address, numbers.data(), stride * sizeof(float));
@@ -1499,20 +1727,20 @@ namespace
 			return false;
 		}
 		const void* copy = state.shadow_pool->value(state.shadow);
-		if (state.blob) {
+		if (state.info->blob) {
 			const desc::dyn_blob* live = blob_of(state);
 			const auto* written = static_cast<const desc::dyn_blob*>(copy);
 			return live && written->bytes.size() == live->bytes.size()
-				&& blob_field_equal(*live, *written, state.parent_offset + state.leaf->offset, state.leaf->kind);
+				&& blob_field_equal(*live, *written, state.info->parent_offset + state.info->leaf->offset, state.info->leaf->kind);
 		}
-		return state.leaf->equal(*state.leaf, static_cast<const std::byte*>(state.pool->value(state.entity)) + state.parent_offset,
-			static_cast<const std::byte*>(copy) + state.parent_offset);
+		return state.info->leaf->equal(*state.info->leaf, static_cast<const std::byte*>(state.pool->value(state.entity)) + state.info->parent_offset,
+			static_cast<const std::byte*>(copy) + state.info->parent_offset);
 	}
 
 	// Copies the field just written into the shadow component, made on the first write from the component's defaults.
 	void remember_field(scn::bound_timeline& bound, const desc::read_context& read, track_state& state)
 	{
-		const scn::component_entry& entry = *state.entry;
+		const scn::component_entry& entry = *state.info->entry;
 		if (state.shadow == entt::null) {
 			state.shadow = bound.shadow.create();
 			entry.read(*entry.schema, bound.shadow, state.shadow, json::object{}, read);
@@ -1522,18 +1750,18 @@ namespace
 			return;
 		}
 		void* copy = state.shadow_pool->value(state.shadow);
-		if (state.blob) {
+		if (state.info->blob) {
 			desc::dyn_blob* live = blob_of(state);
 			auto* written = static_cast<desc::dyn_blob*>(copy);
 			if (live && written->bytes.size() == live->bytes.size()) {
-				desc::dyn_ref to{ written, state.parent_offset };
-				const desc::dyn_ref from{ live, state.parent_offset };
-				state.leaf->assign(*state.leaf, &to, &from);
+				desc::dyn_ref to{ written, state.info->parent_offset };
+				const desc::dyn_ref from{ live, state.info->parent_offset };
+				state.info->leaf->assign(*state.info->leaf, &to, &from);
 			}
 			return;
 		}
-		state.leaf->assign(*state.leaf, static_cast<std::byte*>(copy) + state.parent_offset,
-			static_cast<const std::byte*>(state.pool->value(state.entity)) + state.parent_offset);
+		state.info->leaf->assign(*state.info->leaf, static_cast<std::byte*>(copy) + state.info->parent_offset,
+			static_cast<const std::byte*>(state.pool->value(state.entity)) + state.info->parent_offset);
 	}
 
 	enum class key_write : std::uint8_t { done, refused, bad_layout };
@@ -1544,7 +1772,7 @@ namespace
 		const scn::timeline_track& track, float t)
 	{
 		const std::size_t key = scn::step_index(track, t, state.hint);
-		if (state.blob && !blob_of(state)) {
+		if (state.info->blob && !blob_of(state)) {
 			return key_write::bad_layout;
 		}
 		if (key == state.last_key && field_unchanged(state)) {
@@ -1555,23 +1783,23 @@ namespace
 		read.system = ctx.descs;
 		read.owner = ctx.timeline.get();
 		read.field_pointer = pointer;
-		const scn::component_entry& entry = *state.entry;
+		const scn::component_entry& entry = *state.info->entry;
 		const auto field_json = [&state]() {
 			json::value out;
-			if (state.blob) {
-				const desc::dyn_ref from{ blob_of(state), state.parent_offset };
-				state.leaf->to_json(*state.leaf, &from, out);
+			if (state.info->blob) {
+				const desc::dyn_ref from{ blob_of(state), state.info->parent_offset };
+				state.info->leaf->to_json(*state.info->leaf, &from, out);
 			} else {
-				state.leaf->to_json(*state.leaf, static_cast<const std::byte*>(state.pool->value(state.entity)) + state.parent_offset, out);
+				state.info->leaf->to_json(*state.info->leaf, static_cast<const std::byte*>(state.pool->value(state.entity)) + state.info->parent_offset, out);
 			}
 			return out;
 		};
-		const kept_key kept_at{ state.entity, entry.id, 0, state.parent_offset, 0, state.leaf };
+		const kept_key kept_at{ state.entity, entry.id, 0, state.info->parent_offset, 0, state.info->leaf };
 		if (bound.keep_originals) {
 			acquire(bound, *ctx.registry, kept_at, &entry, [&](kept_value& value, kept_store&) {
 				value.original_json = field_json();
-				value.blob = state.blob;
-				value.layout_size = state.blob ? entry.schema->schema->layout.size : 0;
+				value.blob = state.info->blob;
+				value.layout_size = state.info->blob ? entry.schema->schema->layout.size : 0;
 				value.schema = entry.schema;
 				value.patch = entry.patch_field;
 				value.descs = bound.descs;
@@ -1580,7 +1808,7 @@ namespace
 			});
 		}
 
-		if (!entry.patch_field(*entry.schema, *ctx.registry, state.entity, state.parent_offset, *state.leaf, state.step_values[key], read)) {
+		if (!entry.patch_field(*entry.schema, *ctx.registry, state.entity, state.info->parent_offset, *state.info->leaf, state.info->step_values[key], read)) {
 			return key_write::refused;
 		}
 		state.last_key = key;
@@ -1591,6 +1819,74 @@ namespace
 			}
 		}
 		return key_write::done;
+	}
+
+	void write_track(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx, std::uint64_t spawn, std::size_t index, float t,
+		float weight, bool steps)
+	{
+		track_state& state = bound.tracks[index];
+		if (state.disabled || !place(bound, ctx, spawn, state)) {
+			return;
+		}
+		const scn::timeline_track& track = ctx.timeline->tracks[index];
+		if (!scn::is_written_through_entry(track.type)) {
+			std::string refused;
+			if (!write_numbers(bound, *ctx.registry, index, state, track, t, weight, steps, refused)) {
+				fail(bound, index, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
+			} else if (!refused.empty()) {
+				fail(bound, index, "/path", std::move(refused));
+			}
+			return;
+		}
+		if (!steps) {
+			return;
+		}
+		switch (write_key(bound, ctx, index, state, track, t)) {
+		case key_write::done:
+			break;
+		case key_write::bad_layout:
+			fail(bound, index, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
+			break;
+		case key_write::refused: {
+			const std::size_t key = scn::step_index(track, t, state.hint);
+			fail(bound, index, std::format("/{}/{}", track.type == scn::timeline_value_type::enum_ ? "enums" : "tags", key),
+				std::format("the key's value does not fit '{}' of '{}'", track.path, track.component));
+			break;
+		}
+		}
+	}
+
+	// What write_track does for each track of a run that is live, with weight 1 and nothing to keep.
+	void write_run(pose_run& run, const scn::timeline_desc& timeline, scn::animated_trs& trs, float t)
+	{
+		std::size_t segment = 0;
+		for (std::size_t i = 0; i < run.count; ++i) {
+			const scn::timeline_track& track = timeline.tracks[run.first + i];
+			if (i == 0 || !run.same_times) {
+				segment = scn::find_segment(track.times, t, run.hints[i]);
+				run.hints[i] = static_cast<std::uint32_t>(segment);
+			}
+			std::array<float, 4> numbers{};
+			scn::detail::sample_segment(track, t, segment, std::span<float>(numbers.data(), scn::stride_of(track.type)));
+			const std::uint8_t channel = run.channels[i];
+			if (channel == scn::k_trs_rotation) {
+				trs.rotation.w = numbers[0];
+				trs.rotation.x = numbers[1];
+				trs.rotation.y = numbers[2];
+				trs.rotation.z = numbers[3];
+			} else {
+				(channel == scn::k_trs_position ? trs.position : trs.scale) = glm::vec3{ numbers[0], numbers[1], numbers[2] };
+			}
+			trs.mask = static_cast<std::uint8_t>(trs.mask | channel);
+		}
+	}
+
+	// The next frame places the tracks of every run one by one.
+	void forget_runs(scn::bound_timeline& bound)
+	{
+		for (pose_run& run : bound.runs) {
+			run.live = false;
+		}
 	}
 }
 
@@ -1633,42 +1929,45 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 		for (auto& state : bound.tracks) {
 			forget_place(state);
 		}
+		forget_runs(bound);
 	}
 
 	entt::registry& reg = *ctx.registry;
 	const auto* index = reg.ctx().find<node_index>();
 	const std::uint64_t spawn = index ? index->spawn_generation() : 0;
-	for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
-		track_state& state = bound.tracks[i];
-		if (state.disabled || !place(bound, ctx, spawn, state)) {
+	// A blend reads what the field holds, a preview keeps it: both go track by track.
+	const bool whole = weight >= 1.0f && !bound.keep_originals && !bound.runs.empty();
+	if (!whole || bound.runs_placed_at != spawn) {
+		forget_runs(bound);
+		bound.runs_placed_at = spawn;
+	}
+	if (!whole) {
+		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
+			write_track(bound, ctx, spawn, i, t, weight, steps);
+		}
+		return;
+	}
+	auto& poses = reg.storage<animated_trs>();
+	const auto& locals = reg.storage<local_transform>();
+	auto run = bound.runs.begin();
+	for (std::size_t i = 0; i < bound.tracks.size();) {
+		if (run == bound.runs.end() || run->first != i) {
+			write_track(bound, ctx, spawn, i, t, weight, steps);
+			++i;
 			continue;
 		}
-		const timeline_track& track = ctx.timeline->tracks[i];
-		if (!scn::is_written_through_entry(track.type)) {
-			std::string refused;
-			if (!write_numbers(bound, reg, i, state, track, t, weight, steps, refused)) {
-				fail(bound, i, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
-			} else if (!refused.empty()) {
-				fail(bound, i, "/path", std::move(refused));
+		if (run->live && locals.contains(run->entity)) {
+			write_run(*run, *ctx.timeline, poses.contains(run->entity) ? poses.get(run->entity) : trs_of(reg, run->entity), t);
+		} else {
+			run->live = true;
+			for (std::size_t track = i; track < i + run->count; ++track) {
+				write_track(bound, ctx, spawn, track, t, weight, steps);
+				run->live = run->live && writes_now(bound.tracks[track]);
 			}
-			continue;
+			run->entity = bound.tracks[i].entity;
 		}
-		if (!steps) {
-			continue;
-		}
-		switch (write_key(bound, ctx, i, state, track, t)) {
-		case key_write::done:
-			break;
-		case key_write::bad_layout:
-			fail(bound, i, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
-			break;
-		case key_write::refused: {
-			const std::size_t key = scn::step_index(track, t, state.hint);
-			fail(bound, i, std::format("/{}/{}", track.type == timeline_value_type::enum_ ? "enums" : "tags", key),
-				std::format("the key's value does not fit '{}' of '{}'", track.path, track.component));
-			break;
-		}
-		}
+		i += run->count;
+		++run;
 	}
 }
 
@@ -1681,6 +1980,8 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 	entt::registry& reg = *ctx.registry;
 	const auto* index = reg.ctx().find<node_index>();
 	if (state.disabled || !place(bound, ctx, index ? index->spawn_generation() : 0, state)) {
+		// The track may have parked here, unseen by its run.
+		forget_runs(bound);
 		return false;
 	}
 	const timeline_track& keys = bound.timeline->tracks[track];
@@ -1688,9 +1989,9 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 	if (scn::is_written_through_entry(keys.type) || stride == 0 || out.size() < stride) {
 		return false;
 	}
-	if (state.trs) {
-		const std::array<float, 4> now = channel_now(reg, state.entity, state.trs_bit);
-		if (state.trs_bit == k_trs_rotation) {
+	if (state.info->trs) {
+		const std::array<float, 4> now = channel_now(reg, state.entity, state.info->trs_bit);
+		if (state.info->trs_bit == k_trs_rotation) {
 			out[0] = now[3];
 			out[1] = now[0];
 			out[2] = now[1];
@@ -1700,9 +2001,9 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 		}
 		return true;
 	}
-	if (state.material) {
+	if (state.info->material) {
 		// tween() reads `from` here: the object's own value, else its material's.
-		const std::array<float, 4> now = material_now(reg, state.entity, state.material_slot);
+		const std::array<float, 4> now = material_now(reg, state.entity, state.info->material_slot);
 		std::copy_n(now.begin(), stride, out.begin());
 		return true;
 	}
@@ -1718,7 +2019,7 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 	}
 	if (keys.type == timeline_value_type::quat) {
 		glm::quat now;
-		if (state.blob) {
+		if (state.info->blob) {
 			std::array<float, 4> stored{};
 			std::memcpy(stored.data(), address, sizeof(stored));
 			now = quat_of(stored);
@@ -1816,7 +2117,7 @@ std::vector<entt::entity> scn::animated_trs_targets(const bound_timeline& bound)
 {
 	std::vector<entt::entity> out;
 	for (const auto& state : bound.tracks) {
-		if (state.trs && state.entity != entt::null && std::ranges::find(out, state.entity) == out.end()) {
+		if (state.info->trs && state.entity != entt::null && std::ranges::find(out, state.entity) == out.end()) {
 			out.push_back(state.entity);
 		}
 	}
