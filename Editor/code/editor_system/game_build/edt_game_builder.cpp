@@ -3,6 +3,7 @@
 #include "edt_path_text.h"
 #include "edt_project_trust_service.h"
 #include "edt_sdk_configure.h"
+#include "edt_tool_text.h"
 #include "edt_ui_metrics.h"
 #include <snk/editor/edt_action_registry.h>
 #include <snk/editor/edt_dialog_service.h>
@@ -116,14 +117,15 @@ namespace {
 
 		edt::build_output_parser parser;
 		std::deque<std::string> tail;
-		const auto on_line = [&](std::string_view line) {
+		const auto on_line = [&](std::string_view printed) {
+			std::string line = edt::utf8_tool_line(printed);
 			parser.feed(line);
-			tail.emplace_back(line);
-			if (tail.size() > edt::game_builder::k_tail_lines) tail.pop_front();
 			if (const auto step = edt::parse_ninja_progress(line); step && step->second > 0) {
 				ctx.set_progress(static_cast<float>(step->first) / static_cast<float>(step->second),
 					std::format("Building {}/{}", step->first, step->second));
 			}
+			tail.push_back(std::move(line));
+			if (tail.size() > edt::game_builder::k_tail_lines) tail.pop_front();
 		};
 
 		const auto step = [&](const char* name, std::vector<std::string> args) {
