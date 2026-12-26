@@ -382,6 +382,28 @@ namespace rnd {
 	};
 	static_assert(std::is_trivially_copyable_v<view_overlay> && std::is_standard_layout_v<view_overlay>);
 
+	// The light's matrices a shadow map is drawn with.
+	struct shadow_view_t
+	{
+		glm::mat4 view{ 1.0f };
+		glm::mat4 projection{ 1.0f };
+
+		// The projection for a map of `side` texels, moved so that the world's origin falls on a whole texel: the edges of
+		// shadows do not crawl as the camera moves. Whoever draws the map and whoever reads it take the same.
+		glm::mat4 projection_on(std::uint32_t side) const
+		{
+			glm::mat4 out = projection;
+			if (side == 0) return out;
+			const glm::vec4 origin = projection * view * glm::vec4{ 0.0f, 0.0f, 0.0f, 1.0f };
+			const float half = 0.5f * static_cast<float>(side);
+			const glm::vec2 texels = glm::vec2{ origin } * half;
+			const glm::vec2 off = (glm::round(texels) - texels) / half;
+			out[3][0] += off.x;
+			out[3][1] += off.y;
+			return out;
+		}
+	};
+
 	struct render_packet_t {
 		camera_render_data_t     camera;
 		scene_lights_t           lights;
@@ -435,6 +457,15 @@ namespace rnd {
 		bool main_view = false;
 		// It draws into the window in the game, into a texture here (scn::window_camera).
 		bool window_camera = false;
+
+		// Appended (#2038): set while a light of the world casts shadows; the draws of what casts them, seen by the camera
+		// or not. Their objects follow the transparent ones.
+		std::optional<shadow_view_t> shadow;
+		std::pmr::vector<draw_call_t> shadow_draws{ds::frame_allocator()};
+		uint32_t shadow_object(std::size_t draw) const
+		{
+			return object_base + static_cast<uint32_t>(opaque_draws.size() + transparent_draws.size() + draw);
+		}
 	};
 
 	// Whether the packet is a layer of the window's picture, wherever the host has it drawn.

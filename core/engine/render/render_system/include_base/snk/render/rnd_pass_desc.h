@@ -35,8 +35,10 @@ namespace rnd
 		transparent,
 		all,
 		sky,
+		// The casters of the packet's shadow, drawn with the light's matrices; nothing while no light casts.
+		shadow,
 	};
-	BOOST_DESCRIBE_ENUM(pass_filter_queue, opaque, transparent, all, sky)
+	BOOST_DESCRIBE_ENUM(pass_filter_queue, opaque, transparent, all, sky, shadow)
 
 	enum class pass_sort_mode : std::uint8_t
 	{
@@ -455,7 +457,7 @@ namespace desc
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_filter_desc> = attrs(
-		f("queue").tooltip("Draw queue: opaque, transparent, all or sky"),
+		f("queue").tooltip("Draw queue: opaque, transparent, all, sky or shadow"),
 		f("layers").tooltip("Layers the pass draws: 'all', or layer numbers 0 to 31 with commas between, as '0,5'"),
 		f("sort").tooltip("Draw sort order: state, front_to_back, back_to_front or hierarchy"));
 

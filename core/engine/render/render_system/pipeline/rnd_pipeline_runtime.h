@@ -60,6 +60,8 @@ namespace rnd
 			driver::texture_header::TYPE format = driver::texture_header::TYPE::RGBA8;
 			driver::texture_usage usage = driver::texture_usage::color_target;
 			render_targets::sampling sampling{};
+			// The side of a fixed target; 0: the size of the view's output.
+			int side = 0;
 		};
 
 		struct pass_entry

@@ -453,6 +453,7 @@ struct rnd::render_system::pipeline_parts
 	res::tag project;
 	pipeline_library library;
 	std::uint64_t seen_generation = 0;
+	std::uint64_t seen_shader_files = 0;
 	// Whether a built pipeline sorts its draws by hierarchy: the extractors then give each draw its place.
 	bool hierarchy_order = false;
 	std::optional<pass_times> times;
@@ -656,6 +657,10 @@ void rnd::render_system::begin_frame(frame_context& context)
 	refresh_material_params();
 	m_textures->begin_upload_frame();
 	m_textures->evict_to_budget();
+	if (m_pipeline->seen_shader_files != m_shaders->file_changes()) {
+		m_pipeline->seen_shader_files = m_shaders->file_changes();
+		m_instances->recheck_culling();
+	}
 	m_instances->begin_frame(m_material_compiler.get());
 	context.materials = m_instances.get();
 	context.hierarchy_order = m_pipeline->hierarchy_order;
