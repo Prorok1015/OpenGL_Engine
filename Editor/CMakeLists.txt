@@ -23,6 +23,7 @@ if(${WITH_CONSOLE_MODE})
 else()
 	add_executable(${PROJECT_NAME} WIN32 "main.cpp")
 endif()
+snk_utf8_code_page(${PROJECT_NAME})
 
 # The console runs of --package live in the editor library (#224).
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/code/editor_system/game_build")

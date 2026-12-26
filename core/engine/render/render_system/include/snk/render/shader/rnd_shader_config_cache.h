@@ -74,6 +74,8 @@ namespace rnd
 		std::shared_ptr<const void> source;
 		bool skinned = false;
 		bool complete = true;
+		// Its shader declares culling "bounds".
+		bool culled_by_bounds = false;
 		std::uint64_t texture_generation = 0;
 
 		bool is_current(const void* desc, bool is_skinned, std::uint64_t generation) const noexcept

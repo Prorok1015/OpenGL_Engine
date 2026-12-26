@@ -487,6 +487,21 @@ BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt
 	BOOST_TEST_CONTEXT("the face away from it") { check_point({ 0.f, 0.f }, { 64, 64, 64 }); }
 }
 
+// #2039: the engine's unlit material keeps its colour under a light that leaves the lit one the ambient part alone.
+BOOST_AUTO_TEST_CASE(AnUnlitMaterial_KeepsItsColour_WhereTheLitOneIsDark, * tt::disabled())
+{
+	add_quad(k_bottom_left, res::tag::make("materials/unlit.mat.desc"));
+	add_quad(k_bottom_right, res::tag::make("materials/default_lit.mat.desc"));
+	auto& reg = world->state();
+	// Along the plane of the quads: nothing of it falls on them.
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 1.f, 0.f, 0.f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f } });
+
+	draw();
+	BOOST_TEST_CONTEXT("unlit") { check_point(glm::vec2{ k_bottom_left }, { 191, 191, 191 }); }
+	BOOST_TEST_CONTEXT("lit") { check_point(glm::vec2{ k_bottom_right }, { 48, 48, 48 }); }
+}
+
 // #1880: a sloping plane squeezed along the view faces the light more than it did, and is lit so, mirrored or not and by a
 // normal map too; flattened to nothing along the view it faces the light whole.
 BOOST_AUTO_TEST_CASE(ASlopingFace_ScaledUnevenly_IsLitByItsRealDirection, * tt::disabled())

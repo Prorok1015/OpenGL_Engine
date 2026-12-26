@@ -1,6 +1,6 @@
 Snake - OpenGL Engine editor and SDK
 
-Requirements: Windows 10/11 x64, a GPU with OpenGL 4.5+ drivers. The Microsoft C++ runtime
+Requirements: Windows 10 (1903 or later) or 11, x64, a GPU with OpenGL 4.5+ drivers. The Microsoft C++ runtime
 is included (bin/), nothing else needs to be installed.
 
 Run from this folder:

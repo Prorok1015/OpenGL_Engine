@@ -8,6 +8,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <functional>
 
 // Minimal interactive transform gizmo rendered via ImDrawList.
 // Supports Translate (T), Rotate (R), and Scale (S) modes.
@@ -83,7 +84,7 @@ namespace edt
 	inline glm::vec3 draw_translate_axis(
 		ImDrawList* dl, ImVec2 origin, ImVec2 axis_1unit,
 		glm::vec3 world_axis, ImU32 color, int btn_id,
-		bool* committed = nullptr)
+		bool* committed = nullptr, const std::function<void()>* on_grab = nullptr)
 	{
 		auto ax = compute_axis(origin, axis_1unit, GIZMO_ARROW_PX);
 		if (!ax.valid) return {};
@@ -91,6 +92,7 @@ namespace edt
 		ImGui::SetCursorScreenPos({ax.tip.x - GIZMO_HANDLE_R, ax.tip.y - GIZMO_HANDLE_R});
 		ImGui::PushID(btn_id);
 		ImGui::InvisibleButton("##ax", {GIZMO_HANDLE_R * 2.f, GIZMO_HANDLE_R * 2.f});
+		if (ImGui::IsItemActivated() && on_grab) (*on_grab)();
 		if (ImGui::IsItemDeactivated() && committed) *committed = true;
 		bool hovered = ImGui::IsItemHovered();
 		bool active  = ImGui::IsItemActive();
@@ -119,7 +121,7 @@ namespace edt
 	inline glm::vec3 draw_scale_axis(
 		ImDrawList* dl, ImVec2 origin, ImVec2 axis_1unit,
 		glm::vec3 world_axis, ImU32 color, int btn_id,
-		bool* committed = nullptr)
+		bool* committed = nullptr, const std::function<void()>* on_grab = nullptr)
 	{
 		auto ax = compute_axis(origin, axis_1unit, GIZMO_ARROW_PX);
 		if (!ax.valid) return {};
@@ -127,6 +129,7 @@ namespace edt
 		ImGui::SetCursorScreenPos({ax.tip.x - GIZMO_HANDLE_R, ax.tip.y - GIZMO_HANDLE_R});
 		ImGui::PushID(btn_id);
 		ImGui::InvisibleButton("##sc", {GIZMO_HANDLE_R * 2.f, GIZMO_HANDLE_R * 2.f});
+		if (ImGui::IsItemActivated() && on_grab) (*on_grab)();
 		if (ImGui::IsItemDeactivated() && committed) *committed = true;
 		bool hovered = ImGui::IsItemHovered();
 		bool active  = ImGui::IsItemActive();
@@ -157,7 +160,10 @@ namespace edt
 		float vp_x, float vp_y, float vp_w, float vp_h,
 		int mode, // TODO: use enum class
 		rotate_gizmo_state& rotate,
-		bool* committed = nullptr)
+		bool* committed = nullptr,
+		// A handle was just taken, before the entity's transform is read for it: what only poses the live world
+		// (a timeline preview) goes, so the drag starts from the authored values.
+		const std::function<void()>& on_grab = {})
 	{
 		int& inout_active_ring = rotate.ring;
 		if (!reg.all_of<scn::local_transform>(ent))
@@ -205,9 +211,9 @@ namespace edt
 		// ----- TRANSLATE -----
 		if (mode == 0) {
 			glm::vec3 world_delta{};
-			world_delta += draw_translate_axis(dl, screen_origin, sx, world_x, GIZMO_X, 200, committed);
-			world_delta += draw_translate_axis(dl, screen_origin, sy, world_y, GIZMO_Y, 201, committed);
-			world_delta += draw_translate_axis(dl, screen_origin, sz, world_z, GIZMO_Z, 202, committed);
+			world_delta += draw_translate_axis(dl, screen_origin, sx, world_x, GIZMO_X, 200, committed, on_grab ? &on_grab : nullptr);
+			world_delta += draw_translate_axis(dl, screen_origin, sy, world_y, GIZMO_Y, 201, committed, on_grab ? &on_grab : nullptr);
+			world_delta += draw_translate_axis(dl, screen_origin, sz, world_z, GIZMO_Z, 202, committed, on_grab ? &on_grab : nullptr);
 			if (world_delta != glm::vec3(0)) {
 				// world_delta is in world space; lt.local[3] is in parent-local space.
 				// Convert: local_delta = inverse(parent_world) * world_delta
@@ -291,6 +297,7 @@ namespace edt
 			ImGui::SetCursorScreenPos({screen_origin.x - btn_r, screen_origin.y - btn_r});
 			ImGui::PushID(300);
 			ImGui::InvisibleButton("##rotall", {btn_r * 2.f, btn_r * 2.f});
+			if (ImGui::IsItemActivated() && on_grab) on_grab();
 			const bool btn_active  = ImGui::IsItemActive();
 			const bool btn_clicked = ImGui::IsItemClicked();
 			if (ImGui::IsItemDeactivated()) {
@@ -357,9 +364,9 @@ namespace edt
 			// must be model-space unit vectors {1,0,0}/{0,1,0}/{0,0,1}.
 			// The screen projection (sx/sy/sz) still uses world axes for correct display.
 			glm::vec3 scale_delta{};
-			scale_delta += draw_scale_axis(dl, screen_origin, sx, {1,0,0}, GIZMO_X, 220, committed);
-			scale_delta += draw_scale_axis(dl, screen_origin, sy, {0,1,0}, GIZMO_Y, 221, committed);
-			scale_delta += draw_scale_axis(dl, screen_origin, sz, {0,0,1}, GIZMO_Z, 222, committed);
+			scale_delta += draw_scale_axis(dl, screen_origin, sx, {1,0,0}, GIZMO_X, 220, committed, on_grab ? &on_grab : nullptr);
+			scale_delta += draw_scale_axis(dl, screen_origin, sy, {0,1,0}, GIZMO_Y, 221, committed, on_grab ? &on_grab : nullptr);
+			scale_delta += draw_scale_axis(dl, screen_origin, sz, {0,0,1}, GIZMO_Z, 222, committed, on_grab ? &on_grab : nullptr);
 			if (scale_delta != glm::vec3(0)) {
 				lt.local = lt.local * glm::scale(glm::mat4(1.f), glm::vec3(1.f) + scale_delta);
 				modified = true;

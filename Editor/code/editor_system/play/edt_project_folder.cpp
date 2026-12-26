@@ -22,7 +22,7 @@ std::optional<std::string> edt::project_folder_problem(const fs::path& project_r
 		if (status.type() == fs::file_type::not_found) break;
 		if (ec || !fs::is_directory(status)) {
 			return std::format("'{}' of the project is not a plain folder (a link?): {} under it is not used",
-				at.lexically_relative(project_root).generic_string(), what);
+				fs_paths::generic_utf8_of(at.lexically_relative(project_root)), what);
 		}
 	}
 	const fs::path real = fs::weakly_canonical(folder, ec);

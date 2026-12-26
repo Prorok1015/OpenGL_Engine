@@ -14,7 +14,11 @@
 #include <snk/input/inp_events.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
+#include <random>
 
 // The REAL transform / animation / camera systems, scheduled by scn::context_set exactly like at
 // runtime (no copies of the system code). Headless: only registries and a system_factory.
@@ -269,6 +273,138 @@ BOOST_AUTO_TEST_CASE(TransformSystem_ChildEventAloneUsesCurrentParentWorld)
 	emit_transform(reg, child);
 	step(0.016f);
 	BOOST_TEST((world_pos(reg, child) == glm::vec3{ 5, 7, 0 }));
+}
+
+// ---------------------------------------------------------------- each node once, from the shallow ones down (#2005)
+
+struct moving_tree_fixture : systems_fixture
+{
+	moving_tree_fixture() : reg(make_world({ "scn::depth_system", "scn::transform_system" }).state()) {}
+
+	entt::entity add(entt::entity parent)
+	{
+		const entt::entity e = node(reg, parent, {});
+		turn(e);
+		nodes.push_back(e);
+		return e;
+	}
+
+	void turn(entt::entity e)
+	{
+		std::uniform_real_distribution<float> at(-2.0f, 2.0f);
+		reg.get<scn::local_transform>(e).local = glm::rotate(glm::translate(glm::mat4(1.0f), { at(random), at(random), at(random) }),
+			at(random), glm::normalize(glm::vec3(at(random), at(random), 2.5f)));
+	}
+
+	void settle()
+	{
+		emit_hierarchy(reg, nodes.front());
+		emit_transform(reg, nodes.front());
+		step(0.016f);
+	}
+
+	// `nodes` lists every parent before its children.
+	bool as_multiplied_down_the_tree()
+	{
+		std::vector<glm::mat4> expected(nodes.size());
+		for (std::size_t i = 0; i < nodes.size(); ++i) {
+			const auto* parent = reg.try_get<scn::parent_component>(nodes[i]);
+			const glm::mat4 above = parent ? expected[static_cast<std::size_t>(std::ranges::find(nodes, parent->parent) - nodes.begin())] : glm::mat4(1.0f);
+			expected[i] = above * reg.get<scn::local_transform>(nodes[i]).local;
+			if (std::memcmp(&expected[i], &reg.get<scn::world_transform>(nodes[i]).world, sizeof(glm::mat4)) != 0) return false;
+		}
+		return true;
+	}
+
+	entt::registry& reg;
+	std::vector<entt::entity> nodes;
+	std::mt19937 random{ 2005 };
+};
+
+BOOST_FIXTURE_TEST_CASE(TransformSystem_ParentAndChildMoved_InAnyOrderAndTwice_GiveTheSameBits, moving_tree_fixture)
+{
+	const entt::entity root = add(entt::null);
+	const entt::entity child = add(root);
+	const entt::entity grandchild = add(child);
+	add(grandchild);
+	settle();
+	BOOST_TEST(as_multiplied_down_the_tree());
+
+	std::vector<entt::entity> moved{ root, child, grandchild };
+	std::ranges::sort(moved);
+	do {
+		for (const entt::entity e : moved) turn(e);
+		for (int twice = 0; twice < 2; ++twice) {
+			for (const entt::entity e : moved) emit_transform(reg, e);
+		}
+		step(0.016f);
+		BOOST_TEST(as_multiplied_down_the_tree());
+	} while (std::ranges::next_permutation(moved).found);
+}
+
+BOOST_FIXTURE_TEST_CASE(TransformSystem_RandomMovesInARandomTree_GiveTheBitsOfThePlainProduct, moving_tree_fixture)
+{
+	add(entt::null);
+	for (std::size_t i = 1; i < 200; ++i) {
+		// Mostly under a recent node: long chains with branches.
+		const std::size_t back = std::min<std::size_t>(i, 1 + random() % (random() % 4 == 0 ? i : 2));
+		add(nodes[i - back]);
+	}
+	settle();
+	BOOST_TEST(as_multiplied_down_the_tree());
+
+	for (int frame = 0; frame < 60; ++frame) {
+		const std::size_t moves = 1 + random() % (frame % 3 == 0 ? nodes.size() : 5);
+		for (std::size_t i = 0; i < moves; ++i) {
+			const entt::entity e = nodes[random() % nodes.size()];
+			turn(e);
+			emit_transform(reg, e);
+		}
+		step(0.016f);
+		BOOST_TEST_CONTEXT("frame " << frame) { BOOST_TEST(as_multiplied_down_the_tree()); }
+	}
+}
+
+// Nothing but a hierarchy event refreshes depth_level: it can be stale, missing or broken.
+BOOST_FIXTURE_TEST_CASE(TransformSystem_WrongDepths_LoseNoMove_AndTakeNoMemoryByTheirValue, moving_tree_fixture)
+{
+	add(entt::null);
+	for (std::size_t i = 1; i < 12; ++i) add(nodes[i - 1]);
+	settle();
+
+	const auto move_all = [&] {
+		for (const entt::entity e : nodes) {
+			turn(e);
+			emit_transform(reg, e);
+		}
+		step(0.016f);
+		return as_multiplied_down_the_tree();
+	};
+	const auto depth = [&](std::size_t i) -> std::uint32_t& { return reg.get<scn::depth_level>(nodes[i]).value; };
+
+	for (std::size_t i = 0; i < nodes.size(); ++i) depth(i) = static_cast<std::uint32_t>(nodes.size() - i);
+	BOOST_TEST(move_all());
+	depth(0) = std::numeric_limits<std::uint32_t>::max();
+	depth(5) = std::numeric_limits<std::uint32_t>::max() - 1;
+	BOOST_TEST(move_all());
+	reg.remove<scn::depth_level>(nodes[0]);
+	reg.remove<scn::depth_level>(nodes[7]);
+	BOOST_TEST(move_all());
+}
+
+BOOST_FIXTURE_TEST_CASE(TransformSystem_ANodeAtTheIndexOfADestroyedOne_IsRecomputedOnItsOwn, moving_tree_fixture)
+{
+	const entt::entity root = add(entt::null);
+	const entt::entity gone = add(root);
+	settle();
+	reg.destroy(gone);
+	nodes.pop_back();
+	const entt::entity fresh = add(root);
+	BOOST_REQUIRE(entt::to_entity(fresh) == entt::to_entity(gone));
+	emit_transform(reg, gone);
+	emit_transform(reg, fresh);
+	step(0.016f);
+	BOOST_TEST(as_multiplied_down_the_tree());
 }
 
 // ---------------------------------------------------------------- entities destroyed before phase::transform (#543)
