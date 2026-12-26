@@ -16,6 +16,7 @@ namespace rnd {
 
 namespace scn::detail {
 	class display_shader_problems;
+	class mesh_culler;
 	class own_targets;
 	class view_refresh;
 }
@@ -43,5 +44,6 @@ namespace scn {
 		std::unique_ptr<detail::display_shader_problems> m_display_shaders;
 		std::unique_ptr<detail::own_targets> m_own_targets;
 		std::unique_ptr<detail::view_refresh> m_view_refresh;
+		std::unique_ptr<detail::mesh_culler> m_culler;
 	};
 }

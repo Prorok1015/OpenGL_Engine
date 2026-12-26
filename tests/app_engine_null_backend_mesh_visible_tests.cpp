@@ -94,4 +94,23 @@ BOOST_AUTO_TEST_CASE(AMeshWithoutTheRenderableMark_IsNotInTheRenderData_AndComes
 	BOOST_TEST(draws[2] == draws[0]);
 }
 
+// #2047: what the camera cannot see is not drawn.
+BOOST_AUTO_TEST_CASE(AMeshOutOfTheCamerasView_IsNotInTheRenderData)
+{
+	load_quads_level();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const glm::mat4 home = mesh.reg->get<scn::world_transform>(mesh.ent).world;
+	const auto put = [&](float x) {
+		auto& world = mesh.reg->get<scn::world_transform>(mesh.ent).world;
+		world = home;
+		world[3][0] += x;
+	};
+
+	const std::vector<std::size_t> draws = draws_per_frame({ nullptr, [&] { put(1.0e6f); }, [&] { put(0.f); } });
+	BOOST_REQUIRE(draws.size() == 3u);
+	BOOST_TEST(draws[1] < draws[0]);
+	BOOST_TEST(draws[2] == draws[0]);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

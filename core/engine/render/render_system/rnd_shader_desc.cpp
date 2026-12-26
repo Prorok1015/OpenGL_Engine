@@ -625,6 +625,8 @@ rnd::shader_config rnd::shader_desc::config(const std::vector<std::string>& extr
 void rnd::shader_desc::deserialize(desc::desc_system& desc_system, const json::object& data)
 {
 	desc::schema_desc<shader_desc, desc::schema_kind::desc>::deserialize(desc_system, data);
+	// The promise is about a vertex stage: one of its own does not inherit what a __parent said of another.
+	if (data.contains("vertex") && !data.contains("culling")) culling = shader_culling::none;
 	check_stage(vertex, "/vertex", "vertex", "vert", true);
 	check_stage(fragment, "/fragment", "fragment", "frag", true);
 	check_stage(geometry, "/geometry", "geometry", "geom", false);

@@ -43,6 +43,8 @@
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_geometry_holds.h>
+#include <snk/scene/level/scn_mesh_culling.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -638,6 +640,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             *m_display_shaders, view_rows);
     }
     if (!m_view_refresh) m_view_refresh = std::make_unique<detail::view_refresh>();
+    if (!m_culler) m_culler = std::make_unique<detail::mesh_culler>();
     m_view_refresh->begin_frame(texture_views, shown_textures, *m_own_targets, m_text ? m_text->font_changes() : 0, context);
     // A world all of whose cameras keep their last picture.
     const auto is_idle_world = [&](scn::world_context& w) {
@@ -768,6 +771,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 }
                 return it->second;
             };
+            m_culler->set_view(packet.camera.projection_matrix * packet.camera.view_matrix);
+            const auto* holds = reg.ctx().find<scn::geometry_holds>();
             for (auto&& [m_ent, name, mesh, geom, mat, m_trans] : meshes_view.each()) {
 
                 const auto own_layers = layers.contains(m_ent) ? layers.get<scn::spatial_layers>(m_ent) : scn::spatial_layers{};
@@ -863,6 +868,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     dc.material = context.materials->acquire(mlt_ptr, has_skinning, mat.dirty);
                     mat.dirty = false;
                     material = &context.materials->get(dc.material);
+                }
+                // A skeleton moves vertices out of the box of the bind pose.
+                if (material->culled_by_bounds && !has_skinning && holds) {
+                    PROFILE_SCOPE("Extract.Cull");
+                    const auto* held = holds->find(m_ent);
+                    if (held && m_culler->outside(held->get(), mesh.mesh, m_trans.world)) continue;
                 }
                 // Distance along the view axis: the transparent order, and the tie-break among equal opaque draws.
                 const glm::vec4 view_pos = packet.camera.view_matrix * glm::vec4(glm::vec3(m_trans.world[3]), 1.0f);
