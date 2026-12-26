@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  EDITOR_SHA: 91687a1ae28243c857bb9e56cff4e123b057deb4
+  EDITOR_SHA: 10fd33dd83f34384c6cf30c9311094caba8eb0da
 
 jobs:
   package:
