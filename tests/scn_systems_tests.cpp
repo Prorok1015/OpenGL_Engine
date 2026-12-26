@@ -418,7 +418,7 @@ struct anim_fixture : systems_fixture
 
 	// 0 to 10 along x in a second.
 	const scn::animation_clip_ref walk = clip("Walk", 1.0f, R"([{"target":["000000000000000b"],"component":"transform","path":"/position",
-		"type":"vec3","times":[0.0,1.0],"values":[[0,0,0],[10,0,0]]}])");
+		"type":"vec3","times":[0.0,1.0],"values":[0,0,0,10,0,0]}])");
 	scn::component_catalog catalog;
 	entt::registry* reg = nullptr;
 	entt::entity root = entt::null;
