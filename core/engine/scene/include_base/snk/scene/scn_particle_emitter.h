@@ -114,9 +114,9 @@ namespace scn::particles
 		// Back to the start, with nothing alive.
 		void restart();
 
-		// Deaths give their place back to `budget`. `place` takes the emitter's space to the one the particles live in: the node's world matrix for particles of the
-		// world, identity for those that follow the node. `budget` is how many more may be born among all emitters; births
-		// take from it. Without `emitting` only the living go on: a node that is gone.
+		// Deaths give their place back to `budget`, births take from it: how many more may be born among all emitters.
+		// `place` takes the emitter's space to the one the particles live in: the node's world matrix for particles of the
+		// world, identity for those that follow the node. Without `emitting` only the living go on: a node that is gone.
 		void advance(const emitter_params& params, float seconds, const glm::mat4& place, std::size_t& budget, bool emitting = true);
 
 		std::span<const particle> living() const noexcept { return m_particles; }
