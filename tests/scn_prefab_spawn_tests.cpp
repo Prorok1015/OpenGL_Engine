@@ -8,12 +8,17 @@
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_prefab_spawn.h>
 #include <snk/scene/level/scn_world_desc.h>
+#include <snk/scene/scn_animation.h>
+#include <snk/scene/scn_animation_collection_desc.h>
+#include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_transform_system.h>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <vector>
 
@@ -119,6 +124,45 @@ struct spawn_fixture : test_util::scene_env
 }
 
 BOOST_FIXTURE_TEST_SUITE(ScnPrefabSpawn, spawn_fixture)
+
+// #1474: a clip names its bones by the ids of the prefab, an instance has them below a path of its own.
+BOOST_AUTO_TEST_CASE(Spawn_EveryModel_PlaysItsClipOnItsOwnBones_AsItsInstanceSays)
+{
+	scn::component_catalog catalog;
+	scn::register_engine_components(catalog);
+	scn::init_timeline_system(sf);
+	level = load<scn::level_desc>(put("models.desc", R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+		{"__type":"world_desc","__version":6,"name":"w","systems":["scn::timeline","scn::timeline_trs","scn::depth_system","scn::transform_system"]}]})"));
+	lvl.load_from_desc(*level, sf, *assembler);
+	reg = &lvl.get("w").state();
+	scn::attach_timeline_services(*reg, { &catalog, rs.get(), descs.get(), nullptr });
+
+	const auto moves_to = [this](std::string_view name, int x) {
+		return clip(name, 1.0f, std::format(R"([{{"target":["00000000000000a1","00000000000000a2"],"component":"transform","path":"/position",
+			"type":"vec3","times":[0.0],"values":[{},0,0]}}])", x));
+	};
+	const scn::animation_clip_ref idle = moves_to("Idle", 1);
+	const scn::animation_clip_ref walk = moves_to("Walk", 2);
+	const res::tag robot = put("robot.prefab.desc", R"({"__type":"prefab_desc","__version":5,"components":{"animation_collection_desc":{
+		"__type":"animation_collection_desc","__version":2,"clips":[{"name":"Idle","timeline":"memory://t/Idle.anim.desc"},
+			{"name":"Walk","timeline":"memory://t/Walk.anim.desc"}]}},"children":[{"__id":"00000000000000a1","name":"arm",
+		"children":[{"__id":"00000000000000a2","name":"hand"}]}]})");
+	const res::tag walker = put("walker.prefab.desc", R"({"__type":"prefab_desc","__version":5,"components":{
+		"model":"memory://t/robot.prefab.desc","timeline_player_desc":{"__type":"timeline_player_desc","clip":"memory://t/Walk.anim.desc"}}})");
+
+	const entt::entity standing = scn::spawn_prefab(*reg, robot);
+	const entt::entity walking = scn::spawn_prefab(*reg, walker);
+	BOOST_REQUIRE((standing != entt::null && walking != entt::null));
+	step();
+	const auto hand_of = [this](entt::entity root) { return at({ own_id(root), 0xa1, 0xa2 }); };
+	BOOST_REQUIRE((hand_of(standing) != entt::null && hand_of(walking) != entt::null));
+	BOOST_TEST(position_of(hand_of(standing)).x == 1.0f);
+	BOOST_TEST(position_of(hand_of(walking)).x == 2.0f);
+
+	BOOST_REQUIRE(scn::play_animation(*reg, standing, "Walk"));
+	step();
+	BOOST_TEST(position_of(hand_of(standing)).x == 2.0f);
+}
 
 BOOST_AUTO_TEST_CASE(Spawn_BuildsThePrefabUnderTheWorldRoot_WithNodePathsOfItsOwn)
 {

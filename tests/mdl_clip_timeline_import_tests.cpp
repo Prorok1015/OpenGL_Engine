@@ -194,6 +194,24 @@ BOOST_AUTO_TEST_CASE(TwoClipsOfOneName_AreOneEntryAndOneFile)
 	BOOST_TEST(moved.size() == 2u);
 }
 
+// A level names a clip by the file: a clip that stays in the model keeps its file through an import with other clips.
+BOOST_AUTO_TEST_CASE(ImportedAgainWithOtherClips_AClipThatStaysKeepsItsFile)
+{
+	keeping_sink sink;
+	BOOST_REQUIRE(import(with_animations(animation("Idle") + "," + animation("Walk")), sink).error.empty());
+	const mdl::import_result again = import(with_animations(animation("Attack") + "," + animation("Walk", 2)), sink);
+	BOOST_REQUIRE_MESSAGE(again.error.empty(), again.error);
+	const json::array expected{
+		json::object{ { "name", "Attack" }, { "timeline", "memory://clips/m.Attack.anim.desc" } },
+		json::object{ { "name", "Walk" }, { "timeline", "memory://clips/m.Walk.anim.desc" } },
+	};
+	BOOST_TEST((collection_clips(again.prefab) == expected), json::serialize(collection_clips(again.prefab)));
+
+	keeping_sink fresh;
+	BOOST_REQUIRE(import(with_animations(animation("Attack") + "," + animation("Walk", 2)), fresh).error.empty());
+	BOOST_TEST(sink.files.at("memory://clips/m.Walk.anim.desc") == fresh.files.at("memory://clips/m.Walk.anim.desc"));
+}
+
 // Here the prefab's own name leaves no room for a clip's file.
 BOOST_AUTO_TEST_CASE(AClipWithoutAFile_IsKeptInTheCollection_AndNamedInProblems)
 {
