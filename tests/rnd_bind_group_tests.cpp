@@ -457,8 +457,8 @@ BOOST_AUTO_TEST_CASE(ACorrectUseOfBindGroupsProducesNoViolations)
 
 BOOST_AUTO_TEST_CASE(ALayoutSlotOutsideTheTableIsRejected)
 {
-	// No set has a third uniform block binding.
-	const auto layout = drv->create_bind_group_layout(layout_of({ { binding_type::ubo, 2 } }));
+	// No set has a fourth uniform block binding.
+	const auto layout = drv->create_bind_group_layout(layout_of({ { binding_type::ubo, 3 } }));
 	BOOST_TEST(!layout);
 	expect_only(vl::rule::binding_outside_table);
 	BOOST_TEST(inner().layout_count() == 1u);	// only the fixture's own
