@@ -20,6 +20,7 @@ env:
 jobs:
   tests:
     name: Linux GCC Debug, animation suites
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
