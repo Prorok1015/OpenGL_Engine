@@ -73,7 +73,6 @@ void engine::engine_module::register_services(ds::app_data_storage& data)
 	data.construct<gs::game_settings_registry>();
 	data.construct<gs::package_assets>();
 	loc::open_language_setting();
-	data.construct<loc::localization>(data.require<res::resource_system>(), res::tag{ loc::k_manifest }, loc::system_language());
 	data.require<loc::localization>().set_save([&settings = data.require<gs::user_settings>()] { settings.save_if_changed(); });
 	// Game modules (layered()) get their layer from here (MODULE_LAYER.md).
 	data.construct<app::modules::module_layer_factory, gs::game_layer_factory>(data.require<scn::context_manager>(), &data.require<ds::task_system>());
@@ -139,6 +138,7 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 
 	// A load still in flight would deserialize into a type that is gone (#653).
 	scn::stop_scene_loads(data);
+	// Before the player's settings it saves to and the desc types of its files.
 	data.destruct<loc::localization>();
 	m_scene_types.reset();
 	data.destruct<app::modules::module_layer_factory>();

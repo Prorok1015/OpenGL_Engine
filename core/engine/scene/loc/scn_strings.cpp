@@ -49,6 +49,15 @@ namespace
 		return rules ? *rules : k_languages.front();
 	}
 
+	std::optional<std::int64_t> whole_number_of(const loc::argument& argument)
+	{
+		if (const auto* whole = std::get_if<std::int64_t>(&argument.value)) return *whole;
+		constexpr double k_limit = 9223372036854775808.0;
+		const auto* real = std::get_if<double>(&argument.value);
+		if (!real || !(*real >= -k_limit && *real < k_limit) || *real != std::trunc(*real)) return std::nullopt;
+		return static_cast<std::int64_t>(*real);
+	}
+
 	// `digits` is what to_chars wrote: an optional '-', digits and an optional fraction after '.'.
 	void append_number(std::string& out, std::string_view digits, const language_rules& rules)
 	{
@@ -208,26 +217,30 @@ const loc::string_entry* loc::string_catalog::find(std::string_view language, st
 	return nullptr;
 }
 
-bool loc::string_catalog::format(std::string& out, std::string_view language, std::string_view key,
+loc::format_problem loc::string_catalog::format(std::string& out, std::string_view language, std::string_view key,
 	std::span<const argument> arguments) const
 {
 	std::string_view found_in;
 	const string_entry* entry = find(language, key, &found_in);
 	const std::string* pattern = nullptr;
+	format_problem problem = format_problem::none;
 	if (entry) {
 		plural_form which = plural_form::other;
 		if (entry->plural) {
 			const auto count = std::ranges::find(arguments, k_count_argument, &argument::name);
-			if (count != arguments.end()) {
-				if (const auto* whole = std::get_if<std::int64_t>(&count->value)) which = plural_form_of(found_in, *whole);
+			const std::optional<std::int64_t> whole = count != arguments.end() ? whole_number_of(*count) : std::nullopt;
+			if (whole) {
+				which = plural_form_of(found_in, *whole);
+			} else {
+				problem = format_problem::no_count;
 			}
 		}
 		pattern = entry->form(which);
 	}
 	if (!pattern) {
 		out.assign(key);
-		return false;
+		return format_problem::missing_key;
 	}
-	format_into(out, *pattern, arguments, found_in);
-	return true;
+	if (!format_into(out, *pattern, arguments, found_in)) return format_problem::missing_argument;
+	return problem;
 }

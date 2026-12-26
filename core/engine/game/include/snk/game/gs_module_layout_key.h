@@ -110,6 +110,8 @@
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
+#include <snk/scene/scn_text_key.h>
+#include <snk/scene/scn_strings_desc.h>
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
@@ -268,6 +270,9 @@ namespace gs
 			scn::text_effects_desc,
 			// aud::play takes the parameters by reference and returns the id by value (#1972).
 			aud::audio_source_desc, aud::play_params, aud::voice_id,
+			// #1964: the text key and string table descs, and the elements of their lists and of scn::text_key's arguments.
+			scn::text_key_desc, loc::argument, loc::string_table_desc, loc::string_entry, loc::localization_desc,
+			loc::localization_language,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
 			// clip channels (animation_node and its keys; scale_key is pos_key's type), the input action entries, a world's
 			// input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:
