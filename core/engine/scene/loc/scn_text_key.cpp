@@ -9,8 +9,8 @@
 #include <entt/entt.hpp>
 
 #include <algorithm>
-#include <limits>
 #include <memory_resource>
+#include <utility>
 
 namespace
 {
@@ -74,7 +74,7 @@ namespace
 			argument.value = *whole;
 		} else if (const double* real = value.if_double()) {
 			argument.value = *real;
-		} else if (const std::uint64_t* large = value.if_uint64(); large && *large <= std::numeric_limits<std::int64_t>::max()) {
+		} else if (const std::uint64_t* large = value.if_uint64(); large && std::in_range<std::int64_t>(*large)) {
 			argument.value = static_cast<std::int64_t>(*large);
 		} else {
 			return std::nullopt;
