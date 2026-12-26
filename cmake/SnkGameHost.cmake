@@ -1,20 +1,5 @@
 # SnkGameHost.cmake - a shipping game executable with its game module compiled in (#592, DISTRIBUTION.md).
-#
-#   snk_add_game_host(<target> MODULE <module target> NAME <module name> [SHIPPING])
-#
-# SHIPPING (#594): the host runs with host_options::shipping; on Windows it is a windowed program without a console; its
-# symbols go to a file of their own beside it (<exe>.pdb, <exe>.debug), which is not part of the game. The module is compiled
-# without the debug draw (SNK_DEBUG_DRAW=0, #566).
-#
-# <module target> is an OBJECT library (a static archive would drop the translation unit nobody references) whose
-# sources hold the game module and its SNK_DECLARE_MODULE. It is compiled with SNK_GAME_MODULE_STATIC, so the macro
-# exports nothing and defines snk_static_module_entry() instead, and with SNK_GAME_MODULE_NAME="<module name>": the
-# name the project's manifest gives the module, which its name() must return. The executable's main() is generated and
-# runs snk::game_host::run with that one module. Needs only the target snk::game_host, so it works in-tree and from
-# the SDK alike.
-#
-# Give each host its own OBJECT library and never link that library into a game.dll as well: built for the host, its
-# objects export no module entry. A second snk_add_game_host on the same library fails.
+
 # The process works in UTF-8 on Windows 10 1903 and later (#2023): path::string(), argv and fopen of a name outside the
 # machine's code page fail or come out garbled without it. Merged into the manifest the linker writes; a DLL of the
 # process gets the code page of its executable. The unit tests do not have it: they check the code without it.
@@ -35,6 +20,21 @@ function(snk_utf8_code_page target)
 	target_sources(${target} PRIVATE "${_manifest}")
 endfunction()
 
+#   snk_add_game_host(<target> MODULE <module target> NAME <module name> [SHIPPING])
+#
+# SHIPPING (#594): the host runs with host_options::shipping; on Windows it is a windowed program without a console; its
+# symbols go to a file of their own beside it (<exe>.pdb, <exe>.debug), which is not part of the game. The module is compiled
+# without the debug draw (SNK_DEBUG_DRAW=0, #566).
+#
+# <module target> is an OBJECT library (a static archive would drop the translation unit nobody references) whose
+# sources hold the game module and its SNK_DECLARE_MODULE. It is compiled with SNK_GAME_MODULE_STATIC, so the macro
+# exports nothing and defines snk_static_module_entry() instead, and with SNK_GAME_MODULE_NAME="<module name>": the
+# name the project's manifest gives the module, which its name() must return. The executable's main() is generated and
+# runs snk::game_host::run with that one module. Needs only the target snk::game_host, so it works in-tree and from
+# the SDK alike.
+#
+# Give each host its own OBJECT library and never link that library into a game.dll as well: built for the host, its
+# objects export no module entry. A second snk_add_game_host on the same library fails.
 function(_snk_shipping_executable target module)
 	if(MSVC)
 		set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE)
