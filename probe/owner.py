@@ -169,14 +169,15 @@ def main():
     verdict("8 the level with a Russian name opens", ok and editor.loaded("Игра.desc"))
     verdict("6-8 the editor closes", editor.close() == 0)
 
-    code, text = run("8_migrate", [exe, "--headless", "--project", project, "--trust-project", "--migrate", "--dry-run"], files, 900)
-    verdict("6 no migration is offered", code == 0 and "Nothing to do" in text, f"exit {code}")
     code, text = run("8_package", [exe, "--headless", "--project", project, "--trust-project", "--package"], files, 2400)
     verdict("8 Package Game", code == 0 and "the game is packaged" in text, f"exit {code}")
     made = project + r"\build\package\Acceptance\Acceptance.exe"
     if os.path.isfile(made):
         code, text = run("8_game", [made, "--headless", "--set", "game/exit_after_level_loaded", "true"], "C:\\")
         verdict("8 the packaged game runs", code == 0 and "level loaded" in text, f"exit {code}")
+
+    code, text = run("8_migrate", [exe, "--headless", "--project", project, "--trust-project", "--migrate", "--dry-run"], files, 900)
+    verdict("6 no migration is offered", code == 0 and "Nothing to do" in text, f"exit {code}")
 
     with open("C:\\page.cmd", "w") as f:
         f.write(f'@chcp 866 >nul\r\n@chcp > C:\\before.txt\r\n@call "%~1" --help > C:\\help.txt 2>&1\r\n@chcp > C:\\after.txt\r\n')
