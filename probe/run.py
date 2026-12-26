@@ -205,4 +205,5 @@ def person():
             run(f"person_{label}_game", [game, "--headless", "--set", "game/exit_after_level_loaded", "true"], "C:\\")
 
 
-{"person": person, "std": std, "editor": editor, "utf8": utf8}[sys.argv[1]]()
+if __name__ == "__main__":
+    {"person": person, "std": std, "editor": editor, "utf8": utf8}[sys.argv[1]]()

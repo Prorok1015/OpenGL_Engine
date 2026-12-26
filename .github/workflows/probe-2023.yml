@@ -1,14 +1,15 @@
 name: Probe 2023
-# Temporary (#2032): not for merging.
+# Temporary (#2023): not for merging.
 on:
   push:
     branches: [probe/2023-code-page]
 permissions:
   contents: read
+  actions: read
 jobs:
   probe:
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -17,4 +18,22 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - run: python probe/cl_page.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: snake-windows-x64-Release
+          run-id: 51793192002
+          github-token: ${{ github.token }}
+          path: dist_old
+      - uses: actions/download-artifact@v4
+        with:
+          name: snake-windows-x64-Release
+          run-id: 51946026890
+          github-token: ${{ github.token }}
+          path: dist_new
+      - name: Files of the old editor in the new one
+        run: python probe/upgrade.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-logs
+          path: logs
