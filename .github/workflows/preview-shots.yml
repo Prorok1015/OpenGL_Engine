@@ -1,0 +1,46 @@
+name: Preview screenshots (Linux)
+
+# Branch wip/editor-linux-shots only, never merged: runs the editor that editor-linux-shots.yml built and takes pictures (#1474).
+on:
+  push:
+    branches: [wip/editor-linux-shots]
+    paths: [.github/workflows/preview-shots.yml, 'shots/**']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  shots:
+    name: Preview screenshots
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: xvfb libgl1-mesa-dri libgl1 xdotool imagemagick
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: snake-linux-x64-Release
+          run-id: 51875759156
+          github-token: ${{ github.token }}
+
+      - name: Take the pictures
+        run: |
+          tar xzf snake-linux-x64-Release.tar.gz
+          cat Snake/main/COMMIT
+          LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1600x900x24 -noreset -nolisten tcp" \
+            python3 shots/preview_shots.py Snake/main "$PWD/shots_out"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: preview-shots
+          path: |
+            shots_out/*.png
+            shots_out/*.log
+          if-no-files-found: warn
