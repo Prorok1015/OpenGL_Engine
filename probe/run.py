@@ -166,4 +166,39 @@ def utf8():
         f.write(base.replace("\\", "/"))
 
 
-{"std": std, "editor": editor, "utf8": utf8}[sys.argv[1]]()
+def person():
+    base = root()
+    for name in ("editor", "snk_model_decoder"):
+        exe = os.path.join(base, "bin", name + ".exe")
+        shutil.copy2(with_page(exe, "utf8"), exe)
+    shutil.copy2("probe/SnkGameHost.cmake", os.path.join(base, "lib", "cmake", "snake_sdk", "SnkGameHost.cmake"))
+    # Nobody may write into the editor's folder, as in Program Files.
+    subprocess.run(["icacls", base, "/deny", "*S-1-1-0:(OI)(CI)(WD,AD,WEA,WA,DE,DC)", "/T", "/Q"], check=True)
+    keep = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERNAME", "USERPROFILE", "PROGRAMDATA", "PROGRAMFILES",
+            "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS")
+    env = {k: v for k, v in os.environ.items() if k.upper() in keep}
+    env["PATH"] = r"C:\Windows\System32;C:\Windows;C:\Windows\System32\Wbem"
+    user = r"C:\Пользователи\Иван"
+    env["APPDATA"] = user + r"\Roaming"
+    env["LOCALAPPDATA"] = user + r"\Local"
+    os.environ.clear()
+    os.environ.update(env)
+    for label, project in {"latin": r"C:\games\empty", "cyrillic": r"C:\Мои игры\Новая игра"}.items():
+        shutil.copytree("Editor/data/templates/projects/empty", project)
+        manifest = os.path.join(project, "project.snkproj")
+        with open(manifest, encoding="utf-8") as f:
+            data = json.load(f)
+        data["package"] = {"version": "1.2.3"}
+        with open(manifest, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=4)
+        # Relative --config: the released editor needs it for Package (#2030).
+        tail = [os.path.join(base, "bin", "editor.exe"), "--config", "config/editor.cfg", "--headless", "--project", project, "--trust-project"]
+        run(f"person_{label}_migrate", tail + ["--migrate"], base, 900)
+        run(f"person_{label}_package", tail + ["--package"], base, 2400)
+        print(open(f"logs/person_{label}_package.log", encoding="utf-8", errors="backslashreplace").read()[-3500:])
+        game = os.path.join(project, "build", "package", "Empty Project", "Empty Project.exe")
+        if os.path.exists(game):
+            run(f"person_{label}_game", [game, "--headless", "--set", "game/exit_after_level_loaded", "true"], "C:\\")
+
+
+{"person": person, "std": std, "editor": editor, "utf8": utf8}[sys.argv[1]]()
