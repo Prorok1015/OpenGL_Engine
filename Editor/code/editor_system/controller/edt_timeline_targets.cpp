@@ -147,7 +147,7 @@ std::vector<edt::timeline_target_node> edt::timeline_targets(const editor_servic
 	scn::context_set* level = services.level_set();
 	const auto contexts = services.ctx_manager.lock();
 	const desc::desc_system* descs = services.descs();
-	if (!level || !contexts || !descs || path.empty() || !level->has(world)) return out;
+	if (!level || !contexts || !contexts->game_layer() || !descs || path.empty() || !level->has(world)) return out;
 	const entt::registry& reg = level->get(world).state();
 	const scn::component_catalog& catalog = contexts->game_layer()->catalog();
 
