@@ -52,12 +52,11 @@ def click(x, y):
     time.sleep(1.0)
 
 
-def probed(name):
+def probed(name, area="asset_browser"):
     with open(os.path.join(OUT, "editor.log"), encoding="utf-8", errors="replace") as file:
-        lines = [line for line in file if "item asset_browser '" in line]
-    print("asset browser items:", sorted({line.split("item asset_browser ")[1].split("'")[1] for line in lines}))
+        lines = [line for line in file if f"item {area} '" in line]
     for line in reversed(lines):
-        found = re.search(r"item asset_browser '(" + name + r"[^']*)'.* center (-?\d+) (-?\d+) size", line)
+        found = re.search(f"item {area} '(" + name + r"[^']*)'.* center (-?\d+) (-?\d+) size", line)
         if found:
             print("probe:", line.strip())
             return int(found[2]), int(found[3])
@@ -82,6 +81,9 @@ def main():
                                           "clientInfo": {"name": "timeline_shots", "version": "1"}})
         session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         time.sleep(15)
+        click(*probed("search", "asset_browser_search"))
+        subprocess.run(["xdotool", "type", "--delay", "150", "shot"], check=True)
+        time.sleep(3)
         place = probed("shot")
         if not place:
             shot("0_no_item")
