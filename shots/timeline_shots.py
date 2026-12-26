@@ -4,6 +4,7 @@ Usage: timeline_shots.py <install prefix> <out dir>. CLICKS: "x,y x,y ..." click
 after each."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,7 @@ def make_project():
         tracks.append(track(target, "/scale", "vec3", [0.5, 1.5], [1, 1, 1, 2, 2, 2]))
     clip = {"__type": "timeline_desc", "duration": 2.0, "wrap": "loop", "tracks": tracks,
             "events": [{"time": 0.5, "name": "step"}, {"time": 1.5, "name": "land"}]}
-    with open(os.path.join(PROJECT, "res", "anim", "shot.anim.desc"), "w", encoding="utf-8") as file:
+    with open(os.path.join(PROJECT, "res", "shot.anim.desc"), "w", encoding="utf-8") as file:
         json.dump(clip, file, indent=4)
 
 
@@ -51,22 +52,41 @@ def click(x, y):
     time.sleep(1.0)
 
 
+def probed(name):
+    with open(os.path.join(OUT, "editor.log"), encoding="utf-8", errors="replace") as file:
+        lines = [line for line in file if "item asset_browser '" in line]
+    print("asset browser items:", sorted({line.split("item asset_browser ")[1].split("'")[1] for line in lines}))
+    for line in reversed(lines):
+        found = re.search(r"item asset_browser '(" + name + r"[^']*)'.* center (-?\d+) (-?\d+) size", line)
+        if found:
+            print("probe:", line.strip())
+            return int(found[2]), int(found[3])
+    return None
+
+
+def double_click(x, y):
+    subprocess.run(["xdotool", "mousemove", str(x), str(y)], check=True)
+    time.sleep(0.5)
+    subprocess.run(["xdotool", "click", "--repeat", "2", "--delay", "150", "1"], check=True)
+
+
 def main():
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(SCRATCH)
     make_project()
     session = EditorSession([EDITOR, *CONFIG, "--project", PROJECT, "--set", "editor/user_data_path", os.path.join(SCRATCH, "user"),
-                             "--set", "editor/startup_level", "levels/flip_cards.desc", "--mcp-stdio"],
+                             "--set", "editor/startup_level", "levels/flip_cards.desc", "--set", "editor/ui_probe", "true", "--mcp-stdio"],
                             os.path.join(OUT, "editor.log"), 90, 420)
     try:
         session.request(1, "initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
                                           "clientInfo": {"name": "timeline_shots", "version": "1"}})
         session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         time.sleep(15)
-        error, structured, text = call_tool(session, 2, "editor_open", {"source": "res://anim/shot.anim.desc"})
-        print("editor_open:", error, text[:1500])
-        if error:
-            raise SmokeFailure("the clip did not open")
+        place = probed("shot")
+        if not place:
+            shot("0_no_item")
+            raise SmokeFailure("the asset browser drew no item for the clip")
+        double_click(*place)
         time.sleep(3)
         shot("0_open")
         for number, place in enumerate(os.environ.get("CLICKS", "").split(), 1):
