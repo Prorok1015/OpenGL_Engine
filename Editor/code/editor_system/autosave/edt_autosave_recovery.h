@@ -186,7 +186,7 @@ namespace edt
 			std::function<std::string()> own_session;
 			std::function<bool()> ensure_own_session;
 			// The restored document's autosave now lies in this run's session folder (autosave_component::adopt).
-			std::function<void(document_id, std::uint64_t generation)> adopt;
+			std::function<void(document_id, std::uint64_t generation, const std::string& file)> adopt;
 			// The start level settled: the scan starts. Null: at once.
 			std::function<bool()> settled;
 			// Runs `poll` every UI frame under `id` until it returns false. Null: install() scans at once.
@@ -239,6 +239,8 @@ namespace edt
 			std::size_t record = 0;
 			document_id document{};
 			std::uint64_t generation = 0;
+			// The record in this run's session it moves to.
+			std::string file = {};
 		};
 
 		struct batch

@@ -962,7 +962,7 @@ void edt::autosave_recovery::finish_record(std::size_t session, std::size_t reco
 		return;
 	}
 	egLOG_INFO("editor/autosave", "the autosave of {} was restored (unsaved)", shown);
-	const pending_move move{ session, record, outcome.document, outcome.generation };
+	pending_move move{ session, record, outcome.document, outcome.generation };
 	if (!m_ports.own_session || (m_ports.ensure_own_session && !m_ports.ensure_own_session())) {
 		moved(move, "this run has no autosave folder");
 		return;
@@ -974,6 +974,7 @@ void edt::autosave_recovery::finish_record(std::size_t session, std::size_t reco
 	meta.generation = outcome.generation;
 	const res::tag source = meta.source.empty() ? res::tag{} : autosave_source_tag(meta.source).value_or(res::tag{});
 	const std::string own_file = autosave_file_of(own_session, meta.kind, source);
+	move.file = own_file;
 	const fs::path root = m_root;
 	const std::string dead_file = found.file;
 	const std::shared_ptr<const std::vector<std::byte>> bytes = outcome.content ? outcome.content : found.bytes;
@@ -1011,7 +1012,7 @@ void edt::autosave_recovery::moved(const pending_move& move, const std::string& 
 	recovery_record& found = m_scan->sessions[move.session].records[move.record];
 	if (error.empty()) {
 		found.restored = true;
-		if (m_ports.adopt && move.document != document_id{}) m_ports.adopt(move.document, move.generation);
+		if (m_ports.adopt && move.document != document_id{}) m_ports.adopt(move.document, move.generation, move.file);
 	} else {
 		egLOG_WARN("editor/autosave", "the restored autosave cache://{} stays where it is: {}", recovery_shown_text(found.file),
 			recovery_shown_text(error));

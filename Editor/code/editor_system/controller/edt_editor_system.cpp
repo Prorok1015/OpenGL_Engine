@@ -1198,8 +1198,8 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 	ports.res_roots = [this] { return m_res.mount_roots(res::tag::default_protocol()); };
 	ports.own_session = [this] { return m_autosave ? m_autosave->session() : std::string{}; };
 	ports.ensure_own_session = [this] { return m_autosave && m_autosave->ensure_session(); };
-	ports.adopt = [this](document_id id, std::uint64_t generation) {
-		if (m_autosave) m_autosave->adopt(id, generation);
+	ports.adopt = [this](document_id id, std::uint64_t generation, const std::string& file) {
+		if (m_autosave) m_autosave->adopt(id, generation, file);
 	};
 	ports.settled = [this] { return !m_migration || m_migration->start_level_settled(); };
 	ports.register_frame = [this](std::string_view id, std::function<bool()> poll) { editor_layer->register_implicit(id, std::move(poll)); };

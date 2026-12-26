@@ -312,7 +312,7 @@ struct recovery_fixture : test_util::scene_env
 		};
 		ports.own_session = [this] { return autosave->session(); };
 		ports.ensure_own_session = [this] { return autosave->ensure_session(); };
-		ports.adopt = [this](edt::document_id id, std::uint64_t generation) { autosave->adopt(id, generation); };
+		ports.adopt = [this](edt::document_id id, std::uint64_t generation, const std::string& file) { autosave->adopt(id, generation, file); };
 		ports.register_frame = [this](std::string_view, std::function<bool()> poll) { frames.push_back(std::move(poll)); };
 		ports.headless = false;
 		ports.choose = [this](std::string title, std::string text, std::vector<std::string> options, std::function<void(std::optional<std::size_t>)> answer) {

@@ -534,6 +534,24 @@ BOOST_AUTO_TEST_CASE(AWriteFinishedBeforeTheSwitchIsSeen_IsRemovedFromTheOldFold
 	autosave.reset();
 }
 
+BOOST_AUTO_TEST_CASE(AClosedDocumentsLateWrite_DoesNotRemoveTheRecordOfTheOneOpenedAgain)
+{
+	edt::job_service jobs{ tasks };
+	autosave = make_autosave(&jobs);
+	edt::data_document& first = open_data();
+	BOOST_REQUIRE(set_speed(first, 3.0));
+	after(1s);
+	after(61s);
+	BOOST_REQUIRE(jobs.running_count() == 1u);
+	documents.close(first.id());
+	edt::data_document& again = open_data();
+	BOOST_REQUIRE(set_speed(again, 4.0));
+	after(1s);
+	after(61s);
+	pump();
+	BOOST_TEST(written(data_file()));
+}
+
 BOOST_AUTO_TEST_CASE(Shutdown_DropsAWriteNotStarted_AndNoCallbackRunsAfterIt)
 {
 	edt::job_service jobs{ tasks };
@@ -1031,6 +1049,14 @@ BOOST_AUTO_TEST_CASE(ARemovalDoesNotWaitForAWriter_AndTheOneRunLaterSparesANewer
 	BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, payload, meta_of_payload(payload)), "");
 	BOOST_CHECK_EQUAL(overtaken(), "");
 	BOOST_CHECK(fs::exists(root.path() / edt::autosave_meta_of(file)));
+
+	const std::function<std::string()> after_a_failure = edt::deferred_autosave_removal(root.path(), file);
+	BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, payload, meta_of_payload(payload),
+		[](edt::autosave_write_point point) {
+			return point == edt::autosave_write_point::before_meta ? std::string{ "refused" } : std::string{};
+		}), "refused");
+	BOOST_CHECK_EQUAL(after_a_failure(), "");
+	BOOST_CHECK(!fs::exists(root.path() / edt::autosave_meta_of(file)));
 }
 
 BOOST_AUTO_TEST_CASE(WritesAndRemovalsOnTwoThreads_NeverLeaveAMetaWithoutItsPayload)

@@ -111,8 +111,10 @@ namespace
 	struct record_state
 	{
 		std::mutex mutex;
-		// Writes that have started, so that a removal put off until later can tell that newer content has come.
-		std::atomic<std::uint64_t> writes = 0;
+		// Each write takes a number when it starts and leaves it when it commits (under the mutex), so that a removal put off
+		// until later can tell that content asked for after it has come; a write that failed brought none.
+		std::atomic<std::uint64_t> started = 0;
+		std::uint64_t committed = 0;
 	};
 
 	// The state of a record, shared by whoever writes or removes it now; its entry goes with the last of them.
@@ -121,15 +123,16 @@ namespace
 		static std::mutex guard;
 		static std::map<std::string, std::weak_ptr<record_state>, std::less<>> records;
 		const std::string key = fs_paths::utf8_of(cache_root) + '|' + std::string(file);
-		const std::lock_guard lock(guard);
-		auto& slot = records[key];
-		if (std::shared_ptr<record_state> held = slot.lock()) return held;
-		std::shared_ptr<record_state> made(new record_state, [key](record_state* state) {
+		// Made before the guard and dropped after it: the deleter takes it, also when the block of the pointer cannot be made.
+		const std::shared_ptr<record_state> made(new record_state, [key](record_state* state) {
 			const std::lock_guard lock(guard);
 			const auto found = records.find(key);
 			if (found != records.end() && found->second.expired()) records.erase(found);
 			delete state;
 		});
+		const std::lock_guard lock(guard);
+		auto& slot = records[key];
+		if (std::shared_ptr<record_state> held = slot.lock()) return held;
 		slot = made;
 		return made;
 	}
@@ -436,7 +439,7 @@ std::string edt::write_autosave_files(const fs::path& cache_root, std::string_vi
 	autosave_meta meta, const std::function<std::string(autosave_write_point)>& hook)
 {
 	const std::shared_ptr<record_state> record = record_of(cache_root, file);
-	++record->writes;
+	const std::uint64_t ticket = ++record->started;
 	const std::lock_guard held(record->mutex);
 	const fs::path relative = fs_paths::path_from_utf8(file);
 	platform::beneath::pinned_root root{ cache_root };
@@ -471,6 +474,7 @@ std::string edt::write_autosave_files(const fs::path& cache_root, std::string_vi
 		static_cast<void>(remove_one(root, payload));
 		return error;
 	}
+	record->committed = (std::max)(record->committed, ticket);
 	if (hook && !hook(autosave_write_point::before_cleanup).empty()) return {};
 	static_cast<void>(remove_payloads(root, relative.parent_path(), leaf, meta.payload));
 	return {};
@@ -547,11 +551,11 @@ std::optional<std::string> edt::try_remove_autosave_files(const fs::path& cache_
 std::function<std::string()> edt::deferred_autosave_removal(const fs::path& cache_root, std::string_view file)
 {
 	std::shared_ptr<record_state> record = record_of(cache_root, file);
-	const std::uint64_t writes = record->writes;
-	return [cache_root, file = std::string(file), record = std::move(record), writes]() -> std::string {
+	const std::uint64_t requested = record->started;
+	return [cache_root, file = std::string(file), record = std::move(record), requested]() -> std::string {
 		try {
 			const std::lock_guard held(record->mutex);
-			if (record->writes != writes) return {};
+			if (record->committed > requested) return {};
 			return remove_record(cache_root, file);
 		} catch (const std::exception& error) {
 			return error.what();
