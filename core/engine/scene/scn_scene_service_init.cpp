@@ -93,7 +93,8 @@ void scn::scene_init(ds::app_data_storage &store) {
   // the former standalone light_extractor wrote a global scene_lights_t that nothing read.
   rnd::text_services* text = store.has_value<rnd::text_services>() ? &store.require<rnd::text_services>() : nullptr;
   frame_assembler.add_extractor(std::make_shared<scn::render_data_extractor>(
-      store.require<scn::context_manager>(), text, &resource));
+      store.require<scn::context_manager>(), text, &resource,
+      store.has_value<ds::task_system>() ? &store.require<ds::task_system>() : nullptr));
 
   auto& render_system = store.require<rnd::render_system>();
   render_system.set_skinning_manager(&store.require<rnd::skinning_manager>());
