@@ -24,7 +24,8 @@ namespace
 	constexpr std::size_t k_shown_left_out = 15;
 
 	// For a screenshot of the window, as editor/show_game_view.
-	CFG_VAR_DEF_BOOL(cfg_show_strings, "editor/show_strings", false);
+	// "true", or "add" for the form of a new language too.
+	CFG_VAR_DEF_STRING(cfg_show_strings, "editor/show_strings", "");
 }
 
 edt::strings_component::strings_component(ports from)
@@ -164,7 +165,9 @@ void edt::strings_component::show()
 
 void edt::strings_component::tick()
 {
-	if (*cfg_show_strings && !std::exchange(m_shown_at_start, true)) open();
+	if (!cfg_show_strings->empty() && *cfg_show_strings != "false" && !std::exchange(m_shown_at_start, true)) {
+		if (open().empty() && *cfg_show_strings == "add") m_panel->show_add_language();
+	}
 	if (strings_document* open_document = document()) open_document->tick();
 }
 

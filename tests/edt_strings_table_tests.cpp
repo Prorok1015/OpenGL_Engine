@@ -96,6 +96,15 @@ namespace
 			frames(3);
 		}
 
+		explicit panel_driver(edt::strings_panel::ports ports)
+			: panel([this, &ports] {
+				ports.on_cell = [this](const std::string& cell, float x, float y) { cells[cell] = ImVec2(x, y); };
+				return std::move(ports);
+			}())
+		{
+			frames(3);
+		}
+
 		void frames(int count)
 		{
 			for (int i = 0; i < count; ++i) {
@@ -493,6 +502,32 @@ BOOST_FIXTURE_TEST_CASE(ARecordThatIsNotOneChangesNothing, document_fixture)
 		R"({"format":1,"tables":[{"file":"res://locale/ui.en.strings.desc","keys":{"a\nb":{"was":null,"now":"y"}}}]})");
 	BOOST_CHECK(!bad_key.error.empty());
 	BOOST_CHECK(!document.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(TheQuestionToConnectATable_GoesWithTheCodeItWasAskedAbout)
+{
+	int calls = 0;
+	edt::strings_panel::ports ports{ .document = [] { return static_cast<edt::strings_document*>(nullptr); },
+		.open = [] { return std::string{}; }, .save = [] {}, .overwrite = [] {}, .reload = [] {}, .close = [] {}, .show_manifest = [] {} };
+	ports.missing = [] { return true; };
+	ports.create = [&calls](const std::string&, const std::string&, bool) {
+		++calls;
+		return edt::strings_setup_result{ {}, res::tag{ "res://locale/ui.en.strings.desc" } };
+	};
+	panel_driver driver(std::move(ports));
+
+	driver.click("language/apply");
+	BOOST_REQUIRE_EQUAL(calls, 1);
+	driver.cells.clear();
+	driver.frames(1);
+	BOOST_CHECK(driver.cells.contains("language/connect"));
+
+	driver.click("language/code");
+	driver.type("x");
+	driver.cells.clear();
+	driver.frames(1);
+	BOOST_CHECK(!driver.cells.contains("language/connect"));
+	BOOST_CHECK_EQUAL(calls, 1);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

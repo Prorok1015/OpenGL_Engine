@@ -105,7 +105,8 @@ void edt::strings_panel::draw_toolbar(strings_document& document)
 	}
 	draw_add_key(document);
 	ImGui::SameLine();
-	if (ImGui::Button("Add Language...")) {
+	const bool asked = m_open_add_in > 0 && --m_open_add_in == 0;
+	if (ImGui::Button("Add Language...") || asked) {
 		m_language_code.clear();
 		m_language_name.clear();
 		m_language_problem.clear();
@@ -178,10 +179,12 @@ bool edt::strings_panel::draw_setup_button(const char* label, const setup_step& 
 	bool connect = false;
 	ImGui::BeginDisabled(m_language_code.empty() || m_language_name.empty());
 	bool pressed = ImGui::Button(label);
+	report_item("language/apply");
 	ImGui::EndDisabled();
 	if (!m_connect.empty()) {
 		ImGui::TextColored(colors().warning, "%s is there already.", m_connect.c_str());
 		if (ImGui::Button("Connect it")) pressed = connect = true;
+		report_item("language/connect");
 	}
 	if (!m_language_problem.empty()) ImGui::TextColored(colors().error, "%s", m_language_problem.c_str());
 	if (!pressed || !step) return false;
@@ -191,6 +194,24 @@ bool edt::strings_panel::draw_setup_button(const char* label, const setup_step& 
 	return result.ok();
 }
 
+void edt::strings_panel::report_item(const char* name) const
+{
+	if (!m_ports.on_cell) return;
+	const ImVec2 min = ImGui::GetItemRectMin();
+	const ImVec2 max = ImGui::GetItemRectMax();
+	m_ports.on_cell(name, (min.x + max.x) * 0.5f, (min.y + max.y) * 0.5f);
+}
+
+void edt::strings_panel::draw_code_field(const char* label, const char* hint)
+{
+	ImGui::SetNextItemWidth(edt::em(220.0f));
+	if (ImGui::InputTextWithHint(label, hint, &m_language_code)) {
+		m_connect.clear();
+		m_language_problem.clear();
+	}
+	report_item("language/code");
+}
+
 void edt::strings_panel::draw_setup()
 {
 	ImGui::TextUnformatted("The project has no localization.");
@@ -198,8 +219,7 @@ void edt::strings_panel::draw_setup()
 		m_language_code = "en";
 		m_language_name = "English";
 	}
-	ImGui::SetNextItemWidth(edt::em(220.0f));
-	ImGui::InputTextWithHint("Code of the base language", "en, ru, pt-BR", &m_language_code);
+	draw_code_field("Code of the base language", "en, ru, pt-BR");
 	ImGui::SetNextItemWidth(edt::em(220.0f));
 	ImGui::InputTextWithHint("Name in the language menu", "English", &m_language_name);
 	draw_setup_button("Create", m_ports.create);
@@ -208,8 +228,7 @@ void edt::strings_panel::draw_setup()
 void edt::strings_panel::draw_add_language(strings_document& document)
 {
 	if (!ImGui::BeginPopup("add_string_language")) return;
-	ImGui::SetNextItemWidth(edt::em(220.0f));
-	ImGui::InputTextWithHint("Code", "de, ru, pt-BR", &m_language_code);
+	draw_code_field("Code", "de, ru, pt-BR");
 	ImGui::SetNextItemWidth(edt::em(220.0f));
 	ImGui::InputTextWithHint("Name", "Deutsch", &m_language_name);
 	if (document.is_dirty()) {

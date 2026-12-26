@@ -85,7 +85,7 @@ namespace
 			platform::beneath::pinned_root root{ layout.top_layer() };
 			const fs::path relative = fs_paths::path_from_utf8(m_tag.relative());
 			// The label of the file, when the asset database made one meanwhile: there was none before, or the name was refused.
-			const fs::path meta = fs_paths::path_from_utf8(std::string(relative.filename().string()) + std::string(res::asset_meta_suffix));
+			const fs::path meta = fs_paths::path_from_utf8(fs_paths::utf8_of(relative.filename()) + std::string(res::asset_meta_suffix));
 			std::error_code ec;
 			if (fs::exists(fs::symlink_status(root.path() / relative.parent_path() / meta, ec))) {
 				static_cast<void>(platform::beneath::remove_beneath(root, relative.parent_path(), meta, true));

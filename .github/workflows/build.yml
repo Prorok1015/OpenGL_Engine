@@ -868,10 +868,10 @@ jobs:
           no_locale="$RUNNER_TEMP/no_locale"
           cp -r "$proj" "$no_locale"
           rm -r "$no_locale/res/locale"
-          for case in "editor_strings $proj" "editor_strings_empty $no_locale"; do
-            read -r run shown <<<"$case"
+          for case in "editor_strings $proj true" "editor_strings_add $proj add" "editor_strings_empty $no_locale true"; do
+            read -r run shown window <<<"$case"
             tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
-              -- --project "$shown" --trust-project --set editor/startup_level levels/smoke_level.desc editor/show_strings true
+              -- --project "$shown" --trust-project --set editor/startup_level levels/smoke_level.desc editor/show_strings "$window"
             if errors "$run"; then exit 1; fi
           done
 

@@ -40,6 +40,8 @@ namespace edt
 		};
 
 		explicit strings_panel(ports from);
+		// Opens the form of a new language once the window has settled, for a screenshot of it.
+		void show_add_language() { m_open_add_in = 5; }
 
 	protected:
 		void on_render() override;
@@ -75,6 +77,9 @@ namespace edt
 		using setup_step = std::function<strings_setup_result(const std::string& code, const std::string& name, bool connect)>;
 		// The button of a step and, when a table of the language is there already, the question to connect it. True: done.
 		bool draw_setup_button(const char* label, const setup_step& step);
+		// The field of the code: what was said about another code goes with it.
+		void draw_code_field(const char* label, const char* hint);
+		void report_item(const char* name) const;
 		void draw_table(strings_document& document);
 		void draw_cell(strings_document& document, const row& shown, const std::string& language);
 		void rebuild(const strings_document& document);
@@ -106,5 +111,7 @@ namespace edt
 		// The table the last step found there already; empty: nothing is asked.
 		std::string m_connect;
 		std::string m_notice;
+		// Frames until the form opens by itself: a window that takes the focus would close a popup opened at once.
+		int m_open_add_in = 0;
 	};
 }
