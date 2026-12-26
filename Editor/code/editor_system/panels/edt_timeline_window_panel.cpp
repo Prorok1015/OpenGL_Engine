@@ -530,7 +530,8 @@ void edt::timeline_window_panel::draw_ruler(float names_width, float width)
 		const float x = m_lanes_left + m_model.x_of(time);
 		list.AddLine({ x, origin.y + height * 0.6f }, { x, origin.y + height }, ImGui::GetColorU32(ImGuiCol_TextDisabled));
 		const std::string label = std::format("{:.2f}", time);
-		list.AddText({ x + dpi_px(2.0f), origin.y }, ImGui::GetColorU32(ImGuiCol_TextDisabled), label.c_str());
+		// Clear of the cursor's handle, which is wider than the tick.
+		list.AddText({ x + em(6.0f), origin.y }, ImGui::GetColorU32(ImGuiCol_TextDisabled), label.c_str());
 	}
 	const float cursor = m_lanes_left + m_model.x_of(m_model.cursor());
 	list.AddTriangleFilled({ cursor - em(5.0f), origin.y }, { cursor + em(5.0f), origin.y }, { cursor, origin.y + height * 0.5f },
@@ -670,7 +671,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 		}
 		list.PopClipRect();
 		y += row;
-		const float bottom = std::max(y, origin.y + ImGui::GetContentRegionAvail().y);
+		const float bottom = std::max(y, bottom_edge);
 		const float cursor = m_lanes_left + m_model.x_of(m_model.cursor());
 		if (cursor >= lanes_from) list.AddLine({ cursor, origin.y }, { cursor, bottom }, ImGui::ColorConvertFloat4ToU32(colors().info));
 		ImGui::SetCursorScreenPos({ lanes_from, origin.y });
