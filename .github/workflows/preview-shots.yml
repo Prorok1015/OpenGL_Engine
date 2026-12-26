@@ -26,7 +26,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: snake-linux-x64-Release
-          run-id: 51875759156
+          run-id: 51886952831
           github-token: ${{ github.token }}
 
       - name: Take the pictures
