@@ -217,4 +217,22 @@ BOOST_AUTO_TEST_CASE(ATimelineWithAParentIsNotEdited)
 	BOOST_TEST((file == before));
 }
 
+BOOST_AUTO_TEST_CASE(SeveralKeysAreRemovedInOneEdit_OrNoneIs)
+{
+	json::object file = timeline();
+	const json::object before = file;
+	const std::vector<te::key_ref> everything{ { 0, 0 }, { 1, 0 } };
+	BOOST_TEST(!te::remove_keys(file, everything));
+	BOOST_TEST((file == before));
+
+	BOOST_REQUIRE(te::set_key(file, 1, 1.0f, json::array{ 1, 1, 1, 1 }));
+	const std::vector<te::key_ref> keys{ { 0, 2 }, { 1, 0 }, { 0, 0 }, { 0, 2 } };
+	const te::result removed = te::remove_keys(file, keys);
+	BOOST_REQUIRE_MESSAGE(removed, removed.error);
+	BOOST_TEST(numbers(file, 0, "times") == (std::vector<double>{ 1 }), boost::test_tools::per_element());
+	BOOST_TEST(numbers(file, 0, "values") == (std::vector<double>{ 1, 0, 0 }), boost::test_tools::per_element());
+	BOOST_TEST(file.at("tracks").as_array()[0].as_object().at("interp").as_array().empty());
+	BOOST_TEST(numbers(file, 1, "times") == (std::vector<double>{ 1 }), boost::test_tools::per_element());
+}
+
 BOOST_AUTO_TEST_SUITE_END()

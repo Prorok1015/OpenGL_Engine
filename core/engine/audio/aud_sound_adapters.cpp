@@ -1,5 +1,4 @@
 #include "aud_sound_adapters.h"
-#include <snk/common/logger/engine_log.h>
 #include <snk/common/text_escape.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/desc/desc_describe.h>
@@ -66,9 +65,6 @@ std::shared_ptr<::res::resource_entry> aud::clip_adapter::deserialize(const ::re
 	auto file = std::make_shared<const std::vector<std::byte>>(raw_data);
 	const sound_open_result opened = open_sound(file);
 	if (!opened.reader) fail(opened.error);
-	if (opened.reader->damaged()) {
-		egLOG_WARN("audio", "sound file '{}' is damaged: it plays without the broken parts", tag.view());
-	}
 	return std::make_shared<clip_resource>(tag, std::move(file), opened.reader->info());
 }
 

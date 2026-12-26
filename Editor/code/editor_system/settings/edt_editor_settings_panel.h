@@ -1,5 +1,6 @@
 #pragma once
 #include "../autosave/edt_autosave_settings.h"
+#include "../controller/edt_timeline_settings.h"
 #include "../modeller/edt_modeller_settings.h"
 #include <snk/editor/edt_panel_base.h>
 #include <snk/editor/edt_search_sources.h>
@@ -33,6 +34,14 @@ namespace edt
 		std::function<std::string(const modeller_settings&)> set;
 	};
 
+	// What the window's Timeline section reads and changes (#1989): the step keys snap to.
+	struct timeline_settings_port
+	{
+		std::function<timeline_settings()> get;
+		// Applies the step and stores it in the person's settings; the error, empty when it was written.
+		std::function<std::string(float)> set_snap;
+	};
+
 	// The fields of the Editor Settings window as the search index knows them (#1510); `reveal` opens the window. Keep it in step
 	// with what the window draws: a new field of the window is a new entry here.
 	std::vector<settings_search_entry> editor_settings_search_entries(std::function<bool(const std::string& label)> reveal);
@@ -53,6 +62,7 @@ namespace edt
 		void reveal_field(const std::string& label);
 		void set_autosave(autosave_settings_port port) { m_autosave = std::move(port); }
 		void set_modeller(modeller_settings_port port) { m_modeller = std::move(port); }
+		void set_timeline(timeline_settings_port port) { m_timeline = std::move(port); }
 
 	protected:
 		void on_before_begin() override;
@@ -65,6 +75,7 @@ namespace edt
 		void draw_duplicate();
 		void draw_autosave();
 		void draw_modeller();
+		void draw_timeline();
 		void mark(std::string_view label);
 		void open_if_revealed();
 
@@ -77,6 +88,8 @@ namespace edt
 		bool m_open_sections = false;
 		autosave_settings_port m_autosave;
 		modeller_settings_port m_modeller;
+		timeline_settings_port m_timeline;
+		std::string m_timeline_message;
 		std::string m_modeller_message;
 		std::string m_autosave_message;
 		// The interval being typed: taken when the field is left.

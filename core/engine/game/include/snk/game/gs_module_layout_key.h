@@ -8,6 +8,8 @@
 #include <glm/mat4x4.hpp>
 #include <snk/application/app_module_interface.h>
 #include <snk/application/app_module_layer.h>
+#include <snk/audio/aud_audio.h>
+#include <snk/audio/aud_audio_source.h>
 #include <snk/command/cmd_types.h>
 #include <snk/common/ds/ds_store.hpp>
 #include <snk/common/ds/ds_task_system.hpp>
@@ -266,6 +268,8 @@ namespace gs
 			scn::text_render_mode,
 			scn::text_measure_request, scn::text_measure,
 			scn::text_effects_desc,
+			// aud::play takes the parameters by reference and returns the id by value (#1972).
+			aud::audio_source_desc, aud::play_params, aud::voice_id,
 			// #1964: the text key and string table descs, and the elements of their lists and of scn::text_key's arguments.
 			scn::text_key_desc, loc::argument, loc::string_table_desc, loc::string_entry, loc::localization_desc,
 			loc::localization_language,
