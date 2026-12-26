@@ -61,7 +61,7 @@ namespace rnd
 	// std140 block Shadows of phong_model_lib.frag.
 	struct shadow_params
 	{
-		// World to the clip space of the light the map was drawn with.
+		// From the world relative to the camera to the clip space of the light the map was drawn with.
 		glm::mat4 matrix{ 1.0f };
 		// x: the side of the map in texels, y: the depth bias, z: the index of the light, w: 1 while there is a map.
 		glm::vec4 values{ 0.0f };

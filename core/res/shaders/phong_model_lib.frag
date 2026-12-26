@@ -127,30 +127,45 @@ vec4 calcPointLight(PointLight light, vec3 normal, vec4 materialColor, vec4 mate
 #ifdef LIGHTS_ENABLED
 SNK_UBO(0, 2) uniform Shadows
 {
+    // From the world relative to the camera to the clip space of the light: orthographic.
     mat4 shadowMatrix;
     // x: the side of the map in texels, y: the depth bias, z: the index of the light, w: 1 while there is a map.
     vec4 shadowValues;
 };
 SNK_TEX(0, 0) uniform sampler2DShadow shadowMap;
 
-// How much of the casting light reaches fragPos, 0 to 1.
-float shadowVisibility(vec3 fragPos)
+// How much of the casting light reaches fragPos, 0 to 1. surfaceNorm is the normal of the mesh, not of a normal map.
+float shadowVisibility(vec3 fragPos, vec3 surfaceNorm)
 {
-    vec3 at = (shadowMatrix * vec4(fragPos, 1.0)).xyz * 0.5 + 0.5;
-    // Before any branch: derivatives are only defined where every pixel of the quad takes them.
-    vec3 dx = dFdx(at);
-    vec3 dy = dFdy(at);
-    if (shadowValues.w == 0.0 || any(greaterThan(abs(at - 0.5), vec3(0.5)))) {
+    if (shadowValues.w == 0.0) {
         return 1.0;
     }
 
-    // How the depth of the surface's own plane changes across the map. Each texel is compared with the plane at its
-    // own centre, so a surface does not shade itself and the bias can stay under the thickness of a card on a table.
-    float det = dx.x * dy.y - dx.y * dy.x;
-    vec2 slope = vec2(0.0);
-    if (abs(det) > 1e-20) {
-        slope = clamp(vec2(dx.z * dy.y - dy.z * dx.y, dx.x * dy.z - dy.x * dx.z) / det, vec2(-4.0), vec2(4.0));
+    // The rows of the matrix: the axes of the light in the world, each scaled; the third points away from the light.
+    mat3 axes = transpose(mat3(shadowMatrix));
+    vec3 scale2 = vec3(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
+    vec3 toLight = -axes[2] / sqrt(scale2.z);
+    vec3 normal = dot(surfaceNorm, surfaceNorm) > 0.25 ? normalize(surfaceNorm) : toLight;
+    if (dot(normal, toLight) < 0.0) {
+        normal = -normal;
     }
+    float cosine = dot(normal, toLight);
+
+    // The point looked up is lifted off the surface by a part of a texel: the normal of a smooth mesh is not that of its
+    // triangle, and more so the flatter the light falls.
+    float texelWorld = 2.0 / (sqrt(scale2.x) * shadowValues.x);
+    float lift = texelWorld * (0.15 + 0.25 * sqrt(max(1.0 - cosine * cosine, 0.0)));
+    vec3 at = (shadowMatrix * vec4(fragPos - cameraPosition + normal * lift, 1.0)).xyz * 0.5 + 0.5;
+    if (any(greaterThan(abs(at - 0.5), vec3(0.5)))) {
+        return 1.0;
+    }
+
+    // How the depth of the surface's own plane changes across the map, from its normal in the light's clip space. Each
+    // texel is compared with the plane at its own centre, so a surface does not shade itself however flat the light
+    // falls. Not from derivatives of fragPos: far from the origin they are noise.
+    vec3 plane = vec3(dot(axes[0], normal), dot(axes[1], normal), dot(axes[2], normal)) / scale2;
+    plane.z = min(plane.z, -0.02 / sqrt(scale2.z));
+    vec2 slope = -plane.xy / plane.z;
 
     float side = shadowValues.x;
     vec2 texel = at.xy * side - 0.5;
@@ -163,7 +178,8 @@ float shadowVisibility(vec3 fragPos)
         for (int x = -1; x <= 2; ++x) {
             float wx = x == -1 ? 1.0 - part.x : x == 2 ? part.x : 1.0;
             vec2 centre = (first + vec2(x, y) + 0.5) / side;
-            float depth = at.z + dot(slope, centre - at.xy) - shadowValues.y;
+            // A texel nothing was drawn into holds 1: the plane past the far end must still pass it.
+            float depth = min(at.z + dot(slope, centre - at.xy) - shadowValues.y, 1.0);
             lit += wx * wy * texture(shadowMap, vec3(centre, depth));
         }
     }
@@ -171,14 +187,15 @@ float shadowVisibility(vec3 fragPos)
 }
 #endif
 
-vec4 calculatePhongModel(vec3 norm, vec4 materialColor, vec4 materialSpecular, vec3 fragPos)
+// surfaceNorm: the normal of the mesh where norm is that of a normal map; shadows are laid on the mesh.
+vec4 calculatePhongModel(vec3 norm, vec3 surfaceNorm, vec4 materialColor, vec4 materialSpecular, vec3 fragPos)
 {
     vec4 result = vec4(0);
 #ifdef LIGHTS_ENABLED
     vec3 viewDir = normalize(cameraPosition - fragPos);
 
     // phase 1: Directional lighting
-    float visibility = shadowVisibility(fragPos);
+    float visibility = shadowVisibility(fragPos, surfaceNorm);
     for(int i = 0; i < min(dirLightCount, MAX_LIGHT_COUNT); i++) {
         vec4 lit = calcDirectionalLight(dirlights[i], norm, materialColor, materialSpecular, viewDir);
         if (i == int(shadowValues.z)) {
@@ -204,4 +221,9 @@ vec4 calculatePhongModel(vec3 norm, vec4 materialColor, vec4 materialSpecular, v
     //vec4 gamma = vec4(1/2.2);
     vec4 gamma = vec4(1);
     return pow(result + vec4(objectEmissive.rgb, 0), gamma);
+}
+
+vec4 calculatePhongModel(vec3 norm, vec4 materialColor, vec4 materialSpecular, vec3 fragPos)
+{
+    return calculatePhongModel(norm, norm, materialColor, materialSpecular, fragPos);
 }

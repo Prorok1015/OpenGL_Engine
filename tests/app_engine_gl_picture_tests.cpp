@@ -487,6 +487,53 @@ BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt
 	BOOST_TEST_CONTEXT("the face away from it") { check_point({ 0.f, 0.f }, { 64, 64, 64 }); }
 }
 
+// #2038: a face the light grazes (N.L 0.15) has no stripes and a card above it still shades it, with the texels of a short and
+// of the default shadow distance, at the origin and 500 m from it.
+BOOST_AUTO_TEST_CASE(AFaceTheLightGrazes_HasNoStripes_AndIsShadedByWhatStandsAboveIt, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	const entt::entity face = add_quad({ 0.f, 0.f, -2.f }, white);
+	const entt::entity card = add_quad({ -0.5f, 0.5f, -1.95f }, white);
+	const auto scaled = [&](entt::entity e, float x, float y) {
+		glm::mat4 at = reg.get<scn::world_transform>(e).world;
+		at[0] *= x;
+		at[2] *= y;
+		reg.get<scn::world_transform>(e).world = at;
+	};
+	scaled(face, 2.f, 2.f);
+	scaled(card, 0.5f, 0.25f);
+	const entt::entity camera = reg.view<scn::camera_component>().front();
+	// Past the default shadow distance, which then decides the size of a texel.
+	reg.get<scn::camera_component>(camera).far_distance = 100.f;
+	const entt::entity sun = reg.create();
+	auto& light = reg.emplace<scn::directional_light>(sun, scn::directional_light{ .direction = { 0.98869f, 0.f, -0.15f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f },
+		.cast_shadows = true });
+
+	glm::vec3 placed_at{ 0.f };
+	const auto move_to = [&](const glm::vec3& origin) {
+		for (const entt::entity e : { face, card, camera }) {
+			reg.get<scn::world_transform>(e).world[3] += glm::vec4{ origin - placed_at, 0.f };
+		}
+		placed_at = origin;
+	};
+	struct setup { float distance; float origin; };
+	for (const setup each : { setup{ 3.f, 0.f }, setup{ 30.f, 0.f }, setup{ 30.f, 500.f } }) {
+		light.shadow_distance = each.distance;
+		move_to({ each.origin, each.origin * 0.3f, -each.origin });
+		draw();
+		BOOST_TEST_CONTEXT("shadow distance " << each.distance << " at " << each.origin) {
+			for (const float x : { -0.85f, -0.45f, -0.05f, 0.35f, 0.75f }) {
+				for (const float y : { -0.8f, -0.4f, 0.f }) check_point({ x, y }, { 83, 83, 83 });
+			}
+			check_point({ 0.6f, 0.5f }, { 83, 83, 83 });
+			BOOST_TEST_CONTEXT("in the card's shadow") { check_point({ -0.15f, 0.5f }, { 64, 64, 64 }); }
+		}
+	}
+}
+
 // #2039: the engine's unlit material keeps its colour under a light that leaves the lit one the ambient part alone.
 BOOST_AUTO_TEST_CASE(AnUnlitMaterial_KeepsItsColour_WhereTheLitOneIsDark, * tt::disabled())
 {

@@ -16,6 +16,7 @@
 #include "rnd_gpu_profiler.h"
 
 #include <boost/json.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <format>
@@ -62,10 +63,12 @@ namespace
 		return params;
 	}
 
-	rnd::shadow_params receiver_params(const rnd::shadow_view_t& shadow, std::uint32_t side)
+	// The matrix takes a position relative to `eye`: far from the origin the world's own has too few bits left for it.
+	rnd::shadow_params receiver_params(const rnd::shadow_view_t& shadow, std::uint32_t side, const glm::vec3& eye)
 	{
 		rnd::shadow_params params;
-		params.matrix = shadow.projection_on(side) * shadow.view;
+		params.matrix = glm::mat4(glm::dmat4(shadow.projection_on(side)) * glm::dmat4(shadow.view)
+			* glm::translate(glm::dmat4(1.0), glm::dvec3(eye)));
 		// The projection is orthographic: a world unit along the light is half of -[2][2] of the depth range.
 		const float depth_bias = shadow.bias * -0.5f * shadow.projection[2][2];
 		params.values = { static_cast<float>(side), depth_bias, static_cast<float>(shadow.light), 1.0f };
@@ -149,8 +152,9 @@ namespace
 
 			context.write_view(casts ? light_params(*packet.shadow, packet.camera, view.render_area().z) : view_params(packet.camera));
 			if (m_reads_shadow && !casts && packet.shadow) {
-				if (const rnd::driver::texture_handle map = view.input(0)) {
-					context.write_shadow(receiver_params(*packet.shadow, drv.info(map).data.extent.width), map);
+				// A draw pass may name a colour target as its input, to run after its writer: only a depth that compares is a map.
+				if (const rnd::driver::texture_handle map = view.input(0); map && drv.info(map).depth_compare) {
+					context.write_shadow(receiver_params(*packet.shadow, drv.info(map).data.extent.width, packet.camera.view_position), map);
 				}
 			}
 			context.bind_frame();
