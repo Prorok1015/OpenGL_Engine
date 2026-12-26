@@ -268,6 +268,14 @@ struct recovery_fixture : test_util::scene_env
 		put_raw(session, kind, edt::autosave_leaf_of(file), text, edt::autosave_meta_text(meta));
 	}
 
+	// The meta of a pair whose payload is put under the record's own name, as put_raw writes it.
+	static edt::autosave_meta as_old_pair(edt::autosave_meta meta)
+	{
+		meta.format = edt::k_autosave_format;
+		meta.payload.clear();
+		return meta;
+	}
+
 	// An autosave made over `source_text`.
 	void put_record_over(const std::string& session, std::string_view kind, std::string_view source, std::string_view payload,
 		std::string_view source_text)
@@ -999,7 +1007,7 @@ BOOST_AUTO_TEST_CASE(ASecondCrash_AfterARestoreOverAChangedFile_RestoresTheConfl
 	written->session = crashed;
 	const std::string file = edt::autosave_file_of(crashed, "scene", res::tag::make("levels/a.desc"));
 	put_raw(crashed, "scene", edt::autosave_leaf_of(file), std::string(reinterpret_cast<const char*>(payload.data()), payload.size()),
-		edt::autosave_meta_text(*written));
+		edt::autosave_meta_text(as_old_pair(*written)));
 	run();
 	BOOST_REQUIRE(!asked.empty());
 	BOOST_TEST(asked[0].text.find("not checked whether the file changed on disk") != std::string::npos);
@@ -1189,7 +1197,7 @@ BOOST_AUTO_TEST_CASE(AnAutosave_OverAFileChangedWithoutASignal_NamesNoHash_AndIt
 	const std::string crashed = other_session();
 	written->session = crashed;
 	put_raw(crashed, "data", "settings.desc", std::string(reinterpret_cast<const char*>(payload.data()), payload.size()),
-		edt::autosave_meta_text(*written));
+		edt::autosave_meta_text(as_old_pair(*written)));
 	run();
 	answer(edt::autosave_recovery::k_restore);
 	BOOST_TEST(messages.empty());
@@ -1846,7 +1854,7 @@ BOOST_AUTO_TEST_CASE(TheStringTablesAreAutosaved_RecoveredByTheNextRun_AndTheirR
 	meta->session = crashed;
 	const std::string dead = edt::autosave_file_of(crashed, "strings", manifest);
 	put_raw(crashed, "strings", edt::autosave_leaf_of(dead), std::string(reinterpret_cast<const char*>(payload.data()), payload.size()),
-		edt::autosave_meta_text(*meta));
+		edt::autosave_meta_text(as_old_pair(*meta)));
 	put_record(crashed, "data", "settings.desc", bytes_of(R"({"__type":"test.recovery_settings","speed":2.0})"));
 
 	edt::strings_document* restored = nullptr;

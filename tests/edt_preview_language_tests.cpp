@@ -31,6 +31,7 @@ namespace
 			service.reset();
 			cfg::clear_layer_value(cfg::value_layer::user, loc::k_language_setting);
 			cfg::set_variable(loc::k_language_setting, "");
+			cfg::clear_layer_value(cfg::value_layer::cli, loc::k_language_setting);
 		}
 
 		void settle()
