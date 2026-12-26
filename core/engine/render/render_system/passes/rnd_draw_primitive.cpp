@@ -62,11 +62,11 @@ namespace
 		return params;
 	}
 
-	rnd::global_params light_params(const rnd::shadow_view_t& shadow, const rnd::camera_render_data_t& camera)
+	rnd::global_params light_params(const rnd::shadow_view_t& shadow, const rnd::camera_render_data_t& camera, int side)
 	{
 		rnd::global_params params = view_params(camera);
 		params.view = shadow.view;
-		params.projection = shadow.projection;
+		params.projection = shadow.projection_on(static_cast<std::uint32_t>(side));
 		return params;
 	}
 
@@ -131,7 +131,7 @@ namespace
 			state.set_layouts = m_queue == rnd::pass_filter_queue::sky ? context.layouts().skybox() : context.layouts().scene();
 			rnd::pass_pipelines pipelines(drv, context, state);
 
-			context.write_view(casts ? light_params(*packet.shadow, packet.camera) : view_params(packet.camera));
+			context.write_view(casts ? light_params(*packet.shadow, packet.camera, view.render_area().z) : view_params(packet.camera));
 			context.bind_frame();
 			drv.set_viewport(view.render_area());
 

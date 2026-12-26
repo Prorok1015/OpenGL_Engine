@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include <snk/render/rnd_render_packet.hpp>
 #include <snk/scene/level/scn_shadow_fit.h>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -41,14 +42,19 @@ BOOST_AUTO_TEST_CASE(ATreeAboveAndBehindTheCamera_CastsOnceTheNearPlaneIsPulledB
 
 BOOST_AUTO_TEST_CASE(ASmallMoveOfTheCamera_KeepsTheTexelsInPlace)
 {
-	const auto before = scn::detail::fit_shadow(k_view, k_projection, k_down, 20.f);
+	const std::uint32_t side = 1024;
+	const auto texel_of_origin = [side](const glm::mat4& camera) {
+		const auto fit = scn::detail::fit_shadow(camera, k_projection, k_down, 20.f);
+		BOOST_REQUIRE(fit.has_value());
+		const rnd::shadow_view_t shadow{ fit->view, fit->projection() };
+		const glm::vec4 origin = shadow.projection_on(side) * shadow.view * glm::vec4{ 0, 0, 0, 1 };
+		return glm::vec2{ origin } * (0.5f * static_cast<float>(side));
+	};
 	const glm::mat4 moved = glm::lookAt(glm::vec3{ 0.003f, 2, 0 }, glm::vec3{ 0.003f, 2, -1 }, glm::vec3{ 0, 1, 0 });
-	const auto after = scn::detail::fit_shadow(moved, k_projection, k_down, 20.f);
-	BOOST_REQUIRE(before && after);
-	BOOST_CHECK_EQUAL(before->radius, after->radius);
-	const float texel = 2.f * before->radius / static_cast<float>(scn::detail::k_shadow_resolution);
-	const float across = (after->centre.x - before->centre.x) / texel;
-	BOOST_CHECK_SMALL(across - std::round(across), 1e-2f);
+	for (const glm::vec2 at : { texel_of_origin(k_view), texel_of_origin(moved) }) {
+		BOOST_CHECK_SMALL(at.x - std::round(at.x), 1e-2f);
+		BOOST_CHECK_SMALL(at.y - std::round(at.y), 1e-2f);
+	}
 }
 
 BOOST_AUTO_TEST_CASE(NoDirectionOrNoDistance_FitsNothing)

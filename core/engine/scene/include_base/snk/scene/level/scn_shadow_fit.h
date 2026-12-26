@@ -3,21 +3,17 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cmath>
-#include <cstdint>
 #include <limits>
 #include <optional>
 
 namespace scn::detail
 {
-	// The side of the shadow map the matrix is fitted to: the pipeline's shadow target has this resolution.
-	inline constexpr std::uint32_t k_shadow_resolution = 2048;
-
 	// The view of a directional light over the part of a camera's view up to a distance (#2038).
 	struct shadow_fit
 	{
 		// The turn of the light: it looks down its -z, +z is towards it.
 		glm::mat4 view{ 1.f };
-		// The middle of the covered sphere in the light's view, on a whole texel across.
+		// The middle of the covered sphere in the light's view.
 		glm::vec3 centre{ 0.f };
 		float radius = 0.f;
 
@@ -33,10 +29,10 @@ namespace scn::detail
 
 	// Nothing when there is nothing to cover or no direction.
 	inline std::optional<shadow_fit> fit_shadow(const glm::mat4& camera_view, const glm::mat4& camera_projection,
-		const glm::vec3& direction, float distance, std::uint32_t resolution = k_shadow_resolution)
+		const glm::vec3& direction, float distance)
 	{
 		const float length = glm::length(direction);
-		if (!(length > 0.f) || !std::isfinite(length) || !(distance > 0.f) || resolution == 0) return std::nullopt;
+		if (!(length > 0.f) || !std::isfinite(length) || !(distance > 0.f)) return std::nullopt;
 
 		const glm::mat4 to_world = glm::inverse(camera_projection * camera_view);
 		const auto unproject = [&to_world](float x, float y, float z) {
@@ -72,10 +68,6 @@ namespace scn::detail
 		out.view = glm::lookAt(glm::vec3{ 0.f }, along, up);
 		out.radius = radius;
 		out.centre = glm::vec3{ out.view * glm::vec4{ middle, 1.f } };
-		// On whole texels, so the edges of shadows do not crawl as the camera moves.
-		const float texel = 2.f * radius / static_cast<float>(resolution);
-		out.centre.x = std::floor(out.centre.x / texel) * texel;
-		out.centre.y = std::floor(out.centre.y / texel) * texel;
 		return out;
 	}
 }

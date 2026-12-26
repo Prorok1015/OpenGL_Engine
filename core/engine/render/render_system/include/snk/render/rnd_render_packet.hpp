@@ -387,6 +387,21 @@ namespace rnd {
 	{
 		glm::mat4 view{ 1.0f };
 		glm::mat4 projection{ 1.0f };
+
+		// The projection for a map of `side` texels, moved so that the world's origin falls on a whole texel: the edges of
+		// shadows do not crawl as the camera moves. Whoever draws the map and whoever reads it take the same.
+		glm::mat4 projection_on(std::uint32_t side) const
+		{
+			glm::mat4 out = projection;
+			if (side == 0) return out;
+			const glm::vec4 origin = projection * view * glm::vec4{ 0.0f, 0.0f, 0.0f, 1.0f };
+			const float half = 0.5f * static_cast<float>(side);
+			const glm::vec2 texels = glm::vec2{ origin } * half;
+			const glm::vec2 off = (glm::round(texels) - texels) / half;
+			out[3][0] += off.x;
+			out[3][1] += off.y;
+			return out;
+		}
 	};
 
 	struct render_packet_t {
