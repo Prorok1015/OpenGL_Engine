@@ -27,6 +27,8 @@ namespace
 		kind what = kind::opened;
 		aud::sound_device::description device{};
 		std::string reason{};
+		// Lost again before it had played steadily: the first loss was told.
+		bool again = false;
 	};
 }
 
@@ -64,6 +66,7 @@ struct aud::device_output::shared
 		}
 		if (wanted == wish::rest) {
 			state = device_state::resting;
+			pause = times.first_retry;
 			lock.unlock();
 			device->stop();
 			lock.lock();
@@ -84,8 +87,11 @@ struct aud::device_output::shared
 		stalled = false;
 		state = device_state::missing;
 		++losses;
-		told.push_back({ .what = news::kind::lost, .device = { .name = std::exchange(name, {}) } });
-		if (clock_type::now() - started >= times.steady) {
+		const bool was_steady = clock_type::now() - started >= times.steady && feed.blocks() != blocks_before;
+		if (was_steady) loses_again = false;
+		told.push_back({ .what = news::kind::lost, .device = { .name = std::exchange(name, {}) }, .again = std::exchange(loses_again, true) });
+		if (was_steady) {
+			pause = times.first_retry;
 			next_try = clock_type::now();
 		} else {
 			back_off();
@@ -97,6 +103,7 @@ struct aud::device_output::shared
 	{
 		const bool rested = opened;
 		state = device_state::opening;
+		blocks_before = feed.blocks();
 		lock.unlock();
 		sound_device::description found;
 		std::string reason;
@@ -112,7 +119,6 @@ struct aud::device_output::shared
 		if (plays) {
 			opened = true;
 			started = clock_type::now();
-			pause = times.first_retry;
 			state = device_state::playing;
 			if (rested) return;
 			name = found.name;
@@ -162,6 +168,8 @@ struct aud::device_output::shared
 
 	// Of the thread.
 	bool opened = false;
+	bool loses_again = false;
+	std::uint32_t blocks_before = 0;
 	std::chrono::milliseconds pause = times.first_retry;
 	clock_type::time_point next_try{};
 	clock_type::time_point started{};
@@ -235,6 +243,7 @@ void aud::device_output::say_news()
 			egLOG_INFO("audio", "the system sent the sound to another device, its default is '{}' now", name);
 			break;
 		case news::kind::lost:
+			if (one.again) break;
 			egLOG_WARN("audio", "the sound device '{}' is gone, another one is looked for", name);
 			break;
 		case news::kind::failed:

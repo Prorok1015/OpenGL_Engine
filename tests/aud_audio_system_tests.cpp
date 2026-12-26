@@ -1450,8 +1450,9 @@ BOOST_AUTO_TEST_CASE(ASoundIsExpected_WhileAWorldWithSoundsRuns_AndThePersonIsTh
 	BOOST_TEST(!expects());
 	audio->set_focused(true);
 	BOOST_TEST(expects());
+	// The menu of a game whose time stands: its ui sounds.
 	play_set().set_time_scale(0.f);
-	BOOST_TEST(!expects());
+	BOOST_TEST(expects());
 	play_set().set_time_scale(1.f);
 	play_set().set_mode(ecs::run_mode::pause);
 	BOOST_TEST(!expects());

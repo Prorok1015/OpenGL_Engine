@@ -705,7 +705,7 @@ void aud::audio_system::end_frame(float seconds)
 	self.music.end_frame(*self.output_mixer);
 	self.feeder.feed();
 	self.output->expect_sound(self.focused && std::ranges::any_of(self.sets, [](const set_record& set) {
-		return set.running && !set.time_stands && set.uses_sound;
+		return set.running && set.uses_sound;
 	}));
 	self.output->advance(*self.output_mixer, seconds);
 	if (self.output_mixer->voice_count() > 0) {

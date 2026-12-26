@@ -15,7 +15,7 @@ namespace aud
 		// Between two tries to open a device: the first pause, doubled up to the longest.
 		std::chrono::milliseconds first_retry{ 2'000 };
 		std::chrono::milliseconds longest_retry{ 30'000 };
-		// A device lost sooner after its start than this counts as one that did not open.
+		// A device lost sooner after its start than this, or before its first block, counts as one that did not open.
 		std::chrono::milliseconds steady{ 5'000 };
 		// How often a playing device is asked whether it still runs.
 		std::chrono::milliseconds poll{ 100 };

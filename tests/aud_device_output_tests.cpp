@@ -314,6 +314,27 @@ BOOST_AUTO_TEST_CASE(ADeviceThatNeverAsksForItsFirstBlock_IsLostToo)
 	BOOST_TEST_REQUIRE(plays_soon());
 }
 
+BOOST_AUTO_TEST_CASE(ADeviceThatDiesAtOnce_IsTriedLessAndLessOften_WithOneWarning)
+{
+	log_lines logs;
+	times.steady = 30s;
+	times.first_retry = 1ms;
+	times.longest_retry = 1h;
+	insert();
+	voices.start(constant(0.25f, 4800), { .loop = true });
+	const auto begun = std::chrono::steady_clock::now();
+	for (std::uint32_t loss = 1; loss <= 8; ++loss) {
+		BOOST_TEST_REQUIRE(plays_soon());
+		card->play();
+		card->set(&sound_card::running, false);
+		BOOST_TEST_REQUIRE(until([&] { return output->status().losses == loss; }));
+	}
+	BOOST_TEST_REQUIRE(plays_soon());
+	// 1 + 2 + 4 + ... + 128 ms.
+	BOOST_TEST((std::chrono::steady_clock::now() - begun >= 255ms));
+	BOOST_TEST(logs.count("is gone") == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(WhileASoundIsExpected_TheDeviceStaysReady)
 {
 	output->expect_sound(true);
