@@ -1,6 +1,5 @@
 #include "edt_data_document.h"
 #include "edt_json_change.h"
-#include "edt_json_same.h"
 #include "edt_code_commands.h"
 #include "edt_desc_file_commands.h"
 #include "edt_embedded_desc.h"
@@ -9,6 +8,7 @@
 #include "edt_schema_inspector.h"
 #include "edt_version_notice.h"
 #include <snk/desc/desc_json_ops.h>
+#include <snk/desc/desc_json_same.h>
 #include <snk/desc/desc_system.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_editor_events.h>
@@ -665,7 +665,7 @@ bool edt::data_document::embedded_dirty() const
 		return false;
 	}
 	if (!m_embedded->dirty_cache || m_embedded->dirty_cache_generation != m_generation) {
-		m_embedded->dirty_cache = !same_json(embedded_canonical_of(m_own), m_embedded->saved_canonical);
+		m_embedded->dirty_cache = !desc::same_json(embedded_canonical_of(m_own), m_embedded->saved_canonical);
 		m_embedded->dirty_cache_generation = m_generation;
 	}
 	return *m_embedded->dirty_cache;
@@ -674,7 +674,7 @@ bool edt::data_document::embedded_dirty() const
 bool edt::data_document::differs(std::optional<comparison>& held, const json::object& other) const
 {
 	if (!held || held->generation != m_generation) {
-		held = comparison{ m_generation, !same_json(m_own, other) };
+		held = comparison{ m_generation, !desc::same_json(m_own, other) };
 	}
 	return held->differs;
 }
@@ -690,7 +690,7 @@ bool edt::data_document::has_pending_edit() const
 	// The same asset chosen again, or a value that means what it did, is no step of the history. Asked several times a frame, and
 	// while a value is dragged: the canonical forms are made once per generation.
 	if (!m_embedded->pending_cache || m_embedded->pending_cache_generation != m_generation) {
-		m_embedded->pending_cache = !same_json(embedded_canonical_of(m_own), embedded_canonical_of(m_committed_own));
+		m_embedded->pending_cache = !desc::same_json(embedded_canonical_of(m_own), embedded_canonical_of(m_committed_own));
 		m_embedded->pending_cache_generation = m_generation;
 	}
 	return *m_embedded->pending_cache;
@@ -921,6 +921,20 @@ bool edt::data_document::edit(const std::function<bool(json::value&)>& draw)
 	return true;
 }
 
+bool edt::data_document::set_own_list(std::string_view key, json::array value)
+{
+	if (!m_open || m_embedded || !m_read_only.empty() || m_own.contains("__parent")) {
+		return false;
+	}
+	if (const json::value* held = m_own.if_contains(key); held && held->is_array()
+		&& std::ranges::equal(held->get_array(), value, [](const json::value& a, const json::value& b) { return desc::same_json(a, b); })) {
+		return false;
+	}
+	m_own[key] = std::move(value);
+	++m_generation;
+	return true;
+}
+
 bool edt::data_document::edit_as(const cmd::origin& origin, std::string label, const std::function<bool(json::value&)>& draw)
 {
 	commit_pending();
@@ -1010,7 +1024,7 @@ bool edt::data_document::restore_own(json::object own)
 			own.erase(key);
 			if (const json::value* kept = m_own.if_contains(key)) own[key] = *kept;
 		}
-		if (!same_json(own, m_own)) {
+		if (!desc::same_json(own, m_own)) {
 			m_own = std::move(own);
 			++m_generation;
 		}
@@ -1023,7 +1037,7 @@ bool edt::data_document::restore_own(json::object own)
 			return false;
 		}
 	}
-	if (!same_json(own, m_own)) {
+	if (!desc::same_json(own, m_own)) {
 		m_own = std::move(own);
 		++m_generation;
 	}

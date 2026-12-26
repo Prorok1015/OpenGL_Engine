@@ -2,9 +2,10 @@
 #include <boost/json.hpp>
 #include <algorithm>
 
-namespace edt
+namespace desc
 {
-	// The answer of boost::json's ==, without its copies: object::equal of Boost 1.84 deep-copies every member it compares.
+	// The answer of boost::json's == without its copies: object::equal of Boost (1.84 to 1.88) deep-copies every member
+	// it compares (`for(auto e : *this)`), so comparing two large objects copies one of them.
 	inline bool same_json(const boost::json::value& a, const boost::json::value& b);
 
 	inline bool same_json(const boost::json::object& a, const boost::json::object& b)

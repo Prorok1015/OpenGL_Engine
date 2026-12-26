@@ -204,6 +204,9 @@ namespace edt
 		// `draw` edits a copy of what is shown; what it changed goes into `own` as the pointers that differ from the base.
 		// True when `own` changed.
 		bool edit(const std::function<bool(boost::json::value& shown)>& draw);
+		// Puts `value` under `key` of `own` as it is, without composing the document, so a drag over a large list stays
+		// cheap. Only for a file without "__parent": what is shown there is what the file holds. True when `own` changed.
+		bool set_own_list(std::string_view key, boost::json::array value);
 		// An edit made by a command (#1993): one record of its own under `label` and `origin`, after whatever was pending.
 		bool edit_as(const cmd::origin& origin, std::string label, const std::function<bool(boost::json::value& shown)>& draw);
 		// The groups of the history (an agent's session, document_history): a rollback undoes the group's edits of the

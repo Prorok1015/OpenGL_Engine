@@ -11,6 +11,7 @@
 #include <imgui_internal.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 
@@ -117,8 +118,12 @@ void edt::timeline_window_panel::refresh_model(bool own_edit)
 	}
 	m_read = true;
 	m_read_generation = m_timeline.generation();
-	const json::value shown = m_timeline.shown();
-	if (const json::object* timeline = shown.if_object()) m_model.refresh(*timeline);
+	// After the window's own edit of a file without a parent `own` is what is shown, and needs no composing.
+	if (own_edit && !m_timeline.own().contains("__parent")) {
+		m_model.refresh(m_timeline.own());
+	} else if (const json::value shown = m_timeline.shown(); shown.is_object()) {
+		m_model.refresh(shown.get_object());
+	}
 	if (!typed_for) return;
 	for (std::size_t i = 0; i < m_model.clip().events.size(); ++i) {
 		const scn::timeline_marker& event = m_model.clip().events[i];
@@ -172,14 +177,10 @@ bool edt::timeline_window_panel::apply(Operation&& operation)
 	return static_cast<bool>(result);
 }
 
-bool edt::timeline_window_panel::put_list(const json::object& timeline, std::string_view list)
+bool edt::timeline_window_panel::put_list(json::object timeline, std::string_view list)
 {
-	const bool changed = m_timeline.edit([&timeline, list](json::value& shown) {
-		const json::value* items = timeline.if_contains(list);
-		if (!shown.is_object() || !items) return false;
-		shown.get_object()[list] = *items;
-		return true;
-	});
+	json::value* items = timeline.if_contains(list);
+	const bool changed = items && items->is_array() && m_timeline.set_own_list(list, std::move(items->get_array()));
 	refresh_model(true);
 	return changed;
 }
@@ -456,11 +457,15 @@ void edt::timeline_window_panel::follow_preview()
 	const timeline_node_preview::status shown = preview.status_of(id());
 	if (!shown.active) return;
 	// A version held back stays due, so the last one arrives, after the release at the latest.
-	const bool due = !ImGui::IsAnyItemActive() || ImGui::GetTime() - m_published_at >= k_drag_publish_period;
+	// A large clip is costly to publish: during a drag at most a tenth of the time goes to it.
+	const bool due = !ImGui::IsAnyItemActive()
+		|| ImGui::GetTime() - m_published_at >= std::max(k_drag_publish_period, 10.0 * m_publish_cost);
 	if (due && m_published_generation != m_timeline.generation() && m_preview.bytes) {
 		m_published_at = ImGui::GetTime();
 		m_published_generation = m_timeline.generation();
+		const auto started = std::chrono::steady_clock::now();
 		preview.publish(id(), m_preview.bytes());
+		m_publish_cost = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 	}
 	if (m_model.cursor() != m_shown_time) {
 		// The person moved the cursor: that moment is held.
@@ -785,7 +790,7 @@ void edt::timeline_window_panel::handle_canvas(bool read_only)
 			const timeline_edit::result result = m_drag->event
 				? m_model.move_event(moved, *m_drag->event, m_drag->grabbed_time + shift) : m_model.move_selected(moved, shift);
 			if (result) {
-				put_list(moved, m_drag->event ? "events" : "tracks");
+				put_list(std::move(moved), m_drag->event ? "events" : "tracks");
 				m_drag->generation = m_timeline.generation();
 			} else {
 				refuse(result.error);

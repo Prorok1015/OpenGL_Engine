@@ -602,6 +602,78 @@ BOOST_AUTO_TEST_CASE(RestoreOwn_BringsASnapshotBackAndTracksTheSavedState)
 	BOOST_TEST(document.own().at("speed").to_number<double>() == 2.0);
 }
 
+// is_dirty and has_pending_edit are remembered between changes: every path that changes the document is asked about
+// before and after, so a remembered answer of the state before cannot pass.
+BOOST_AUTO_TEST_CASE(WhatIsDirtyAndPending_IsAnsweredAnew_AfterEveryPathThatChangesTheDocument)
+{
+	const res::tag file = put("config.desc", R"({"__type":"test.config","speed":2.0})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const auto state = [&](bool dirty, bool pending) {
+		BOOST_TEST(document.is_dirty() == dirty);
+		BOOST_TEST(document.has_pending_edit() == pending);
+	};
+	const auto speed = [&](double to) {
+		BOOST_REQUIRE(document.edit([to](json::value& shown) {
+			shown.as_object()["speed"] = to;
+			return true;
+		}));
+	};
+	const json::object opened = document.own();
+
+	state(false, false);
+	speed(3.0);
+	state(true, true);
+	document.commit_pending();
+	state(true, false);
+	BOOST_REQUIRE(document.undo());
+	state(false, false);
+	BOOST_REQUIRE(document.redo());
+	state(true, false);
+	BOOST_REQUIRE(document.save().saved);
+	state(false, false);
+	speed(4.0);
+	state(true, true);
+	BOOST_REQUIRE(document.reload().opened);
+	state(false, false);
+	speed(5.0);
+	state(true, true);
+	BOOST_REQUIRE(document.save_over().saved);
+	state(false, false);
+	BOOST_REQUIRE(document.restore_own(opened));
+	state(true, true);
+	speed(5.0);
+	state(false, false);
+
+	put("config.desc", R"({"__type":"test.config","speed":7.0})");
+	rs->signal_changed(file);
+	pump();
+	state(false, false);
+	speed(8.0);
+	state(true, true);
+}
+
+BOOST_AUTO_TEST_CASE(SetOwnList_WritesTheListAsOneStepOfUndo_AndNotIntoAFileWithAParent)
+{
+	const res::tag file = put("config.desc", R"({"__type":"test.config","speed":2.0,"goals":[1]})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	BOOST_TEST(!document.set_own_list("goals", json::array{ 1 }));
+	BOOST_TEST(!document.is_dirty());
+	BOOST_TEST(document.set_own_list("goals", json::array{ 3, 4 }));
+	BOOST_TEST(document.is_dirty());
+	document.commit_pending();
+	BOOST_TEST(json::serialize(document.shown().at("goals")) == "[3,4]");
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(!document.is_dirty());
+
+	put("parent.desc", k_parent);
+	edt::data_document inheriting = make();
+	BOOST_REQUIRE(inheriting.open(put("child.desc", k_child)).opened);
+	BOOST_TEST(!inheriting.set_own_list("goals", json::array{ 3 }));
+	BOOST_TEST(!inheriting.is_dirty());
+}
+
 BOOST_AUTO_TEST_CASE(RestoreOwn_RefusesASnapshotOfAnotherTypeOrParent)
 {
 	put("parent.desc", k_parent);
@@ -2975,6 +3047,43 @@ BOOST_AUTO_TEST_CASE(Embedded_ShowsTheParentUnderTheValue_HasNoFile_AndIsNotDirt
 	BOOST_TEST(document.shown().at("speed").to_number<double>() == 3.0);
 	BOOST_TEST(document.shown().at("limits").at("min").to_number<double>() == 5.0);
 	BOOST_TEST(document.chain_problem().empty());
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_WhatIsDirtyAndPending_IsAnsweredAnew_AfterEveryPathThatChangesTheValue)
+{
+	put("parent.desc", k_parent);
+	sink_log log;
+	edt::data_document document = make();
+	const json::object held = embedded_config();
+	edt::data_document::embedded_value from{ held, "Face", log.sink() };
+	from.reread = [held](std::string&) { return std::optional{ held }; };
+	BOOST_REQUIRE(document.open_embedded(std::move(from)).opened);
+	const auto state = [&](bool dirty, bool pending) {
+		BOOST_TEST(document.is_dirty() == dirty);
+		BOOST_TEST(document.has_pending_edit() == pending);
+	};
+	const auto speed = [&](double to) {
+		BOOST_REQUIRE(document.edit([to](json::value& shown) {
+			shown.as_object()["speed"] = to;
+			return true;
+		}));
+	};
+
+	state(false, false);
+	speed(4.0);
+	state(true, true);
+	document.commit_pending();
+	state(true, false);
+	BOOST_REQUIRE(document.undo());
+	state(false, false);
+	BOOST_REQUIRE(document.redo());
+	state(true, false);
+	BOOST_REQUIRE(document.save().saved);
+	state(false, false);
+	speed(5.0);
+	state(true, true);
+	BOOST_REQUIRE(document.reload().opened);
+	state(false, false);
 }
 
 BOOST_AUTO_TEST_CASE(Embedded_Save_HandsTheCanonicalValueToTheOwner_AndWritesNoFile)
