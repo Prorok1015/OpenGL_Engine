@@ -36,7 +36,7 @@ namespace edt
 		// Runs `edit`, an edit of `document` recorded as `from`'s; with a session of the caller open it goes into the
 		// session's group of that document. Returns what `edit` returned. `problems` judges the document's values for the
 		// rollback (data_document::state_problems).
-		// A document with several references can give a false conflict or an incoherent rollback (see the issue for it):
+		// A document with several references can give a false conflict or an incoherent rollback (#2016):
 		// only clips come here now.
 		bool edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit,
 			data_document_problems problems = {});
