@@ -1,0 +1,73 @@
+name: C2b animation tests (Linux)
+
+# Branch wip/1474-c2b-tests only, never merged: the suites of the animation migration on one machine before the PR (#1474).
+on:
+  push:
+    branches: [wip/1474-c2b-tests]
+
+permissions:
+  contents: read
+
+env:
+  TEST_SHA: 0ad2eafcf84295f32d18750555db6e34ffc3b4e4
+
+jobs:
+  tests:
+    name: Linux GCC Debug, animation suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TEST_SHA }}
+          path: src
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-debug
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      # Every compile error at once, not the first one only.
+      - name: Build unit_tests
+        working-directory: src
+        run: |
+          mkdir -p "$OUT"
+          cmake --preset ci-linux-gcc-debug "-DFETCHCONTENT_BASE_DIR=$PWD/.fetchcontent-cache"
+          set -o pipefail
+          cmake --build build/ci-linux-gcc-debug --target unit_tests --parallel -- -k 0 2>&1 | tee "$OUT/build.log"
+
+      - name: Run the suites
+        working-directory: src/build/ci-linux-gcc-debug
+        run: |
+          failed=0
+          for suite in PmgAnimClipsTests PmgAnimComposeTests PmgProjectStepsTests GameCook ScnPlayAnimationTests ScnAnimationFinishedTests \
+              SkeletonBoneMatricesTests ScnPrefabSpawn WorldSnapshot ResDiagnosticsTests DescCopyToTests MdlClipTimelineImportTests; do
+            if timeout 900 ./unit_tests --run_test="$suite" --log_level=test_suite > "$OUT/$suite.log" 2>&1; then
+              echo "ok   $suite"
+            else
+              failed=1
+              echo "FAIL $suite"
+              grep -a 'error: \|fatal error\|Assertion' "$OUT/$suite.log" | head -40
+            fi
+          done
+          grep -ah 'scan of a level' "$OUT"/*.log || true
+          exit $failed
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: c2b-tests
+          path: ${{ env.OUT }}
