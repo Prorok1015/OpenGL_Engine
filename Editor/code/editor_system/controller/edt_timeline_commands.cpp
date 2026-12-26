@@ -299,15 +299,18 @@ namespace
 
 			te::result result{ "the clip cannot be edited", {} };
 			// What a person had pending stays a record of its own.
-			const bool changed = document->edit_as(call.from, std::string(command), [&](json::value& held) {
-				json::object* timeline = held.if_object();
-				if (!timeline) return false;
-				json::object copy = *timeline;
-				result = edit(copy);
-				if (!result) return false;
-				*timeline = std::move(copy);
-				return true;
-			});
+			const auto apply = [&] {
+				return document->edit_as(call.from, std::string(command), [&](json::value& held) {
+					json::object* timeline = held.if_object();
+					if (!timeline) return false;
+					json::object copy = *timeline;
+					result = edit(copy);
+					if (!result) return false;
+					*timeline = std::move(copy);
+					return true;
+				});
+			};
+			const bool changed = m_ports.session_edit ? m_ports.session_edit(*document, call.from, apply) : apply();
 			if (!result) return refused(cmd::codes::invalid_args, shown(call, result.error), result.pointer);
 			if (!changed) {
 				return cmd::result::success(json::object{ { "generation", generation_of(*document) }, { "index", result.index }, { "unchanged", true } });

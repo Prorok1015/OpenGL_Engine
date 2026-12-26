@@ -18,6 +18,7 @@ namespace res { class resource_system; }
 namespace edt
 {
 	class agent_access;
+	class data_document;
 	class agent_server;
 	class agent_sessions;
 	class editor_context;
@@ -53,6 +54,8 @@ namespace edt
 			// editor.quit: any open document has unsaved changes, and dropping them.
 			std::function<bool()> any_unsaved = {};
 			std::function<void()> discard_changes = {};
+			// A data document a session's rollback must leave alone for now.
+			std::function<bool(const data_document&)> document_busy = {};
 			std::function<void()> request_stop = {};
 		};
 
@@ -71,6 +74,8 @@ namespace edt
 		// Null once shutdown() ran.
 		agent_access* access() { return m_access.get(); }
 		agent_server* server() { return m_server.get(); }
+		// agent_sessions::edit_document; runs the edit as it is once shutdown() ran.
+		bool edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit);
 		// The person's switch for the agent server's HTTP transport (the agents window, #449): on (a new token and connection
 		// file; a different port restarts it) or off (every session ends and is reported). The choice is kept in
 		// edt://settings/agent_server.json, only when it took effect. False when the port cannot be bound.

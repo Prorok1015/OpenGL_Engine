@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
+#include "edt_agent_sessions.h"
 #include "edt_timeline_commands.h"
 #include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_editor_events.h>
@@ -65,12 +66,18 @@ namespace
 			ports.person_is_typing = [this](const edt::data_document&) { return typing; };
 			ports.gesture_active = [this] { return gesture; };
 			ports.locked = [this] { return playing; };
+			ports.session_edit = [this](edt::data_document& clip, const cmd::origin& from, const std::function<bool()>& edit) {
+				return sessions.edit_document(clip, from, edit);
+			};
+			sessions.set_document_busy([this](const edt::data_document&) { return typing; });
 			registrations = edt::register_timeline_commands(commands, std::move(ports));
+			session_commands = sessions.register_commands(commands);
 		}
 
 		~commands_fixture()
 		{
 			registrations.clear();
+			session_commands.clear();
 			documents.shutdown();
 			rs->unregistrate_resolver(res::tag::default_protocol());
 		}
@@ -85,6 +92,11 @@ namespace
 			const cmd::result read = run("timeline.read", { { "event", event } });
 			BOOST_REQUIRE_MESSAGE(read.ok, read.error);
 			return read.value.as_object().at("events").as_array()[0].as_object();
+		}
+
+		cmd::result session(std::string_view id, json::object args = {})
+		{
+			return commands.invoke(id, json::value(std::move(args)), cmd::origin::agent("s1"));
 		}
 
 		cmd::result run(std::string_view id, json::object args)
@@ -113,6 +125,8 @@ namespace
 		edt::scene_document state;
 		edt::document_manager documents{ state, events };
 		cmd::command_registry commands;
+		edt::agent_sessions sessions{ documents };
+		std::vector<edt::registration> session_commands;
 		edt::data_document* document = nullptr;
 		std::vector<edt::registration> registrations;
 		bool gesture = false;
@@ -318,6 +332,64 @@ BOOST_AUTO_TEST_CASE(Read_IsCutByRowsAndByBytes_AndGoesOnFromTheCursor)
 	rest["keys_from"] = keys.value.as_object().at("next_keys_from");
 	const cmd::result tail = run("timeline.read", rest);
 	BOOST_TEST(tail.value.as_object().at("keys").as_array().size() == 50u);
+}
+
+// agent.session.rollback takes a clip's edits back document by document, up to a person's edit of the same field.
+BOOST_AUTO_TEST_CASE(ASessionsEditsOfAClip_RollBackWhole_AndStopBeforeAPersonsEdit)
+{
+	generation_of(run("timeline.read", {}));
+	const std::string before = text();
+	BOOST_REQUIRE(session("agent.session.begin", { { "label", "Steps" } }).ok);
+	const std::string first = generation_of(run("timeline.event.set", { { "time", 0.25 }, { "name", "a" } }));
+	BOOST_REQUIRE(session("agent.session.checkpoint").ok);
+	generation_of(run("timeline.event.set", { { "time", 0.5 }, { "name", "b" } }));
+	BOOST_TEST(document->history().size() == 2u);
+
+	typing = true;
+	cmd::result undone = session("agent.session.rollback");
+	BOOST_REQUIRE_MESSAGE(undone.ok, undone.error);
+	BOOST_TEST(undone.value.as_object().at("open").as_bool());
+	json::object entry = undone.value.as_object().at("documents").as_array()[0].as_object();
+	BOOST_TEST(entry.at("busy").as_bool());
+	BOOST_TEST(entry.at("remaining").to_number<int>() == 2);
+	typing = false;
+
+	undone = session("agent.session.rollback");
+	BOOST_REQUIRE_MESSAGE(undone.ok, undone.error);
+	BOOST_TEST(!undone.value.as_object().at("open").as_bool());
+	entry = undone.value.as_object().at("documents").as_array()[0].as_object();
+	BOOST_TEST(entry.at("rolled_back").to_number<int>() == 2);
+	BOOST_TEST(std::string(entry.at("source").as_string()) == "res://clip.anim.desc");
+	BOOST_TEST((text() == before));
+
+	BOOST_REQUIRE(session("agent.session.begin", { { "label", "Again" } }).ok);
+	generation_of(run("timeline.event.set", { { "time", 0.25 }, { "name", "a" } }));
+	BOOST_REQUIRE(document->edit([](json::value& shown) {
+		shown.as_object().at("events").as_array()[0].as_object()["name"] = "person";
+		return true;
+	}));
+	document->commit_pending();
+	undone = session("agent.session.rollback");
+	BOOST_REQUIRE_MESSAGE(undone.ok, undone.error);
+	BOOST_TEST(undone.value.as_object().at("open").as_bool());
+	entry = undone.value.as_object().at("documents").as_array()[0].as_object();
+	BOOST_TEST(entry.at("rolled_back").to_number<int>() == 0);
+	BOOST_TEST(entry.at("remaining").to_number<int>() == 1);
+	BOOST_TEST(entry.contains("stopped_at"));
+	BOOST_TEST(text().find("person") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ASessionsClipThatWasClosed_IsUnavailableToItsRollback)
+{
+	BOOST_REQUIRE(session("agent.session.begin", { { "label", "Steps" } }).ok);
+	generation_of(run("timeline.event.set", { { "time", 0.25 }, { "name", "a" } }));
+	documents.close(document->id());
+	document = nullptr;
+	const cmd::result undone = session("agent.session.rollback");
+	BOOST_REQUIRE_MESSAGE(undone.ok, undone.error);
+	const json::object entry = undone.value.as_object().at("documents").as_array()[0].as_object();
+	BOOST_TEST(entry.at("closed").as_bool());
+	BOOST_TEST(entry.at("unavailable").to_number<int>() == 1);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

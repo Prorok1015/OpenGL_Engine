@@ -31,6 +31,8 @@ namespace edt
 		std::function<bool(const data_document&)> person_is_typing = nullptr;
 		// Play: nothing is edited.
 		std::function<bool()> locked = nullptr;
+		// Runs an edit of the clip inside the caller's agent session (agent_sessions::edit_document).
+		std::function<bool(data_document&, const cmd::origin&, const std::function<bool()>&)> session_edit = nullptr;
 		const cmd::log_read_filter* log_filter = nullptr;
 		editor_events* events = nullptr;
 	};

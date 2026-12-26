@@ -441,6 +441,7 @@ void edt::data_document::apply(const res::tag& file, loaded&& state)
 	m_saved_own = m_own;
 	commit_to_own();
 	m_history.clear();
+	++m_loads;
 	m_history_state = m_own;
 	m_history_problem.clear();
 	m_history.mark_saved();

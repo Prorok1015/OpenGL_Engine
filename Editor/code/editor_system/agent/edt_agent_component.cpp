@@ -94,6 +94,7 @@ void edt::agent_component::build()
 	m_access = std::make_unique<agent_access>(commands, project_policy, user_dir / "settings" / "agent_policy.json", agent_confirmations::clock_function{},
 		approved_snapshot_for(user_dir / "settings", options.project_dir));
 	m_sessions = std::make_unique<agent_sessions>(m_ports.context.documents());
+	m_sessions->set_document_busy(m_ports.document_busy);
 	m_session_commands = m_sessions->register_commands(m_ports.context.actions().commands());
 	// What log.read gives anyone but the person at the editor (#935). The filter is the engine's, kept in the storage.
 	ASSERT_MSG(commands.find("log.read") == nullptr || m_ports.log_filter != nullptr,
@@ -158,6 +159,11 @@ void edt::agent_component::build()
 		};
 	}
 	m_server = std::make_unique<agent_server>(commands, m_ports.tasks, *m_access, std::move(options));
+}
+
+bool edt::agent_component::edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit)
+{
+	return m_sessions ? m_sessions->edit_document(document, from, edit) : edit();
 }
 
 edt::agent_component::~agent_component()

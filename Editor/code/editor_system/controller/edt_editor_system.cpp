@@ -835,6 +835,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		timeline_ports.gesture_active = [this] { return person_is_editing(); };
 		timeline_ports.person_is_typing = [this](const data_document& clip) { return m_asset_open->data_documents().person_is_typing_in(clip.id()); };
 		timeline_ports.locked = [this] { return m_play && m_play->active(); };
+		timeline_ports.session_edit = [this](data_document& clip, const cmd::origin& from, const std::function<bool()>& edit) {
+			return m_agent ? m_agent->edit_document(clip, from, edit) : edit();
+		};
 		timeline_ports.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr;
 		timeline_ports.events = &m_context->events();
 		for (auto& command : register_timeline_commands(m_context->actions().commands(), std::move(timeline_ports))) {
@@ -1064,6 +1067,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			m_prefab->close_dirty();
 			m_modeller->drop_dirty();
 			m_shader_editor->drop_dirty();
+		};
+		agent_ports.document_busy = [this](const data_document& document) {
+			return person_is_editing() || m_asset_open->data_documents().person_is_typing_in(document.id());
 		};
 		agent_ports.request_stop = [&data] { data.require<app::app_loop_service_interface>().request_stop(); };
 		// The guard is in place before the server can take a call.

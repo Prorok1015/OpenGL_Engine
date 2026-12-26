@@ -1,4 +1,5 @@
 #include "edt_agent_sessions.h"
+#include "edt_data_document.h"
 #include "edt_scene_document.h"
 #include "edt_scene_history.h"
 #include "edt_document_cast.h"
@@ -98,7 +99,7 @@ std::vector<edt::registration> edt::agent_sessions::register_commands(cmd::comma
 		state_result, true, &agent_sessions::checkpoint);
 	add("agent.session.end", "Close the session; its edits stay as they are (and can still be undone one record at a time)",
 		no_args, state_result, true, &agent_sessions::end);
-	add("agent.session.rollback", "Undo the session's edits, newest first; stops before an edit whose node someone else (a person, another session) changed after it (stopped_at) and then leaves the session open",
+	add("agent.session.rollback", "Undo the session's edits, newest first; stops before an edit whose node someone else (a person, another session) changed after it (stopped_at) and then leaves the session open. The data documents the session edited are rolled back one at a time, each listed in `documents`",
 		no_args,
 		R"json({"type":"object","properties":{
 			"rolled_back":{"type":"integer"},"remaining":{"type":"integer","description":"edits still applied: the rollback stopped before them"},
@@ -106,7 +107,13 @@ std::vector<edt::registration> edt::agent_sessions::register_commands(cmd::comma
 			"open":{"type":"boolean","description":"the session is still open: it stopped at a conflict"},
 			"failed":{"type":"boolean","description":"undoing threw: the history was cleared"},
 			"stopped_at":{"type":"object","properties":{"key":{"type":"string"},"label":{"type":"string","description":"the label of the later edit in the way: a person's, or a step of another session"},
-				"ref":{"type":"object","description":"the node, as node.get takes it"}},"required":["key"]}},
+				"ref":{"type":"object","description":"the node, as node.get takes it"}},"required":["key"]},
+			"documents":{"type":"array","description":"the data documents the session edited, each on its own","items":{"type":"object","properties":{
+				"source":{"type":"string"},"rolled_back":{"type":"integer"},"remaining":{"type":"integer"},"unavailable":{"type":"integer"},
+				"closed":{"type":"boolean","description":"closed or read again since: nothing of it could be undone"},
+				"busy":{"type":"boolean","description":"a person is editing it: call again when they are done"},
+				"failed":{"type":"boolean"},"stopped_at":{"type":"object"}},
+				"required":["rolled_back","remaining","unavailable"]}}},
 			"required":["rolled_back","remaining","open"]})json",
 		true, &agent_sessions::rollback);
 	add("agent.session.get", "The caller's session: open, label, steps and undo records", no_args, state_result, false, &agent_sessions::get);
@@ -119,6 +126,7 @@ edt::agent_sessions::session* edt::agent_sessions::find(const cmd::origin& from)
 	if (it == m_sessions.end()) return nullptr;
 	// A boundary of the history (a level loaded, a world added) forgot the groups: the session is over.
 	if (it->second.groups.empty() || scene_of(m_documents).history().open_group(from) != it->second.groups.back()) {
+		close_document_groups(it->second);
 		m_sessions.erase(it);
 		return nullptr;
 	}
@@ -133,7 +141,44 @@ void edt::agent_sessions::end_session(const std::string& key, const cmd::origin&
 	if (!it->second.groups.empty() && history.open_group(from) == it->second.groups.back()) {
 		history.end_group(it->second.groups.back());
 	}
+	close_document_groups(it->second);
 	m_sessions.erase(it);
+}
+
+edt::data_document* edt::agent_sessions::find_document(std::uint64_t id)
+{
+	return dynamic_cast<data_document*>(m_documents.find(id));
+}
+
+void edt::agent_sessions::close_document_groups(const session& from)
+{
+	for (const document_step& step : from.documents) {
+		if (data_document* document = find_document(step.document)) document->end_group(step.group);
+	}
+}
+
+bool edt::agent_sessions::edit_document(data_document& document, const cmd::origin& from, const std::function<bool()>& edit)
+{
+	session* current = find(from);
+	if (!current) return edit();
+	const std::uint64_t open = document.open_group(from);
+	auto step = std::ranges::find_if(current->documents, [&](const document_step& s) {
+		return s.document == document.id() && s.group == open && s.loads == document.loads();
+	});
+	if (step == current->documents.end()) {
+		current->documents.push_back({ document.id(), document.begin_group(current->label, from), document.loads(), 0 });
+		step = std::prev(current->documents.end());
+	}
+	if (!edit()) {
+		// A refused edit leaves no trace in the session.
+		if (step->edits == 0) {
+			document.end_group(step->group);
+			current->documents.erase(step);
+		}
+		return false;
+	}
+	++step->edits;
+	return true;
 }
 
 void edt::agent_sessions::session_closed(const std::string& session_id)
@@ -162,6 +207,7 @@ cmd::result edt::agent_sessions::checkpoint(const cmd::call& call)
 	if (!current) return cmd::result::failure(cmd::codes::failed, "no session is open: agent.session.begin first");
 	auto& history = scene_of(m_documents).history();
 	history.end_group(current->groups.back());
+	close_document_groups(*current);
 	const json::value* label = call.args.as_object().if_contains("label");
 	current->groups.push_back(history.begin_group(label ? std::string(label->as_string()) : current->label, call.from));
 	return get(call);
@@ -202,6 +248,8 @@ cmd::result edt::agent_sessions::rollback(const cmd::call& call)
 		}
 		current->groups.pop_back();
 	}
+	bool blocked = false;
+	json::array documents = rollback_documents(*current, blocked);
 
 	if (stopped) {
 		// The steps before the one it stopped in were not reached: all of their edits are still there.
@@ -218,6 +266,7 @@ cmd::result edt::agent_sessions::rollback(const cmd::call& call)
 	out["rolled_back"] = rolled_back;
 	out["remaining"] = remaining;
 	out["unavailable"] = unavailable;
+	if (!documents.empty()) out["documents"] = std::move(documents);
 	if (failed) {
 		// The history is gone, and the session with it.
 		m_sessions.erase(key_of(call.from));
@@ -225,23 +274,88 @@ cmd::result edt::agent_sessions::rollback(const cmd::call& call)
 		out["open"] = false;
 		return cmd::result::success(std::move(out));
 	}
-	if (!stopped) {
+	if (!stopped && !blocked) {
+		close_document_groups(*current);
 		m_sessions.erase(key_of(call.from));
 		out["open"] = false;
 		return cmd::result::success(std::move(out));
 	}
 
-	// Still open: the person's edit is in the way; the agent may end the session or roll back again later. The steps
+	// Still open: a person's edit is in the way; the agent may end the session or roll back again later. The steps
 	// above the conflict were closed by their rollback, so the edits from now on go into a step of their own.
 	auto& history = scene.history();
-	if (history.open_group(call.from) != current->groups.back()) {
+	if (current->groups.empty() || history.open_group(call.from) != current->groups.back()) {
 		current->groups.push_back(history.begin_group(current->label, call.from));
 	}
-	json::object at{ { "key", json::string(*stopped->conflict_key) }, { "label", json::string(stopped->conflict_label) } };
-	if (auto ref = ref_of(scene, *stopped->conflict_key)) at["ref"] = std::move(*ref);
-	out["stopped_at"] = std::move(at);
+	if (stopped) {
+		json::object at{ { "key", json::string(*stopped->conflict_key) }, { "label", json::string(stopped->conflict_label) } };
+		if (auto ref = ref_of(scene, *stopped->conflict_key)) at["ref"] = std::move(*ref);
+		out["stopped_at"] = std::move(at);
+	}
 	out["open"] = true;
 	return cmd::result::success(std::move(out));
+}
+
+json::array edt::agent_sessions::rollback_documents(session& from, bool& blocked)
+{
+	std::vector<std::uint64_t> ids;
+	for (auto step = from.documents.rbegin(); step != from.documents.rend(); ++step) {
+		if (std::ranges::find(ids, step->document) == ids.end()) ids.push_back(step->document);
+	}
+
+	json::array out;
+	for (const std::uint64_t id : ids) {
+		data_document* document = find_document(id);
+		std::size_t rolled_back = 0;
+		std::size_t remaining = 0;
+		std::size_t unavailable = 0;
+		bool closed = !document;
+		bool failed = false;
+		bool waits = false;
+		std::optional<rollback_result> stopped;
+		const bool busy = document && m_document_busy && m_document_busy(*document);
+		std::vector<document_step> kept;
+		for (auto step = from.documents.rbegin(); step != from.documents.rend(); ++step) {
+			if (step->document != id) continue;
+			if (!document || step->loads != document->loads()) {
+				closed = true;
+				unavailable += step->edits;
+			} else if (busy || stopped) {
+				for (const history_record& record : document->history().records()) {
+					if (record.group == step->group) remaining += record.changes.size();
+				}
+				unavailable += document->history().evicted(step->group);
+				kept.push_back(*step);
+				waits = true;
+			} else if (step->edits > 0) {
+				const rollback_result undone = document->rollback_group(step->group);
+				rolled_back += undone.rolled_back;
+				remaining += undone.remaining;
+				unavailable += undone.unavailable;
+				failed = failed || undone.failed;
+				if (undone.conflict_key) {
+					stopped = undone;
+					kept.push_back(*step);
+					waits = true;
+				}
+			}
+		}
+		std::erase_if(from.documents, [id](const document_step& step) { return step.document == id; });
+		from.documents.insert(from.documents.end(), kept.rbegin(), kept.rend());
+		blocked = blocked || waits;
+
+		json::object entry{ { "rolled_back", rolled_back }, { "remaining", remaining }, { "unavailable", unavailable } };
+		if (document) entry["source"] = json::string(document->source().view());
+		if (closed) entry["closed"] = true;
+		if (busy) entry["busy"] = true;
+		if (failed) entry["failed"] = true;
+		if (stopped) {
+			entry["stopped_at"] = json::object{ { "key", json::string(*stopped->conflict_key) },
+				{ "label", json::string(stopped->conflict_label) } };
+		}
+		out.push_back(std::move(entry));
+	}
+	return out;
 }
 
 cmd::result edt::agent_sessions::get(const cmd::call& call)
