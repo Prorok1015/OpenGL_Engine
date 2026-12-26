@@ -612,6 +612,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 
 	m_audio->preview().set_ui_probe(m_panels->probe());
 	m_panels->inspector()->set_sound_preview(&m_audio->preview());
+	m_panels->inspector()->set_field_menu([this](std::string_view component, std::string_view pointer) {
+		if (m_asset_open) m_asset_open->data_documents().draw_animate_menu(component, pointer);
+	});
 	m_panels->inspector()->set_font_status_source([&data](std::string_view font_tag) { return font_status_of(data, font_tag); });
 	m_panels->inspector()->set_instance_hooks(instance_overrides_hooks{
 		.open_prefab = [this](const res::tag& tag) { m_prefab->open(tag); },

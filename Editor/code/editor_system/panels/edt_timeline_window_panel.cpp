@@ -1,8 +1,10 @@
 #include "edt_timeline_window_panel.h"
 #include "edt_data_document.h"
 #include "edt_ui_metrics.h"
+#include <snk/desc/desc_float_text.h>
 #include <snk/editor/edt_editor_services.h>
 #include <snk/gui/gui_theme.h>
+#include <snk/scene/scn_timeline_sample.h>
 #include <boost/json.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
@@ -40,6 +42,31 @@ namespace
 		if (end >= right) return;
 		list.AddRectFilled({ std::max(end, left), top }, { right, bottom }, ImGui::GetColorU32(ImGuiCol_ModalWindowDimBg));
 		if (end >= left) list.AddLine({ end, top }, { end, bottom }, ImGui::GetColorU32(ImGuiCol_Separator), edt::dpi_px(2.0f));
+	}
+
+	// The first x of CSS ease-in-out: what a new bezier starts as.
+	constexpr float k_new_bezier_x = 0.42f;
+	constexpr float k_bezier_low = -0.5f;
+	constexpr float k_bezier_high = 1.5f;
+
+	std::vector<std::string_view> interps_of(scn::timeline_value_type type)
+	{
+		if (scn::is_stepped(type)) return { "step" };
+		const std::string_view straight = type == scn::timeline_value_type::quat ? "slerp" : "linear";
+		return { "step", straight, "ease_in", "ease_out", "ease_in_out", "bezier" };
+	}
+
+	std::string_view interp_name(scn::timeline_interp_kind kind)
+	{
+		constexpr std::array<std::string_view, 8> names{ "step", "linear", "slerp", "ease_in", "ease_out", "ease_in_out", "bezier", "unsupported" };
+		return names[static_cast<std::size_t>(kind)];
+	}
+
+	json::value bezier_json(const std::array<float, 4>& points)
+	{
+		json::array out;
+		for (const float point : points) out.push_back(desc::float_json_number(point));
+		return json::object{ { "bezier", std::move(out) } };
 	}
 
 	std::string target_label(const std::vector<std::string>& target, const std::optional<std::string>& name)
@@ -93,6 +120,8 @@ bool edt::timeline_window_panel::drag_is_stale() const
 
 void edt::timeline_window_panel::on_hidden()
 {
+	commit_event_text();
+	m_bezier_drag.reset();
 	m_drag.reset();
 	m_box_from.reset();
 	// Behind another tab the preview goes on; a closed window ends it.
@@ -122,17 +151,17 @@ bool edt::timeline_window_panel::apply(Operation&& operation)
 		result = operation(*timeline);
 		return static_cast<bool>(result);
 	});
-	m_refusal = result.error;
+	refuse(result.error);
 	refresh_model(true);
 	return static_cast<bool>(result);
 }
 
-bool edt::timeline_window_panel::put_tracks(const json::object& timeline)
+bool edt::timeline_window_panel::put_list(const json::object& timeline, std::string_view list)
 {
-	const bool changed = m_timeline.edit([&timeline](json::value& shown) {
-		const json::value* tracks = timeline.if_contains("tracks");
-		if (!shown.is_object() || !tracks) return false;
-		shown.get_object()["tracks"] = *tracks;
+	const bool changed = m_timeline.edit([&timeline, list](json::value& shown) {
+		const json::value* items = timeline.if_contains(list);
+		if (!shown.is_object() || !items) return false;
+		shown.get_object()[list] = *items;
 		return true;
 	});
 	refresh_model(true);
@@ -144,11 +173,16 @@ void edt::timeline_window_panel::draw_body()
 	refresh_model();
 	if (m_snap.get) m_model.set_snap(m_snap.get());
 	if (drag_is_stale()) m_drag.reset();
+	// Also when the graph is not drawn any more: the selection went with an edit from outside.
+	if (m_bezier_drag && (m_bezier_drag->generation != m_timeline.generation() || !ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
+		m_bezier_drag.reset();
+	}
 	const std::string note = read_only_note();
 	const bool read_only = !note.empty();
 	// The document's own reason is above the toolbar already.
 	if (read_only && m_timeline.read_only_reason().empty()) ImGui::TextColored(colors().info, "%s", note.c_str());
 	draw_clip_header(read_only);
+	draw_add_track(read_only);
 	draw_preview_bar();
 	draw_names_hint();
 	if (const std::optional<scn::timeline_problem>& problem = m_model.problem()) {
@@ -162,6 +196,7 @@ void edt::timeline_window_panel::draw_body()
 		}
 	}
 	if (!m_refusal.empty()) ImGui::TextColored(colors().warning, "%s", m_refusal.c_str());
+	draw_extend_and_paste();
 
 	const float available = ImGui::GetContentRegionAvail().x;
 	const bool side = available >= em(600.0f);
@@ -217,11 +252,128 @@ void edt::timeline_window_panel::draw_clip_header(bool read_only)
 		for (const timeline_snap_choice& choice : k_timeline_snaps) {
 			if (ImGui::Selectable(choice.label, choice.step == m_model.snap())) {
 				m_model.set_snap(choice.step);
-				if (m_snap.set) m_refusal = m_snap.set(choice.step);
+				if (m_snap.set) refuse(m_snap.set(choice.step));
 			}
 		}
 		ImGui::EndCombo();
 	}
+}
+
+bool edt::timeline_window_panel::add_track(const timeline_target_node& node, const timeline_target_field& field)
+{
+	std::size_t made = 0;
+	const float at = m_model.cursor();
+	const bool added = apply([&](json::object& timeline) {
+		const timeline_edit::result result = timeline_edit::add_track(timeline, { node.target, field.component, field.path }, field.type, at, field.value);
+		made = result.index;
+		return result;
+	});
+	if (added) {
+		m_model.expand_group_of(made);
+		m_model.clear_selection();
+		m_model.select_track(made);
+		m_reveal_track = made;
+	}
+	return added;
+}
+
+bool edt::timeline_window_panel::add_track_of(const std::vector<std::uint64_t>& path, const std::string& component, const std::string& pointer)
+{
+	const timeline_offer offer = m_preview.targets ? m_preview.targets(m_model.clip()) : timeline_offer{};
+	const auto node = std::ranges::find(offer.nodes, path, &timeline_target_node::path);
+	if (node != offer.nodes.end()) {
+		for (const timeline_target_field& field : node->fields) {
+			if (field.component != component || field.path != pointer) continue;
+			if (!field.refused.empty()) {
+				refuse(field.refused);
+				return false;
+			}
+			return add_track(*node, field);
+		}
+	}
+	refuse(offer.refused.empty() ? "the field is gone" : offer.refused);
+	return false;
+}
+
+bool edt::timeline_window_panel::draw_animate_item(const std::vector<std::uint64_t>& path, std::string_view component, std::string_view pointer)
+{
+	refresh_model();
+	if (ImGui::IsWindowAppearing() || m_animate_generation != m_timeline.generation() + 1) {
+		m_animate_offer = m_preview.targets ? m_preview.targets(m_model.clip()) : timeline_offer{};
+		m_animate_generation = m_timeline.generation() + 1;
+	}
+	std::string refused = read_only_note();
+	const auto node = std::ranges::find(m_animate_offer.nodes, path, &timeline_target_node::path);
+	const timeline_target_field* field = nullptr;
+	if (node != m_animate_offer.nodes.end()) {
+		const auto found = std::ranges::find_if(node->fields, [&](const timeline_target_field& held) {
+			return is_component_shown_as(held.component, component) && held.path == pointer;
+		});
+		if (found != node->fields.end()) field = &*found;
+	}
+	if (refused.empty()) {
+		if (!m_animate_offer.refused.empty()) refused = m_animate_offer.refused;
+		else if (node == m_animate_offer.nodes.end()) refused = "the node is not under the object this clip animates";
+		else if (!field) refused = "a timeline cannot animate this field";
+		else refused = field->refused;
+	}
+	const bool added = ImGui::MenuItem(m_timeline.title().c_str(), nullptr, false, refused.empty())
+		&& add_track_of(path, field->component, field->path);
+	if (!refused.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", refused.c_str());
+	return added;
+}
+
+void edt::timeline_window_panel::draw_add_track(bool read_only)
+{
+	if (!m_preview.targets) return;
+	same_line_if_fits(ImGui::CalcTextSize("+ Track").x + ImGui::GetStyle().FramePadding.x * 2.0f);
+	ImGui::BeginDisabled(read_only);
+	if (ImGui::Button("+ Track")) {
+		m_offer = m_preview.targets(m_model.clip());
+		ImGui::OpenPopup("##add_track");
+	}
+	ImGui::EndDisabled();
+	if (!ImGui::BeginPopup("##add_track")) return;
+	if (!m_offer.refused.empty()) ImGui::TextDisabled("%s", m_offer.refused.c_str());
+	// The first node is the root: the rest hang under it.
+	if (!m_offer.nodes.empty()) draw_target_node(0);
+	ImGui::EndPopup();
+}
+
+void edt::timeline_window_panel::draw_target_node(std::size_t at)
+{
+	const timeline_target_node& node = m_offer.nodes[at];
+	ImGui::PushID(static_cast<int>(at));
+	if (ImGui::BeginMenu(node.name.c_str())) {
+		// The fields come grouped by component.
+		for (std::size_t first = 0; first < node.fields.size();) {
+			std::size_t end = first;
+			while (end < node.fields.size() && node.fields[end].component == node.fields[first].component) ++end;
+			if (ImGui::BeginMenu(node.fields[first].component.c_str())) {
+				for (std::size_t i = first; i < end; ++i) {
+					const timeline_target_field& field = node.fields[i];
+					ImGui::PushID(static_cast<int>(i));
+					if (ImGui::MenuItem(field.label.c_str(), nullptr, false, field.refused.empty())) {
+						add_track_of(node.path, field.component, field.path);
+					}
+					if (!field.refused.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+						ImGui::SetTooltip("%s", field.refused.c_str());
+					}
+					ImGui::PopID();
+				}
+				ImGui::EndMenu();
+			}
+			first = end;
+		}
+		for (std::size_t child = at + 1; child < m_offer.nodes.size(); ++child) {
+			const std::vector<std::uint64_t>& path = m_offer.nodes[child].path;
+			if (path.size() == node.path.size() + 1 && std::equal(node.path.begin(), node.path.end(), path.begin())) {
+				draw_target_node(child);
+			}
+		}
+		ImGui::EndMenu();
+	}
+	ImGui::PopID();
 }
 
 void edt::timeline_window_panel::draw_preview_bar()
@@ -239,7 +391,7 @@ void edt::timeline_window_panel::draw_preview_bar()
 			preview.stop(id());
 		} else if (selected && m_preview.bytes) {
 			const std::vector<std::byte> bytes = m_preview.bytes();
-			m_refusal = preview.start(id(), *selected, bytes, m_model.cursor());
+			refuse(preview.start(id(), *selected, bytes, m_model.cursor()));
 			m_published_generation = m_timeline.generation();
 			m_shown_time = m_model.cursor();
 		}
@@ -327,6 +479,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 {
 	m_lanes.clear();
 	m_marks.clear();
+	m_event_marks.clear();
 	m_rows.clear();
 	if (ImGui::BeginChild("##rows", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None,
 			ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs)) {
@@ -399,6 +552,10 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 			if (!expanded) continue;
 			for (const std::size_t track : group.tracks) {
 				m_rows.push_back({ track, y - origin.y + row * 0.5f });
+				if (m_reveal_track == track) {
+					ImGui::SetScrollFromPosY(y + row * 0.5f - ImGui::GetWindowPos().y, 0.5f);
+					m_reveal_track.reset();
+				}
 				if (!on_screen()) {
 					y += row;
 					continue;
@@ -427,16 +584,20 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 		if (clip.tracks.empty()) {
 			list.AddText({ m_lanes_left + em(13.0f), y }, ImGui::GetColorU32(ImGuiCol_TextDisabled), "No tracks yet.");
 		}
-		if (!clip.events.empty()) {
-			name("Events", 0.0f);
-			list.PushClipRect({ lanes_from, y }, { m_lanes_left + m_lanes_width, y + row }, true);
-			for (const scn::timeline_marker& event : clip.events) {
-				const float x = m_lanes_left + m_model.x_of(event.time);
-				list.AddRectFilled({ x - dpi_px(2.0f), y + row * 0.2f }, { x + dpi_px(2.0f), y + row * 0.8f }, ImGui::ColorConvertFloat4ToU32(colors().warning));
-			}
-			list.PopClipRect();
-			y += row;
+		name("Events", 0.0f);
+		m_events_y = y + row * 0.5f;
+		list.PushClipRect({ lanes_from, y }, { m_lanes_left + m_lanes_width, y + row }, true);
+		for (std::size_t i = 0; i < clip.events.size(); ++i) {
+			const float x = m_lanes_left + m_model.x_of(clip.events[i].time);
+			const bool selected = m_model.selected_event() == i;
+			const ImVec2 from{ x - dpi_px(selected ? 4.0f : 2.0f), y + row * 0.2f };
+			const ImVec2 to{ x + dpi_px(selected ? 4.0f : 2.0f), y + row * 0.8f };
+			list.AddRectFilled(from, to, ImGui::ColorConvertFloat4ToU32(colors().warning));
+			if (selected) list.AddRect(from, to, ImGui::GetColorU32(ImGuiCol_Text), 0.0f, 0, dpi_px(1.5f));
+			if (x >= m_lanes_left && x <= m_lanes_right) m_event_marks.push_back({ i, { x, m_events_y } });
 		}
+		list.PopClipRect();
+		y += row;
 		const float bottom = std::max(y, origin.y + ImGui::GetContentRegionAvail().y);
 		const float cursor = m_lanes_left + m_model.x_of(m_model.cursor());
 		if (cursor >= lanes_from) list.AddLine({ cursor, origin.y }, { cursor, bottom }, ImGui::ColorConvertFloat4ToU32(colors().info));
@@ -495,11 +656,15 @@ void edt::timeline_window_panel::handle_canvas(bool read_only)
 	}
 
 	if (ImGui::IsItemActivated() && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-		m_refusal.clear();
-		// What was typed or dragged before is a record of its own.
+		refuse({});
+		// What was typed or dragged before is a record of its own, written before the selection moves.
+		commit_event_text();
 		m_timeline.commit_pending();
-		const key_mark* hit = mark_at(mouse);
-		if (hit) {
+		const bool on_events = std::abs(mouse.y - m_events_y) <= ImGui::GetFrameHeight() * 0.5f;
+		const key_mark* hit = on_events ? nullptr : mark_at(mouse);
+		if (on_events) {
+			handle_events_lane(read_only, mouse);
+		} else if (hit) {
 			const key_id key = hit->key;
 			const bool was_one_of_several = !io.KeyCtrl && !io.KeyShift && m_model.is_selected(key) && m_model.selection().size() > 1;
 			if (io.KeyCtrl) m_model.toggle(key);
@@ -540,11 +705,13 @@ void edt::timeline_window_panel::handle_canvas(bool read_only)
 			m_drag->shift = shift;
 			// Moved from where the drag began, so a stop met on the way is not carried along.
 			json::object moved = m_drag->before;
-			if (const timeline_edit::result result = m_model.move_selected(moved, shift); result) {
-				put_tracks(moved);
+			const timeline_edit::result result = m_drag->event
+				? m_model.move_event(moved, *m_drag->event, m_drag->grabbed_time + shift) : m_model.move_selected(moved, shift);
+			if (result) {
+				put_list(moved, m_drag->event ? "events" : "tracks");
 				m_drag->generation = m_timeline.generation();
 			} else {
-				m_refusal = result.error;
+				refuse(result.error);
 			}
 		}
 	}
@@ -588,7 +755,7 @@ void edt::timeline_window_panel::end_drag(bool cancel)
 {
 	if (!m_drag) return;
 	if (cancel) {
-		if (m_drag->moved && !drag_is_stale()) put_tracks(m_drag->before);
+		if (m_drag->moved && !drag_is_stale()) put_list(m_drag->before, m_drag->event ? "events" : "tracks");
 		m_drag_cancelled = true;
 	}
 	m_drag.reset();
@@ -596,6 +763,11 @@ void edt::timeline_window_panel::end_drag(bool cancel)
 
 void edt::timeline_window_panel::delete_selected()
 {
+	commit_event_text();
+	if (const std::optional<std::size_t> event = m_model.selected_event()) {
+		if (apply([event](json::object& timeline) { return timeline_edit::remove_event(timeline, *event); })) m_model.clear_selection();
+		return;
+	}
 	if (m_model.selection().empty()) return;
 	if (apply([this](json::object& timeline) { return m_model.remove_selected(timeline); })) m_model.clear_selection();
 }
@@ -605,10 +777,20 @@ void edt::timeline_window_panel::handle_keys(bool read_only)
 	const ImGuiIO& io = ImGui::GetIO();
 	if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_ChildWindows) || io.WantTextInput) return;
 	const auto pressed = [](ImGuiKey key) { return ImGui::IsKeyPressed(key); };
+	if (m_bezier_drag && pressed(ImGuiKey_Escape)) {
+		cancel_bezier_drag();
+		return;
+	}
 	if (m_drag) return;
 	if (pressed(ImGuiKey_Escape) && !m_drag_cancelled) m_model.clear_selection();
 	m_drag_cancelled = false;
+	if (pressed(ImGuiKey_Delete) || pressed(ImGuiKey_Escape) || (io.KeyCtrl && (pressed(ImGuiKey_A) || pressed(ImGuiKey_X) || pressed(ImGuiKey_V)))) {
+		commit_event_text();
+	}
 	if (!read_only && pressed(ImGuiKey_Delete)) delete_selected();
+	if (io.KeyCtrl && pressed(ImGuiKey_C)) copy_keys();
+	if (!read_only && io.KeyCtrl && pressed(ImGuiKey_X)) cut_keys();
+	if (!read_only && io.KeyCtrl && pressed(ImGuiKey_V)) paste_keys();
 	for (const auto& [key, direction] : { std::pair{ ImGuiKey_LeftArrow, -1 }, std::pair{ ImGuiKey_RightArrow, 1 } }) {
 		if (!pressed(key)) continue;
 		if (io.KeyCtrl) m_model.jump_to_key(direction);
@@ -628,6 +810,16 @@ void edt::timeline_window_panel::draw_key_panel(bool read_only)
 {
 	const scn::timeline_desc& clip = m_model.clip();
 	const auto& selection = m_model.selection();
+	m_bezier_handles = {};
+	m_event_fields = {};
+	if (!m_model.selected_event()) {
+		commit_event_text();
+		m_event_text.reset();
+	}
+	if (m_model.selected_event()) {
+		draw_event_panel(read_only);
+		return;
+	}
 	if (selection.empty()) {
 		if (const std::optional<std::size_t> track = m_model.selected_track()) {
 			const scn::timeline_track& held = clip.tracks[*track];
@@ -663,12 +855,8 @@ void edt::timeline_window_panel::draw_key_panel(bool read_only)
 		} else {
 			draw_value(key);
 		}
-		if (m_model.usable(key.first) && key.second + 1 < m_model.clip().tracks[key.first].times.size()) {
-			const scn::timeline_interp interp = scn::interp_of(m_model.clip().tracks[key.first], key.second);
-			constexpr std::array<const char*, 8> names{ "step", "linear", "slerp", "ease_in", "ease_out", "ease_in_out", "bezier", "unsupported" };
-			ImGui::TextDisabled("Interp: %s", names[static_cast<std::size_t>(interp.kind)]);
-		}
 	}
+	draw_interp();
 	if (ImGui::Button(selection.size() > 1 ? "Delete keys" : "Delete key")) delete_selected();
 	ImGui::EndDisabled();
 }
@@ -753,4 +941,317 @@ std::optional<edt::timeline_window_panel::point> edt::timeline_window_panel::rul
 {
 	if (m_lanes_width <= 0.0f) return std::nullopt;
 	return point{ m_lanes_left + m_model.x_of(time), m_ruler_y };
+}
+
+std::optional<edt::timeline_window_panel::point> edt::timeline_window_panel::event_position(std::size_t event) const
+{
+	const auto found = std::ranges::find(m_event_marks, event, &std::pair<std::size_t, point>::first);
+	return found == m_event_marks.end() ? std::nullopt : std::optional{ found->second };
+}
+
+std::optional<edt::timeline_window_panel::point> edt::timeline_window_panel::events_lane_position(float time) const
+{
+	if (m_events_y == 0.0f) return std::nullopt;
+	return point{ m_lanes_left + m_model.x_of(time), m_events_y };
+}
+
+std::optional<edt::timeline_window_panel::point> edt::timeline_window_panel::event_field_position(std::size_t field) const
+{
+	return field < m_event_fields.size() ? m_event_fields[field] : std::nullopt;
+}
+
+std::string edt::timeline_window_panel::event_data_text() const
+{
+	return m_event_text ? m_event_text->data : std::string{};
+}
+
+std::optional<edt::timeline_window_panel::point> edt::timeline_window_panel::bezier_handle_position(std::size_t handle) const
+{
+	return handle < m_bezier_handles.size() ? m_bezier_handles[handle] : std::nullopt;
+}
+
+void edt::timeline_window_panel::handle_events_lane(bool read_only, point mouse)
+{
+	const auto hit = std::ranges::find_if(m_event_marks, [&](const std::pair<std::size_t, point>& mark) {
+		return std::abs(mark.second.x - mouse.x) <= em(k_hit_radius_px);
+	});
+	if (hit != m_event_marks.end()) {
+		const std::size_t event = hit->first;
+		m_model.select_event(event);
+		if (!read_only) {
+			m_drag = key_drag{ m_timeline.shown().as_object(), mouse.x, m_model.clip().events[event].time, false, m_timeline.generation() };
+			m_drag->event = event;
+		}
+		return;
+	}
+	m_model.clear_selection();
+	if (read_only || !ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) return;
+	const float time = std::clamp(m_model.snapped(m_model.time_at(mouse.x - m_lanes_left)), 0.0f, m_model.length());
+	std::size_t made = 0;
+	if (apply([&](json::object& timeline) {
+			const timeline_edit::result result = timeline_edit::add_event(timeline, time, "event", json::value());
+			made = result.index;
+			return result;
+		})) {
+		m_model.select_event(made);
+	}
+}
+
+namespace
+{
+	// The "data" of the event as the document shows it; null: none.
+	json::value event_data(const json::value& document, std::size_t event)
+	{
+		const json::value* events = document.is_object() ? document.get_object().if_contains("events") : nullptr;
+		if (!events || !events->is_array() || event >= events->get_array().size()) return {};
+		const json::object* item = events->get_array()[event].if_object();
+		const json::value* data = item ? item->if_contains("data") : nullptr;
+		return data ? *data : json::value();
+	}
+}
+
+void edt::timeline_window_panel::commit_event_text()
+{
+	if (!m_event_text || (!m_event_text->name_typed && !m_event_text->data_typed)) return;
+	event_text& text = *m_event_text;
+	const bool same_document = text.generation == m_timeline.generation() && read_only_note().empty()
+		&& text.event < m_model.clip().events.size();
+	if (!same_document) {
+		m_event_text.reset();
+		return;
+	}
+	const scn::timeline_marker& held = m_model.clip().events[text.event];
+	const float time = held.time;
+	const std::string name = text.name_typed ? text.name : held.name;
+	json::value data = event_data(m_timeline.shown(), text.event);
+	if (text.data_typed) {
+		boost::system::error_code error;
+		json::value typed = text.data.empty() ? json::value() : json::parse(text.data, error);
+		text.data_error = error ? "not JSON: " + error.message() : std::string{};
+		if (!error) data = std::move(typed);
+	}
+	text.name_typed = false;
+	text.data_typed = false;
+	// Nothing to write (data that does not parse keeps the old one): no record of undo.
+	if (name == held.name && data == event_data(m_timeline.shown(), text.event)) return;
+	const std::size_t event = text.event;
+	apply([&](json::object& timeline) { return timeline_edit::set_event(timeline, event, time, name, data); });
+	if (m_event_text) m_event_text->generation = m_timeline.generation();
+}
+
+void edt::timeline_window_panel::draw_event_panel(bool read_only)
+{
+	const std::size_t event = *m_model.selected_event();
+	if (m_event_text && m_event_text->event != event) commit_event_text();
+	const bool another = !m_event_text || m_event_text->event != event;
+	if (another) m_event_text = event_text{ event };
+	if (another || m_event_text->generation != m_timeline.generation()) {
+		m_event_text->generation = m_timeline.generation();
+		m_event_text->name = m_model.clip().events[event].name;
+		m_event_text->name_typed = false;
+		// Text that is not written stays as typed.
+		if (m_event_text->data_error.empty()) {
+			const json::value data = event_data(m_timeline.shown(), event);
+			m_event_text->data = data.is_null() ? std::string{} : json::serialize(data);
+			m_event_text->data_typed = false;
+		}
+	}
+
+	ImGui::BeginDisabled(read_only);
+	ImGui::TextUnformatted("Event");
+	// An id per event: what ImGui keeps of a field left active goes to no other event's text.
+	ImGui::PushID(static_cast<int>(event));
+	float time = m_model.clip().events[event].time;
+	if (ImGui::DragFloat("Time", &time, 0.005f, 0.0f, m_model.length(), "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
+		commit_event_text();
+		const std::string name = m_model.clip().events[event].name;
+		const json::value data = event_data(m_timeline.shown(), event);
+		apply([&](json::object& timeline) { return timeline_edit::set_event(timeline, event, time, name, data); });
+	}
+	if (m_event_text && ImGui::InputText("Name", &m_event_text->name)) m_event_text->name_typed = true;
+	const auto note_field = [this](std::size_t field) {
+		const ImVec2 min = ImGui::GetItemRectMin();
+		m_event_fields[field] = point{ min.x + em(10.0f), min.y + ImGui::GetFrameHeight() * 0.5f };
+	};
+	note_field(0);
+	if (ImGui::IsItemDeactivatedAfterEdit()) commit_event_text();
+	if (m_event_text && ImGui::InputTextMultiline("Data", &m_event_text->data, ImVec2(0.0f, ImGui::GetTextLineHeight() * 4.0f))) {
+		m_event_text->data_typed = true;
+	}
+	note_field(1);
+	if (ImGui::IsItemDeactivatedAfterEdit()) commit_event_text();
+	ImGui::PopID();
+	if (m_event_text && !m_event_text->data_error.empty()) ImGui::TextColored(colors().error, "%s", m_event_text->data_error.c_str());
+	if (ImGui::Button("Delete event")) delete_selected();
+	ImGui::EndDisabled();
+	ImGui::TextDisabled("A preview sends no events.");
+}
+
+void edt::timeline_window_panel::draw_interp()
+{
+	std::vector<timeline_edit::key_ref> segments;
+	for (const key_id& key : m_model.selection()) {
+		if (m_model.usable(key.first) && key.second + 1 < m_model.clip().tracks[key.first].times.size()) segments.push_back({ key.first, key.second });
+	}
+	if (segments.empty()) {
+		ImGui::TextDisabled("Interp: a track's last key has none.");
+		return;
+	}
+	const auto of = [this](const timeline_edit::key_ref& segment) {
+		return scn::interp_of(m_model.clip().tracks[segment.track], segment.key);
+	};
+	const scn::timeline_interp first = of(segments.front());
+	const bool same = std::ranges::all_of(segments, [&](const timeline_edit::key_ref& segment) { return of(segment) == first; });
+	std::uint32_t types = 0;
+	for (const timeline_edit::key_ref& segment : segments) types |= 1u << static_cast<std::uint32_t>(m_model.clip().tracks[segment.track].type);
+	std::vector<std::string_view> allowed = interps_of(m_model.clip().tracks[segments.front().track].type);
+	for (std::uint32_t type = 0; type < 32; ++type) {
+		if ((types & (1u << type)) == 0) continue;
+		const std::vector<std::string_view> own = interps_of(static_cast<scn::timeline_value_type>(type));
+		std::erase_if(allowed, [&](std::string_view name) { return std::ranges::find(own, name) == own.end(); });
+	}
+	const std::string current = same ? std::string{ interp_name(first.kind) } : std::string{ "mixed" };
+	if (ImGui::BeginCombo("Interp", current.c_str())) {
+		for (const std::string_view name : allowed) {
+			if (ImGui::Selectable(std::string{ name }.c_str(), same && interp_name(first.kind) == name)) {
+				const json::value chosen = name != "bezier" ? json::value(name)
+					: bezier_json(same && first.kind == scn::timeline_interp_kind::bezier ? first.bezier : std::array{ k_new_bezier_x, 0.0f, 1.0f - k_new_bezier_x, 1.0f });
+				apply([&](json::object& timeline) { return timeline_edit::set_interps(timeline, segments, chosen); });
+			}
+		}
+		ImGui::EndCombo();
+	}
+	if (same && first.kind == scn::timeline_interp_kind::bezier) draw_bezier(first, segments);
+}
+
+void edt::timeline_window_panel::draw_bezier(const scn::timeline_interp& interp, const std::vector<timeline_edit::key_ref>& segments)
+{
+	const auto write = [&](const std::array<float, 4>& points) {
+		apply([&](json::object& timeline) { return timeline_edit::set_interps(timeline, segments, bezier_json(points)); });
+	};
+	const float side = std::min(em(140.0f), ImGui::GetContentRegionAvail().x);
+	const ImVec2 origin = ImGui::GetCursorScreenPos();
+	const auto at = [&](float x, float y) {
+		return ImVec2{ origin.x + x * side, origin.y + (k_bezier_high - y) / (k_bezier_high - k_bezier_low) * side };
+	};
+	ImDrawList& list = *ImGui::GetWindowDrawList();
+	list.AddRectFilled(origin, { origin.x + side, origin.y + side }, ImGui::GetColorU32(ImGuiCol_FrameBg));
+	list.AddLine(at(0.0f, 0.0f), at(1.0f, 0.0f), ImGui::GetColorU32(ImGuiCol_Separator));
+	list.AddLine(at(0.0f, 1.0f), at(1.0f, 1.0f), ImGui::GetColorU32(ImGuiCol_Separator));
+	ImVec2 from = at(0.0f, 0.0f);
+	constexpr int k_steps = 32;
+	for (int i = 1; i <= k_steps; ++i) {
+		const float u = static_cast<float>(i) / k_steps;
+		const ImVec2 to = at(u, std::clamp(scn::ease(interp, u), k_bezier_low, k_bezier_high));
+		list.AddLine(from, to, ImGui::ColorConvertFloat4ToU32(colors().info), dpi_px(2.0f));
+		from = to;
+	}
+	const float radius = em(5.0f);
+	for (std::size_t handle = 0; handle < 2; ++handle) {
+		const ImVec2 centre = at(interp.bezier[handle * 2], std::clamp(interp.bezier[handle * 2 + 1], k_bezier_low, k_bezier_high));
+		m_bezier_handles[handle] = point{ centre.x, centre.y };
+		list.AddLine(handle == 0 ? at(0.0f, 0.0f) : at(1.0f, 1.0f), centre, ImGui::GetColorU32(ImGuiCol_TextDisabled));
+		list.AddCircleFilled(centre, radius, ImGui::GetColorU32(ImGuiCol_Text));
+		ImGui::SetCursorScreenPos({ centre.x - radius, centre.y - radius });
+		ImGui::PushID(static_cast<int>(handle));
+		ImGui::InvisibleButton("##handle", { radius * 2.0f, radius * 2.0f });
+		ImGui::PopID();
+		if (ImGui::IsItemActivated()) {
+			// What was edited before is a record of its own.
+			m_timeline.commit_pending();
+			m_bezier_drag = bezier_drag{ interp.bezier, segments, handle, m_timeline.generation() };
+		}
+		const bool dragged = m_bezier_drag && m_bezier_drag->handle == handle;
+		if (dragged && ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+			const ImVec2 mouse = ImGui::GetIO().MousePos;
+			std::array<float, 4> points = interp.bezier;
+			points[handle * 2] = std::clamp((mouse.x - origin.x) / side, 0.0f, 1.0f);
+			points[handle * 2 + 1] = std::clamp(k_bezier_high - (mouse.y - origin.y) / side * (k_bezier_high - k_bezier_low), k_bezier_low, k_bezier_high);
+			if (points != interp.bezier) {
+				write(points);
+				m_bezier_drag->generation = m_timeline.generation();
+			}
+		}
+	}
+	ImGui::SetCursorScreenPos(origin);
+	ImGui::Dummy({ side, side });
+	std::array<float, 4> points = interp.bezier;
+	if (ImGui::DragFloat4("x1 y1 x2 y2", points.data(), 0.01f, 0.0f, 0.0f, "%.2f")) {
+		points[0] = std::clamp(points[0], 0.0f, 1.0f);
+		points[2] = std::clamp(points[2], 0.0f, 1.0f);
+		write(points);
+	}
+}
+
+void edt::timeline_window_panel::cancel_bezier_drag()
+{
+	const bezier_drag cancelled = *m_bezier_drag;
+	m_bezier_drag.reset();
+	m_drag_cancelled = true;
+	if (cancelled.generation != m_timeline.generation()) return;
+	apply([&](json::object& timeline) { return timeline_edit::set_interps(timeline, cancelled.segments, bezier_json(cancelled.before)); });
+}
+
+void edt::timeline_window_panel::refuse(std::string why)
+{
+	m_refusal = std::move(why);
+	m_refused_paste.reset();
+}
+
+void edt::timeline_window_panel::copy_keys()
+{
+	if (timeline_clipboard copied = m_model.copy_selected(); !copied.keys.empty()) *m_clipboard = std::move(copied);
+}
+
+void edt::timeline_window_panel::cut_keys()
+{
+	timeline_clipboard copied = m_model.copy_selected();
+	if (copied.keys.empty()) return;
+	if (apply([this](json::object& timeline) { return m_model.remove_selected(timeline); })) {
+		*m_clipboard = std::move(copied);
+		m_model.clear_selection();
+	}
+}
+
+void edt::timeline_window_panel::paste_keys()
+{
+	m_refused_paste.reset();
+	const timeline_window_model::paste_plan plan = m_model.plan_paste(*m_clipboard, m_model.cursor());
+	if (!plan.refused.empty()) {
+		std::string why = plan.refused;
+		if (plan.missing && m_preview.node_name && !plan.missing->first.empty()) {
+			const std::vector<std::string>& target = plan.missing->first;
+			why = std::format("the clip has no track {}: {}", target_label(target, m_preview.node_name(target)), plan.missing->second);
+		}
+		refuse(std::move(why));
+		if (plan.needs_duration) m_refused_paste = refused_paste{ m_model.cursor(), *plan.needs_duration };
+		return;
+	}
+	if (apply([&](json::object& timeline) { return timeline_edit::paste_keys(timeline, plan.keys); })) m_model.select_pasted(plan.keys);
+}
+
+void edt::timeline_window_panel::draw_extend_and_paste()
+{
+	if (!m_refused_paste || m_refusal.empty() || !read_only_note().empty()) return;
+	const refused_paste refused = *m_refused_paste;
+	if (!ImGui::Button(std::format("Extend clip to {:.3f} s and paste", refused.duration).c_str())) return;
+	std::vector<timeline_edit::pasted_key> pasted;
+	const bool done = apply([&](json::object& timeline) {
+		json::object longer = timeline;
+		if (const timeline_edit::result result = timeline_edit::set_duration(longer, refused.duration); !result) return result;
+		// The plan of the longer clip: the model still holds the short one.
+		timeline_window_model planner = m_model;
+		planner.refresh(longer);
+		const timeline_window_model::paste_plan plan = planner.plan_paste(*m_clipboard, refused.time);
+		if (!plan.refused.empty()) return timeline_edit::result{ plan.refused, {} };
+		const timeline_edit::result result = timeline_edit::paste_keys(longer, plan.keys);
+		if (result) {
+			timeline = std::move(longer);
+			pasted = plan.keys;
+		}
+		return result;
+	});
+	if (done) {
+		m_model.select_pasted(pasted);
+	}
 }
