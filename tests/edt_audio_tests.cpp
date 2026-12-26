@@ -93,7 +93,7 @@ struct sound_editor : test_util::scene_env
 		fs::create_directories(dir.path() / "data");
 		rs->unregistrate_resolver(res::tag::default_protocol());
 		rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ res_root },
-			res::mount_access::read_write, res::write_policy::allow_all());
+			res::mount_access::read_write, res::write_policy::allow_all(), res::watch_options{}, false, false);
 		edt::register_data_protocol(*rs, dir.path() / "data", dir.path() / "user");
 		aud::register_sound_descs(*descs);
 		aud::register_sound_support(*rs, *descs);
@@ -130,10 +130,20 @@ struct sound_editor : test_util::scene_env
 		return res::tag{ std::format("res://{}", name) };
 	}
 
+	// The files are read on a thread that pump() does not wait for.
+	void settle()
+	{
+		const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		for (pump(); rs->pending_loads() > 0; pump()) {
+			BOOST_REQUIRE(std::chrono::steady_clock::now() < limit);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	}
+
 	float frames(int count = 4)
 	{
 		for (int i = 0; i < count; ++i) {
-			pump();
+			settle();
 			preview->tick();
 			audio->begin_frame();
 			audio->end_frame(k_frame);
@@ -241,7 +251,7 @@ BOOST_AUTO_TEST_CASE(TheFileOnTheDisk_IsFree_WhileItsSoundPlaysAndAfter)
 	edt::sound_window_model window(*preview, *rs, "window");
 	window.set_file(half);
 	window.update();
-	pump();
+	settle();
 	window.update();
 	BOOST_TEST_REQUIRE(window.refusal() == "");
 	window.toggle();
@@ -538,8 +548,6 @@ struct component_fixture : test_util::null_engine_fixture
 			gui, services, tasks, commands, scene))
 	{
 		auto& resources = storage.require<res::resource_system>();
-		fs::create_directories(dir.path() / "data");
-		edt::register_data_protocol(resources, dir.path() / "data", dir.path() / "user");
 		aud::register_sound_descs(storage.require<desc::desc_system>());
 		aud::register_sound_support(resources, storage.require<desc::desc_system>());
 		audio = std::make_unique<aud::audio_system>(resources, tasks);
@@ -559,7 +567,6 @@ struct component_fixture : test_util::null_engine_fixture
 		auto& resources = storage.require<res::resource_system>();
 		aud::unregister_sound_support(resources);
 		aud::unregister_sound_descs(storage.require<desc::desc_system>());
-		resources.unregistrate_resolver(edt::DATA_PROTOCOL);
 	}
 
 	void frames(int count)
@@ -572,7 +579,6 @@ struct component_fixture : test_util::null_engine_fixture
 		}
 	}
 
-	test_util::temp_dir dir{ "edt_audio_component" };
 	const res::tag file{ "memory://t/half.wav" };
 	gui::gui_system gui;
 	cmd::command_registry commands;
