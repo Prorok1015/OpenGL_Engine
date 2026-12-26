@@ -63,6 +63,21 @@ foreach(_snk_sdk_target IN LISTS _snk_sdk_imported)
 	endif()
 endforeach()
 
+# GCC/Clang: NDEBUG is part of a module's build flags, and DebugGame has no flags of CMake's that define it, so a Release
+# editor refused every such module (#1920). It follows the engine that DebugGame links; the engine's asserts stay on in
+# the game's code, as with MSVC. Set here, not in the template, so projects made before get it too.
+if(NOT MSVC)
+	foreach(_snk_sdk_target IN ITEMS snk::engine snk::engine_static)
+		if(TARGET ${_snk_sdk_target})
+			get_target_property(_snk_sdk_configs ${_snk_sdk_target} IMPORTED_CONFIGURATIONS)
+			if("RELEASE" IN_LIST _snk_sdk_configs)
+				set_property(TARGET ${_snk_sdk_target} APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS
+					"$<$<CONFIG:DebugGame>:NDEBUG>" "$<$<CONFIG:DebugGame>:SNK_FORCE_ASSERTS>")
+			endif()
+		endif()
+	endforeach()
+endif()
+
 # MSVC: a Debug consumer (/MDd) cannot link a Release engine (/MD). The Debug engine is a separate package.
 if(MSVC AND CMAKE_BUILD_TYPE STREQUAL "Debug")
 	if(snake_sdk_HAS_SHARED)

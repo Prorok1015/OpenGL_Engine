@@ -14,14 +14,24 @@
 #include <imgui.h>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
+
+namespace
+{
+	constexpr std::string_view k_prefab_type = "prefab_desc";
+}
 
 edt::timeline_preview_component::timeline_preview_component(ports from)
 	: m_ports(std::move(from))
 {
 	m_section_id = m_ports.inspector.add_component_section([this](const std::string& type, const scn::prefab_desc::prefab_comp_node&,
 		const gui::theme_semantic_colors&) {
-		if (type == scn::timeline_player_desc::__type) draw();
+		if (type == scn::timeline_player_desc::__type) {
+			draw(true);
+		} else if (type == k_prefab_type) {
+			draw(false);
+		}
 	});
 }
 
@@ -30,7 +40,7 @@ edt::timeline_preview_component::~timeline_preview_component()
 	m_ports.inspector.remove_component_section(m_section_id);
 }
 
-void edt::timeline_preview_component::draw()
+void edt::timeline_preview_component::draw(bool without_player)
 {
 	if (m_ports.inspector_on_prefab && m_ports.inspector_on_prefab()) return;
 	const selection& selected = m_ports.context.selection().current();
@@ -38,6 +48,7 @@ void edt::timeline_preview_component::draw()
 
 	const live_player found = find_live_player(m_ports.services, selected.world, selected.path);
 	const scn::timeline_player* player = found.player;
+	if (!player && !without_player) return;
 	bool on = player && player->preview;
 	const bool locked = m_ports.state.edits_locked();
 	ImGui::BeginDisabled(locked || !player || (!on && !found.runs_timeline));

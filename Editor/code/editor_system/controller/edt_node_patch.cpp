@@ -1,4 +1,5 @@
 #include "edt_node_patch.h"
+#include "edt_preview_clip.h"
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -332,8 +333,9 @@ void edt::end_timeline_previews(entt::registry& reg)
 	}
 	// A player whose binding is let go is released by the world at once (its replace signal), else on its next frame.
 	for (const entt::entity entity : previewing) {
-		reg.patch<scn::timeline_player>(entity, [](scn::timeline_player& player) {
+		reg.patch<scn::timeline_player>(entity, [&reg, entity](scn::timeline_player& player) {
 			player.preview = false;
+			put_own_clip_back(reg, entity, player);
 			player.runtime.reset();
 		});
 	}

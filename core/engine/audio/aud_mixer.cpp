@@ -1,0 +1,221 @@
+#include <snk/audio/aud_mixer.h>
+#include <snk/common/logger/engine_log.h>
+#include <miniaudio.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <utility>
+
+namespace
+{
+	constexpr float k_gain_smooth_seconds = 0.02f;
+
+	bool is_gain(float value) { return std::isfinite(value) && value >= 0.f; }
+
+	void require(ma_result result, const char* what)
+	{
+		if (result != MA_SUCCESS) {
+			throw std::runtime_error(std::string{ "audio mixer: " } + what + ": " + ma_result_description(result));
+		}
+	}
+
+	// The structs of miniaudio point into themselves: they are never moved.
+	struct voice_state
+	{
+		voice_state() = default;
+		~voice_state() { if (initialized) ma_sound_uninit(&sound); }
+		voice_state(const voice_state&) = delete;
+		voice_state& operator=(const voice_state&) = delete;
+
+		std::shared_ptr<const aud::pcm_buffer> pcm;
+		ma_audio_buffer_ref source{};
+		ma_sound sound{};
+		bool initialized = false;
+		bool stopping = false;
+		bool paused = false;
+	};
+
+	bool has_ended(const voice_state& voice)
+	{
+		return ma_sound_at_end(&voice.sound) || (voice.stopping && !ma_sound_is_playing(&voice.sound));
+	}
+}
+
+struct aud::mixer::impl
+{
+	explicit impl(std::uint32_t rate) : sample_rate(rate)
+	{
+		ma_engine_config config = ma_engine_config_init();
+		config.noDevice = MA_TRUE;
+		config.channels = k_channels;
+		config.sampleRate = sample_rate;
+		config.defaultVolumeSmoothTimeInPCMFrames = static_cast<ma_uint32>(frames_of(k_gain_smooth_seconds));
+		require(ma_engine_init(&config, &engine), "the engine");
+		try {
+			for (ma_sound_group& group : groups) {
+				ma_sound_group_config group_config = ma_sound_group_config_init_2(&engine);
+				group_config.flags = MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_NO_PITCH;
+				if (groups_made > k_master) group_config.pInitialAttachment = &groups[k_master];
+				require(ma_sound_group_init_ex(&engine, &group_config, &group), "a volume group");
+				++groups_made;
+			}
+		} catch (...) {
+			release();
+			throw;
+		}
+	}
+	~impl() { release(); }
+	impl(const impl&) = delete;
+	impl& operator=(const impl&) = delete;
+
+	void release()
+	{
+		voices.clear();
+		while (groups_made > 0) ma_sound_group_uninit(&groups[--groups_made]);
+		ma_engine_uninit(&engine);
+	}
+
+	ma_uint64 frames_of(float seconds) const
+	{
+		constexpr float k_longest_seconds = 3600.f;
+		if (!(seconds > 0.f)) return 0;
+		return static_cast<ma_uint64>(static_cast<double>(std::min(seconds, k_longest_seconds)) * sample_rate);
+	}
+
+	voice_state* find(mixer_voice id)
+	{
+		const auto it = voices.find(id);
+		return it == voices.end() ? nullptr : it->second.get();
+	}
+
+	ma_sound_group& group_of(category group) { return groups[1 + static_cast<std::size_t>(group)]; }
+
+	// A group of its own, not ma_engine_set_volume: that one jumps to the new volume and clicks.
+	static constexpr std::size_t k_master = 0;
+
+	std::uint32_t sample_rate;
+	ma_engine engine{};
+	std::array<ma_sound_group, 1 + k_category_count> groups{};
+	std::size_t groups_made = 0;
+	std::unordered_map<mixer_voice, std::unique_ptr<voice_state>> voices;
+	mixer_voice last_id = 0;
+};
+
+aud::mixer::mixer(std::uint32_t sample_rate) : m_impl(std::make_unique<impl>(sample_rate)) {}
+
+aud::mixer::~mixer() = default;
+
+std::uint32_t aud::mixer::sample_rate() const
+{
+	return m_impl->sample_rate;
+}
+
+aud::mixer_voice aud::mixer::start(std::shared_ptr<const pcm_buffer> sound, const voice_options& options)
+{
+	if (!sound || sound->channels < 1 || sound->channels > 2 || sound->sample_rate == 0 || sound->samples.empty()
+		|| sound->samples.size() % sound->channels != 0) {
+		egLOG_ERROR("audio", "a sound was not started: it needs whole frames of 1 or 2 channels and a sample rate");
+		return 0;
+	}
+	if (!is_gain(options.volume) || !std::isfinite(options.pitch) || options.pitch <= 0.f
+		|| static_cast<std::size_t>(options.group) >= k_category_count) {
+		egLOG_ERROR("audio", "a sound was not started: volume {}, pitch {}, category {}", options.volume, options.pitch,
+			static_cast<int>(options.group));
+		return 0;
+	}
+
+	auto voice = std::make_unique<voice_state>();
+	voice->pcm = std::move(sound);
+	const pcm_buffer& pcm = *voice->pcm;
+	ma_result result = ma_audio_buffer_ref_init(ma_format_s16, pcm.channels, pcm.samples.data(), pcm.frames(), &voice->source);
+	if (result == MA_SUCCESS) {
+		// ma_audio_buffer_ref_init takes no rate; at 0 the sound would play at the rate of the mixer.
+		voice->source.sampleRate = pcm.sample_rate;
+		ma_sound_config config = ma_sound_config_init_2(&m_impl->engine);
+		config.pDataSource = &voice->source;
+		config.pInitialAttachment = &m_impl->group_of(options.group);
+		config.flags = MA_SOUND_FLAG_NO_SPATIALIZATION | (options.loop ? MA_SOUND_FLAG_LOOPING : 0);
+		result = ma_sound_init_ex(&m_impl->engine, &config, &voice->sound);
+	}
+	if (result != MA_SUCCESS) {
+		egLOG_ERROR("audio", "a sound was not started: {}", ma_result_description(result));
+		return 0;
+	}
+	voice->initialized = true;
+
+	ma_sound_set_volume(&voice->sound, options.volume);
+	ma_sound_set_pitch(&voice->sound, options.pitch);
+	if (const ma_uint64 fade = m_impl->frames_of(options.fade_in_seconds); fade > 0) {
+		ma_sound_set_fade_in_pcm_frames(&voice->sound, 0.f, 1.f, fade);
+	}
+	ma_sound_start(&voice->sound);
+
+	const mixer_voice id = ++m_impl->last_id;
+	m_impl->voices.emplace(id, std::move(voice));
+	return id;
+}
+
+void aud::mixer::stop(mixer_voice id, float fade_seconds)
+{
+	voice_state* voice = m_impl->find(id);
+	if (!voice || voice->stopping) return;
+	voice->stopping = true;
+	const ma_uint64 fade = m_impl->frames_of(fade_seconds);
+	if (voice->paused || fade == 0) {
+		ma_sound_stop(&voice->sound);
+	} else {
+		ma_sound_stop_with_fade_in_pcm_frames(&voice->sound, fade);
+	}
+}
+
+void aud::mixer::set_paused(mixer_voice id, bool paused)
+{
+	voice_state* voice = m_impl->find(id);
+	if (!voice || voice->stopping || voice->paused == paused) return;
+	voice->paused = paused;
+	// At its end the voice waits for collect(); ma_sound_start would play it again from the start.
+	if (ma_sound_at_end(&voice->sound)) return;
+	if (paused) {
+		ma_sound_stop(&voice->sound);
+	} else {
+		ma_sound_start(&voice->sound);
+	}
+}
+
+void aud::mixer::set_master_gain(float gain)
+{
+	if (is_gain(gain)) ma_sound_group_set_volume(&m_impl->groups[impl::k_master], gain);
+}
+
+void aud::mixer::set_group_gain(category group, float gain)
+{
+	if (is_gain(gain) && static_cast<std::size_t>(group) < k_category_count) {
+		ma_sound_group_set_volume(&m_impl->group_of(group), gain);
+	}
+}
+
+std::size_t aud::mixer::collect()
+{
+	return std::erase_if(m_impl->voices, [](const auto& entry) { return has_ended(*entry.second); });
+}
+
+std::size_t aud::mixer::voice_count() const
+{
+	return m_impl->voices.size();
+}
+
+bool aud::mixer::has_voice(mixer_voice id) const
+{
+	return m_impl->voices.contains(id);
+}
+
+void aud::mixer::render(std::span<float> out)
+{
+	std::ranges::fill(out, 0.f);
+	if (const std::size_t frames = out.size() / k_channels; frames > 0) {
+		ma_engine_read_pcm_frames(&m_impl->engine, out.data(), frames, nullptr);
+	}
+}

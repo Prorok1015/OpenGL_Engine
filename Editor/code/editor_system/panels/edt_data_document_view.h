@@ -25,6 +25,7 @@ namespace edt
 		bool can_save = false;
 		bool changed_on_disk = false;
 		std::string chain_problem;
+		std::string history_problem;
 		// An embedded value whose record in its owner is no longer the one it read: its save is refused until it is read again.
 		bool record_changed = false;
 	};
