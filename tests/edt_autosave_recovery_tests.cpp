@@ -17,6 +17,7 @@
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
 #include "edt_shader_source_document.h"
+#include "localization/edt_strings_document.h"
 #include "edt_world_controller.h"
 #include <snk/common/hash/sha256.h>
 #include <snk/desc/desc_schema.h>
@@ -1774,5 +1775,67 @@ BOOST_AUTO_TEST_CASE(ALinkAtASessionFolderOrAtItsLock_IsNeverFollowed)
 	BOOST_TEST(fs::exists(outside / "data" / "x.desc"));
 }
 #endif
+
+BOOST_AUTO_TEST_CASE(TheStringTablesAreAutosaved_RecoveredByTheNextRun_AndTheirRecordGoesWithTheSave)
+{
+	constexpr std::size_t k_other_form = 3;
+	const res::tag manifest{ "res://locale/localization.desc" };
+	write_file(content / "locale" / "localization.desc", R"({"__type":"localization_desc","base":"en","languages":[
+		{"code":"en","name":"English","tables":["res://locale/ui.en.strings.desc"]},
+		{"code":"ru","name":"Russian","tables":["res://locale/ui.ru.strings.desc"]}]})");
+	write_file(content / "locale" / "ui.en.strings.desc", R"({"__type":"string_table_desc","language":"en","strings":{"play":"Play"}})");
+	write_file(content / "locale" / "ui.ru.strings.desc", R"({"__type":"string_table_desc","language":"ru","strings":{}})");
+	write_file(content / "settings.desc", R"({"__type":"test.recovery_settings"})");
+	const auto open_strings = [this] {
+		auto made = std::make_unique<edt::strings_document>(edt::strings_document::ports{ .resources = *rs, .descs = *descs,
+			.layout = [this] { return layout(); } });
+		BOOST_REQUIRE(made->reload().empty());
+		return static_cast<edt::strings_document*>(&documents.adopt(std::move(made)));
+	};
+
+	edt::strings_document* edited = open_strings();
+	BOOST_REQUIRE(edited->set("ru", "play", k_other_form, "Mine").empty());
+	now += 1s;
+	autosave->tick();
+	now += 61s;
+	autosave->tick();
+	BOOST_REQUIRE(!autosave->written_file(edited->id()).empty());
+	const std::vector<std::byte> payload = own_payload("strings", "locale/localization.desc");
+	std::optional<edt::autosave_meta> meta = own_meta("strings", "locale/localization.desc");
+	BOOST_REQUIRE(meta.has_value());
+	documents.close(edited->id());
+	autosave->tick();
+
+	const std::string crashed = other_session();
+	meta->session = crashed;
+	const std::string dead = edt::autosave_file_of(crashed, "strings", manifest);
+	put_raw(crashed, "strings", edt::autosave_leaf_of(dead), std::string(reinterpret_cast<const char*>(payload.data()), payload.size()),
+		edt::autosave_meta_text(*meta));
+	put_record(crashed, "data", "settings.desc", bytes_of(R"({"__type":"test.recovery_settings","speed":2.0})"));
+
+	edt::strings_document* restored = nullptr;
+	edt::autosave_recovery::ports ports = recovery_ports();
+	ports.restore_strings = [&](const edt::autosave_recovery::restore_request& request,
+		std::function<void(edt::autosave_recovery::restore_outcome)> done) {
+		restored = open_strings();
+		const auto result = restored->restore(*request.bytes);
+		done({ result.error, restored->id(), restored->generation() });
+	};
+	run(std::move(ports));
+	answer(edt::autosave_recovery::k_restore);
+	BOOST_TEST(messages.empty());
+	BOOST_REQUIRE(restored != nullptr);
+	BOOST_TEST((restored->model().value("ru", "play", k_other_form) == "Mine"));
+	BOOST_TEST(!session_exists(crashed));
+	const fs::path own_strings = cache / edt::autosave_file_of(autosave->session(), "strings", manifest);
+	const fs::path own_data = cache / edt::autosave_file_of(autosave->session(), "data", res::tag::make("settings.desc"));
+	BOOST_TEST(fs::exists(openable(own_strings)));
+	BOOST_TEST(fs::exists(openable(own_data)));
+
+	BOOST_REQUIRE(restored->save().saved);
+	autosave->tick();
+	BOOST_TEST(!fs::exists(openable(own_strings)));
+	BOOST_TEST(fs::exists(openable(own_data)));
+}
 
 BOOST_AUTO_TEST_SUITE_END()
