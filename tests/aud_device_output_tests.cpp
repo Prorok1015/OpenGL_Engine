@@ -347,7 +347,8 @@ BOOST_AUTO_TEST_CASE(WhileASoundIsExpected_TheDeviceStaysReady)
 	BOOST_TEST(card->get(&sound_card::stopped) == 0);
 	const std::uint64_t before = voices.frames_mixed();
 	const aud::mixer_voice click = voices.start(constant(0.25f, 48000));
-	BOOST_TEST(std::abs(card->play().front() - 0.25f) < 0.01f);
+	// From the second frame: the resampler of miniaudio starts every sound with one frame of silence.
+	BOOST_TEST(std::abs(card->play()[aud::mixer::k_channels] - 0.25f) < 0.01f);
 	BOOST_TEST(voices.frames_mixed() == before + 480u);
 
 	voices.stop(click);
