@@ -1,5 +1,5 @@
 name: Probe 2023
-# Temporary (#2023): not for merging.
+# Temporary (#47): not for merging.
 on:
   push:
     branches: [probe/2023-code-page]
@@ -15,26 +15,20 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
       - uses: actions/download-artifact@v4
         with:
           name: snake-windows-x64-Release
-          run-id: 51793192002
+          run-id: 51946026890
           github-token: ${{ github.token }}
           path: dist
-      - name: The standard library alone
-        run: |
-          cl -nologo -std:c++20 -EHsc -utf-8 probe/std_path.cpp -Fe:std_path.exe
-          echo done before
-      - name: The release editor
-        if: always()
-        run: |
-          mkdir -p main && 7z x -y -omain dist/Snake-*-windows-x64.zip > /dev/null
-      - name: As a person starts it
-        if: always()
-        run: python probe/run.py person
+      - uses: actions/download-artifact@v4
+        with:
+          name: snake-acceptance
+          run-id: 51946026890
+          github-token: ${{ github.token }}
+          path: dist
+      - name: WINDOWS.md without eyes
+        run: python probe/owner.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
