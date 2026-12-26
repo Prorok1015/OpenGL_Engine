@@ -104,13 +104,15 @@ void aud::pcm_stream::ramp_in(std::span<std::int16_t> out)
 	}
 }
 
-void aud::pcm_stream::fade_last(std::span<std::int16_t> out)
+void aud::pcm_stream::add_tail(std::span<std::int16_t> out)
 {
 	const std::size_t channels = m_info.channels;
-	std::ranges::fill(out, std::int16_t{ 0 });
-	for (std::size_t at = 0; at < out.size() && m_fade_left > 0; at += channels) {
-		const float gain = static_cast<float>(--m_fade_left) / static_cast<float>(m_ramp_frames);
-		for (std::size_t c = 0; c < channels; ++c) out[at + c] = static_cast<std::int16_t>(static_cast<float>(m_last[c]) * gain);
+	for (std::size_t at = 0; at < out.size() && m_tail_left > 0; at += channels) {
+		const float gain = static_cast<float>(--m_tail_left) / static_cast<float>(m_ramp_frames);
+		for (std::size_t c = 0; c < channels; ++c) {
+			const int sum = out[at + c] + static_cast<int>(static_cast<float>(m_tail[c]) * gain);
+			out[at + c] = static_cast<std::int16_t>(std::clamp(sum, -32768, 32767));
+		}
 	}
 }
 
@@ -124,7 +126,9 @@ std::size_t aud::pcm_stream::read(std::span<std::int16_t> out)
 
 	if (m_interrupted) {
 		if (!all && there < frames_of(k_resume_seconds)) {
-			fade_last(out.first(asked * channels));
+			const auto silence = out.first(asked * channels);
+			std::ranges::fill(silence, std::int16_t{ 0 });
+			add_tail(silence);
 			return asked;
 		}
 		m_interrupted = false;
@@ -136,13 +140,17 @@ std::size_t aud::pcm_stream::read(std::span<std::int16_t> out)
 	if (frames > 0) {
 		take(heard);
 		ramp_in(heard);
+		add_tail(heard);
 		std::ranges::copy(heard.last(channels), m_last.begin());
 	}
 	if (frames == asked || all) return frames;
 
 	m_interrupted = true;
-	m_fade_left = m_ramp_frames;
+	m_tail = m_last;
+	m_tail_left = m_ramp_frames;
 	m_interruptions.fetch_add(1, std::memory_order_relaxed);
-	fade_last(out.subspan(frames * channels, (asked - frames) * channels));
+	const auto silence = out.subspan(frames * channels, (asked - frames) * channels);
+	std::ranges::fill(silence, std::int16_t{ 0 });
+	add_tail(silence);
 	return asked;
 }

@@ -83,7 +83,8 @@ namespace
 		aud::play_params params{};
 		bool unscaled = false;
 		std::optional<std::size_t> clip{};
-		// Once it is to be decoded while it plays.
+		// It is decoded while it plays: long, or there was no room for it in memory.
+		bool as_stream = false;
 		std::shared_ptr<aud::pcm_stream> stream{};
 	};
 
@@ -250,28 +251,52 @@ struct aud::audio_system::impl
 
 	static bool is_streamed(const sound_desc& settings, const clip_resource& clip)
 	{
+		// Such a loop would be decoded over and over, and in memory it is smaller than the ring of a stream.
+		const auto seconds = static_cast<double>(clip.info().frames) / clip.info().sample_rate;
+		if (settings.loop && seconds < pcm_stream::k_buffered_seconds) return false;
 		return settings.load == sound_load::stream
 			|| (settings.load == sound_load::automatic && sound_bank::pcm_bytes_of(clip) > k_longest_in_memory);
 	}
 
-	// Gives the request a stream, for which another may have to end.
+	static bool is_short_stream(const voice& other) { return !other.ending && other.stream && !other.loop; }
+
+	void say_streams(std::uint64_t of_set)
+	{
+		set_record* set = find_set(of_set);
+		if (!set || std::exchange(set->streams_said, true)) return;
+		egLOG_WARN("audio", "set '{}': more than {} sounds would be decoded while they play (audio/max_streams): the oldest short one ends early, a loop waits",
+			set->name, max_streams);
+	}
+
+	// Gives the request a stream. One more than there may be only for a voice that will give way to it: that one ends when the new
+	// one starts, not before.
 	start_outcome open_stream(start_request& request, const clip_resource& clip, bool loop, const room_plan& plan)
 	{
 		std::erase_if(streams, [](const std::weak_ptr<pcm_stream>& known) { return known.expired(); });
-		if (streams.size() + (request.id ? 0 : streams_taken) >= max_streams) {
-			if (set_record* set = find_set(request.set); set && !std::exchange(set->streams_said, true)) {
-				egLOG_WARN("audio", "set '{}': {} sounds are decoded while they play, the most of audio/max_streams: the oldest short one ends early, a loop waits",
-					set->name, streams.size());
+		// A loop of a source leaves a place to each loop play() asked for.
+		const std::size_t used = streams.size() + (loop && !request.id ? streams_taken : 0);
+		if (used >= max_streams) {
+			auto give_way = static_cast<std::size_t>(std::ranges::count_if(voices, is_short_stream));
+			if (plan.pushed && plan.pushed->stream && plan.pushed->loop) ++give_way;
+			if (used - max_streams >= give_way) {
+				say_streams(request.set);
+				return loop ? start_outcome::wait : start_outcome::no_voice;
 			}
-			// The one of the same sound that has to go anyway, else the oldest short one.
-			voice* cut = plan.pushed && plan.pushed->stream ? plan.pushed : oldest([](const voice& other) { return other.stream && !other.loop; });
-			if (!cut) return loop ? start_outcome::wait : start_outcome::no_voice;
-			end_voice(*cut, k_cut_fade_seconds);
 		}
 		request.stream = std::make_shared<pcm_stream>(clip.file(), clip.info(), loop);
 		streams.push_back(request.stream);
 		feeder.add(request.stream);
 		return start_outcome::wait;
+	}
+
+	// The voice that ends for a new one that is decoded while it plays. False: there is none, and there must be.
+	bool find_stream_room(const start_request& request, const room_plan& plan, voice*& cut)
+	{
+		const auto stays = [&](const voice& other) { return !other.ending && other.stream && &other != plan.pushed && &other != plan.cut; };
+		if (static_cast<std::size_t>(std::ranges::count_if(voices, stays)) < max_streams) return true;
+		say_streams(request.set);
+		cut = oldest([&](const voice& other) { return stays(other) && !other.loop; });
+		return cut != nullptr;
 	}
 
 	started_voice start(start_request& request)
@@ -295,21 +320,30 @@ struct aud::audio_system::impl
 		}
 		const std::shared_ptr<const clip_resource>& clip = loaded.clips()[*request.clip];
 		sound_bank::pcm_result decoded;
-		if (!request.stream) {
-			if (!is_streamed(settings, *clip)) decoded = bank.pcm_of(clip);
-			else decoded.status = sound_bank::pcm_state::no_room;
+		voice* cut_stream = nullptr;
+		if (!request.as_stream && !is_streamed(settings, *clip)) {
+			decoded = bank.pcm_of(clip);
 			if (decoded.status == sound_bank::pcm_state::decoding) return { .outcome = start_outcome::wait };
 			if (decoded.status == sound_bank::pcm_state::failed) return {};
-			if (decoded.status == sound_bank::pcm_state::no_room) return { .outcome = open_stream(request, *clip, settings.loop, plan) };
+		}
+		if (!decoded.pcm) request.as_stream = true;
+		if (!request.as_stream) {
+			// In memory.
+		} else if (!request.stream) {
+			return { .outcome = open_stream(request, *clip, settings.loop, plan) };
 		} else if (!request.stream->ready()) {
 			return { .outcome = start_outcome::wait };
 		} else if (request.stream->failed()) {
 			request.stream.reset();
 			egLOG_ERROR("audio", "the sound file '{}' does not play: it could not be decoded", clip->get_tag().view());
 			return { .outcome = start_outcome::no_voice };
+		} else if (!find_stream_room(request, plan, cut_stream)) {
+			request.stream.reset();
+			return { .outcome = settings.loop ? start_outcome::wait : start_outcome::no_voice };
 		}
 		if (plan.pushed) end_voice(*plan.pushed, k_cut_fade_seconds);
 		if (plan.cut) end_voice(*plan.cut, k_cut_fade_seconds);
+		if (cut_stream) end_voice(*cut_stream, k_cut_fade_seconds);
 
 		const set_record* set = find_set(request.set);
 		voice made{ .set = request.set, .id = request.id, .from = request.sound, .group = settings.category, .loop = settings.loop,
@@ -388,8 +422,7 @@ struct aud::audio_system::impl
 		const start_outcome outcome = start(play.start).outcome;
 		const bool unknown = play.start.sound->status != sound_bank::state::ready;
 		play.takes_place = outcome == start_outcome::wait && (unknown || play.start.sound->loaded->settings().loop);
-		play.takes_stream = play.takes_place && !play.start.stream && (unknown || !play.start.clip
-			|| is_streamed(play.start.sound->loaded->settings(), *play.start.sound->loaded->clips()[*play.start.clip]));
+		play.takes_stream = play.takes_place && !unknown && play.start.as_stream && !play.start.stream;
 		return outcome == start_outcome::wait || outcome == start_outcome::no_instance;
 	}
 

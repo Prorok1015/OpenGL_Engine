@@ -93,16 +93,17 @@ BOOST_AUTO_TEST_CASE(AStream_GivesTheSamplesOfTheWholeFile_AndEnds)
 
 BOOST_AUTO_TEST_CASE(ALoop_GoesFromItsEndToItsStart_WithoutAGap)
 {
-	const aud::file_bytes file = saw(7'001);
-	const auto whole = aud::decode_sound(file, k_plenty);
-	BOOST_TEST_REQUIRE(whole.pcm);
-	const auto stream = stream_of(file, true);
-	const std::vector<std::int16_t> out = heard(*stream, 100'000);
-	BOOST_TEST_REQUIRE(out.size() == 100'000u);
-	bool same = true;
-	for (std::size_t i = 0; i < out.size(); ++i) same = same && out[i] == whole.pcm->samples[i % whole.pcm->samples.size()];
-	BOOST_TEST(same);
-	BOOST_TEST(!stream->written());
+	for (const aud::file_bytes& file : { saw(7'001), fixture("tone_mono.ogg"), fixture("tone_stereo.ogg") }) {
+		const auto whole = aud::decode_sound(file, k_plenty);
+		BOOST_TEST_REQUIRE(whole.pcm);
+		const auto stream = stream_of(file, true);
+		const std::vector<std::int16_t> out = heard(*stream, 100'000);
+		BOOST_TEST_REQUIRE(out.size() == 100'000u * stream->channels());
+		bool same = true;
+		for (std::size_t i = 0; i < out.size(); ++i) same = same && out[i] == whole.pcm->samples[i % whole.pcm->samples.size()];
+		BOOST_TEST(same);
+		BOOST_TEST(!stream->written());
+	}
 }
 
 BOOST_AUTO_TEST_CASE(AStreamThatIsNotDecodedInTime_FadesToSilence_AndGoesOnFromItsPlace)
@@ -144,6 +145,47 @@ BOOST_AUTO_TEST_CASE(AStreamThatIsNotDecodedInTime_FadesToSilence_AndGoesOnFromI
 	BOOST_TEST(second[500] == static_cast<std::int16_t>(5500 * 7 % 20'011));
 }
 
+BOOST_AUTO_TEST_CASE(ASoundThatComesBackBeforeItFadedOut_DoesNotClick)
+{
+	// Blocks shorter than a ramp of 240 frames, as a device asks for.
+	const auto stream = stream_of(shared(test_util::wav_of(0.5f, 2.f)));
+	stream->fill(4800);
+	std::vector<std::int16_t> out;
+	const auto listen = [&](std::size_t frames) {
+		std::vector<std::int16_t> block(frames);
+		BOOST_TEST(stream->read(block) == frames);
+		out.insert(out.end(), block.begin(), block.end());
+	};
+	listen(4750);
+	listen(64);
+	listen(64);
+	BOOST_TEST(out.back() > 4000);
+	stream->fill(4800);
+	for (int i = 0; i < 8; ++i) listen(64);
+	int steepest = 0;
+	for (std::size_t i = 1; i < out.size(); ++i) steepest = std::max(steepest, std::abs(out[i] - out[i - 1]));
+	BOOST_TEST(steepest < 140);
+	BOOST_TEST(out.back() == 16384);
+}
+
+BOOST_AUTO_TEST_CASE(AnInterruptedStereoStream_KeepsItsSidesApart)
+{
+	const aud::file_bytes file = fixture("tone_stereo.ogg");
+	const auto whole = aud::decode_sound(file, k_plenty);
+	BOOST_TEST_REQUIRE(whole.pcm);
+	const auto stream = stream_of(file);
+	stream->fill(5000);
+	std::vector<std::int16_t> first(2 * 6000);
+	BOOST_TEST(stream->read(first) == 6000u);
+	stream->fill(4000);
+	std::vector<std::int16_t> second(2 * 1000);
+	BOOST_TEST(stream->read(second) == 1000u);
+	bool same = true;
+	for (std::size_t i = 0; i < 2 * 5000; ++i) same = same && first[i] == whole.pcm->samples[i];
+	for (std::size_t i = 2 * 300; i < second.size(); ++i) same = same && second[i] == whole.pcm->samples[2 * 5000 + i];
+	BOOST_TEST(same);
+}
+
 BOOST_AUTO_TEST_CASE(AFileThatCannotBeRead_GivesNoSound)
 {
 	aud::pcm_stream stream(shared(std::vector<std::byte>(500, std::byte{ 0x5A })), { .channels = 2, .sample_rate = 48000, .frames = 100 }, true);
@@ -165,8 +207,9 @@ BOOST_AUTO_TEST_CASE(TheMixer_PlaysAStream_AsItPlaysASoundInMemory)
 	const auto stream = stream_of(file);
 	feeder.add(stream);
 	feeder.feed();
-	from_memory.start(whole.pcm);
-	const aud::mixer_voice voice = from_stream.start_stream(stream);
+	// Another rate than the mixer's and another pitch.
+	from_memory.start(whole.pcm, { .pitch = 0.75f });
+	const aud::mixer_voice voice = from_stream.start_stream(stream, { .pitch = 0.75f });
 	BOOST_TEST_REQUIRE(voice != 0u);
 	std::vector<float> expected(960 * aud::mixer::k_channels);
 	std::vector<float> got(expected.size());
@@ -180,9 +223,9 @@ BOOST_AUTO_TEST_CASE(TheMixer_PlaysAStream_AsItPlaysASoundInMemory)
 		for (std::size_t i = 0; i < got.size(); ++i) worst = std::max(worst, std::abs(got[i] - expected[i]));
 	}
 	BOOST_TEST(worst < 1e-4f);
-	// Half a second.
-	BOOST_TEST(blocks >= 25);
-	BOOST_TEST(blocks <= 27);
+	// Half a second at three quarters of the speed.
+	BOOST_TEST(blocks >= 33);
+	BOOST_TEST(blocks <= 36);
 }
 
 // The threads of a real device: one mixes, one decodes, the main one starts and stops. For TSan and ASan.
@@ -214,6 +257,37 @@ BOOST_AUTO_TEST_CASE(StreamsComeAndGo_WhileOneThreadMixesAndAnotherDecodes)
 	done = true;
 	device.join();
 	BOOST_TEST(mixer.voice_count() >= 1u);
+}
+
+BOOST_AUTO_TEST_CASE(TwoStreamsOfOneFeeder_EachGetTheirOwnSound)
+{
+	const aud::file_bytes files[] = { saw(60'000), fixture("tone_stereo.ogg") };
+	aud::stream_feeder feeder;
+	std::vector<std::shared_ptr<aud::pcm_stream>> streams;
+	for (const aud::file_bytes& file : files) {
+		streams.push_back(stream_of(file));
+		feeder.add(streams.back());
+	}
+	std::vector<std::int16_t> out[2];
+	bool ended[2] = {};
+	const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (!(ended[0] && ended[1]) && std::chrono::steady_clock::now() < limit) {
+		for (std::size_t i = 0; i < 2; ++i) {
+			// A block only when it lies ready, so that nothing is interrupted.
+			if (ended[i] || (!streams[i]->written() && streams[i]->fullness() < 0.1f)) continue;
+			std::vector<std::int16_t> block(480 * streams[i]->channels());
+			const std::size_t got = streams[i]->read(block);
+			out[i].insert(out[i].end(), block.begin(), block.begin() + static_cast<std::ptrdiff_t>(got * streams[i]->channels()));
+			ended[i] = got < 480;
+		}
+		std::this_thread::yield();
+	}
+	for (std::size_t i = 0; i < 2; ++i) {
+		const auto whole = aud::decode_sound(files[i], k_plenty);
+		BOOST_TEST_REQUIRE(whole.pcm);
+		BOOST_TEST((out[i] == whole.pcm->samples));
+		BOOST_TEST(streams[i]->interruptions() == 0u);
+	}
 }
 
 BOOST_AUTO_TEST_CASE(TheFeedersThread_FillsWhatIsAdded_AndLetsGoOfIt)

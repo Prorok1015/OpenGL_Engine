@@ -35,6 +35,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -566,17 +567,94 @@ BOOST_AUTO_TEST_CASE(PastTheMostStreams_TheOldestShortOneEnds_ALoopDoesNot)
 	BOOST_TEST(audio->stats().streams == 3u);
 	BOOST_TEST(logs.count("audio/max_streams") == 1u);
 
-	// A source with a loop waits its turn, and a sound in memory needs no stream.
+	// A loop takes the place of a short one, and then no more of them get in; a sound in memory needs no stream.
+	source(w, named("round"));
 	const entt::entity waits = source(w, named("round"));
 	source(w, named("hum"));
-	BOOST_TEST(near(settle(), 0.47f));
+	BOOST_TEST(near(settle(), 0.28f));
 	BOOST_TEST(audio->stats().streams == 3u);
-	BOOST_TEST(near(frames(260), 0.28f));
-	BOOST_TEST(audio->stats().streams == 3u);
+	aud::play(w, named("first"));
+	BOOST_TEST(near(settle(), 0.28f));
+	BOOST_TEST(audio->stats().waiting == 0u);
 	w.destroy(waits);
-	frames(2);
-	BOOST_TEST(audio->stats().streams == 2u);
+	BOOST_TEST(near(frames(2), 0.28f));
 	BOOST_TEST(logs.count("audio/max_streams") == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(SoundsThatStillLoad_KeepNoStreamFromOthers)
+{
+	entt::registry& w = world();
+	sound("speech", "speech", 0.3f, 2.f, R"("load":"stream")");
+	sound("music", "music", 0.1f, 2.f, R"("load":"stream")");
+	aud::play(w, named("music"));
+	settle();
+	for (int i = 0; i < 12; ++i) {
+		const std::string name = std::format("late{}", i);
+		ram->hold(tag_of(std::format("{}.wav", name)));
+		aud::play(w, put(std::format("{}.sound.desc", name),
+			std::format(R"({{"__type":"sound_desc","__version":1,"clips":["memory://t/{}.wav"]}})", name)));
+	}
+	source(w, named("speech"));
+	BOOST_TEST(near(settle(), 0.4f));
+	BOOST_TEST(audio->stats().waiting == 12u);
+	BOOST_TEST(audio->stats().streams == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(AStreamThatGivesWay_IsHeardUntilTheOtherStarts)
+{
+	entt::registry& w = world();
+	audio->set_max_streams(1);
+	sound("first", "first", 0.1f, 5.f, R"("load":"stream")");
+	sound("second", "second", 0.2f, 5.f, R"("load":"stream")");
+	aud::play(w, named("first"));
+	aud::preload(w, named("second"));
+	BOOST_TEST(near(settle(), 0.1f));
+	aud::play(w, named("second"));
+	bool silent = false;
+	for (int i = 0; i < 6; ++i) silent = frames(1) < 0.09f || silent;
+	BOOST_TEST(!silent);
+	BOOST_TEST(near(heard, 0.2f));
+	BOOST_TEST(audio->stats().streams == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AVeryShortLoop_IsAlwaysInMemory)
+{
+	entt::registry& w = world();
+	sound("buzz", "buzz", 0.1f, 0.05f, R"("load":"stream","loop":true)");
+	aud::play(w, named("buzz"));
+	BOOST_TEST(near(settle(), 0.1f));
+	BOOST_TEST(audio->stats().streams == 0u);
+	BOOST_TEST(audio->stats().pcm_bytes == 4'800u);
+}
+
+// With its own thread for the streams and pool threads for the short files, as in a game.
+BOOST_AUTO_TEST_CASE(WithRealThreads_SoundsPlay_AndTheSystemGoesAtAnyMoment)
+{
+	sound("long", "long", 0.25f, 30.f);
+	sound("round", "round", 0.125f, 3.f, R"("load":"stream","loop":true)");
+	entt::registry& w = world();
+	ds::task_system pool;
+	for (int round = 0; round < 30; ++round) {
+		audio = std::make_unique<aud::audio_system>(*rs, pool);
+		audio->set_output(std::make_unique<ear>(heard));
+		aud::play(w, named("long"));
+		aud::play(w, named("round"));
+		aud::play(w, named("hum"));
+		// Some go while files are opened and decoded, a few once everything plays.
+		frames(round % 10 == 9 ? 0 : round % 10);
+		if (round % 10 != 9) continue;
+		const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		while (audio->stats().voices < 3 && std::chrono::steady_clock::now() < limit) {
+			// No time passes for the sounds: a short one that waits is not late.
+			frames(1, 0.f);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		BOOST_TEST(audio->stats().voices == 3u);
+		BOOST_TEST(audio->stats().streams == 2u);
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		BOOST_TEST(near(frames(2), 0.625f));
+	}
+	audio.reset();
 }
 
 BOOST_AUTO_TEST_CASE(SourcesThatWaitForTheirSound_HoldNoStream)

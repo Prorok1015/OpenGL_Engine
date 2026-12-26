@@ -66,7 +66,7 @@ namespace aud
 		std::span<std::int16_t> free_part(std::size_t frames);
 		void take(std::span<std::int16_t> out);
 		void ramp_in(std::span<std::int16_t> out);
-		void fade_last(std::span<std::int16_t> out);
+		void add_tail(std::span<std::int16_t> out);
 
 		const file_bytes m_file;
 		const sound_info m_info;
@@ -81,7 +81,9 @@ namespace aud
 
 		// The reader's.
 		std::array<std::int16_t, 2> m_last{};
-		std::size_t m_fade_left = 0;
+		// The level the sound was cut at, going to 0. It may still go down when the sound comes back.
+		std::array<std::int16_t, 2> m_tail{};
+		std::size_t m_tail_left = 0;
 		std::size_t m_ramp_left = 0;
 		bool m_interrupted = false;
 
@@ -111,9 +113,10 @@ namespace aud
 		stream_feeder(const stream_feeder&) = delete;
 		stream_feeder& operator=(const stream_feeder&) = delete;
 
-		// Until nobody else holds the stream or the ring has all of it.
+		// Until nobody else holds the stream or the ring has all of it. When no thread can be started, the log says so once and
+		// feed() does the work from then on.
 		void add(const std::shared_ptr<pcm_stream>& stream);
-		// Fills every ring, in `manual` mode.
+		// Fills every ring when there is no thread for it, else nothing. Once a frame.
 		void feed();
 
 	private:
