@@ -226,11 +226,11 @@ void aud::device_output::ask_for(bool sound, std::uint32_t sample_rate)
 
 void aud::device_output::say_news()
 {
-	std::vector<news> told;
-	{
-		const std::lock_guard lock(m_shared->mutex);
-		told.swap(m_shared->told);
-	}
+	std::unique_lock lock(m_shared->mutex);
+	if (m_shared->told.empty()) return;
+	// After the return: a debug build of MSVC allocates for an empty vector too, and this runs every frame.
+	const std::vector<news> told = std::exchange(m_shared->told, {});
+	lock.unlock();
 	for (const news& one : told) {
 		// Without a device at hand the sounds go on in time, also while it is tried again.
 		if (one.what == news::kind::failed || one.what == news::kind::lost) m_patience = 0.f;
