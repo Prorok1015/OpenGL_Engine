@@ -15,7 +15,7 @@ namespace json = boost::json;
 
 namespace
 {
-	constexpr float k_hit_radius_em = 0.45f;
+	constexpr float k_hit_radius_px = 6.0f;
 	// A version makes the player bind again: during a drag at most this often.
 	constexpr double k_drag_publish_period = 1.0 / 15.0;
 
@@ -136,16 +136,16 @@ void edt::timeline_window_panel::draw_body()
 	if (!m_refusal.empty()) ImGui::TextColored(colors().warning, "%s", m_refusal.c_str());
 
 	const float available = ImGui::GetContentRegionAvail().x;
-	const bool side = available >= em(46.0f);
-	const float panel_width = side ? em(18.0f) : 0.0f;
+	const bool side = available >= em(600.0f);
+	const float panel_width = side ? em(240.0f) : 0.0f;
 	const float panel_height = side ? 0.0f : ImGui::GetFrameHeightWithSpacing() * 6.0f;
 	const ImVec2 size{ side ? available - panel_width - ImGui::GetStyle().ItemSpacing.x : 0.0f, side ? 0.0f : -panel_height };
 	if (ImGui::BeginChild("##timeline", size, ImGuiChildFlags_Borders,
 			ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNavInputs)) {
-		const float names_width = std::min(em(14.0f), ImGui::GetContentRegionAvail().x * 0.45f);
+		const float names_width = std::min(em(180.0f), ImGui::GetContentRegionAvail().x * 0.45f);
 		const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x - names_width);
 		if (m_fit) {
-			m_model.fit(width - em(1.0f));
+			m_model.fit(width - em(13.0f));
 			m_fit = false;
 		}
 		draw_ruler(names_width, width);
@@ -165,7 +165,7 @@ void edt::timeline_window_panel::draw_clip_header(bool read_only)
 	ImGui::SameLine();
 	ImGui::BeginDisabled(read_only);
 	float duration = m_model.clip().duration;
-	ImGui::SetNextItemWidth(em(7.0f));
+	ImGui::SetNextItemWidth(em(90.0f));
 	// A clip that is longer already is not cut short by a small edit.
 	if (ImGui::DragFloat("Duration", &duration, 0.01f, 0.01f, std::max(3600.0f, duration), "%.3f", ImGuiSliderFlags_AlwaysClamp)) {
 		apply([duration](json::object& timeline) { return timeline_edit::set_duration(timeline, duration); });
@@ -173,14 +173,14 @@ void edt::timeline_window_panel::draw_clip_header(bool read_only)
 	ImGui::SameLine();
 	constexpr std::array<const char*, 3> wraps{ "once", "loop", "ping_pong" };
 	int wrap = static_cast<int>(m_model.clip().wrap);
-	ImGui::SetNextItemWidth(em(7.0f));
+	ImGui::SetNextItemWidth(em(90.0f));
 	if (ImGui::Combo("Wrap", &wrap, wraps.data(), static_cast<int>(wraps.size()))) {
 		apply([wrap](json::object& timeline) { return timeline_edit::set_wrap(timeline, static_cast<scn::timeline_wrap>(wrap)); });
 	}
 	ImGui::EndDisabled();
 	ImGui::SameLine();
 	const char* current = timeline_snap_label(m_model.snap());
-	ImGui::SetNextItemWidth(em(7.0f));
+	ImGui::SetNextItemWidth(em(90.0f));
 	if (ImGui::BeginCombo("Snap", current)) {
 		for (const timeline_snap_choice& choice : k_timeline_snaps) {
 			if (ImGui::Selectable(choice.label, choice.step == m_model.snap())) {
@@ -377,7 +377,7 @@ void edt::timeline_window_panel::draw_ruler(float names_width, float width)
 	}
 	ImDrawList& list = *ImGui::GetWindowDrawList();
 	list.PushClipRect({ m_lanes_left, origin.y }, { m_lanes_left + width, origin.y + height }, true);
-	const float step = tick_step(m_model.pixels_per_second(), em(4.0f));
+	const float step = tick_step(m_model.pixels_per_second(), em(52.0f));
 	const int last = static_cast<int>(m_model.time_at(width) / step) + 1;
 	for (int i = static_cast<int>(m_model.scroll() / step); i <= last; ++i) {
 		const float time = static_cast<float>(i) * step;
@@ -387,7 +387,7 @@ void edt::timeline_window_panel::draw_ruler(float names_width, float width)
 		list.AddText({ x + dpi_px(2.0f), origin.y }, ImGui::GetColorU32(ImGuiCol_TextDisabled), label.c_str());
 	}
 	const float cursor = m_lanes_left + m_model.x_of(m_model.cursor());
-	list.AddTriangleFilled({ cursor - em(0.35f), origin.y }, { cursor + em(0.35f), origin.y }, { cursor, origin.y + height * 0.5f },
+	list.AddTriangleFilled({ cursor - em(5.0f), origin.y }, { cursor + em(5.0f), origin.y }, { cursor, origin.y + height * 0.5f },
 		ImGui::ColorConvertFloat4ToU32(colors().info));
 	list.PopClipRect();
 }
@@ -401,7 +401,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 			ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs)) {
 		const scn::timeline_desc& clip = m_model.clip();
 		const float row = ImGui::GetFrameHeight();
-		const float radius = em(0.35f);
+		const float radius = em(5.0f);
 		const ImVec2 origin = ImGui::GetCursorScreenPos();
 		ImDrawList& list = *ImGui::GetWindowDrawList();
 		const float top = list.GetClipRectMin().y;
@@ -472,7 +472,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 				if (m_model.selected_track() == track) {
 					list.AddRectFilled({ origin.x, y }, { m_lanes_left + m_lanes_width, y + row }, ImGui::GetColorU32(ImGuiCol_Header, 0.4f));
 				}
-				name(held.component + held.path, em(1.0f));
+				name(held.component + held.path, em(13.0f));
 				const float middle = y + row * 0.5f;
 				const bool shown = middle >= top && middle <= bottom_edge;
 				if (shown) m_lanes.push_back({ track, middle });
@@ -490,7 +490,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 			}
 		}
 		if (clip.tracks.empty()) {
-			list.AddText({ m_lanes_left + em(1.0f), y }, ImGui::GetColorU32(ImGuiCol_TextDisabled), "No tracks yet.");
+			list.AddText({ m_lanes_left + em(13.0f), y }, ImGui::GetColorU32(ImGuiCol_TextDisabled), "No tracks yet.");
 		}
 		if (!clip.events.empty()) {
 			name("Events", 0.0f);
@@ -520,9 +520,9 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 const edt::timeline_window_panel::key_mark* edt::timeline_window_panel::mark_at(point at) const
 {
 	const key_mark* found = nullptr;
-	float nearest = em(k_hit_radius_em);
+	float nearest = em(k_hit_radius_px);
 	for (const key_mark& mark : m_marks) {
-		if (std::abs(mark.at.y - at.y) > em(0.8f)) continue;
+		if (std::abs(mark.at.y - at.y) > em(10.0f)) continue;
 		if (const float distance = std::abs(mark.at.x - at.x); distance <= nearest) {
 			found = &mark;
 			nearest = distance;
@@ -546,7 +546,7 @@ void edt::timeline_window_panel::handle_canvas(bool read_only)
 		if (wheel != 0.0f && io.KeyCtrl) {
 			m_model.zoom(std::pow(1.2f, wheel), mouse.x - m_lanes_left);
 		} else if (wheel != 0.0f && io.KeyShift) {
-			m_model.pan(-wheel * em(4.0f));
+			m_model.pan(-wheel * em(52.0f));
 		} else if (wheel != 0.0f) {
 			ImGui::SetScrollY(ImGui::GetScrollY() - wheel * ImGui::GetFrameHeight() * 3.0f);
 		}
