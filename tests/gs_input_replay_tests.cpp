@@ -936,7 +936,7 @@ BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
 {
 	gs::recording_header header{ .engine = "0.3.0", .build = "gcc", .project = "Game", .level = "res://a.desc", .level_hash = "1",
 		.modules = { { "game", "aa" } }, .seed = 0xffffffffffffffffull, .check_every = 60, .camera_world = "table",
-		.documents = { { "res://a.desc", "{\"a\": \"\xD0\xB9\"}\n" } }, .not_recorded = { "a texture painted by hand" } };
+		.documents = { { "res://a.desc", "{\"a\": \"\xD0\xB9\"}\n" } }, .not_recorded = { "a texture painted by hand" }, .language = "ru" };
 	std::string text;
 	gs::recording_writer writer(into(text));
 	BOOST_TEST(writer.begin(header) == "");
@@ -947,6 +947,7 @@ BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
 	BOOST_TEST(back.seed == header.seed);
 	BOOST_TEST(back.check_every == 60u);
 	BOOST_TEST(back.camera_world == "table");
+	BOOST_TEST(back.language == "ru");
 	BOOST_TEST((back.documents == header.documents));
 	BOOST_TEST((back.not_recorded == header.not_recorded));
 	gs::recording::cursor frames(*recording);
@@ -956,6 +957,15 @@ BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
 	BOOST_TEST((frame->actions->find(1)->bindings == bindings()->find(1)->bindings));
 	BOOST_TEST(recording->end_reason() == "done");
 	BOOST_TEST(gs::recording_differences(back, header).empty());
+
+	gs::recording_header without_language = header;
+	without_language.language.clear();
+	std::string old_text;
+	gs::recording_writer old_writer(into(old_text));
+	BOOST_TEST(old_writer.begin(without_language) == "");
+	BOOST_TEST(old_writer.end("done") == "");
+	BOOST_TEST(old_text.find("\"language\"") == std::string::npos);
+	BOOST_TEST(read(old_text)->header().language.empty());
 
 	gs::recording_header here = header;
 	here.build = "msvc";

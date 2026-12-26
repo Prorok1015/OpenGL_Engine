@@ -9,6 +9,7 @@
 #include <entt/entt.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <memory_resource>
 
 namespace
@@ -22,8 +23,14 @@ namespace
 
 		void update(entt::registry& reg)
 		{
-			reg.ctx().emplace<scn::localize_text_ran>();
 			drop_texts_without_a_key(reg);
+			// While the first tables load a text with a key shows nothing rather than its placeholder for a moment.
+			if (m_localization.first_language_pending()) {
+				for (const entt::entity entity : reg.view<const scn::text_key>()) {
+					if (!reg.all_of<scn::localized_text>(entity)) reg.emplace<scn::localized_text>(entity);
+				}
+				return;
+			}
 			if (m_localization.language().empty()) return;
 
 			const std::uint64_t generation = m_localization.generation();
@@ -43,7 +50,7 @@ namespace
 		// A key that was removed, or a project that has no language any more: the text_component shows its own text.
 		void drop_texts_without_a_key(entt::registry& reg) const
 		{
-			const bool no_language = m_localization.language().empty();
+			const bool no_language = m_localization.language().empty() && !m_localization.first_language_pending();
 			std::pmr::vector<entt::entity> stale(ds::frame_allocator());
 			const auto shown = reg.view<scn::localized_text>();
 			for (const entt::entity entity : shown) {
@@ -67,8 +74,8 @@ namespace
 			argument.value = *whole;
 		} else if (const double* real = value.if_double()) {
 			argument.value = *real;
-		} else if (const std::uint64_t* large = value.if_uint64()) {
-			argument.value = static_cast<double>(*large);
+		} else if (const std::uint64_t* large = value.if_uint64(); large && *large <= std::numeric_limits<std::int64_t>::max()) {
+			argument.value = static_cast<std::int64_t>(*large);
 		} else {
 			return std::nullopt;
 		}
@@ -115,7 +122,7 @@ void scn::assemble_text_key(entt::registry& reg, entt::entity e, const text_key_
 
 void scn::init_localize_text_system(ecs::system_factory& factory, const loc::localization& localization)
 {
-	factory.register_system<&localize_text_system::update>("scn::localize_text",
+	factory.register_system<&localize_text_system::update>(std::string{ k_localize_text_system },
 		{ .phase = ecs::phase::post_update, .before = { "scn::ui_grid", "scn::ui_layout" }, .run_in_edit = true },
 		std::make_shared<localize_text_system>(localization));
 }

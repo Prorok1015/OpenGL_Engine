@@ -4449,6 +4449,8 @@ struct replay_fixture : play_fixture
 	std::vector<std::pair<res::tag, std::optional<std::vector<std::byte>>>> opened;
 	std::string refuse_level;
 	std::vector<std::string> told;
+	std::vector<std::string> languages;
+	bool language_ready = true;
 	edt::play_replay replay{ edt::play_replay::ports{ .play = [this] { return &play; }, .contexts = [this] { return services.ctx_manager.lock(); },
 		.router = router, .set_tape = [this](std::shared_ptr<gs::input_tape> next) { tape = std::move(next); },
 		.unfinished = [this](const scn::context_set&) { return pending_resources; }, .person_types = {}, .describe = [this] { return here; },
@@ -4458,7 +4460,10 @@ struct replay_fixture : play_fixture
 		},
 		.activate_world = [](const std::string& world) { return world == "w0"; },
 		.each_frame = [this](const std::string& id, std::function<bool()> poll) { reload_polls.emplace_back(id, std::move(poll)); },
-		.notify = [this](const std::string& message) { told.push_back(message); }, .project_root = report_root.path() } };
+		.notify = [this](const std::string& message) { told.push_back(message); },
+		.set_language = [this](const std::optional<std::string>& code) { languages.push_back(code.value_or("<end>")); },
+		.language_settled = [this] { return language_ready; },
+		.has_language = [](const std::string& code) { return code == "ru"; }, .project_root = report_root.path() } };
 	edt::connection follows = events.play_state_changed.subscribe([this](edt::play_state state, edt::play_reason reason) { replay.on_play_state(state, reason); });
 };
 
@@ -4534,6 +4539,24 @@ std::string text_of_file(const std::filesystem::path& file)
 BOOST_TEST_DONT_PRINT_LOG_VALUE(edt::play_replay::phase)
 
 BOOST_FIXTURE_TEST_SUITE(edt_play_replay_tests, replay_fixture)
+
+BOOST_AUTO_TEST_CASE(a_replay_shows_the_language_of_its_recording_from_its_first_frame_and_gives_it_back)
+{
+	here.language = "ru";
+	const std::filesystem::path file = record(5);
+	BOOST_TEST(read(file)->header().language == "ru");
+
+	language_ready = false;
+	std::optional<edt::play_replay::replay_state> ended;
+	BOOST_TEST(replay.start(file, true, [&ended](const edt::play_replay::replay_state& state) { ended = state; }) == "");
+	frames(3);
+	BOOST_TEST((replay.state().at == phase::loading));
+	language_ready = true;
+	frames(10);
+	BOOST_REQUIRE(ended.has_value());
+	BOOST_TEST((ended->at == phase::matched), ended->message);
+	BOOST_TEST((languages == std::vector<std::string>{ "ru", "<end>" }));
+}
 
 BOOST_AUTO_TEST_CASE(play_is_recorded_from_its_start_to_its_stop_and_replays_with_its_seed)
 {

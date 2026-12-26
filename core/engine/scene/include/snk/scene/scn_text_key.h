@@ -49,7 +49,7 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<scn::text_key_desc> = attrs(
 		f("key").tooltip("The key of the string in the string tables"),
-		f("args").kind(field_kind::custom).optional().tooltip("Name to a string or a number, for {name} in the string; count chooses the plural form"));
+		f("args").kind(field_kind::custom).keyed().optional().tooltip("Name to a string or a number, for {name} in the string; count chooses the plural form"));
 }
 
 namespace ecs
@@ -75,10 +75,7 @@ namespace scn
 		std::uint64_t generation = 0;
 	};
 
-	// In registry.ctx() of a world that runs "scn::localize_text".
-	struct localize_text_ran
-	{
-	};
+	inline constexpr std::string_view k_localize_text_system = "scn::localize_text";
 
 	class SNK_API text_key_desc : public desc::schema_desc<text_key_desc, desc::schema_kind::component>
 	{

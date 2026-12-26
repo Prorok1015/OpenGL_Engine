@@ -1355,8 +1355,19 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		.shown_language = [&data] {
 			return data.has_value<loc::localization>() ? data.require<loc::localization>().language() : std::string{};
 		},
-		.replay_language = [&data](const std::string& code) {
-			if (data.has_value<loc::localization>()) data.require<loc::localization>().override_language(code);
+		.replay_language = [&data](const std::optional<std::string>& code) {
+			if (!data.has_value<loc::localization>()) return;
+			auto& localization = data.require<loc::localization>();
+			if (code) localization.override_language(*code);
+			else localization.end_override();
+		},
+		.language_settled = [&data] {
+			return !data.has_value<loc::localization>() || data.require<loc::localization>().settled();
+		},
+		.has_language = [&data](const std::string& code) {
+			if (!data.has_value<loc::localization>()) return false;
+			const auto& languages = data.require<loc::localization>().languages();
+			return std::ranges::find(languages, code, &loc::language_info::code) != languages.end();
 		},
 		.unfinished = [this](const scn::context_set& play) {
 			const auto contexts = m_services.ctx_manager.lock();

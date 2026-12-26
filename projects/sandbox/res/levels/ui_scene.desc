@@ -63,6 +63,7 @@
                 "scn::ui_grid",
                 "scn::ui_pointer",
                 "sandbox::ui_scene",
+                "scn::localize_text",
                 "scn::ui_layout",
                 "scn::depth_system",
                 "scn::transform_system",

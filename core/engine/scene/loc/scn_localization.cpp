@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <set>
 #include <utility>
 
 #ifdef _WIN32
@@ -25,6 +26,17 @@ namespace
 		std::string out{ code };
 		std::ranges::transform(out, out.begin(), [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
 		return out;
+	}
+
+	std::string_view text_of(loc::format_problem problem)
+	{
+		switch (problem) {
+		case loc::format_problem::missing_key: return "no string table has the key";
+		case loc::format_problem::missing_argument: return "a {name} of the string has no argument";
+		case loc::format_problem::no_count: return "the plural string has no whole 'count' argument";
+		case loc::format_problem::none: break;
+		}
+		return "";
 	}
 
 	struct requested_table
@@ -92,7 +104,10 @@ struct loc::localization::impl {
 	// The language of the tables being loaded.
 	std::string next_language;
 	std::string setting_seen;
-	std::string override_code;
+	std::optional<std::string> override_code;
+	// The keys already logged in the generation `reported_generation`.
+	std::set<std::string, std::less<>> reported;
+	std::uint64_t reported_generation = 0;
 	std::uint64_t generation = 0;
 	bool manifest_changed = true;
 	bool choose = false;
@@ -136,7 +151,7 @@ struct loc::localization::impl {
 
 	std::string chosen_language() const
 	{
-		const std::string& setting = override_code.empty() ? *cfg_language : override_code;
+		const std::string& setting = override_code && !override_code->empty() ? *override_code : *cfg_language;
 		std::vector<std::string> codes;
 		for (const language_info& info : languages) codes.push_back(info.code);
 		if (auto match = match_language(setting.empty() ? system_language : setting, codes)) return std::move(*match);
@@ -145,6 +160,17 @@ struct loc::localization::impl {
 				text_escape::escaped_text(setting, k_logged_text_bytes));
 		}
 		return manifest.get()->base;
+	}
+
+	void report(std::string_view key, format_problem problem)
+	{
+		if (reported_generation != generation) {
+			reported_generation = generation;
+			reported.clear();
+		}
+		if (reported.contains(key)) return;
+		reported.emplace(key);
+		egLOG_WARN("loc", "'{}' ({}): {}", text_escape::escaped_text(key, k_logged_text_bytes), language, text_of(problem));
 	}
 
 	// The tables of the language, of its primary language and of the base: all a lookup can fall back to.
@@ -251,7 +277,11 @@ bool loc::localization::set_language(std::string_view code)
 	if (!code.empty() && std::ranges::find(m_impl->languages, code, &language_info::code) == m_impl->languages.end()) {
 		return false;
 	}
-	override_language({});
+	if (m_impl->override_code) {
+		m_impl->override_code = code.empty() ? m_impl->system_language : std::string{ code };
+		m_impl->choose = true;
+		return true;
+	}
 	// The player's layer exists once the setting is open to the player; without it the choice lasts this run.
 	if (!cfg::set_layer_value(cfg::value_layer::user, k_language_setting, code)) {
 		cfg::set_variable(k_language_setting, code);
@@ -262,9 +292,28 @@ bool loc::localization::set_language(std::string_view code)
 
 void loc::localization::override_language(std::string_view code)
 {
-	if (m_impl->override_code == code) return;
 	m_impl->override_code = std::string{ code };
 	m_impl->choose = true;
+}
+
+void loc::localization::end_override()
+{
+	if (!m_impl->override_code) return;
+	m_impl->override_code.reset();
+	m_impl->choose = true;
+}
+
+bool loc::localization::settled() const
+{
+	const impl& state = *m_impl;
+	if (state.manifest_changed) return false;
+	if (!state.manifest.is_valid()) return true;
+	return state.manifest.is_ready() && !state.choose && !state.loading;
+}
+
+bool loc::localization::first_language_pending() const
+{
+	return m_impl->language.empty() && m_impl->manifest.is_valid();
 }
 
 void loc::localization::set_save(std::function<void()> save)
@@ -274,5 +323,7 @@ void loc::localization::set_save(std::function<void()> save)
 
 bool loc::localization::format(std::string& out, std::string_view key, std::span<const argument> arguments) const
 {
-	return m_impl->catalog.format(out, m_impl->language, key, arguments);
+	const format_problem problem = m_impl->catalog.format(out, m_impl->language, key, arguments);
+	if (problem != format_problem::none) m_impl->report(key, problem);
+	return problem != format_problem::missing_key;
 }

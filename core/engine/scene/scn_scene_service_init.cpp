@@ -125,7 +125,8 @@ void scn::scene_term(ds::app_data_storage &store) {
   store.require<scn::context_manager>().set_shader_object_reads(nullptr);
   store.require<scn::context_manager>().set_metrics(nullptr);
   store.destruct<scn::context_manager>();
-  store.destruct<loc::localization>();
+  // The engine module destructs it earlier, a host of scene_init alone here.
+  if (store.has_value<loc::localization>()) store.destruct<loc::localization>();
   [[maybe_unused]] auto &sfactory = store.require<ecs::system_factory>();
   store.destruct<scn::ecs_assembler>();
 }

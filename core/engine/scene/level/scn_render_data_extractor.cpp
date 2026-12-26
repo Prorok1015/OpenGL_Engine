@@ -119,8 +119,25 @@ namespace {
         return localized ? localized->text : text.text;
     }
 
+    // The keys of a world that nothing shows.
+    void report_hidden_keys(const entt::registry& reg, bool world_shows_keys, scn::detail::text_problem_rows& problems)
+    {
+        const auto keys = reg.view<scn::text_key>(entt::exclude<scn::hidden_component>);
+        entt::entity first_shown = entt::null;
+        for (const entt::entity entity : keys) {
+            if (!reg.all_of<scn::text_component>(entity)) {
+                problems.add({ .entity = entity, .key_without_text = true });
+            } else if (first_shown == entt::null || entt::to_entity(entity) < entt::to_entity(first_shown)) {
+                first_shown = entity;
+            }
+        }
+        if (!world_shows_keys && first_shown != entt::null) {
+            problems.add({ .entity = first_shown, .key_without_system = true });
+        }
+    }
+
     // A text whose font still loads waits for it. True when something is left out that comes later: a font, a glyph.
-    bool extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
+    bool extract_world_text(entt::registry& reg, std::uint32_t world, bool world_shows_keys, rnd::text_services& services,
         rnd::text_frame& frame)
     {
         const auto texts = reg.view<scn::text_component>(entt::exclude<scn::hidden_component>);
@@ -181,6 +198,7 @@ namespace {
             run.glyph_count = static_cast<std::uint32_t>(frame.glyphs.size()) - run.first_glyph;
             frame.runs.push_back(run);
         }
+        report_hidden_keys(reg, world_shows_keys, problems);
         problems.publish();
         const auto run_count = static_cast<std::uint32_t>(frame.runs.size()) - first_run;
         if (run_count != 0) {
@@ -674,7 +692,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         bool text_waits = false;
         if (text_frame) {
             PROFILE_SCOPE("Extract.Text");
-            text_waits = extract_world_text(reg, w.get_id(), *m_text, *text_frame);
+            const auto& systems = w.systems();
+            const bool shows_keys = systems && std::ranges::find(*systems, scn::k_localize_text_system) != systems->end();
+            text_waits = extract_world_text(reg, w.get_id(), shows_keys, *m_text, *text_frame);
         }
 
         const std::size_t images = reg.view<scn::ui_image>().size();

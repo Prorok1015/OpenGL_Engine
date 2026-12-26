@@ -130,6 +130,8 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 
 	// A load still in flight would deserialize into a type that is gone (#653).
 	scn::stop_scene_loads(data);
+	// Before the player's settings it saves to and the desc types of its files.
+	data.destruct<loc::localization>();
 	m_scene_types.reset();
 	data.destruct<app::modules::module_layer_factory>();
 	data.destruct<gs::saves>();

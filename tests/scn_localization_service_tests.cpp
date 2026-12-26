@@ -108,10 +108,19 @@ BOOST_FIXTURE_TEST_CASE(AReplayedLanguageIsShownUntilItEnds, localization_fixtur
 {
 	loc::localization service(*rs, put_project(), "en");
 	settle(service);
+	int saves = 0;
+	service.set_save([&saves] { ++saves; });
 	service.override_language("ru");
+	BOOST_CHECK(!service.settled());
 	settle(service);
+	BOOST_CHECK(service.settled());
 	BOOST_CHECK_EQUAL(service.language(), "ru");
-	service.override_language("");
+	BOOST_REQUIRE(service.set_language("en"));
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "en");
+	BOOST_CHECK_EQUAL(saves, 0);
+	BOOST_CHECK_EQUAL(cfg::find_variable(std::string{ loc::k_language_setting })->text(), "");
+	service.end_override();
 	settle(service);
 	BOOST_CHECK_EQUAL(service.language(), "en");
 }

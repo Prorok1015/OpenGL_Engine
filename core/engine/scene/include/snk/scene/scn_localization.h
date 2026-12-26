@@ -62,13 +62,19 @@ namespace loc
 		// The player's choice, saved at once and shown by the next update(); "" is the system's language. False, and
 		// nothing set, for a language the project does not have.
 		bool set_language(std::string_view code);
-		// The language of a replayed recording: shown instead of the setting, which stays as it is, until set_language or
-		// an empty code.
+		// The language of a replayed recording, shown instead of the setting until end_override(); an empty code (an old
+		// recording) shows the setting. Meanwhile set_language changes what is shown and leaves the player's settings.
 		void override_language(std::string_view code);
+		void end_override();
+		// Nothing is waiting to be read: what was set is shown.
+		bool settled() const;
+		// The project has a manifest, and its first tables are still loading.
+		bool first_language_pending() const;
 		// What writes the player's settings; a choice must not wait for the shutdown a crash never reaches.
 		void set_save(std::function<void()> save);
 
-		// Replaces `out` with the string of `key`; the key itself when nothing has it (false).
+		// Replaces `out` with the string of `key`; the key itself when nothing has it (false). A key, an argument or a
+		// count that is missing is logged once a key and generation.
 		bool format(std::string& out, std::string_view key, std::span<const argument> arguments = {}) const;
 
 	private:

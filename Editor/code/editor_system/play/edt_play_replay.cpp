@@ -18,6 +18,9 @@ namespace fs = std::filesystem;
 
 namespace
 {
+	// How long a replay waits for the tables of its language before it starts without them.
+	constexpr std::chrono::seconds k_language_patience{ 10 };
+
 	constexpr int k_names_tried = 100;
 
 	fs::path new_recording_path(const fs::path& folder)
@@ -230,6 +233,26 @@ void edt::play_replay::begin_replay()
 		return;
 	}
 	if (m_ports.set_language) m_ports.set_language(recorded.language);
+	if (!m_ports.language_settled || m_ports.language_settled()) {
+		start_play();
+		return;
+	}
+	const auto deadline = std::chrono::steady_clock::now() + k_language_patience;
+	m_ports.each_frame("replay.language", [this, deadline, serial = m_serial, alive = std::weak_ptr<int>(m_alive)] {
+		if (alive.expired() || serial != m_serial || m_state.at != phase::loading) return false;
+		if (!m_ports.language_settled() && std::chrono::steady_clock::now() < deadline) return true;
+		start_play();
+		return false;
+	});
+}
+
+void edt::play_replay::start_play()
+{
+	const gs::recording_header& recorded = m_recording->header();
+	if (!recorded.language.empty() && m_ports.has_language && !m_ports.has_language(recorded.language)) {
+		m_state.warnings.push_back(std::format("the recording was made in '{}', which the project does not have", recorded.language));
+		egLOG_WARN("replay", "{}", m_state.warnings.back());
+	}
 	play_session* play = m_ports.play();
 	if (!play) {
 		end_replay(phase::refused, "Play is not available");
@@ -287,7 +310,7 @@ void edt::play_replay::end_replay(phase at, std::string message)
 		m_ports.set_tape(nullptr);
 	}
 	restore_seed();
-	if (m_ports.set_language) m_ports.set_language({});
+	if (m_ports.set_language) m_ports.set_language(std::nullopt);
 	m_state.at = at;
 	m_state.message = std::move(message);
 	m_recording.reset();
