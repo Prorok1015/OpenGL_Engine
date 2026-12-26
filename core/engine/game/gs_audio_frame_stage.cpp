@@ -9,6 +9,7 @@
 #include <memory>
 
 CFG_VAR_DEF_INT(cfg_audio_pcm_budget_mb, "audio/pcm_budget_mb", 64);
+CFG_VAR_DEF_INT(cfg_audio_max_streams, "audio/max_streams", 8);
 
 void gs::audio_frame::run(scn::context_manager& contexts, aud::audio_system* audio, float seconds)
 {
@@ -43,8 +44,12 @@ void gs::register_audio_frame_stage(app::frame_stage_registry& registry)
 		[frame = std::make_shared<audio_frame>()](app::stage_context& c) {
 			PROFILE_SCOPE("Audio");
 			aud::audio_system* audio = c.storage.has_value<aud::audio_system>() ? &c.storage.require<aud::audio_system>() : nullptr;
-			constexpr int k_most_mb = 1024;
-			if (audio) audio->set_pcm_budget(static_cast<std::size_t>(std::clamp<int>(cfg_audio_pcm_budget_mb, 1, k_most_mb)) << 20);
+			if (audio) {
+				constexpr int k_most_mb = 1024;
+				audio->set_pcm_budget(static_cast<std::size_t>(std::clamp<int>(cfg_audio_pcm_budget_mb, 1, k_most_mb)) << 20);
+				constexpr int k_most_streams = 32;
+				audio->set_max_streams(static_cast<std::size_t>(std::clamp<int>(cfg_audio_max_streams, 1, k_most_streams)));
+			}
 			frame->run(c.storage.require<scn::context_manager>(), audio, c.dt.count());
 		});
 }

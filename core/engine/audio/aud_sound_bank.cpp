@@ -1,5 +1,7 @@
 #include "aud_sound_bank.h"
 #include <snk/common/logger/engine_log.h>
+#include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <utility>
 
@@ -51,27 +53,20 @@ aud::sound_bank::pcm_result aud::sound_bank::pcm_of(const std::shared_ptr<const 
 {
 	auto found = m_decoded.find(clip);
 	if (found == m_decoded.end()) {
-		const sound_info& info = clip->info();
-		const std::uint64_t samples = info.frames * info.channels;
-		const std::uint64_t bytes = samples * sizeof(std::int16_t);
-		if (const auto refused = m_no_room.find(clip); refused != m_no_room.end() && refused->second == m_room_changes) {
-			return { pcm_state::no_room, nullptr };
-		}
-		if (bytes > std::numeric_limits<std::size_t>::max() || !make_room(static_cast<std::size_t>(bytes))) {
-			m_no_room.insert_or_assign(clip, m_room_changes);
+		const std::size_t bytes = pcm_bytes_of(*clip);
+		if (!make_room(bytes)) {
 			if (m_no_room_said.insert(clip->get_tag()).second) {
-				egLOG_WARN("audio", "'{}' does not play: it takes {} KB decoded, and the sounds that play leave no room in the {} KB of audio/pcm_budget_mb",
+				egLOG_WARN("audio", "'{}' is decoded while it plays: whole it takes {} KB, and the sounds that play leave no room in the {} KB of audio/pcm_budget_mb",
 					clip->get_tag().view(), bytes >> 10, m_budget >> 10);
 			}
 			return { pcm_state::no_room, nullptr };
 		}
 		decoded file;
 		file.file = clip->get_tag();
-		file.bytes = static_cast<std::size_t>(bytes);
+		file.bytes = bytes;
 		file.task = m_tasks.run(ds::lane::compute, ds::task_desc{ .name = "decode sound", .category = "audio", .visible = false }, m_lifetime,
 			[data = clip->file(), limit = file.bytes](ds::task_context&) { return decode_sound(data, limit); });
-		add_bytes(file.bytes);
-		m_no_room.erase(clip);
+		m_bytes += file.bytes;
 		found = m_decoded.emplace(clip, std::move(file)).first;
 	}
 	decoded& file = found->second;
@@ -94,9 +89,7 @@ void aud::sound_bank::finish(decoded& file)
 		const sound_decode_result& result = file.task.get();
 		file.pcm = result.pcm;
 		error = result.error;
-		if (result.damaged && m_damaged_said.insert(file.file).second) {
-			egLOG_WARN("audio", "sound file '{}' is damaged: it plays without the broken parts", file.file.view());
-		}
+		if (result.damaged) say_damaged(file.file);
 		if (file.pcm && file.pcm->frames() == 0) {
 			file.pcm = nullptr;
 			error = "there is no sound in it";
@@ -106,28 +99,29 @@ void aud::sound_bank::finish(decoded& file)
 	}
 	file.task = {};
 	file.status = file.pcm ? pcm_state::ready : pcm_state::failed;
-	remove_bytes(file.bytes);
+	m_bytes -= file.bytes;
 	file.bytes = file.pcm ? file.pcm->samples.size() * sizeof(std::int16_t) : 0;
-	add_bytes(file.bytes);
+	m_bytes += file.bytes;
 	if (!file.pcm) egLOG_ERROR("audio", "the sound file '{}' does not play: {}", file.file.view(), error);
 }
 
 aud::sound_bank::decoded_files::iterator aud::sound_bank::drop(decoded_files::iterator file)
 {
-	remove_bytes(file->second.bytes);
+	m_bytes -= file->second.bytes;
 	return m_decoded.erase(file);
 }
 
-void aud::sound_bank::add_bytes(std::size_t bytes)
+std::size_t aud::sound_bank::pcm_bytes_of(const clip_resource& clip)
 {
-	m_bytes += bytes;
-	++m_room_changes;
+	const std::uint64_t bytes = clip.info().frames * clip.info().channels * sizeof(std::int16_t);
+	return static_cast<std::size_t>(std::min<std::uint64_t>(bytes, std::numeric_limits<std::size_t>::max()));
 }
 
-void aud::sound_bank::remove_bytes(std::size_t bytes)
+void aud::sound_bank::say_damaged(const res::tag& file)
 {
-	m_bytes -= bytes;
-	++m_room_changes;
+	if (m_damaged_said.insert(file).second) {
+		egLOG_WARN("audio", "sound file '{}' is damaged: it plays without the broken parts", file.view());
+	}
 }
 
 bool aud::sound_bank::make_room(std::size_t bytes)
@@ -136,7 +130,6 @@ bool aud::sound_bank::make_room(std::size_t bytes)
 	for (auto file = m_decoded.begin(); file != m_decoded.end();) {
 		file = file->first.expired() && !held(file->second) ? drop(file) : std::next(file);
 	}
-	std::erase_if(m_no_room, [](const auto& entry) { return entry.first.expired(); });
 	std::size_t in_use = 0;
 	for (const auto& [clip, file] : m_decoded) {
 		if (file.status == pcm_state::decoding || held(file)) in_use += file.bytes;
@@ -158,7 +151,6 @@ void aud::sound_bank::clear()
 {
 	for (const auto& [tag, slot] : m_sounds) m_resources.unwatch(tag, this);
 	m_sounds.clear();
-	m_no_room.clear();
 	for (auto file = m_decoded.begin(); file != m_decoded.end();) {
 		file = !held(file->second) ? drop(file) : std::next(file);
 	}

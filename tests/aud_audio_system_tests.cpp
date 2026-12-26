@@ -468,7 +468,7 @@ BOOST_AUTO_TEST_CASE(OneMoreThanMaxInstances_EndsTheOldestOfThatSound)
 	BOOST_TEST(near(frames(1), 0.45f));
 }
 
-BOOST_AUTO_TEST_CASE(PastTheBudget_WhatDoesNotPlayGoesFirst_AndWhatDoesNotFitIsNotPlayed)
+BOOST_AUTO_TEST_CASE(PastTheBudget_WhatDoesNotPlayGoesFirst_AndWhatDoesNotFitIsDecodedWhileItPlays)
 {
 	log_capture logs;
 	entt::registry& w = world();
@@ -486,19 +486,17 @@ BOOST_AUTO_TEST_CASE(PastTheBudget_WhatDoesNotPlayGoesFirst_AndWhatDoesNotFitIsN
 	BOOST_TEST(audio->stats().pcm_bytes == 96'000u);
 	BOOST_TEST(logs.count("audio/pcm_budget_mb") == 0u);
 
-	for (int i = 0; i < 3; ++i) {
-		aud::play(w, named("d"));
-		frames(1);
-	}
-	BOOST_TEST(voices() == 2u);
-	BOOST_TEST(audio->stats().waiting == 3u);
-	frames(13);
-	BOOST_TEST(audio->stats().waiting == 0u);
+	aud::play(w, named("d"));
+	aud::play(w, named("d"));
+	BOOST_TEST(near(settle(), 0.4f));
+	BOOST_TEST(audio->stats().pcm_bytes == 96'000u);
+	BOOST_TEST(audio->stats().streams == 2u);
 	BOOST_TEST(logs.count("audio/pcm_budget_mb") == 1u);
-	frames(40);
+	BOOST_TEST(frames(40) == 0.f);
 	BOOST_TEST(voices() == 0u);
 	aud::play(w, named("d"));
 	BOOST_TEST(near(settle(), 0.1f));
+	BOOST_TEST(audio->stats().streams == 0u);
 }
 
 BOOST_AUTO_TEST_CASE(WhatCannotFitAnyway_TakesNothingOut)
@@ -515,25 +513,99 @@ BOOST_AUTO_TEST_CASE(WhatCannotFitAnyway_TakesNothingOut)
 	aud::play(w, named("big"));
 	settle();
 	BOOST_TEST(audio->stats().pcm_bytes == 96'000u);
+	BOOST_TEST(audio->stats().streams == 1u);
 }
 
-BOOST_AUTO_TEST_CASE(ALoopRefusedWhileAFileIsDecoded_PlaysOnceThatFileCanGo)
+BOOST_AUTO_TEST_CASE(ALongSound_IsDecodedWhileItPlays_AShortOneIsNot_UnlessItsDescSaysOtherwise)
 {
 	entt::registry& w = world();
-	audio->set_pcm_budget(100'000);
-	sound("a", "a", 0.1f, 0.5f);
-	sound("big", "big", 0.2f, 1.f, R"("loop":true)");
-	aud::stop(w, aud::play(w, named("big")));
+	// 2 MB is 21.8 s of mono sound.
+	sound("long", "long", 0.25f, 23.f);
+	sound("short", "short2", 0.25f, 20.f);
+	sound("told", "told", 0.25f, 0.5f, R"("load":"stream","loop":true)");
+	sound("kept", "kept", 0.125f, 23.f, R"("load":"memory")");
+	aud::preload(w, named("long"));
+	settle();
+	BOOST_TEST(audio->stats().pcm_bytes == 0u);
+	aud::play(w, named("long"));
+	BOOST_TEST(near(settle(), 0.25f));
+	BOOST_TEST(audio->stats().streams == 1u);
+	aud::play(w, named("short"));
+	BOOST_TEST(near(settle(), 0.5f));
+	BOOST_TEST(audio->stats().streams == 1u);
+	BOOST_TEST(audio->stats().pcm_bytes == 1'920'000u);
+	aud::play(w, named("told"));
+	BOOST_TEST(near(settle(), 0.75f));
+	BOOST_TEST(audio->stats().streams == 2u);
+	aud::play(w, named("kept"));
+	BOOST_TEST(near(settle(), 0.875f));
+	BOOST_TEST(audio->stats().streams == 2u);
+
+	BOOST_TEST(near(frames(100), 0.875f));
+	play_set().set_mode(ecs::run_mode::pause);
+	BOOST_TEST(frames(50) == 0.f);
+	play_set().set_mode(ecs::run_mode::play);
+	BOOST_TEST(near(frames(1), 0.875f));
+	BOOST_TEST(audio->stats().interruptions == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(PastTheMostStreams_TheOldestShortOneEnds_ALoopDoesNot)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	audio->set_max_streams(3);
+	sound("round", "round", 0.01f, 0.5f, R"("load":"stream","loop":true)");
+	sound("first", "first", 0.1f, 5.f, R"("load":"stream")");
+	sound("second", "second", 0.2f, 5.f, R"("load":"stream")");
+	for (int i = 0; i < 2; ++i) aud::play(w, named("round"));
+	aud::play(w, named("first"));
+	BOOST_TEST(near(settle(), 0.12f));
+	BOOST_TEST(logs.count("audio/max_streams") == 0u);
+	aud::play(w, named("second"));
+	BOOST_TEST(near(settle(), 0.22f));
+	BOOST_TEST(audio->stats().streams == 3u);
+	BOOST_TEST(logs.count("audio/max_streams") == 1u);
+
+	// A source with a loop waits its turn, and a sound in memory needs no stream.
+	const entt::entity waits = source(w, named("round"));
+	source(w, named("hum"));
+	BOOST_TEST(near(settle(), 0.47f));
+	BOOST_TEST(audio->stats().streams == 3u);
+	BOOST_TEST(near(frames(260), 0.28f));
+	BOOST_TEST(audio->stats().streams == 3u);
+	w.destroy(waits);
 	frames(2);
-	aud::preload(w, named("a"));
-	frames(2);
-	BOOST_TEST_REQUIRE(audio->stats().pcm_bytes == 48'000u);
-	BOOST_TEST_REQUIRE(tasks.load(ds::lane::compute).queued == 1u);
-	aud::play(w, named("big"));
-	frame.run(*mgr, audio.get(), k_frame);
-	BOOST_TEST(audio->stats().waiting == 1u);
-	BOOST_TEST(audio->stats().pcm_bytes == 48'000u);
-	BOOST_TEST(near(frames(6), 0.2f));
+	BOOST_TEST(audio->stats().streams == 2u);
+	BOOST_TEST(logs.count("audio/max_streams") == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(SourcesThatWaitForTheirSound_HoldNoStream)
+{
+	entt::registry& w = world();
+	audio->set_max_streams(4);
+	sound("pair", "pair", 0.01f, 0.5f, R"("load":"stream","loop":true,"max_instances":2)");
+	sound("other", "other", 0.1f, 0.5f, R"("load":"stream","loop":true)");
+	for (int i = 0; i < 6; ++i) source(w, named("pair"));
+	settle();
+	aud::play(w, named("other"));
+	BOOST_TEST(near(settle(), 0.12f));
+	BOOST_TEST(audio->stats().streams == 3u);
+}
+
+BOOST_AUTO_TEST_CASE(ADamagedFileDecodedWhileItPlays_HasOneLineInTheLog)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	auto file = fixture_file("tone_mono.ogg");
+	file[file.size() / 2] ^= std::byte{ 0xFF };
+	rs->store(tag_of("torn.ogg"), file);
+	const res::tag torn = put("torn.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/torn.ogg"],"load":"stream"})");
+	for (int i = 0; i < 3; ++i) aud::play(w, torn);
+	settle();
+	BOOST_TEST(audio->stats().streams == 3u);
+	frames(40);
+	BOOST_TEST(voices() == 0u);
+	BOOST_TEST(logs.count("torn.ogg' is damaged") == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(NewMusicAfterTheOld_IsNotKeptOutByTheSourcesThatWait)
@@ -643,21 +715,6 @@ BOOST_AUTO_TEST_CASE(AShortSourceWithoutAVoice_DoesNotPlayLater)
 		frames(1);
 		BOOST_TEST(voices() <= (i < 8 ? 2u : 0u));
 	}
-}
-
-BOOST_AUTO_TEST_CASE(AShortSourceWithoutRoomForItsFile_GivesUpInAQuarterOfASecond_ALoopDoesNot)
-{
-	entt::registry& w = world();
-	audio->set_pcm_budget(100'000);
-	sound("block", "block", 0.1f, 1.f);
-	sound("once", "once", 0.2f, 0.5f);
-	sound("round", "round", 0.05f, 0.5f, R"("loop":true)");
-	aud::play(w, named("block"));
-	settle();
-	source(w, named("once"));
-	source(w, named("round"));
-	BOOST_TEST(near(frames(20), 0.1f));
-	BOOST_TEST(near(frames(60), 0.05f));
 }
 
 BOOST_AUTO_TEST_CASE(ASoundAskedForWhileTheWorldsGo_IsNotHeardInTheNextLevel)
@@ -894,8 +951,13 @@ BOOST_AUTO_TEST_CASE(AWarmFrameOfAThousandSources_TakesNothingFromTheHeap)
 	for (const char* name : { "fire", "lamp" }) sound(name, name, 0.001f, 0.5f, R"("loop":true,"max_instances":64)");
 	for (int i = 0; i < 1000; ++i) source(w, named(i % 2 == 0 ? "fire" : "lamp"));
 	sound("long", "long", 0.001f, 10.f, R"("max_instances":64)");
-	for (int i = 0; i < 16; ++i) aud::play(w, named("long"));
+	sound("told", "told", 0.001f, 10.f, R"("load":"stream","max_instances":64)");
+	for (int i = 0; i < 8; ++i) {
+		aud::play(w, named("long"));
+		aud::play(w, named("told"));
+	}
 	frames(10);
+	BOOST_TEST_REQUIRE(audio->stats().streams == 8u);
 	BOOST_TEST_REQUIRE(audio->stats().sources == 1000u);
 	BOOST_TEST_REQUIRE(voices() == 64u);
 

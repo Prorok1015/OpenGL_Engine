@@ -20,6 +20,8 @@ namespace aud
 		std::size_t frames() const { return channels == 0 ? 0 : samples.size() / channels; }
 	};
 
+	class pcm_stream;
+
 	// 0: no voice.
 	using mixer_voice = std::uint64_t;
 
@@ -54,6 +56,8 @@ namespace aud
 		// 0, with a line in the log, for a buffer that is empty, holds a part of a frame, or has other than 1 or 2 channels, and for
 		// a pitch or a volume that is no positive number (a volume may be 0).
 		mixer_voice start(std::shared_ptr<const pcm_buffer> sound, const voice_options& options = {});
+		// The same of a sound decoded while it plays; whether it loops is the stream's own.
+		mixer_voice start_stream(std::shared_ptr<pcm_stream> sound, const voice_options& options = {});
 		// The voice fades out and ends; the fade goes on only while render() is called. Without a fade, and when it is paused, it ends
 		// at once. Again, to end sooner: the new fade counts, from the level it has; a later end changes nothing. A voice that is gone: nothing.
 		void stop(mixer_voice voice, float fade_seconds = 0.f);

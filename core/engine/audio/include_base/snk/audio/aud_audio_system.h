@@ -67,6 +67,10 @@ namespace aud
 		std::size_t waiting = 0;
 		std::size_t sources = 0;
 		std::size_t pcm_bytes = 0;
+		// Voices whose file is decoded while they play.
+		std::size_t streams = 0;
+		// How often one of them had to wait for that, since the start.
+		std::uint64_t interruptions = 0;
 	};
 
 	// Plays what the sets of worlds ask for (EPIC-75 sections 5 to 8, #1972). It knows no world: the frame stage "audio" tells it
@@ -74,7 +78,7 @@ namespace aud
 	// sounds fade out in 10 ms.
 	//   begin_frame(); for each set in Play, Pause or Step: update_set(), update_source() for its entities; end_frame()
 	// Sounds are loaded through `resources`, the engine's root system: they outlive a game module. Main thread; files are decoded
-	// on ds::lane::compute. Both services outlive it.
+	// on ds::lane::compute, long ones on a thread of its own while they play (aud::stream_feeder). Both services outlive it.
 	class SNK_API audio_system
 	{
 	public:
@@ -84,6 +88,7 @@ namespace aud
 		static constexpr float k_cut_fade_seconds = 0.01f;
 		// A sound without a loop that could not start for longer than this is dropped.
 		static constexpr float k_latest_start_seconds = 0.25f;
+		static constexpr std::size_t k_default_streams = 8;
 		static constexpr std::size_t k_default_pcm_budget = std::size_t{ 64 } << 20;
 
 		audio_system(res::resource_system& resources, ds::task_system& tasks);
@@ -92,8 +97,11 @@ namespace aud
 		audio_system& operator=(const audio_system&) = delete;
 
 		void set_output(std::unique_ptr<sound_output> output);
-		// Of all decoded sound together. Sounds that do not play go first; one that still does not fit is not played.
+		// Of all decoded sound together. Sounds that do not play go first; one that still does not fit is decoded while it
+		// plays.
 		void set_pcm_budget(std::size_t bytes);
+		// Of sounds decoded while they play. One more ends the oldest short one of them; a loop waits.
+		void set_max_streams(std::size_t count);
 
 		void begin_frame();
 		void update_set(const set_sound_state& state);

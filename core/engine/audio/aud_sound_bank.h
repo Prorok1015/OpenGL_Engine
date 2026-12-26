@@ -45,21 +45,17 @@ namespace aud
 		sound_bank(const sound_bank&) = delete;
 		sound_bank& operator=(const sound_bank&) = delete;
 
-		void set_budget(std::size_t bytes)
-		{
-			if (std::exchange(m_budget, bytes) != bytes) ++m_room_changes;
-		}
-		// A voice let go of its file: one that found no room may find it now.
-		void voice_gone() { ++m_room_changes; }
-
-		// Once a frame: takes in what was decoded. Nobody may ask for a preloaded file again, and until then it holds its room.
-		void finish_decoded();
+		void set_budget(std::size_t bytes) { m_budget = bytes; }
+		// The file has broken parts: a line in the log, once a file.
+		void say_damaged(const res::tag& file);
+		// Decoded whole, in memory.
+		static std::size_t pcm_bytes_of(const clip_resource& clip);
 
 		// Starts the load the first time.
 		sound& get(const res::tag& tag);
 		// A failed sound says so once, until a change of its files loads it again.
 		state poll(sound& which);
-		// Starts the decoding the first time.
+		// Starts the decoding the first time. `no_room`: said once a file; it plays as a stream then.
 		pcm_result pcm_of(const std::shared_ptr<const clip_resource>& clip);
 		// Drops every sound and every decoded file no voice holds. No pointer to a sound may be kept.
 		void clear();
@@ -80,12 +76,12 @@ namespace aud
 
 		// By a voice.
 		static bool held(const decoded& file) { return file.pcm.use_count() > 1; }
-		void add_bytes(std::size_t bytes);
-		void remove_bytes(std::size_t bytes);
 		decoded_files::iterator drop(decoded_files::iterator file);
 		// Takes nothing out when the rest would not be enough.
 		bool make_room(std::size_t bytes);
 		void finish(decoded& file);
+		// Also those nobody asks for again (a preload): until then they hold their room.
+		void finish_decoded();
 
 		res::resource_system& m_resources;
 		ds::task_system& m_tasks;
@@ -94,9 +90,6 @@ namespace aud
 		std::uint64_t m_uses = 0;
 		std::unordered_map<res::tag, std::unique_ptr<sound>> m_sounds;
 		decoded_files m_decoded;
-		// The files that found no room, and m_room_changes then: they are not tried again before it grows.
-		std::map<std::weak_ptr<const clip_resource>, std::uint64_t, std::owner_less<>> m_no_room;
-		std::uint64_t m_room_changes = 0;
 		std::unordered_set<res::tag> m_damaged_said;
 		std::unordered_set<res::tag> m_no_room_said;
 		ds::lifetime m_lifetime{ ds::lifetime_option::cancel_on_destroy };
