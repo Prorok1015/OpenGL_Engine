@@ -621,4 +621,93 @@ BOOST_FIXTURE_TEST_CASE(AnAutosavedDraft_IsShownByTheWindowOfTheClip, window_fix
 	BOOST_TEST(document.is_dirty());
 }
 
+BOOST_FIXTURE_TEST_CASE(AnEvent_IsAddedByADoubleClick_Dragged_AndDeleted_EachOneRecord, window_fixture)
+{
+	const auto at = panel.events_lane_position(0.4f);
+	BOOST_REQUIRE(at.has_value());
+	click(*at);
+	click(*at);
+	BOOST_REQUIRE(panel.model().clip().events.size() == 1u);
+	BOOST_TEST(panel.model().selected_event().has_value());
+	BOOST_TEST(document.history().size() == 1u);
+
+	wait();
+	const auto mark = panel.event_position(0);
+	const auto to = panel.events_lane_position(0.8f);
+	BOOST_REQUIRE(mark.has_value());
+	BOOST_REQUIRE(to.has_value());
+	move_to(*mark);
+	button(true);
+	move_to(*to);
+	button(false);
+	BOOST_TEST(panel.model().clip().events[0].time == 0.8f, boost::test_tools::tolerance(1e-3f));
+	BOOST_TEST(document.history().size() == 2u);
+
+	press(ImGuiKey_Delete);
+	BOOST_TEST(panel.model().clip().events.empty());
+	BOOST_TEST(document.history().size() == 3u);
+}
+
+BOOST_FIXTURE_TEST_CASE(CopiedKeys_ArePastedAtTheCursor_AndCutIsOneRecord, window_fixture)
+{
+	const auto chord = [this](ImGuiKey pressed) {
+		ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+		press(pressed);
+		ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+		frames(2);
+	};
+	click(key(0, 1));
+	chord(ImGuiKey_C);
+	BOOST_TEST(document.history().size() == 0u);
+	panel.model().set_cursor(0.75f);
+	chord(ImGuiKey_V);
+	BOOST_REQUIRE(times(0).size() == 4u);
+	BOOST_TEST(times(0)[2] == 0.75f);
+	BOOST_TEST(panel.model().is_selected({ 0, 2 }));
+	BOOST_TEST(panel.model().selection().size() == 1u);
+	BOOST_TEST(document.history().size() == 1u);
+
+	chord(ImGuiKey_X);
+	BOOST_TEST(times(0).size() == 3u);
+	BOOST_TEST(document.history().size() == 2u);
+
+	// Past the end: refused, and the plan says how long the clip has to be.
+	panel.model().set_cursor(1.0f);
+	panel.model().select({ 0, 0 });
+	panel.model().toggle({ 0, 2 });
+	const edt::timeline_clipboard two = panel.model().copy_selected();
+	const auto plan = panel.model().plan_paste(two, 1.0f);
+	BOOST_TEST(!plan.refused.empty());
+	BOOST_REQUIRE(plan.needs_duration.has_value());
+	BOOST_TEST(*plan.needs_duration == 2.0f);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADraggedBezierHandle_IsOneRecord, window_fixture)
+{
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		json::object& timeline = shown.as_object();
+		return static_cast<bool>(edt::timeline_edit::set_interp(timeline, 0, 1,
+			json::object{ { "bezier", json::array{ 0.25, 0.25, 0.75, 0.75 } } }));
+	}));
+	document.commit_pending();
+	frames(2);
+	panel.model().select({ 0, 1 });
+	frames(3);
+	const std::size_t records = document.history().size();
+	const auto handle = panel.bezier_handle_position(0);
+	BOOST_REQUIRE(handle.has_value());
+	move_to(*handle);
+	button(true);
+	move_to({ handle->x + 20.f, handle->y - 10.f });
+	move_to({ handle->x + 30.f, handle->y - 20.f });
+	button(false);
+	document.commit_pending();
+
+	const scn::timeline_interp moved = scn::interp_of(panel.model().clip().tracks[0], 1);
+	BOOST_TEST((moved.kind == scn::timeline_interp_kind::bezier));
+	BOOST_TEST(moved.bezier[0] > 0.3f);
+	BOOST_TEST(moved.bezier[1] > 0.3f);
+	BOOST_TEST(document.history().size() == records + 1);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_data_document.h"
+#include "edt_timeline_clipboard.h"
 #include "edt_desc_file_commands.h"
 #include "edt_pipeline_live.h"
 #include "edt_window_host.h"
@@ -267,6 +268,7 @@ namespace edt
 		std::function<bool()> m_edits_locked;
 		// Before the windows: a window stops its preview through it.
 		std::unique_ptr<timeline_node_preview> m_timeline_preview;
+		std::shared_ptr<timeline_clipboard> m_timeline_clipboard = std::make_shared<timeline_clipboard>();
 		std::function<std::optional<std::string>(document_id)> m_instance_write_blocker;
 		std::function<std::optional<std::string>(document_id)> m_instance_revert;
 		link_namer m_link_namer;

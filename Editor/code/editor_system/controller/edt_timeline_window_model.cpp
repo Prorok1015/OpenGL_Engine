@@ -1,5 +1,6 @@
 #include "edt_timeline_window_model.h"
 #include <snk/desc/desc_describe.h>
+#include <snk/desc/desc_float_text.h>
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/scene/scn_timeline_sample.h>
 #include <boost/json/array.hpp>
@@ -9,6 +10,7 @@
 #include <exception>
 #include <format>
 #include <iterator>
+#include <limits>
 
 namespace json = boost::json;
 
@@ -67,6 +69,7 @@ void edt::timeline_window_model::refresh(const json::object& timeline)
 		return key.first >= m_clip.tracks.size() || key.second >= m_clip.tracks[key.first].times.size();
 	});
 	if (m_track && *m_track >= m_clip.tracks.size()) m_track.reset();
+	if (m_event && *m_event >= m_clip.events.size()) m_event.reset();
 	m_cursor = std::clamp(m_cursor, 0.0f, length());
 }
 
@@ -84,12 +87,14 @@ void edt::timeline_window_model::select(key_id key)
 {
 	m_selection = { key };
 	m_track = key.first;
+	m_event.reset();
 }
 
 void edt::timeline_window_model::toggle(key_id key)
 {
 	if (!m_selection.erase(key)) m_selection.insert(key);
 	m_track = key.first;
+	m_event.reset();
 }
 
 void edt::timeline_window_model::select_range(key_id key)
@@ -214,4 +219,104 @@ edt::timeline_edit::result edt::timeline_window_model::move_selected(json::objec
 	keys.reserve(m_selection.size());
 	for (const key_id& key : m_selection) keys.push_back({ key.first, key.second });
 	return timeline_edit::move_keys(timeline, keys, shift);
+}
+
+json::value edt::timeline_window_model::interp_at(key_id key) const
+{
+	const scn::timeline_track& held = m_clip.tracks[key.first];
+	if (key.second + 1 >= held.times.size()) return nullptr;
+	scn::timeline_interp_list one;
+	one.segments = { scn::interp_of(held, key.second) };
+	const json::value written = desc::json_codec<scn::timeline_interp_list>::to_json(one);
+	const json::array* entries = written.if_array();
+	return entries && !entries->empty() ? entries->front() : written;
+}
+
+edt::timeline_edit::result edt::timeline_window_model::move_event(json::object& timeline, std::size_t event, float time) const
+{
+	const json::value* list = timeline.if_contains("events");
+	const json::array* events = list ? list->if_array() : nullptr;
+	const json::object* held = events && event < events->size() ? (*events)[event].if_object() : nullptr;
+	if (!held) return { "no such event", "/events" };
+	const json::value* name = held->if_contains("name");
+	const json::value* data = held->if_contains("data");
+	const std::string kept_name = name && name->is_string() ? std::string{ name->get_string() } : std::string{};
+	const json::value kept_data = data ? *data : json::value();
+	return timeline_edit::set_event(timeline, event, std::clamp(time, 0.0f, length()), kept_name, kept_data);
+}
+
+edt::timeline_clipboard edt::timeline_window_model::copy_selected() const
+{
+	timeline_clipboard out;
+	float first = std::numeric_limits<float>::max();
+	for (const key_id& key : m_selection) {
+		if (usable(key.first)) first = std::min(first, m_clip.tracks[key.first].times[key.second]);
+	}
+	for (const key_id& key : m_selection) {
+		if (!usable(key.first)) continue;
+		const scn::timeline_track& held = m_clip.tracks[key.first];
+		timeline_clipboard::key copied{ held.target, held.component, held.path, held.type, held.times[key.second] - first, {}, interp_at(key) };
+		if (held.type == scn::timeline_value_type::enum_) {
+			copied.value = json::value(held.enums[key.second]);
+		} else if (held.type == scn::timeline_value_type::tag) {
+			copied.value = json::value(held.tags[key.second].view());
+		} else {
+			const std::size_t stride = scn::stride_of(held.type);
+			json::array numbers;
+			for (std::size_t i = 0; i < stride; ++i) numbers.push_back(desc::float_json_number(held.values[key.second * stride + i]));
+			copied.value = stride == 1 ? numbers.front() : json::value(std::move(numbers));
+		}
+		out.keys.push_back(std::move(copied));
+	}
+	return out;
+}
+
+edt::timeline_window_model::paste_plan edt::timeline_window_model::plan_paste(const timeline_clipboard& clipboard, float time) const
+{
+	paste_plan out;
+	if (clipboard.keys.empty()) {
+		out.refused = "nothing is copied";
+		return out;
+	}
+	const auto same_address = [](const auto& a, const auto& b) {
+		return a.target == b.target && a.component == b.component && a.path == b.path;
+	};
+	const timeline_clipboard::key& leading = clipboard.keys.front();
+	const bool one_track = std::ranges::all_of(clipboard.keys, [&](const timeline_clipboard::key& key) { return same_address(key, leading); });
+	const bool into_selected = one_track && m_track && *m_track < m_clip.tracks.size() && m_clip.tracks[*m_track].type == leading.type;
+	float last = 0.0f;
+	for (const timeline_clipboard::key& key : clipboard.keys) {
+		std::size_t track = into_selected ? *m_track : 0;
+		if (!into_selected) {
+			while (track < m_clip.tracks.size() && !(same_address(m_clip.tracks[track], key) && m_clip.tracks[track].type == key.type)) ++track;
+		}
+		if (track == m_clip.tracks.size()) {
+			const std::string under = key.target.empty() ? std::string{} : group_label(key.target) + ": ";
+			out.refused = std::format("the clip has no track {}{}{}", under, key.component, key.path);
+			return out;
+		}
+		if (!usable(track)) {
+			out.refused = std::format("track {} cannot take a key: fix its problem first", track);
+			return out;
+		}
+		out.keys.push_back({ track, time + key.offset, key.value, key.interp });
+		last = std::max(last, time + key.offset);
+	}
+	if (last > m_clip.duration) {
+		out.needs_duration = last;
+		out.refused = std::format("the keys go past the end of the clip, to {:.3f} s", last);
+	}
+	return out;
+}
+
+void edt::timeline_window_model::select_pasted(std::span<const timeline_edit::pasted_key> keys)
+{
+	clear_selection();
+	for (const timeline_edit::pasted_key& key : keys) {
+		if (key.track >= m_clip.tracks.size()) continue;
+		const std::vector<float>& times = m_clip.tracks[key.track].times;
+		for (std::size_t i = 0; i < times.size(); ++i) {
+			if (std::abs(times[i] - key.time) < timeline_edit::k_min_key_gap) select_also({ key.track, i });
+		}
+	}
 }

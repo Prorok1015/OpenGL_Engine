@@ -418,6 +418,37 @@ edt::timeline_edit::result edt::timeline_edit::set_interp(json::object& timeline
 	return replace_item(timeline, "tracks", track, std::move(edited), segment);
 }
 
+edt::timeline_edit::result edt::timeline_edit::set_interps(json::object& timeline, std::span<const key_ref> segments,
+	const json::value& interp)
+{
+	json::object edited = timeline;
+	for (const key_ref& segment : segments) {
+		if (result out = set_interp(edited, segment.track, segment.key, interp); !out) return out;
+	}
+	timeline = std::move(edited);
+	return done();
+}
+
+edt::timeline_edit::result edt::timeline_edit::paste_keys(json::object& timeline, std::span<const pasted_key> keys)
+{
+	json::object edited = timeline;
+	for (const pasted_key& key : keys) {
+		if (result out = set_key(edited, key.track, key.time, key.value); !out) return out;
+	}
+	// Only now: a key pasted later would split a segment pasted before it.
+	for (const pasted_key& key : keys) {
+		if (key.interp.is_null()) continue;
+		const json::object* track = item_of(edited, "tracks", key.track);
+		if (!track) return failure("no such track", "/tracks");
+		const std::vector<float> times = times_of(*track);
+		const std::size_t index = key_at(times, key.time);
+		if (index == k_none || index + 1 >= times.size()) continue;
+		if (result out = set_interp(edited, key.track, index, key.interp); !out) return out;
+	}
+	timeline = std::move(edited);
+	return done();
+}
+
 edt::timeline_edit::result edt::timeline_edit::add_event(json::object& timeline, float time, std::string_view name, const json::value& data)
 {
 	if (auto refused = refused_whole(timeline)) return *refused;

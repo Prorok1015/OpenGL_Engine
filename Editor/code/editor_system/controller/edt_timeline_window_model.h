@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_timeline_clipboard.h"
 #include "edt_timeline_edit.h"
 #include <boost/json/object.hpp>
 #include <boost/json/value.hpp>
@@ -6,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -52,11 +54,14 @@ namespace edt
 		void toggle(key_id key);
 		// From the last selected key of the track to `key`; only `key` when the track has none.
 		void select_range(key_id key);
-		void select_also(key_id key) { m_selection.insert(key); m_track = key.first; }
+		void select_also(key_id key) { m_selection.insert(key); m_track = key.first; m_event.reset(); }
 		void select_track(std::size_t track) { m_track = track; }
-		void clear_selection() { m_selection.clear(); }
+		void clear_selection() { m_selection.clear(); m_event.reset(); }
 		// After a change from outside every index may name another track or key.
-		void forget_indices() { m_selection.clear(); m_track.reset(); }
+		void forget_indices() { m_selection.clear(); m_track.reset(); m_event.reset(); }
+		// An event and keys are not selected together.
+		std::optional<std::size_t> selected_event() const { return m_event; }
+		void select_event(std::size_t event) { m_selection.clear(); m_track.reset(); m_event = event; }
 		// Every key of the selected track; when all are selected already, every key of the clip.
 		void select_all();
 
@@ -85,6 +90,28 @@ namespace edt
 		// All of the selection or nothing: a track is not left without keys.
 		timeline_edit::result remove_selected(boost::json::object& timeline) const;
 		timeline_edit::result move_selected(boost::json::object& timeline, float shift) const;
+		// The event keeps its name and data.
+		timeline_edit::result move_event(boost::json::object& timeline, std::size_t event, float time) const;
+
+		// The selected keys as a paste takes them.
+		timeline_clipboard copy_selected() const;
+
+		struct paste_plan
+		{
+			// Why nothing can be pasted; empty: `keys` can.
+			std::string refused;
+			// Set when the clip only has to be this long.
+			std::optional<float> needs_duration;
+			std::vector<timeline_edit::pasted_key> keys;
+		};
+		// Where the clipboard's keys go from `time` on: the tracks of the same address, or for keys of one track the
+		// selected track of its type.
+		paste_plan plan_paste(const timeline_clipboard& clipboard, float time) const;
+		// Selects the keys the paste put in.
+		void select_pasted(std::span<const timeline_edit::pasted_key> keys);
+
+		// The "interp" entry of the segment from `key`; null for the last key.
+		boost::json::value interp_at(key_id key) const;
 
 	private:
 		scn::timeline_desc m_clip;
@@ -95,6 +122,7 @@ namespace edt
 		std::set<std::string> m_expanded;
 		std::set<key_id> m_selection;
 		std::optional<std::size_t> m_track;
+		std::optional<std::size_t> m_event;
 		float m_cursor = 0.0f;
 		float m_snap = 1.0f / 30.0f;
 		float m_pixels_per_second = 200.0f;
