@@ -47,6 +47,7 @@ std::vector<edt::connection> edt::wire_selection(
 		}
 		const std::string* world = state.active_world_name();
 		selection value;
+		value.document = state.id();
 		value.world = world ? *world : std::string{};
 		value.path = hierarchy.get_selected_path();
 		value.target = hierarchy.get_selected_target();

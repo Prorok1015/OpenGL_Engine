@@ -80,6 +80,9 @@ const std::set<std::string> allowed_fixtures = {
 	"levels/smoke_quads.desc",
 };
 
+// Files a project may have that the engine names by path and that the shipped folders need not hold.
+const std::set<std::string> optional_project_files = { "res://locale/localization.desc" };
+
 std::string lower(std::string_view text)
 {
 	std::string out(text);
@@ -295,6 +298,7 @@ std::vector<std::string> dangling_source_references(const resource_layout& layou
 				for (const std::string& reference : references) {
 					const std::string path = reference.substr(reference.find("://") + 3);
 					if (path.empty() || path.back() == '/' || path.find_first_of("#{%*?") != std::string::npos) continue;
+					if (optional_project_files.contains(reference)) continue;
 					if (const std::string problem = reference_problem(layout, reference); !problem.empty()) {
 						problems.push_back(entry.path().lexically_relative(root).generic_string() + ":" + std::to_string(number) + " " + reference + " (" + problem + ")");
 					}

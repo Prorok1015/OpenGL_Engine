@@ -4,6 +4,7 @@
 #include <snk/common/snk_api.h>
 #include <snk/model_codec/res_tag.h>
 #include <snk/resource/resources/res_resource_base.h>
+#include <snk/resource/resources/res_resource_handle.hpp>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -36,8 +37,11 @@ namespace aud
 	class sound_resource : public res::resource_entry
 	{
 	public:
-		sound_resource(const res::tag& tag, sound_desc settings, std::vector<std::shared_ptr<const clip_resource>> clips)
-			: res::resource_entry(tag), m_settings(std::move(settings)), m_clips(std::move(clips)) {}
+		// `cached`: handles of the same files. The cache knows a file only while a handle of it lives, so without them another sound of
+		// the file would load and decode it again.
+		sound_resource(const res::tag& tag, sound_desc settings, std::vector<std::shared_ptr<const clip_resource>> clips,
+			std::vector<res::res_handle<clip_resource>> cached)
+			: res::resource_entry(tag), m_settings(std::move(settings)), m_clips(std::move(clips)), m_cached(std::move(cached)) {}
 
 		std::string_view kind_name() const override { return "sound_resource"; }
 		const sound_desc& settings() const { return m_settings; }
@@ -47,6 +51,7 @@ namespace aud
 	private:
 		sound_desc m_settings;
 		std::vector<std::shared_ptr<const clip_resource>> m_clips;
+		std::vector<res::res_handle<clip_resource>> m_cached;
 	};
 
 	// The type "sound_desc", a document. Main thread.

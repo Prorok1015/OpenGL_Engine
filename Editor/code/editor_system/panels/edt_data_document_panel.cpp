@@ -160,6 +160,9 @@ void edt::data_document_panel::on_render()
 		ImGui::TextColored(colors().warning, "A parent could not be read, the last good values are shown: %s",
 			status.chain_problem.c_str());
 	}
+	if (!status.history_problem.empty()) {
+		ImGui::TextColored(colors().warning, "%s", status.history_problem.c_str());
+	}
 	if (status.record_changed) {
 		ImGui::TextColored(colors().warning, status.dirty ? "The level changed this value since it was read: your edits cannot be saved."
 			: "The level changed this value since it was read.");
@@ -201,7 +204,15 @@ void edt::data_document_panel::on_render()
 	}
 	ImGui::Separator();
 	draw_before_fields();
+	draw_body();
+	// One record for what a drag or a typed value did, taken once the widget is let go.
+	if (!ImGui::IsAnyItemActive()) {
+		m_document.commit_pending();
+	}
+}
 
+void edt::data_document_panel::draw_body()
+{
 	if (ImGui::BeginChild("##fields", ImVec2(0.f, 0.f), ImGuiChildFlags_None)) {
 		const desc::type_schema* schema = m_document.schema();
 		const desc::desc_system* descs = m_services.descs();
@@ -241,10 +252,6 @@ void edt::data_document_panel::on_render()
 		}
 	}
 	ImGui::EndChild();
-	// One record for what a drag or a typed value did, taken once the widget is let go.
-	if (!ImGui::IsAnyItemActive()) {
-		m_document.commit_pending();
-	}
 }
 
 bool edt::data_document_panel::draw_custom_field(const std::string& label, boost::json::value& value)

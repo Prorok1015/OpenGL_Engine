@@ -1,0 +1,130 @@
+#pragma once
+#include "edt_data_document_panel.h"
+#include "edt_timeline_settings.h"
+#include "edt_timeline_window_model.h"
+#include <boost/json/object.hpp>
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace edt
+{
+	// The window of a .anim.desc (#1989, EPIC-83 US-83-E): a ruler, the tracks grouped by node with their keys, and the
+	// selected key. Every edit goes through timeline_edit into the data document, so Save and undo are the document's.
+	class timeline_window_panel final : public data_document_panel
+	{
+	public:
+		using key_id = timeline_window_model::key_id;
+
+		struct point
+		{
+			float x = 0.0f;
+			float y = 0.0f;
+		};
+
+		timeline_window_panel(data_document& document, editor_services& services, document_id id, bool quiet = false);
+
+		timeline_window_model& model() { return m_model; }
+		// The snap step shared by every timeline window and Editor Settings; unset: the window keeps its own.
+		struct snap_port
+		{
+			std::function<float()> get;
+			// The error, empty when the step was stored.
+			std::function<std::string(float)> set;
+		};
+		void set_snap_port(snap_port port) { m_snap = std::move(port); }
+		// Why the last edit was refused; empty: it was not.
+		const std::string& refusal() const { return m_refusal; }
+		// Where the last frame drew them, in screen coordinates; nullopt: not drawn.
+		std::optional<point> key_position(key_id key) const;
+		std::optional<point> lane_position(std::size_t track, float time) const;
+		std::optional<point> ruler_position(float time) const;
+
+	protected:
+		void draw_body() override;
+		void on_hidden() override;
+
+	private:
+		struct lane
+		{
+			std::size_t track = 0;
+			float y = 0.0f;
+		};
+		struct box_corner
+		{
+			// In the content of the rows, so the box keeps what was under it when they scroll or pan.
+			float time = 0.0f;
+			float y = 0.0f;
+		};
+		struct key_mark
+		{
+			key_id key;
+			point at;
+		};
+		struct key_drag
+		{
+			boost::json::object before;
+			float start_x = 0.0f;
+			float grabbed_time = 0.0f;
+			bool moved = false;
+			// The document as this gesture left it: anything else changed it, and the gesture is over.
+			std::uint64_t generation = 0;
+			std::optional<float> shift{};
+			// A press on one of several selected keys that moves nothing selects that one.
+			std::optional<key_id> only{};
+		};
+
+		// `own_edit`: the change since the last read is this window's, so the selection still names the same keys.
+		void refresh_model(bool own_edit = false);
+		bool drag_is_stale() const;
+		std::string read_only_note() const;
+		void draw_clip_header(bool read_only);
+		void draw_ruler(float names_width, float width);
+		void draw_rows(float names_width, bool read_only);
+		void handle_canvas(bool read_only);
+		void handle_keys(bool read_only);
+		void draw_key_panel(bool read_only);
+		void draw_value(key_id key);
+		void delete_selected();
+		void end_drag(bool cancel);
+		const key_mark* mark_at(point at) const;
+		const lane* lane_at(float y) const;
+		void select_in_box(point mouse);
+		// A box corner under the mouse reaches no row that is off screen.
+		float box_y(float mouse_y) const;
+
+		template<typename Operation>
+		bool apply(Operation&& operation);
+		bool put_tracks(const boost::json::object& timeline);
+
+		data_document& m_timeline;
+		timeline_window_model m_model;
+		std::uint64_t m_read_generation = 0;
+		bool m_read = false;
+		bool m_fit = true;
+		std::string m_refusal;
+		std::vector<lane> m_lanes;
+		std::vector<key_mark> m_marks;
+		float m_lanes_left = 0.0f;
+		float m_lanes_width = 0.0f;
+		float m_ruler_y = 0.0f;
+		snap_port m_snap;
+		std::optional<key_drag> m_drag;
+		bool m_drag_cancelled = false;
+		std::optional<box_corner> m_box_from;
+		// Every open row, also the ones scrolled out, with y from the top of the content.
+		std::vector<lane> m_rows;
+		float m_content_top = 0.0f;
+		// The part of the rows that is on screen.
+		float m_rows_top = 0.0f;
+		float m_rows_bottom = 0.0f;
+		float m_lanes_right = 0.0f;
+		std::vector<bool> m_columns;
+		std::array<float, 3> m_euler{};
+		bool m_euler_edited = false;
+	};
+}

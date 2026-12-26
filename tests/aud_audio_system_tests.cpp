@@ -88,6 +88,14 @@ std::vector<std::byte> fixture_file(std::string_view name)
 	return out;
 }
 
+// One page of its sound is broken. The headers, which fill the first 3356 of its 4638 bytes, are whole: without them it would not load.
+std::vector<std::byte> torn_ogg()
+{
+	auto file = fixture_file("tone_mono.ogg");
+	file[file.size() - 500] ^= std::byte{ 0xFF };
+	return file;
+}
+
 struct log_capture
 {
 	log_capture()
@@ -710,9 +718,7 @@ BOOST_AUTO_TEST_CASE(ADamagedFileDecodedWhileItPlays_HasOneLineInTheLog)
 {
 	log_capture logs;
 	entt::registry& w = world();
-	auto file = fixture_file("tone_mono.ogg");
-	file[file.size() / 2] ^= std::byte{ 0xFF };
-	rs->store(tag_of("torn.ogg"), file);
+	rs->store(tag_of("torn.ogg"), torn_ogg());
 	const res::tag torn = put("torn.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/torn.ogg"],"load":"stream"})");
 	for (int i = 0; i < 3; ++i) aud::play(w, torn);
 	settle();
@@ -986,9 +992,7 @@ BOOST_AUTO_TEST_CASE(ADamagedFile_Plays_WithOneLineInTheLog)
 {
 	log_capture logs;
 	entt::registry& w = world();
-	auto file = fixture_file("tone_mono.ogg");
-	file[file.size() / 2] ^= std::byte{ 0xFF };
-	rs->store(tag_of("torn.ogg"), file);
+	rs->store(tag_of("torn.ogg"), torn_ogg());
 	const res::tag torn = put("torn.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/torn.ogg"],"max_instances":8})");
 	auto cut = wav_of(0.1f, 1.f);
 	cut.resize(cut.size() / 2);

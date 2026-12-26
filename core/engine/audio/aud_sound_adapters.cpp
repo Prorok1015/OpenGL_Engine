@@ -76,7 +76,8 @@ std::vector<std::byte> aud::clip_adapter::serialize(const ::res::tag&, const std
 }
 
 aud::sound_desc_adapter::sound_desc_adapter(::res::resource_system& resources, ::desc::desc_system& descs)
-	: m_desc_system(descs)
+	: m_resources(resources)
+	, m_desc_system(descs)
 	, m_descs(resources, descs)
 {
 }
@@ -133,6 +134,7 @@ std::shared_ptr<::res::resource_entry> aud::sound_desc_adapter::deserialize(cons
 		if (auto loaded = std::dynamic_pointer_cast<const sound_resource>(item.value)) parent = std::move(loaded);
 	}
 	std::vector<std::shared_ptr<const clip_resource>> clips;
+	std::vector<::res::res_handle<clip_resource>> cached;
 	for (std::size_t i = 0; i < sound->clips.size(); ++i) {
 		std::shared_ptr<const clip_resource> clip;
 		// Not by the tag: the asset index may have changed since the dependency was asked for.
@@ -142,9 +144,10 @@ std::shared_ptr<::res::resource_entry> aud::sound_desc_adapter::deserialize(cons
 			clip = parent->clips()[i];
 		}
 		if (!clip) fail(::res::diagnostic_kind::load, clip_path(i), std::format("'{}' could not be loaded", text_escape::escaped_text(sound->clips[i].view(), k_max_name_bytes)));
+		cached.push_back(m_resources.require<clip_resource>(clip->get_tag()));
 		clips.push_back(std::move(clip));
 	}
-	return std::make_shared<sound_resource>(tag, *sound, std::move(clips));
+	return std::make_shared<sound_resource>(tag, *sound, std::move(clips), std::move(cached));
 }
 
 std::vector<std::byte> aud::sound_desc_adapter::serialize(const ::res::tag&, const std::shared_ptr<::res::resource_entry>&) const
