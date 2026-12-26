@@ -534,6 +534,30 @@ BOOST_AUTO_TEST_CASE(AFaceTheLightGrazes_HasNoStripes_AndIsShadedByWhatStandsAbo
 	}
 }
 
+// #2038: a card lying 2 mm above a table keeps its shadow: on a flat face the lookup is hardly lifted off it.
+BOOST_AUTO_TEST_CASE(ACardLyingOnATable_ShadesIt, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	add_quad({ 0.f, 0.f, -2.f }, white);
+	// The card ends at the middle of the picture and throws 8 mm of shadow to the right of it.
+	const entt::entity card = add_quad({ -0.25f, 0.f, -1.998f }, white);
+	glm::mat4 at = reg.get<scn::world_transform>(card).world;
+	at[0] *= 0.5f;
+	at[2] *= 0.5f;
+	reg.get<scn::world_transform>(card).world = at;
+	reg.get<scn::camera_component>(reg.view<scn::camera_component>().front()).ortho_size = 0.1f;
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.970143f, 0.f, -0.242536f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f },
+		.cast_shadows = true, .shadow_distance = 3.f });
+
+	draw();
+	BOOST_TEST_CONTEXT("the lit table") { check_point({ 0.6f, 0.f }, { 95, 95, 95 }); }
+	// 4 mm past the edge of the card, x of the picture being 5 cm a unit: between the ambient 64 and the lit 95.
+	BOOST_TEST(pixel_at({ 0.08f, 0.f })[0] <= 80);
+}
+
 // #2039: the engine's unlit material keeps its colour under a light that leaves the lit one the ambient part alone.
 BOOST_AUTO_TEST_CASE(AnUnlitMaterial_KeepsItsColour_WhereTheLitOneIsDark, * tt::disabled())
 {

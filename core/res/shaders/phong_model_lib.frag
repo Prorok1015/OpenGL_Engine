@@ -137,6 +137,8 @@ SNK_TEX(0, 0) uniform sampler2DShadow shadowMap;
 // How much of the casting light reaches fragPos, 0 to 1. surfaceNorm is the normal of the mesh, not of a normal map.
 float shadowVisibility(vec3 fragPos, vec3 surfaceNorm)
 {
+    // Before any branch: derivatives are only defined where every pixel of the quad takes them. 0 on a flat face.
+    float bend = length(fwidth(surfaceNorm));
     if (shadowValues.w == 0.0) {
         return 1.0;
     }
@@ -151,10 +153,12 @@ float shadowVisibility(vec3 fragPos, vec3 surfaceNorm)
     }
     float cosine = dot(normal, toLight);
 
-    // The point looked up is lifted off the surface by a part of a texel: the normal of a smooth mesh is not that of its
-    // triangle, and more so the flatter the light falls.
+    // The point looked up is lifted off the surface by a part of a texel. On a flat face only against the rounding of the
+    // raster, so that a card lying on a table keeps its shadow; where the normal turns, a smooth mesh, more: its normal is
+    // not that of its triangle, and that shows the more the flatter the light falls.
     float texelWorld = 2.0 / (sqrt(scale2.x) * shadowValues.x);
-    float lift = texelWorld * (0.15 + 0.25 * sqrt(max(1.0 - cosine * cosine, 0.0)));
+    float smoothMesh = smoothstep(1e-6, 4e-6, bend);
+    float lift = texelWorld * mix(0.02, 0.15 + 0.25 * sqrt(max(1.0 - cosine * cosine, 0.0)), smoothMesh);
     vec3 at = (shadowMatrix * vec4(fragPos - cameraPosition + normal * lift, 1.0)).xyz * 0.5 + 0.5;
     if (any(greaterThan(abs(at - 0.5), vec3(0.5)))) {
         return 1.0;
