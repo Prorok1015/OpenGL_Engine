@@ -271,6 +271,14 @@ FreeType is used under the FreeType License (FTL), one of its two licences (the 
 It is built without zlib, bzip2, libpng, HarfBuzz and Brotli, and with the TrueType driver and the SDF renderers only
 (`core/font_rasterizer/ftconfig/snk_ftmodule.h`): the BDF and PCF code, which has its own MIT licence, is not linked.
 
+## miniaudio
+
+<!-- license:miniaudio -->
+- Used for: the sound device and the mixer (EPIC-75); linked into snk_engine, without its file decoders.
+- Licence: MIT-0 (MIT No Attribution; the public domain dedication is the alternative it offers).
+- Source: `lib3dparty/miniaudio`.
+- Text: `licenses/miniaudio/LICENSE` in a package.
+
 ## Noto Sans (Regular, Bold, Mono)
 
 <!-- license:noto-sans -->

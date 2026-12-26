@@ -1561,6 +1561,13 @@ BOOST_AUTO_TEST_CASE(a_reference_is_checked_by_its_guid_and_its_written_path)
 	const auto known = set(R"({"guid":"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"})");
 	const auto same = set(R"({"guid":"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f","path":"res://materials/moved.mat.desc"})");
 	const auto not_held = set(R"({"guid":"0b6c1d2e-3f40-4a51-8b62-7c83d94ea5f6","path":"res://materials/new.mat.desc"})");
+	// #1947: the same rule for a reference inside a custom field, the samplers of a material written in the scene.
+	const auto sampler = [&](const std::string& path) {
+		return set(R"({"__type":"material_desc","samplers":[{"guid":"3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f","path":")" + path + R"("}]})");
+	};
+	const auto moved_sampler = sampler("res://materials/old.mat.desc");
+	const auto same_sampler = sampler("res://materials/moved.mat.desc");
+	const auto text_sampler = set(R"({"__type":"material_desc","samplers":["res://t.png"]})");
 	rs->set_asset_index(nullptr);
 
 	for (const cmd::result* alone : { &unknown, &known }) {
@@ -1573,6 +1580,11 @@ BOOST_AUTO_TEST_CASE(a_reference_is_checked_by_its_guid_and_its_written_path)
 	BOOST_CHECK_MESSAGE(moved.error.find("name different files") != std::string::npos, moved.error);
 	BOOST_CHECK_MESSAGE(same.ok, same.error);
 	BOOST_CHECK_MESSAGE(not_held.ok, not_held.error);
+	BOOST_TEST(moved_sampler.code == cmd::codes::invalid_args);
+	BOOST_CHECK_MESSAGE(moved_sampler.error.find("name different files") != std::string::npos, moved_sampler.error);
+	BOOST_CHECK_MESSAGE(moved_sampler.error.find("samplers/0") != std::string::npos, moved_sampler.error);
+	BOOST_CHECK_MESSAGE(same_sampler.ok, same_sampler.error);
+	BOOST_CHECK_MESSAGE(text_sampler.ok, text_sampler.error);
 }
 
 // #968: while the asset index is not complete an agent's guid is answered busy and the scene stays as it was, whatever an

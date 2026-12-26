@@ -160,6 +160,9 @@ void edt::data_document_panel::on_render()
 		ImGui::TextColored(colors().warning, "A parent could not be read, the last good values are shown: %s",
 			status.chain_problem.c_str());
 	}
+	if (!status.history_problem.empty()) {
+		ImGui::TextColored(colors().warning, "%s", status.history_problem.c_str());
+	}
 	if (status.record_changed) {
 		ImGui::TextColored(colors().warning, status.dirty ? "The level changed this value since it was read: your edits cannot be saved."
 			: "The level changed this value since it was read.");
