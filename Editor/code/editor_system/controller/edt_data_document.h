@@ -107,7 +107,7 @@ namespace edt
 		std::string_view kind() const override { return "data"; }
 		const std::string& title() const override { return m_title; }
 		const res::tag& source() const override { return m_source; }
-		bool is_dirty() const override { return m_open && (m_embedded ? embedded_dirty() : !(m_own == m_saved_own)); }
+		bool is_dirty() const override { return m_open && (m_embedded ? embedded_dirty() : differs(m_dirty, m_saved_own)); }
 		std::uint64_t generation() const override { return m_generation; }
 		bool can_save() const override { return m_open && m_read_only.empty(); }
 		// Why nothing of the document can be changed or saved (an engine pipeline or pass, #1751); empty: it can.
@@ -294,6 +294,13 @@ namespace edt
 		// The parent of an embedded value cannot be read now: nothing is edited or written over it.
 		bool embedded_unreadable() const { return m_embedded && !m_chain_problem.empty(); }
 		bool embedded_dirty() const;
+		struct comparison
+		{
+			std::uint64_t generation = 0;
+			bool differs = false;
+		};
+		// Whether `own` differs from `other`, worked out once a generation: a window asks several times a frame.
+		bool differs(std::optional<comparison>& held, const boost::json::object& other) const;
 		// `own` is what the history records and the document saved up to now: forgets what was worked out from the old one.
 		void commit_to_own();
 		// The canonical form of `own` over what the parents give now, without the validation of a save.
@@ -320,6 +327,8 @@ namespace edt
 		// code_version_of the bytes `own` was read from or last written as: a save refuses a file that is not this.
 		std::string m_version;
 		std::uint64_t m_generation = 0;
+		mutable std::optional<comparison> m_dirty;
+		mutable std::optional<comparison> m_pending;
 		std::uint64_t m_loads = 0;
 		const state_problems* m_rollback_problems = nullptr;
 		bool m_open = false;

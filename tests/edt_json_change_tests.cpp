@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include <boost/json.hpp>
 #include "controller/edt_json_change.h"
+#include "controller/edt_json_same.h"
 #include <algorithm>
 #include <random>
 #include <string>
@@ -221,6 +222,20 @@ BOOST_AUTO_TEST_CASE(OddKeysSignedZeroAndLargeIntegers_RoundTripAsWritten)
 	BOOST_TEST(json::serialize(value) == json::serialize(before));
 	BOOST_REQUIRE(change.apply(value, true));
 	BOOST_TEST(json::serialize(value) == json::serialize(after));
+}
+
+BOOST_AUTO_TEST_CASE(SameJson_AnswersAsTheOperatorDoes)
+{
+	const std::vector<const char*> values{
+		"null", "true", "1", "-1", "1.0", "\"1\"", "[]", "[1,2]", "[2,1]", "{}", R"({"a":1,"b":[{"c":2}]})",
+		R"({"b":[{"c":2}],"a":1})", R"({"a":1,"b":[{"c":3}]})", R"({"a":1,"b":[{"d":2}]})", R"({"a":1})" };
+	for (const char* left : values) {
+		for (const char* right : values) {
+			const boost::json::value a = boost::json::parse(left);
+			const boost::json::value b = boost::json::parse(right);
+			BOOST_TEST(edt::same_json(a, b) == (a == b), left << " and " << right);
+		}
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()
