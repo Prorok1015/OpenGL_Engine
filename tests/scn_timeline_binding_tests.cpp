@@ -31,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 // Binding a timeline to the fields it animates (#1472 PR 2, EPIC-83 section 6): offsets of C++ members, the slot a track
@@ -767,6 +768,55 @@ BOOST_AUTO_TEST_CASE(TwoTracksWritingTheSameBytes_AreABindError_NamingBoth)
 	scn::apply_timeline(*bound, context(), 0.0f);
 	BOOST_TEST(reg.get<spin>(root).speed == 1.0f);
 	BOOST_TEST(reg.get<spin>(root).on);
+}
+
+BOOST_AUTO_TEST_CASE(OverlapsAmongSeveralNodes_AreNamedInTheOrderOfTheTracks_EachWithTheFirstOne)
+{
+	spawn_child(2);
+	scn::timeline_track own = track_of("transform", "/position", scn::timeline_value_type::vec3, { 0.0f });
+	own.values = { 1.0f, 2.0f, 3.0f };
+	scn::timeline_track other = own;
+	other.target = { desc::format_node_id(2) };
+	scn::timeline_track scale = own;
+	scale.path = "/scale";
+	timeline->tracks = { own, other, scale, own, other, own };
+	const auto bound = scn::bind_timeline(context());
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 3u);
+	const std::pair<std::string_view, std::string_view> expected[] = { { "/tracks/3/path", "/tracks/0/path" }, { "/tracks/4/path", "/tracks/1/path" },
+		{ "/tracks/5/path", "/tracks/0/path" } };
+	for (std::size_t i = 0; i < errors.size(); ++i) {
+		BOOST_TEST(errors[i].pointer == expected[i].first);
+		BOOST_TEST(errors[i].reason.find(expected[i].second) != std::string::npos, errors[i].reason);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TracksOfManyNodes_InAnyOrder_LookEachNodeUpOnce_AndWriteTheirOwn)
+{
+	constexpr std::uint64_t nodes = 200;
+	std::vector<entt::entity> spawned;
+	for (std::uint64_t id = 0; id < nodes; ++id) {
+		spawned.push_back(spawn_child(id + 10));
+		reg.emplace<spin>(spawned.back());
+	}
+	for (const bool numbers : { true, false }) {
+		for (std::uint64_t id = 0; id < nodes; ++id) {
+			scn::timeline_track track = numbers ? track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f })
+				: track_of("test.spin", "/on", scn::timeline_value_type::bool_, { 0.0f });
+			track.values = { numbers ? static_cast<float>(id) : 1.0f };
+			track.target = { desc::format_node_id(id + 10) };
+			timeline->tracks.push_back(std::move(track));
+		}
+	}
+	const std::uint64_t lookups = scn::timeline_entity_lookups_for_tests();
+	const auto bound = scn::bind_timeline(context());
+	BOOST_TEST(scn::timeline_entity_lookups_for_tests() == lookups + nodes);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(scn::live_tracks(*bound) == 2 * nodes);
+	for (std::uint64_t id = 0; id < nodes; ++id) {
+		BOOST_TEST(reg.get<spin>(spawned[id]).speed == static_cast<float>(id));
+		BOOST_TEST(reg.get<spin>(spawned[id]).on);
+	}
 }
 
 BOOST_AUTO_TEST_CASE(AnEnumEditedDuringAPreview_ToTheValueOfAnEarlierWrite_IsKept)

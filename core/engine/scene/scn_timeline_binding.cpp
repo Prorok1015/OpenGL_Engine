@@ -25,6 +25,7 @@
 #include <atomic>
 #include <cmath>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <format>
 #include <limits>
@@ -143,6 +144,8 @@ struct scn::bound_timeline
 	std::vector<target_state> targets;
 	std::vector<track_state> tracks;
 	std::vector<timeline_bind_error> errors;
+	// The path of the target looked up last: one buffer for all of them.
+	std::vector<std::uint64_t> lookup_path;
 	desc::desc_system* descs = nullptr;
 	bool keep_originals = false;
 	// A transition of the player (detail::begin_blend_bases): a weighted write blends from the field's start value, of
@@ -694,15 +697,46 @@ namespace
 		bound.errors.push_back(std::move(error));
 	}
 
-	std::size_t target_of(scn::bound_timeline& bound, std::vector<std::uint64_t> ids)
+	// What one bind works with: the ids of the track at hand, and the targets found so far by the hash of their ids.
+	struct bind_scratch
 	{
-		for (std::size_t i = 0; i < bound.targets.size(); ++i) {
-			if (bound.targets[i].ids == ids) {
-				return i;
+		static constexpr std::uint32_t k_none = std::numeric_limits<std::uint32_t>::max();
+
+		std::vector<std::uint64_t> ids;
+		// A target per bucket, and for a target the one before it in its bucket.
+		std::vector<std::uint32_t> buckets;
+		std::vector<std::uint32_t> before;
+		std::size_t last = 0;
+
+		explicit bind_scratch(std::size_t tracks) : buckets(std::bit_ceil(tracks + 1), k_none) {}
+
+		std::uint32_t& bucket()
+		{
+			std::uint64_t seed = ids.size();
+			for (const std::uint64_t id : ids) {
+				seed = (seed ^ id) * 0x9e3779b97f4a7c15ull;
+				seed ^= seed >> 32;
+			}
+			return buckets[static_cast<std::size_t>(seed) & (buckets.size() - 1)];
+		}
+	};
+
+	std::size_t target_of(scn::bound_timeline& bound, bind_scratch& scratch)
+	{
+		// The tracks of a node usually follow each other.
+		if (!bound.targets.empty() && bound.targets[scratch.last].ids == scratch.ids) {
+			return scratch.last;
+		}
+		std::uint32_t& head = scratch.bucket();
+		for (std::uint32_t at = head; at != bind_scratch::k_none; at = scratch.before[at]) {
+			if (bound.targets[at].ids == scratch.ids) {
+				return scratch.last = at;
 			}
 		}
-		bound.targets.push_back({ std::move(ids) });
-		return bound.targets.size() - 1;
+		scratch.last = bound.targets.size();
+		bound.targets.push_back({ scratch.ids });
+		scratch.before.push_back(std::exchange(head, static_cast<std::uint32_t>(scratch.last)));
+		return scratch.last;
 	}
 
 	// Reported, the track stays on.
@@ -725,7 +759,7 @@ namespace
 	}
 
 	// The schema part: what the track's component and path are, checked against the track's type.
-	void resolve_track(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx, std::size_t index)
+	void resolve_track(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx, bind_scratch& scratch, std::size_t index)
 	{
 		const scn::timeline_track& track = ctx.timeline->tracks[index];
 		track_state& state = bound.tracks[index];
@@ -735,17 +769,16 @@ namespace
 			bound.errors.push_back({ index, std::format("/tracks/{}", index), "the track has a problem the load reported" });
 			return;
 		}
-		std::vector<std::uint64_t> ids;
-		ids.reserve(track.target.size());
+		scratch.ids.clear();
 		for (std::size_t i = 0; i < track.target.size(); ++i) {
 			const std::optional<std::uint64_t> id = desc::parse_node_id(track.target[i]);
 			if (!id) {
 				fail(bound, index, std::format("/target/{}", i), std::format("'{}' is no node id", track.target[i]));
 				return;
 			}
-			ids.push_back(*id);
+			scratch.ids.push_back(*id);
 		}
-		state.target = target_of(bound, std::move(ids));
+		state.target = target_of(bound, scratch);
 
 		if (track.component == scn::transform_pseudo_component) {
 			state.trs = true;
@@ -869,7 +902,8 @@ namespace
 		if (state.ids.empty()) {
 			state.entity = ctx.root;
 		} else if (const auto* root_id = reg.try_get<scn::node_id_component>(ctx.root)) {
-			std::vector<std::uint64_t> path = root_id->path;
+			std::vector<std::uint64_t>& path = bound.lookup_path;
+			path.assign(root_id->path.begin(), root_id->path.end());
 			path.insert(path.end(), state.ids.begin(), state.ids.end());
 			state.entity = scn::node_index::get(reg).find(path);
 		}
@@ -906,8 +940,8 @@ namespace
 			state.base_checked = false;
 			state.from_base = false;
 			// A preview's values on the node the track left go back now, once no other track of the timeline writes it.
-			const bool still_written = std::ranges::any_of(bound.tracks, [before](const track_state& other) { return other.entity == before; });
-			if (before != entt::null && !bound.held.empty() && !still_written) {
+			if (before != entt::null && !bound.held.empty()
+				&& std::ranges::none_of(bound.tracks, [before](const track_state& other) { return other.entity == before; })) {
 				release_kept(bound, [before](const kept_key& key) { return key.entity == before; });
 			}
 		}
@@ -951,15 +985,27 @@ namespace
 
 	void refuse_overlaps(scn::bound_timeline& bound, const scn::timeline_desc& timeline)
 	{
-		for (std::size_t later = 1; later < bound.tracks.size(); ++later) {
-			for (std::size_t earlier = 0; earlier < later && !bound.tracks[later].disabled; ++earlier) {
-				const track_state& first = bound.tracks[earlier];
-				if (first.disabled || !overlaps(first, timeline.tracks[earlier], bound.tracks[later], timeline.tracks[later])) {
-					continue;
-				}
-				fail(bound, later, "/path", std::format("'{}' of '{}' overlaps what /tracks/{}/path ('{}') writes on the same node",
-					timeline.tracks[later].path, timeline.tracks[later].component, earlier, timeline.tracks[earlier].path));
+		constexpr std::size_t none = std::numeric_limits<std::size_t>::max();
+		// The tracks that are on, chained by their node from the last to the first.
+		std::vector<std::size_t> last_of(bound.targets.size(), none);
+		std::vector<std::size_t> before(bound.tracks.size(), none);
+		for (std::size_t later = 0; later < bound.tracks.size(); ++later) {
+			const track_state& state = bound.tracks[later];
+			if (state.disabled) {
+				continue;
 			}
+			std::size_t first = none;
+			for (std::size_t earlier = last_of[state.target]; earlier != none; earlier = before[earlier]) {
+				if (overlaps(bound.tracks[earlier], timeline.tracks[earlier], state, timeline.tracks[later])) {
+					first = earlier;
+				}
+			}
+			if (first != none) {
+				fail(bound, later, "/path", std::format("'{}' of '{}' overlaps what /tracks/{}/path ('{}') writes on the same node",
+					timeline.tracks[later].path, timeline.tracks[later].component, first, timeline.tracks[first].path));
+				continue;
+			}
+			before[later] = std::exchange(last_of[state.target], later);
 		}
 	}
 
@@ -1000,8 +1046,9 @@ namespace
 			return;
 		}
 		bound.tracks.resize(ctx.timeline->tracks.size());
+		bind_scratch scratch(bound.tracks.size());
 		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
-			resolve_track(bound, ctx, i);
+			resolve_track(bound, ctx, scratch, i);
 		}
 		refuse_overlaps(bound, *ctx.timeline);
 		if (!ctx.registry) {
