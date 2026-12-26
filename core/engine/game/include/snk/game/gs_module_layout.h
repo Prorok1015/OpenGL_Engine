@@ -40,7 +40,7 @@ namespace gs
 
 		// Raised when a layout the list cannot see changes for module code: in the window of 4.0 (#758) a reorder of a
 		// type modules read inline, or a type of the list changes. Each value is told in docs/abi (HISTORY.md, changes/).
-		inline constexpr std::uint64_t layout_revision = 77;
+		inline constexpr std::uint64_t layout_revision = 79;
 
 		// Numbers the key mixes in as they are, in order: the interfaces' ABI revisions and the third-party versions.
 		template<std::uint64_t... Values>
@@ -63,7 +63,10 @@ namespace gs
 		{
 			static constexpr std::uint64_t mix(std::uint64_t hash) noexcept
 			{
-				((hash = layout_part<Types>::mix(hash)), ...);
+				// The elements of a braced list are evaluated in order. Not a fold: one over this many types is past the
+				// nesting limit of older clang (#2037).
+				const int in_order[] = { 0, (hash = layout_part<Types>::mix(hash), 0)... };
+				static_cast<void>(in_order);
 				return hash;
 			}
 		};

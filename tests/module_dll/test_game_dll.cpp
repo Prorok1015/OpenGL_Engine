@@ -446,7 +446,7 @@ private:
 			};
 			data.require<gs::module_context>().add_command(std::move(ping));
 		}
-		data.require<gs::module_context>().run(ds::lane::compute, ds::task_desc{ .name = "dll.task" }, [frames](ds::task_context&) {})
+		data.require<gs::module_context>().run(ds::lane::compute, ds::task_desc{ .name = "dll.task" }, [](ds::task_context&) {})
 			.then_main(layer.tasks(), [frames](ds::task_result<void>&) { ++*frames; });
 	}
 };

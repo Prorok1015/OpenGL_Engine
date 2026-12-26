@@ -87,6 +87,7 @@ std::string_view gck::name_of(problem_kind kind)
 	case problem_kind::declared_asset: return "declared_asset";
 	case problem_kind::project: return "project";
 	case problem_kind::output: return "output";
+	case problem_kind::localization: return "localization";
 	}
 	return "unknown";
 }
@@ -139,7 +140,8 @@ std::string gck::report_json(const cook_report& report)
 	json::array problems;
 	for (const problem& found : report.problems) {
 		problems.push_back(json::object{ { "level", name_of(found.level) }, { "kind", name_of(found.kind) }, { "file", found.file },
-			{ "json_pointer", found.json_pointer }, { "message", found.message }, { "chain", texts(found.chain) } });
+			{ "json_pointer", found.json_pointer }, { "message", found.message }, { "chain", texts(found.chain) },
+			{ "items", texts(found.items) } });
 	}
 	root["problems"] = std::move(problems);
 	json::array files;
@@ -173,7 +175,8 @@ std::optional<gck::cook_report> gck::report_from_json(std::string_view text)
 		for (const json::value& value : root.at("problems").as_array()) {
 			const json::object& found = value.as_object();
 			report.problems.push_back({ named(string_of(found, "level"), severity::warning), named(string_of(found, "kind"), problem_kind::output),
-				string_of(found, "file"), string_of(found, "json_pointer"), string_of(found, "message"), strings_of(found.at("chain")) });
+				string_of(found, "file"), string_of(found, "json_pointer"), string_of(found, "message"), strings_of(found.at("chain")),
+				found.contains("items") ? strings_of(found.at("items")) : std::vector<std::string>{} });
 		}
 		for (const json::value& value : root.at("files").as_array()) {
 			const json::object& file = value.as_object();
@@ -200,7 +203,10 @@ std::string gck::report_markdown(const cook_report& report)
 
 	if (!report.problems.empty()) {
 		text += "\n## Problems\n\n";
-		for (const problem& found : report.problems) text += std::format("- {}\n", cell(to_text(found)));
+		for (const problem& found : report.problems) {
+			text += std::format("- {}\n", cell(to_text(found)));
+			for (const std::string& item : found.items) text += std::format("  - {}\n", cell(item));
+		}
 	}
 	if (report.status == cook_status::ok && !report.files.empty()) {
 		std::map<std::string, type_total> by_type;

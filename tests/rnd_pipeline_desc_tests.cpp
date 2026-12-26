@@ -720,7 +720,7 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 	for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
 		names.push_back(pass.name);
 	}
-	const std::vector<std::string> expected{ "prepass", "opaque_screen", "opaque_texture", "sky_screen", "sky_texture", "transparent",
+	const std::vector<std::string> expected{ "shadow_map", "prepass", "opaque_screen", "opaque_texture", "sky_screen", "sky_texture", "transparent",
 		"compose", "debug_screen", "debug_texture", "overlays" };
 	BOOST_TEST(names == expected, boost::test_tools::per_element());
 

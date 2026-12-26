@@ -91,6 +91,7 @@ namespace {
 		void write_view(const rnd::global_params& view) override { m_shaders.update_global_uniform(view); }
 		void write_lights(const rnd::lights_params& lights) override { m_shaders.update_global_sun(lights); }
 		void bind_frame() override { m_shaders.bind_frame(); }
+		void write_shadow(const rnd::shadow_params& shadow, rnd::driver::texture_handle map) override { m_shaders.set_shadow(shadow, map); }
 
 		const rnd::compiled_material& material(rnd::material_instance_id id) const override { return m_instances.get(id); }
 		void bind_material(rnd::material_instance_id id) override { m_materials.bind(m_instances.get(id)); }

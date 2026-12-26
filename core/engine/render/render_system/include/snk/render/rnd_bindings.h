@@ -15,6 +15,9 @@ namespace rnd::bindings
 	// Set 0, frame and view: uniform blocks.
 	inline constexpr std::uint32_t matrices_slot = 0;
 	inline constexpr std::uint32_t lights_slot = 1;
+	inline constexpr std::uint32_t shadow_slot = 2;
+	// Set 0: textures.
+	inline constexpr std::uint32_t shadow_map_slot = 0;
 
 	// Set 1, inputs of a pass: textures. The composition reads two, the skybox one.
 	inline constexpr std::uint32_t accum_slot = 0;
@@ -54,6 +57,18 @@ namespace rnd
 		std::uint32_t mask = 0;
 		glm::vec4 values[object_param::count]{};
 	};
+
+	// std140 block Shadows of phong_model_lib.frag.
+	struct shadow_params
+	{
+		// From the world relative to the camera to the clip space of the light the map was drawn with.
+		glm::mat4 matrix{ 1.0f };
+		// x: the side of the map in texels, y: the depth bias, z: the index of the light, w: 1 while there is a map.
+		glm::vec4 values{ 0.0f };
+	};
+
+	static_assert(offsetof(shadow_params, values) == 64);
+	static_assert(sizeof(shadow_params) == 80);
 
 	// std140 block ObjectData of snk_common.glsl. A shader reads `params` only where `param_mask` has the bit.
 	struct object_data
@@ -95,6 +110,8 @@ namespace rnd
 		driver::bind_group_layout_desc desc;
 		desc.entries.push_back({ driver::binding_type::ubo, bindings::matrices_slot, driver::shader_stage::all, false });
 		desc.entries.push_back({ driver::binding_type::ubo, bindings::lights_slot, driver::shader_stage::all, false });
+		desc.entries.push_back({ driver::binding_type::ubo, bindings::shadow_slot, driver::shader_stage::fragment, false });
+		desc.entries.push_back({ driver::binding_type::texture, bindings::shadow_map_slot, driver::shader_stage::fragment, false });
 		return desc;
 	}
 

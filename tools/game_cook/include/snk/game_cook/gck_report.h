@@ -29,6 +29,7 @@ namespace gck
 		declared_asset,    // an asset a module or package.include names is not there
 		project,           // project.snkproj itself, or a folder the cook was given
 		output,            // the pack could not be written, or an unfinished one lies beside it
+		localization,      // a string table of the project (EPIC-76 3.8)
 	};
 
 	struct problem
@@ -41,6 +42,8 @@ namespace gck
 		std::string message;
 		// How the walk came to `file`, from a root on; empty for what no walk found.
 		std::vector<std::string> chain;
+		// What `message` sums up, every one of them (the keys of a localization finding).
+		std::vector<std::string> items = {};
 	};
 
 	struct packed_file
