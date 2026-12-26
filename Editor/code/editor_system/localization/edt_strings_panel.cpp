@@ -1,0 +1,254 @@
+#include "edt_strings_panel.h"
+#include "edt_strings_document.h"
+#include "../core/edt_ui_metrics.h"
+
+#include <snk/gui/gui_theme.h>
+
+#include <imgui.h>
+#include <misc/cpp/imgui_stdlib.h>
+
+#include <algorithm>
+#include <array>
+#include <cfloat>
+#include <cctype>
+#include <format>
+
+namespace
+{
+	constexpr std::array<const char*, loc::k_plural_forms> k_form_names{ "one", "few", "many", "other" };
+	constexpr std::size_t k_other = static_cast<std::size_t>(loc::plural_form::other);
+
+	std::string one_line(std::string text)
+	{
+		for (std::size_t at = text.find('\n'); at != std::string::npos; at = text.find('\n', at)) text.replace(at, 1, "\\n");
+		return text;
+	}
+
+	bool contains_ascii_folded(std::string_view text, std::string_view wanted)
+	{
+		const auto same = [](char a, char b) {
+			return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+		};
+		return std::search(text.begin(), text.end(), wanted.begin(), wanted.end(), same) != text.end();
+	}
+}
+
+edt::strings_panel::strings_panel(ports from)
+	: panel_base("strings_table", "Strings")
+	, m_ports(std::move(from))
+{
+}
+
+void edt::strings_panel::on_hidden()
+{
+	if (!is_open() && m_ports.document()) m_ports.close();
+}
+
+void edt::strings_panel::on_render()
+{
+	strings_document* document = m_ports.document();
+	if (!document) {
+		if (ImGui::Button("Open the string tables")) m_problem = m_ports.open();
+		if (!m_problem.empty()) ImGui::TextWrapped("%s", m_problem.c_str());
+		return;
+	}
+	draw_toolbar(*document);
+	if (m_stale || m_built_generation != document->generation()) rebuild(*document);
+	draw_table(*document);
+}
+
+void edt::strings_panel::draw_toolbar(strings_document& document)
+{
+	ImGui::BeginDisabled(!document.is_dirty());
+	if (ImGui::Button("Save")) m_ports.save();
+	ImGui::EndDisabled();
+	ImGui::SameLine();
+	if (ImGui::Button("Add key...")) {
+		m_new_key.clear();
+		m_new_text.clear();
+		m_new_problem.clear();
+		ImGui::OpenPopup("add_string_key");
+	}
+	draw_add_key(document);
+	ImGui::SameLine();
+	if (ImGui::Button("Manifest")) m_ports.show_manifest();
+	ImGui::SameLine();
+	if (ImGui::Checkbox("Missing only", &m_missing_only)) m_stale = true;
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(edt::em(220.0f));
+	if (ImGui::InputTextWithHint("##search", "search keys and strings", &m_search)) m_stale = true;
+	ImGui::TextDisabled("The text in the scene changes after Save.");
+
+	if (document.conflicted()) {
+		ImGui::TextColored(colors().warning, "A string table changed on disk.");
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Reload")) m_ports.reload();
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Overwrite")) m_ports.overwrite();
+	}
+	for (const std::string& language : document.model().languages()) {
+		if (const std::string why = document.model().read_only_reason(language); !why.empty()) {
+			ImGui::TextColored(colors().warning, "%s is read only: %s", language.c_str(), why.c_str());
+		}
+	}
+	if (!m_problem.empty()) ImGui::TextColored(colors().error, "%s", m_problem.c_str());
+}
+
+void edt::strings_panel::draw_add_key(strings_document& document)
+{
+	if (!ImGui::BeginPopup("add_string_key")) return;
+	const std::vector<res::tag> tables = document.model().base_tables();
+	ImGui::SetNextItemWidth(edt::em(260.0f));
+	ImGui::InputTextWithHint("Key", "menu.play", &m_new_key);
+	ImGui::SetNextItemWidth(edt::em(260.0f));
+	ImGui::InputTextMultiline("Text", &m_new_text, ImVec2(edt::em(260.0f), ImGui::GetTextLineHeight() * 3.0f));
+	ImGui::Checkbox("Plural", &m_new_plural);
+	m_new_table = tables.empty() ? 0 : std::min(m_new_table, tables.size() - 1);
+	if (tables.size() > 1 && ImGui::BeginCombo("Table", tables[m_new_table].string().c_str())) {
+		for (std::size_t i = 0; i < tables.size(); ++i) {
+			if (ImGui::Selectable(tables[i].string().c_str(), i == m_new_table)) m_new_table = i;
+		}
+		ImGui::EndCombo();
+	}
+	ImGui::BeginDisabled(tables.empty() || m_new_key.empty());
+	if (ImGui::Button("Add")) {
+		m_new_problem = document.add_key(m_new_key, m_new_text, m_new_plural, tables[m_new_table]);
+		if (m_new_problem.empty()) {
+			// Shown at once: the person goes on to translate it.
+			m_search = m_new_key;
+			m_missing_only = false;
+			ImGui::CloseCurrentPopup();
+		}
+	}
+	ImGui::EndDisabled();
+	if (!m_new_problem.empty()) ImGui::TextColored(colors().error, "%s", m_new_problem.c_str());
+	ImGui::EndPopup();
+}
+
+void edt::strings_panel::rebuild(const strings_document& document)
+{
+	const strings_model& model = document.model();
+	m_rows.clear();
+	for (const std::string& key : model.keys()) {
+		const std::vector<std::size_t> forms = model.forms(key);
+		if (m_missing_only) {
+			const bool missing = std::ranges::any_of(m_visible.empty() ? model.languages() : m_visible,
+				[&](const std::string& language) { return model.missing(language, key); });
+			if (!missing) continue;
+		}
+		if (!m_search.empty() && !contains_ascii_folded(key, m_search)) {
+			const bool in_text = std::ranges::any_of(model.languages(), [&](const std::string& language) {
+				return std::ranges::any_of(forms, [&](std::size_t form) {
+					const std::optional<std::string> value = model.value(language, key, form);
+					return value && contains_ascii_folded(*value, m_search);
+				});
+			});
+			if (!in_text) continue;
+		}
+		if (!model.plural(key)) {
+			m_rows.push_back({ key, k_other, false });
+			continue;
+		}
+		m_rows.push_back({ key, k_other, true });
+		if (!m_open_keys.contains(key)) continue;
+		for (const std::size_t form : forms) m_rows.push_back({ key, form, false });
+	}
+	m_built_generation = document.generation();
+	m_stale = false;
+}
+
+void edt::strings_panel::draw_table(strings_document& document)
+{
+	const std::vector<std::string>& languages = document.model().languages();
+	const int columns = static_cast<int>(languages.size()) + 1;
+	constexpr ImGuiTableFlags flags = ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX | ImGuiTableFlags_Borders
+		| ImGuiTableFlags_Resizable | ImGuiTableFlags_Hideable | ImGuiTableFlags_RowBg;
+	if (!ImGui::BeginTable("strings", columns, flags)) return;
+	ImGui::TableSetupScrollFreeze(1, 1);
+	ImGui::TableSetupColumn("key", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoHide, edt::em(240.0f));
+	for (const std::string& language : languages) {
+		ImGui::TableSetupColumn(language.c_str(), ImGuiTableColumnFlags_WidthFixed, edt::em(260.0f));
+	}
+	ImGui::TableHeadersRow();
+
+	ImGuiListClipper clipper;
+	clipper.Begin(static_cast<int>(m_rows.size()));
+	while (clipper.Step()) {
+		for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+			const row& shown = m_rows[static_cast<std::size_t>(i)];
+			ImGui::PushID(shown.key.c_str());
+			ImGui::PushID(shown.header ? -1 : static_cast<int>(shown.form));
+			ImGui::TableNextRow();
+			ImGui::TableSetColumnIndex(0);
+			ImGui::AlignTextToFramePadding();
+			if (shown.header) {
+				const bool open = m_open_keys.contains(shown.key);
+				if (ImGui::Selectable(std::format("{} {}", open ? "-" : "+", shown.key).c_str())) {
+					if (open) m_open_keys.erase(shown.key);
+					else m_open_keys.insert(shown.key);
+					m_stale = true;
+				}
+			} else if (document.model().plural(shown.key)) {
+				ImGui::Text("    %s", k_form_names[shown.form]);
+			} else {
+				ImGui::TextUnformatted(shown.key.c_str());
+			}
+			if (ImGui::IsItemHovered()) {
+				if (const std::string note = document.model().note(shown.key); !note.empty()) ImGui::SetTooltip("%s", note.c_str());
+			}
+			for (std::size_t column = 0; column < languages.size(); ++column) {
+				if (ImGui::TableSetColumnIndex(static_cast<int>(column) + 1)) draw_cell(document, shown, languages[column]);
+			}
+			ImGui::PopID();
+			ImGui::PopID();
+		}
+	}
+
+	std::vector<std::string> visible;
+	for (std::size_t column = 0; column < languages.size(); ++column) {
+		if (ImGui::TableGetColumnFlags(static_cast<int>(column) + 1) & ImGuiTableColumnFlags_IsEnabled) {
+			visible.push_back(languages[column]);
+		}
+	}
+	if (visible != m_visible) {
+		m_visible = std::move(visible);
+		m_stale = true;
+	}
+	ImGui::EndTable();
+}
+
+void edt::strings_panel::draw_cell(strings_document& document, const row& shown, const std::string& language)
+{
+	const strings_model& model = document.model();
+	ImGui::PushID(language.c_str());
+	if (shown.header) {
+		if (model.missing(language, shown.key)) ImGui::TextDisabled("missing forms");
+		else ImGui::TextDisabled("%s", one_line(model.value(language, shown.key, k_other).value_or("")).c_str());
+	} else if (!model.takes_form(language, shown.key, shown.form) || !model.read_only_reason(language).empty()) {
+		const std::optional<std::string> text = model.value(language, shown.key, shown.form);
+		ImGui::TextDisabled("%s", text ? one_line(*text).c_str() : "-");
+	} else if (m_editing && m_edit.key == shown.key && m_edit.language == language && m_edit.form == shown.form) {
+		if (m_edit.focus) ImGui::SetKeyboardFocusHere();
+		m_edit.focus = false;
+		// Enter is a new line, Ctrl+Enter and leaving the field take the text, Esc drops it.
+		ImGui::InputTextMultiline("##edit", &m_edit.text, ImVec2(-FLT_MIN, ImGui::GetFrameHeight()));
+		if (ImGui::IsItemDeactivated()) {
+			m_editing = false;
+			if (ImGui::IsItemDeactivatedAfterEdit()) {
+				m_problem = document.set(language, shown.key, shown.form, m_edit.text);
+			}
+		}
+	} else {
+		const std::optional<std::string> text = model.value(language, shown.key, shown.form);
+		const bool mismatched = model.mismatched(language, shown.key, shown.form);
+		if (mismatched) ImGui::PushStyleColor(ImGuiCol_Text, colors().warning);
+		else if (!text) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+		if (ImGui::Selectable(text ? std::format("{}##value", one_line(*text)).c_str() : "-##value")) {
+			m_edit = { shown.key, language, shown.form, text.value_or(""), true };
+			m_editing = true;
+		}
+		if (mismatched || !text) ImGui::PopStyleColor();
+		if (mismatched && ImGui::IsItemHovered()) ImGui::SetTooltip("Its {names} are not the ones of the base string");
+	}
+	ImGui::PopID();
+}

@@ -73,6 +73,13 @@ namespace edt
 			// Ctrl+S while a shader source is the focused document saves it, not the level; true when it handled the save.
 			std::function<bool()> save_focused_shader = {};
 			std::function<void(document_id)> request_close_shader_source = {};
+			// The same for the string table window (EPIC-76).
+			std::function<bool()> strings_dirty = {};
+			std::function<bool()> save_strings = {};
+			std::function<void()> discard_strings = {};
+			std::function<void()> show_strings = {};
+			std::function<bool()> save_focused_strings = {};
+			std::function<void()> request_close_strings = {};
 			// The question of a person's save of a level whose file changed on disk (#1188); null: the save reports it.
 			level_disk_banner* level_disk = nullptr;
 		};

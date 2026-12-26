@@ -187,6 +187,12 @@ void edt::data_document_host::follow_focus()
 			return;
 		}
 	}
+	if (taken != panels.end() && taken->id == "strings_table" && m_shown_strings) {
+		if (const document_id shown = m_shown_strings(); shown != document_id{}) {
+			manager.set_active(shown);
+			return;
+		}
+	}
 	manager.set_active(manager.scene().id());
 }
 

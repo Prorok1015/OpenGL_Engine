@@ -22,6 +22,7 @@
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include "edt_agent_camera.h"
 #include "edt_preview_language.h"
+#include "../localization/edt_strings_component.h"
 #include "edt_editor_camera.h"
 #include "edt_scene_document.h"
 #include <snk/editor/edt_editor_services.h>
@@ -337,6 +338,7 @@ namespace edt {
 		connection m_play_stopped;
 		// Panels and menus in the editor_context registries; removed first, before the panels they point at.
 		std::string show_search_offer(const search_offers::offer& offer);
+		std::unique_ptr<strings_component> m_strings;
 		// Before m_registrations: its command holds it.
 		std::unique_ptr<preview_language> m_preview_language;
 		std::vector<registration> m_registrations;

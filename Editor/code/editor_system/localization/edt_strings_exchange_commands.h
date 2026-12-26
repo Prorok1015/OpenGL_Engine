@@ -37,6 +37,11 @@ namespace edt
 	std::filesystem::path csv_path(std::string_view text, const std::filesystem::path& project_root, bool inside_project,
 		std::string& error);
 
+	// The manifest and the texts of the tables it names; `read_only` gets the files that are not the project's to write.
+	// Empty, or why there is nothing to read.
+	std::string load_project_tables(res::resource_system& resources, const desc::desc_system& descs, const desc_file_layout& layout,
+		strings_exchange::project_tables& out, std::vector<res::tag>& read_only);
+
 	// Writes `text` into a file that did not exist: empty, or why not.
 	std::string write_new_file(const std::filesystem::path& path, std::string_view text);
 

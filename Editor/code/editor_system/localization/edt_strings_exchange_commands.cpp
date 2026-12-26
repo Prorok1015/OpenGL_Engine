@@ -50,28 +50,6 @@ namespace
 		return fs::path(std::u8string(text.begin(), text.end()));
 	}
 
-	// Empty, or why the tables of the project cannot be read.
-	std::string read_project(const edt::strings_exchange_deps& deps, exchange::project_tables& out,
-		std::vector<res::tag>& not_writable)
-	{
-		const res::tag manifest_tag{ std::string(loc::k_manifest) };
-		if (!deps.resources.exists(manifest_tag)) return "the project has no res://locale/localization.desc";
-		const auto manifest = deps.resources.require_sync<loc::localization_desc>(manifest_tag).get_sync();
-		if (!manifest) return "res://locale/localization.desc did not load";
-		out.base = manifest->base;
-		const edt::desc_file_layout layout = deps.layout();
-		for (const loc::localization_language& language : manifest->languages) {
-			out.languages.push_back(language.code);
-			for (const res::tag& tag : language.tables) {
-				const edt::desc_file_read read = edt::read_desc_file(deps.resources, deps.descs, layout, tag);
-				if (!read.top_layer || read.in_open_level) not_writable.push_back(tag);
-				out.tables.push_back({ language.code, tag,
-					std::string(reinterpret_cast<const char*>(read.bytes.data()), read.bytes.size()), read.error });
-			}
-		}
-		return {};
-	}
-
 	std::string read_file(const fs::path& path, std::string_view name, std::string& out)
 	{
 		std::error_code ec;
@@ -142,7 +120,7 @@ namespace
 		}
 		exchange::project_tables project;
 		std::vector<res::tag> not_writable;
-		if (std::string why = read_project(deps, project, not_writable); !why.empty()) return refusal(cmd::codes::failed, why);
+		if (std::string why = edt::load_project_tables(deps.resources, deps.descs, deps.layout(), project, not_writable); !why.empty()) return refusal(cmd::codes::failed, why);
 		const exchange::export_result made = exchange::export_csv(project, text_arg(call, "language"));
 		if (!made.error.empty()) return refusal(cmd::codes::invalid_args, made.error);
 		if (std::string why = write_file(path, name, made.csv); !why.empty()) return refusal(cmd::codes::failed, why);
@@ -184,7 +162,7 @@ namespace
 			return out;
 		}
 		exchange::project_tables project;
-		if (std::string why = read_project(deps, project, out.not_writable); !why.empty()) {
+		if (std::string why = edt::load_project_tables(deps.resources, deps.descs, deps.layout(), project, out.not_writable); !why.empty()) {
 			refuse(cmd::codes::failed, why);
 			return out;
 		}
@@ -278,7 +256,7 @@ namespace
 		{
 			exchange::project_tables project;
 			std::vector<res::tag> not_writable;
-			if (const std::string why = read_project(m_deps, project, not_writable); !why.empty()) return tell_error(why);
+			if (const std::string why = edt::load_project_tables(m_deps.resources, m_deps.descs, m_deps.layout(), project, not_writable); !why.empty()) return tell_error(why);
 			std::vector<std::string> languages = project.languages;
 			std::erase(languages, project.base);
 			if (languages.empty()) return tell_error("the project has no language but the base one");
@@ -335,7 +313,7 @@ namespace
 			};
 			exchange::project_tables project;
 			std::vector<res::tag> not_writable;
-			if (read_project(m_deps, project, not_writable).empty()) {
+			if (edt::load_project_tables(m_deps.resources, m_deps.descs, m_deps.layout(), project, not_writable).empty()) {
 				const exchange::export_result made = exchange::export_csv(project, language);
 				name_keys("Excel reads these cells as formulas; do not let it change them:", made.formula_keys);
 				name_keys("Excel may silently rewrite cells of these keys (numbers, dates):", made.rewritten_keys);
@@ -428,6 +406,26 @@ std::string edt::import_report_text(const exchange::import_plan& plan, std::size
 	}
 	if (plan.issues.size() > max_lines) out += std::format("\n... and {} more", plan.issues.size() - max_lines);
 	return out;
+}
+
+std::string edt::load_project_tables(res::resource_system& resources, const desc::desc_system& descs, const desc_file_layout& layout,
+	exchange::project_tables& out, std::vector<res::tag>& read_only)
+{
+	const res::tag manifest_tag{ std::string(loc::k_manifest) };
+	if (!resources.exists(manifest_tag)) return "the project has no res://locale/localization.desc";
+	const auto manifest = resources.require_sync<loc::localization_desc>(manifest_tag).get_sync();
+	if (!manifest) return "res://locale/localization.desc did not load";
+	out.base = manifest->base;
+	for (const loc::localization_language& language : manifest->languages) {
+		out.languages.push_back(language.code);
+		for (const res::tag& tag : language.tables) {
+			const desc_file_read read = read_desc_file(resources, descs, layout, tag);
+			if (!read.top_layer || read.in_open_level) read_only.push_back(tag);
+			out.tables.push_back({ language.code, tag,
+				std::string(reinterpret_cast<const char*>(read.bytes.data()), read.bytes.size()), read.error });
+		}
+	}
+	return {};
 }
 
 fs::path edt::csv_path(std::string_view text, const fs::path& project_root, bool inside_project, std::string& error)

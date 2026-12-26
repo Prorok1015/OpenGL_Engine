@@ -1,0 +1,164 @@
+#include "edt_strings_document.h"
+#include "edt_strings_exchange_commands.h"
+#include "../controller/edt_desc_file_commands.h"
+
+#include <snk/common/logger/engine_log.h>
+#include <snk/resource/res_system.h>
+#include <snk/scene/scn_localization.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <format>
+#include <utility>
+
+edt::strings_document::strings_document(ports from)
+	: m_ports(std::move(from))
+	, m_manifest(std::string(loc::k_manifest))
+{
+}
+
+edt::strings_document::~strings_document()
+{
+	unwatch();
+}
+
+std::string edt::strings_document::reload()
+{
+	strings_exchange::project_tables project;
+	std::vector<res::tag> read_only;
+	if (std::string why = load_project_tables(m_ports.resources, m_ports.descs, m_ports.layout(), project, read_only); !why.empty()) {
+		return why;
+	}
+	unwatch();
+	m_model.load(std::move(project), std::move(read_only));
+	watch();
+	m_disk_changed = false;
+	m_manifest_changed = false;
+	m_conflicted = false;
+	changed();
+	return {};
+}
+
+void edt::strings_document::watch()
+{
+	m_watched = m_model.files();
+	for (const res::tag& file : m_watched) {
+		m_ports.resources.watch(file, this, [this](const res::tag&) { m_disk_changed = true; });
+	}
+	m_ports.resources.watch(m_manifest, this, [this](const res::tag&) { m_manifest_changed = true; });
+	m_watched.push_back(m_manifest);
+}
+
+void edt::strings_document::unwatch()
+{
+	for (const res::tag& file : m_watched) m_ports.resources.unwatch(file, this);
+	m_watched.clear();
+}
+
+bool edt::strings_document::differs_from_disk() const
+{
+	const desc_file_layout layout = m_ports.layout();
+	return std::ranges::any_of(m_model.files(), [&](const res::tag& file) {
+		const desc_file_read read = read_desc_file(m_ports.resources, m_ports.descs, layout, file);
+		const std::string* known = m_model.file_text(file);
+		return known && *known != std::string_view(reinterpret_cast<const char*>(read.bytes.data()), read.bytes.size());
+	});
+}
+
+void edt::strings_document::tick()
+{
+	const bool manifest = std::exchange(m_manifest_changed, false);
+	// A save of its own is told too: only what differs from what was read or written counts.
+	if (!(std::exchange(m_disk_changed, false) && differs_from_disk()) && !manifest) return;
+	if (!m_model.dirty()) {
+		if (const std::string why = reload(); !why.empty()) egLOG_WARN("editor", "the string tables were not read again: {}", why);
+		return;
+	}
+	m_conflicted = true;
+	changed();
+}
+
+std::string edt::strings_document::set(std::string_view language, const std::string& key, std::size_t form, const std::string& text)
+{
+	std::string why = m_model.set(language, key, form, text);
+	if (why.empty()) changed();
+	return why;
+}
+
+std::string edt::strings_document::add_key(const std::string& key, const std::string& base_text, bool plural,
+	const res::tag& table)
+{
+	std::string why = m_model.add_key(key, base_text, plural, table);
+	if (why.empty()) changed();
+	return why;
+}
+
+bool edt::strings_document::undo()
+{
+	if (!m_model.undo()) return false;
+	changed();
+	return true;
+}
+
+bool edt::strings_document::redo()
+{
+	if (!m_model.redo()) return false;
+	changed();
+	return true;
+}
+
+std::optional<edt::history_entry> edt::strings_document::next_undo_entry() const
+{
+	const std::string label = m_model.undo_label();
+	return label.empty() ? std::nullopt : std::optional<history_entry>{ { label, cmd::origin::ui() } };
+}
+
+std::optional<edt::history_entry> edt::strings_document::next_redo_entry() const
+{
+	const std::string label = m_model.redo_label();
+	return label.empty() ? std::nullopt : std::optional<history_entry>{ { label, cmd::origin::ui() } };
+}
+
+void edt::strings_document::changed()
+{
+	++m_generation;
+	if (m_events) m_events->document_changed.emit(id(), m_generation);
+}
+
+edt::save_result edt::strings_document::write(bool over)
+{
+	const desc_file_layout layout = m_ports.layout();
+	if (layout.write_blocker) {
+		if (const std::optional<std::string> why = layout.write_blocker()) return save_result::failure(*why);
+	}
+	strings_model::save_plan plan = m_model.changes();
+	if (!plan.error.empty()) return save_result::failure(plan.error);
+	if (plan.files.empty()) return save_result::ok();
+
+	for (strings_exchange::changed_table& file : plan.files) {
+		if (m_ports.edited_elsewhere && m_ports.edited_elsewhere(file.file)) {
+			return save_result::failure(std::format("{} is open with unsaved changes in another window: save or discard them first",
+				file.file.string()));
+		}
+		const desc_file_read read = read_desc_file(m_ports.resources, m_ports.descs, layout, file.file);
+		if (!read.error.empty()) return save_result::failure(read.error);
+		std::string current(reinterpret_cast<const char*>(read.bytes.data()), read.bytes.size());
+		if (!over && current != file.previous) {
+			m_conflicted = true;
+			changed();
+			return save_result::failure(std::format("{} changed on disk: reload it or overwrite it", file.file.string()));
+		}
+		file.previous = std::move(current);
+	}
+	const std::string failed = strings_exchange::write_tables(plan.files, [this](const res::tag& file, const std::string& text) {
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		if (!m_ports.resources.store_sync(file, std::vector<std::byte>(data, data + text.size()))) return false;
+		m_ports.resources.signal_changed(file);
+		return true;
+	});
+	if (!failed.empty()) return save_result::failure(failed);
+	m_model.mark_saved(plan.files);
+	m_conflicted = false;
+	changed();
+	return save_result::ok();
+}

@@ -1,0 +1,80 @@
+#pragma once
+#include "edt_strings_model.h"
+
+#include <snk/editor/edt_document.h>
+#include <snk/editor/edt_editor_events.h>
+#include <snk/model_codec/res_tag.h>
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace desc { class desc_system; }
+namespace res { class resource_system; }
+
+namespace edt
+{
+	struct desc_file_layout;
+
+	// The string tables of the project as one document (EPIC-76 US-76-H): one history, saved together.
+	class strings_document : public document
+	{
+	public:
+		struct ports
+		{
+			res::resource_system& resources;
+			const desc::desc_system& descs;
+			std::function<desc_file_layout()> layout;
+			// The file is open with unsaved changes elsewhere.
+			std::function<bool(const res::tag&)> edited_elsewhere = {};
+		};
+
+		explicit strings_document(ports from);
+		~strings_document() override;
+
+		// Reads the tables; the history is gone. Empty, or why they cannot be read.
+		std::string reload();
+		const strings_model& model() const { return m_model; }
+		std::string set(std::string_view language, const std::string& key, std::size_t form, const std::string& text);
+		std::string add_key(const std::string& key, const std::string& base_text, bool plural, const res::tag& table);
+		// Writes over a table that changed on disk since it was read.
+		save_result overwrite() { return write(true); }
+		// A table changed on disk while there are unsaved edits: the person reloads or overwrites.
+		bool conflicted() const { return m_conflicted; }
+		// Once a frame: takes what changed on disk, when nothing is unsaved.
+		void tick();
+
+		std::string_view kind() const override { return "strings"; }
+		const std::string& title() const override { return m_title; }
+		const res::tag& source() const override { return m_manifest; }
+		bool is_dirty() const override { return m_model.dirty(); }
+		std::uint64_t generation() const override { return m_generation; }
+		bool can_save() const override { return true; }
+		save_result save() override { return write(false); }
+		bool undo() override;
+		bool redo() override;
+		std::optional<history_entry> next_undo_entry() const override;
+		std::optional<history_entry> next_redo_entry() const override;
+		void bind_events(editor_events* events) override { m_events = events; }
+
+	private:
+		save_result write(bool over);
+		void changed();
+		void watch();
+		void unwatch();
+		bool differs_from_disk() const;
+
+		ports m_ports;
+		strings_model m_model;
+		res::tag m_manifest;
+		std::string m_title = "Strings";
+		std::vector<res::tag> m_watched;
+		editor_events* m_events = nullptr;
+		std::uint64_t m_generation = 1;
+		bool m_disk_changed = false;
+		bool m_manifest_changed = false;
+		bool m_conflicted = false;
+	};
+}

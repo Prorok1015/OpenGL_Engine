@@ -176,6 +176,8 @@ namespace edt
 		void set_shown_mesh(std::function<document_id()> shown_mesh) { m_shown_mesh = std::move(shown_mesh); }
 		// The same for the GLSL editor's window (#1202).
 		void set_shown_shader_source(std::function<document_id()> shown) { m_shown_shader_source = std::move(shown); }
+		// The same for the string table window (EPIC-76).
+		void set_shown_strings(std::function<document_id()> shown) { m_shown_strings = std::move(shown); }
 		// The same for the prefab editor's window: its shown prefab, not the active preview (a mesh may be the active one). Without it the window gives the scene.
 		void set_shown_prefab(std::function<document_id()> shown_prefab) { m_shown_prefab = std::move(shown_prefab); }
 		// Where the material and texture windows' preview cameras take the mouse from (#1196); null: no orbit. For the windows opened after.
@@ -258,6 +260,7 @@ namespace edt
 		std::function<document_id()> m_shown_mesh;
 		std::function<document_id()> m_shown_shader_source;
 		std::function<document_id()> m_shown_prefab;
+		std::function<document_id()> m_shown_strings;
 		inp::input_router* m_input_router = nullptr;
 		std::function<bool()> m_edits_locked;
 		std::function<std::optional<std::string>(document_id)> m_instance_write_blocker;

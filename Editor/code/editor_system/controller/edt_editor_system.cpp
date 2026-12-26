@@ -666,6 +666,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	});
 	m_asset_open->texture_viewers().set_input_router(m_input_router);
 	m_asset_open->data_documents().set_shown_shader_source([this] { return m_shader_editor ? m_shader_editor->shown_id() : document_id{}; });
+	m_asset_open->data_documents().set_shown_strings([this] { return m_strings ? m_strings->shown_id() : document_id{}; });
 	m_shape_parameters = std::make_unique<shape_parameters_component>(shape_parameters_component::ports{
 		*m_context, m_services, m_state, m_res, *m_panels->inspector(), [this] { return m_asset_open->desc_layout(); },
 		[this] { return m_prefab->shown_prefab(); } });
@@ -761,6 +762,12 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.show_shader_source = [this](document_id id) { m_shader_editor->show(id); },
 		.save_focused_shader = [this] { return m_shader_editor->save_active(); },
 		.request_close_shader_source = [this](document_id id) { m_shader_editor->request_close(id); },
+		.strings_dirty = [this] { return m_strings && m_strings->dirty(); },
+		.save_strings = [this] { return !m_strings || m_strings->save_dirty(); },
+		.discard_strings = [this] { if (m_strings) m_strings->drop_dirty(); },
+		.show_strings = [this] { if (m_strings) m_strings->show(); },
+		.save_focused_strings = [this] { return m_strings && m_strings->save_active(); },
+		.request_close_strings = [this] { if (m_strings) m_strings->request_close(); },
 		.level_disk = m_level_disk.get() });
 	m_file_menu->install(m_registrations);
 	m_panels->asset_browser()->set_model_reimport([this](const res::tag& prefab) {
@@ -824,10 +831,21 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			.has_unsaved = [this](const res::tag& file) {
 				bool unsaved = false;
 				m_context->documents().for_each([&](document& open) { unsaved = unsaved || (open.is_dirty() && open.source() == file); });
-				return unsaved;
+				return unsaved || (m_strings && m_strings->has_unsaved(file));
 			} })) {
 		m_registrations.push_back(std::move(item));
 	}
+	m_strings = std::make_unique<strings_component>(strings_component::ports{ .context = *m_context, .descs = desc_system, .resources = m_res,
+		.layout = [this] { return m_asset_open->desc_layout(); },
+		.edited_elsewhere = [this](const res::tag& file) {
+			bool unsaved = false;
+			m_context->documents().for_each([&](document& open) { unsaved = unsaved || (open.is_dirty() && open.source() == file); });
+			return unsaved;
+		},
+		.show_manifest = [this](const res::tag& manifest) {
+			m_asset_open->data_documents().open(manifest, false, data_window_kind::generic);
+		} });
+	m_strings->install(m_registrations);
 	// #746: parametric shapes (shape.create, shape.rebuild) as .poly.desc + .geom.desc files of res/.
 	mesh::shape_command_deps shape_deps{ m_res, desc_system, m_asset_open->desc_layout(), m_context->actions().commands(), &m_context->events() };
 	shape_deps.scene_blocker = [this]() -> std::string { return m_state.edits_locked() ? "the scene is playing: stop play first" : std::string{}; };
@@ -1439,6 +1457,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			m_asset_open->data_documents().follow_focus();
 			m_asset_open->data_documents().follow_parents();
 			m_asset_open->data_documents().tick();
+			if (m_strings) m_strings->tick();
 		}
 		if (m_context) m_problems->follow_shaders();
 		if (m_context) m_problems->follow_pipelines();

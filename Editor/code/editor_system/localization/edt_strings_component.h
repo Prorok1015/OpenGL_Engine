@@ -1,0 +1,73 @@
+#pragma once
+#include <snk/editor/edt_document.h>
+#include <snk/editor/edt_editor_events.h>
+#include <snk/editor/edt_registration.h>
+#include <snk/model_codec/res_tag.h>
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace desc { class desc_system; }
+namespace res { class resource_system; }
+
+namespace edt
+{
+	class editor_context;
+	struct desc_file_layout;
+	class strings_document;
+	class strings_panel;
+
+	// The string table window, whole (EPIC-76 US-76-H): its window, what opens it, its document with the close question and
+	// what Ctrl+S, Exit, New and Open ask. The document is made when the window is opened and goes with it.
+	class strings_component
+	{
+	public:
+		struct ports
+		{
+			editor_context& context;
+			const desc::desc_system& descs;
+			res::resource_system& resources;
+			std::function<desc_file_layout()> layout;
+			// The file is open with unsaved changes in another document.
+			std::function<bool(const res::tag&)> edited_elsewhere;
+			std::function<void(const res::tag&)> show_manifest;
+		};
+
+		explicit strings_component(ports from);
+		~strings_component();
+
+		void install(std::vector<registration>& out);
+		// Once a frame.
+		void tick();
+
+		// Opens the window on the project's tables; empty, or why not (also said in a dialog).
+		std::string open();
+		void show();
+		void request_close();
+		// Ctrl+S: saves when the active document is this one; false when it is another.
+		bool save_active();
+		bool dirty() const;
+		// False (the reason shown) when it was not saved.
+		bool save_dirty();
+		// Closes without asking.
+		void drop_dirty();
+		// The file has changes in the window that are not saved.
+		bool has_unsaved(const res::tag& file) const;
+		// The document of the window; 0: none.
+		document_id shown_id() const { return m_shown; }
+
+	private:
+		strings_document* document() const;
+		void close_now();
+		void reload();
+		void report(const std::string& why) const;
+
+		ports m_ports;
+		std::shared_ptr<strings_panel> m_panel;
+		std::shared_ptr<int> m_alive = std::make_shared<int>();
+		document_id m_shown = document_id{};
+		std::vector<connection> m_connections;
+	};
+}

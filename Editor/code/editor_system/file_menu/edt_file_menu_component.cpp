@@ -98,6 +98,7 @@ edt::file_menu_component::file_menu_component(ports from)
 			[this](document_id id) { m_ports.prefab.request_close(id); }, [this] { return m_menu && m_menu->save_all_running(); },
 			[this](document_id id) { if (m_ports.request_close_mesh) m_ports.request_close_mesh(id); },
 			[this](document_id id) { if (m_ports.request_close_shader_source) m_ports.request_close_shader_source(id); },
+			[this] { if (m_ports.request_close_strings) m_ports.request_close_strings(); },
 			[this](document_id id) { return m_ports.asset_open.node_name_of(id); } });
 	file_menu_hooks hooks;
 	hooks.has_scene = [this] { return m_ports.state.editor_tag.is_valid(); };
@@ -119,12 +120,14 @@ edt::file_menu_component::file_menu_component(ports from)
 		}
 		return m_ports.state.save_as(res::tag::make(rel_path)).saved;
 	};
-	hooks.save_focused_document = [this] { return m_ports.save_focused_shader && m_ports.save_focused_shader(); };
+	hooks.save_focused_document = [this] {
+		return (m_ports.save_focused_shader && m_ports.save_focused_shader()) || (m_ports.save_focused_strings && m_ports.save_focused_strings());
+	};
 	hooks.press_focused_window = [this] { return m_ports.asset_open.data_documents().press_default_of_active(); };
 	hooks.discard_changes = [this] { m_ports.state.mark_clean(); };
 	hooks.other_documents_dirty = [this] {
 		return !m_ports.asset_open.data_documents().dirty().empty() || m_ports.prefab.dirty() != nullptr || (m_ports.meshes_dirty && m_ports.meshes_dirty())
-			|| (m_ports.shaders_dirty && m_ports.shaders_dirty());
+			|| (m_ports.shaders_dirty && m_ports.shaders_dirty()) || (m_ports.strings_dirty && m_ports.strings_dirty());
 	};
 	hooks.save_other_documents = [this] {
 		// The windows of a prefab's instance materials write into its working copy: before the prefabs are applied, or their edits miss the file.
@@ -138,6 +141,7 @@ edt::file_menu_component::file_menu_component(ports from)
 		}
 		if (m_ports.save_meshes && !m_ports.save_meshes()) return false;
 		if (m_ports.save_shaders && !m_ports.save_shaders()) return false;
+		if (m_ports.save_strings && !m_ports.save_strings()) return false;
 		return m_ports.asset_open.data_documents().save_all();
 	};
 	hooks.discard_other_documents = [this] {
@@ -145,6 +149,7 @@ edt::file_menu_component::file_menu_component(ports from)
 		m_ports.prefab.close_dirty();
 		if (m_ports.discard_meshes) m_ports.discard_meshes();
 		if (m_ports.discard_shaders) m_ports.discard_shaders();
+		if (m_ports.discard_strings) m_ports.discard_strings();
 	};
 	hooks.load_level = [this](const std::filesystem::path& abs_path) {
 		const auto relative = abs_path.lexically_relative(m_ports.resources.get_resources_path());
@@ -291,7 +296,8 @@ edt::document_focus_ports edt::file_menu_component::focus_ports()
 	return { [this](document_id id) { m_ports.asset_open.data_documents().show_link(id); },
 		[this] { m_ports.prefab.show(); },
 		[this](document_id id) { if (m_ports.show_mesh) m_ports.show_mesh(id); },
-		[this](document_id id) { if (m_ports.show_shader_source) m_ports.show_shader_source(id); } };
+		[this](document_id id) { if (m_ports.show_shader_source) m_ports.show_shader_source(id); },
+		[this] { if (m_ports.show_strings) m_ports.show_strings(); } };
 }
 
 edt::link_namer edt::file_menu_component::node_namer()
