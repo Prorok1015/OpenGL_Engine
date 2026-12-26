@@ -32,9 +32,13 @@ jobs:
         if: always()
         run: |
           mkdir -p main && 7z x -y -omain dist/Snake-*-windows-x64.zip > /dev/null
-      - name: As a person starts it
+      - name: Icon and manifest
         if: always()
-        run: python probe/run.py person
+        run: |
+          python probe/run.py utf8
+          mkdir -p work
+          bash probe/icon_check.sh "$PWD/game_project/build/package/Empty Project"
+          bash tools/ci/check_windows_utf8.sh "$(cat base.txt)" "$(cygpath -m "$PWD")/work" projects/sandbox "$(cygpath -m "$PWD")/game_project/build/package/Empty Project" "Empty Project"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

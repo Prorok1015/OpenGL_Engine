@@ -147,11 +147,7 @@ def utf8():
     project = os.path.abspath("game_project")
     shutil.copytree("Editor/data/templates/projects/empty", project)
     manifest = os.path.join(project, "project.snkproj")
-    with open(manifest, encoding="utf-8") as f:
-        data = json.load(f)
-    data["package"] = {"version": "1.2.3"}
-    with open(manifest, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=4)
+    subprocess.run([sys.executable, "probe/icon.py", manifest], check=True)
     os.environ["SNAKE_SDK_DIR"] = os.path.join(base, "lib", "cmake", "snake_sdk")
     code = os.path.join(project, "code")
     # The released SDK's host function has no manifest of its own: the one of the fix, so the packager's stamping is tried on it.
