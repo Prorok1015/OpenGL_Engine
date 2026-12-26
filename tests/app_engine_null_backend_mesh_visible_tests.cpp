@@ -7,6 +7,8 @@
 #include <snk/scene/level/scn_world.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <functional>
 #include <vector>
 
@@ -183,6 +185,40 @@ BOOST_AUTO_TEST_CASE(PastTheLimitOfMaps_ACameraDrawsWithoutShadows)
 	stages.remove_stage("shadow_maps");
 	cfg::clear_layer_value(cfg::value_layer::cli, "render/max_shadow_maps");
 	BOOST_TEST(with_shadow == 0u);
+}
+
+// A camera on request past the limit keeps its picture until there is a map for it, and then draws once more.
+BOOST_AUTO_TEST_CASE(ACameraOnRequestPastTheLimit_WaitsForAMap_WithoutDrawingEveryFrame)
+{
+	load_quads_level();
+	draw_shadow_maps();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const auto lit = mesh.reg->create();
+	auto& light = mesh.reg->emplace<scn::directional_light>(lit);
+	light.direction = { 0.f, -1.f, -1.f, 0.f };
+	light.cast_shadows = true;
+	for (const entt::entity camera : mesh.reg->view<scn::camera_component>()) {
+		mesh.reg->get_or_emplace<scn::camera_pipeline>(camera).refresh = scn::camera_refresh::on_request;
+	}
+	cfg::set_variable("render/max_shadow_maps", "0");
+	BOOST_REQUIRE(run_frames(3) == 3);
+
+	std::size_t drawn = 0;
+	std::size_t with_shadow = 0;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("shadow_maps", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+			++drawn;
+			with_shadow += packet.shadow ? 1 : 0;
+		}
+	});
+	BOOST_REQUIRE(run_frames(3) == 3);
+	BOOST_TEST(drawn == 0u);
+	cfg::clear_layer_value(cfg::value_layer::cli, "render/max_shadow_maps");
+	BOOST_REQUIRE(run_frames(3) == 3);
+	stages.remove_stage("shadow_maps");
+	BOOST_TEST(with_shadow > 0u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

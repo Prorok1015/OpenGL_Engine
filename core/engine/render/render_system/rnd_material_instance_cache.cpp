@@ -35,7 +35,6 @@ namespace
 
 	bool is_stage_put_over(res::resource_system& resources, const res::tag& stage)
 	{
-		if (!stage.is_valid() || stage.protocol() != res::tag::default_protocol()) return false;
 		if (is_put_over(resources, stage)) return true;
 		if (!resources.exists(stage)) return false;
 		const res::res_handle<res::text_resource> text = resources.require_sync<res::text_resource>(stage);
@@ -46,11 +45,6 @@ namespace
 		return std::ranges::any_of(included, [&](const res::tag& file) { return is_put_over(resources, file); });
 	}
 
-	// Whether the vertices may be moved by a file that is not the one the desc's promise of its box was written for.
-	bool moves_by_a_put_over_file(res::resource_system& resources, const rnd::shader_desc& desc)
-	{
-		return is_stage_put_over(resources, desc.vertex) || is_stage_put_over(resources, desc.geometry);
-	}
 
 	constexpr std::string_view k_load_code = "shader/load";
 
@@ -116,13 +110,27 @@ void rnd::material_instance_cache::invalidate_compiled() noexcept
 	++m_compiler_epoch;
 }
 
+bool rnd::material_instance_cache::moves_by_a_put_over_file(const shader_desc& desc)
+{
+	// One layer, or a pack with none: nothing is put over anything, and no source is read to say so.
+	if (m_resources->get_resource_layers().size() < 2) return false;
+	const auto put_over = [this](const res::tag& stage) {
+		if (!stage.is_valid() || stage.protocol() != res::tag::default_protocol()) return false;
+		const auto [found, added] = m_put_over_stages.try_emplace(stage, false);
+		if (added) found->second = is_stage_put_over(*m_resources, stage);
+		return found->second;
+	};
+	return put_over(desc.vertex) || put_over(desc.geometry);
+}
+
 void rnd::material_instance_cache::recheck_culling()
 {
 	if (!m_resources) return;
+	m_put_over_stages.clear();
 	for (const auto& entry : m_by_key) {
 		slot& s = m_slots[entry.second];
 		if (!s.engine_compiled || !s.compiled_shader || s.compiled_shader->culling != shader_culling::bounds) continue;
-		s.material->culled_by_bounds = !moves_by_a_put_over_file(*m_resources, *s.compiled_shader);
+		s.material->culled_by_bounds = !moves_by_a_put_over_file(*s.compiled_shader);
 	}
 }
 
@@ -140,6 +148,8 @@ void rnd::material_instance_cache::begin_frame(material_compiler_interface* comp
 void rnd::material_instance_cache::release_instances()
 {
 	drop_instances([](const slot&) { return true; });
+	// The layers may be others after this.
+	m_put_over_stages.clear();
 }
 
 template<class Pred>
@@ -193,7 +203,7 @@ void rnd::material_instance_cache::compile(slot& s, const std::shared_ptr<materi
 	const material_shader_state shader = read_shader(s.shader);
 	// The compiler resolves the maps (texture_manager::require, which gives the id): the only place a material asks for a texture.
 	s.material = build_compiled_material(*m_compiler, m_variants, m_textures, desc, skinned, shader);
-	if (s.material->culled_by_bounds && m_resources && moves_by_a_put_over_file(*m_resources, *shader.desc)) {
+	if (s.material->culled_by_bounds && m_resources && moves_by_a_put_over_file(*shader.desc)) {
 		s.material->culled_by_bounds = false;
 	}
 	s.texture_generations.clear();

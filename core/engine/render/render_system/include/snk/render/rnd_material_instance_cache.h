@@ -215,6 +215,9 @@ namespace rnd
 		std::uint64_t m_compilations = 0;
 		// Slots per watched shader tag.
 		std::unordered_map<res::tag, std::size_t> m_shader_users;
+		// Per stage file: whether it, or a file it includes, is put over another layer's. Until a shader file changes.
+		std::unordered_map<res::tag, bool> m_put_over_stages;
+		bool moves_by_a_put_over_file(const shader_desc& desc);
 		std::vector<shader_problem> m_problems;
 		std::uint64_t m_problems_generation = 0;
 		std::uint64_t m_compiler_epoch = 0;

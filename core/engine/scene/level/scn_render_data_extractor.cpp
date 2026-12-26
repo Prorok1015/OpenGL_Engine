@@ -246,6 +246,62 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         });
     }
 
+    struct shadowed_camera
+    {
+        std::size_t packet;
+        scn::world_context* world;
+        entt::entity camera;
+        bool on_request;
+        bool of_window;
+    };
+
+    // In a registry's ctx: the cameras drawn on request that were past the limit and still keep a picture without shadows.
+    struct left_without_shadows
+    {
+        std::vector<entt::entity> cameras;
+    };
+
+    // Whether a camera was left without its map.
+    bool limit_shadow_maps(scn::context_manager& contexts, std::pmr::vector<rnd::render_packet_t>& packets,
+        std::pmr::vector<shadowed_camera>& shadowed, std::size_t max_maps)
+    {
+        std::ranges::stable_partition(shadowed, &shadowed_camera::of_window);
+        for (std::size_t i = 0; i < shadowed.size(); ++i) {
+            const shadowed_camera& each = shadowed[i];
+            auto& reg = each.world->state();
+            if (i < max_maps) {
+                if (auto* left = reg.ctx().find<left_without_shadows>()) std::erase(left->cameras, each.camera);
+                continue;
+            }
+            packets[each.packet].shadow.reset();
+            packets[each.packet].shadow_draws.clear();
+            if (each.on_request) {
+                auto& left = reg.ctx().emplace<left_without_shadows>().cameras;
+                if (std::ranges::find(left, each.camera) == left.end()) left.push_back(each.camera);
+            }
+        }
+
+        // Woken only when there is a map for each: else such a camera would draw every frame and still get none.
+        std::size_t waiting = 0;
+        contexts.for_each([&](scn::world_context& world) {
+            auto& reg = world.state();
+            if (auto* left = reg.ctx().find<left_without_shadows>()) {
+                std::erase_if(left->cameras, [&](entt::entity camera) { return !reg.valid(camera) || !reg.all_of<scn::camera_pipeline>(camera); });
+                waiting += left->cameras.size();
+            }
+        });
+        if (waiting != 0 && shadowed.size() + waiting <= max_maps) {
+            contexts.for_each([](scn::world_context& world) {
+                auto& reg = world.state();
+                if (auto* left = reg.ctx().find<left_without_shadows>()) {
+                    for (const entt::entity camera : left->cameras) reg.get<scn::camera_pipeline>(camera).redraw = true;
+                    left->cameras.clear();
+                }
+            });
+        }
+        return shadowed.size() > max_maps;
+    }
+
     bool draws_by_hierarchy(const rnd::frame_context& context, const res::tag& pipeline)
     {
         const rnd::compiled_pipeline* built = context.hierarchy_order && context.built_pipeline ? context.built_pipeline(pipeline) : nullptr;
@@ -676,7 +732,6 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     });
     packet_cameras.reserve(cameras);
 
-    struct shadowed_camera { std::size_t packet; scn::camera_pipeline* view; bool of_window; };
     std::pmr::vector<shadowed_camera> shadowed(ds::frame_allocator());
     shadowed.reserve(cameras);
     const auto extract_world = [&](const scn::context_set& set, scn::world_context& w) {
@@ -803,7 +858,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             if (fit) {
                 cast_volume = ds::frustum_from(fit->projection(fit->centre.z + fit->radius + 1.0e5f) * fit->view);
                 packet.shadow.emplace();
-                shadowed.push_back({ packets.size(), view, rnd::targets_backbuffer(cam.color_targets) });
+                shadowed.push_back({ packets.size(), &w, ent, view && view->refresh != scn::camera_refresh::every_frame,
+                    rnd::targets_backbuffer(cam.color_targets) });
                 packet.shadow_draws.reserve(mesh_count);
             }
             const auto* holds = reg.ctx().find<scn::geometry_holds>();
@@ -1037,17 +1093,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     });
 
     const auto max_shadow_maps = static_cast<std::size_t>((std::max)(0, static_cast<int>(*cfg_max_shadow_maps)));
-    if (shadowed.size() > max_shadow_maps) {
-        std::ranges::stable_partition(shadowed, &shadowed_camera::of_window);
-        for (const shadowed_camera& left : std::span(shadowed).subspan(max_shadow_maps)) {
-            packets[left.packet].shadow.reset();
-            packets[left.packet].shadow_draws.clear();
-            if (left.view) left.view->redraw = true;
-        }
-        if (!std::exchange(m_told_shadow_limit, true)) {
-            egLOG_WARN("scene", "more than {} cameras have shadows in one frame: the rest draw without them (render/max_shadow_maps)",
-                max_shadow_maps);
-        }
+    if (limit_shadow_maps(m_contexts, packets, shadowed, max_shadow_maps) && !std::exchange(m_told_shadow_limit, true)) {
+        egLOG_WARN("scene", "more than {} cameras have shadows in one frame: the rest draw without them (render/max_shadow_maps)",
+            max_shadow_maps);
     }
 
     // In render order already here: render_frame sorts too, for packets that come from elsewhere, and then moves none.
