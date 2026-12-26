@@ -4,11 +4,14 @@
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
+#include <snk/scene/scn_timeline_desc.h>
 #include <boost/json.hpp>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 // #920: descs that read a reference field with their own code take every form a file writes it in: a path, or
 // {guid, path} where the guid wins over a path that is no longer the file's (resolve_reference, as in #897).
@@ -56,9 +59,15 @@ BOOST_FIXTURE_TEST_SUITE(DescManualReferenceTests, manual_reference_fixture)
 BOOST_AUTO_TEST_CASE(AnimationCollection_ClipsTakeAGuidAndAPath)
 {
 	scn::animation_collection_desc collection;
-	collection.deserialize(*descs, json::parse("{ \"clips\": " + references() + " }").as_object());
+	json::array clips;
+	for (const json::value& reference : json::parse(references()).as_array()) {
+		clips.push_back(json::object{ { "name", "clip" }, { "timeline", reference } });
+	}
+	collection.deserialize(*descs, json::object{ { "clips", std::move(clips) } });
 
-	expect_resolved(collection.clips);
+	std::vector<res::res_handle<scn::timeline_desc>> timelines;
+	for (const auto& entry : collection.clips) timelines.push_back(entry.clip.timeline);
+	expect_resolved(timelines);
 }
 
 BOOST_AUTO_TEST_CASE(Level_WorldsTakeAGuidAndAPath)
