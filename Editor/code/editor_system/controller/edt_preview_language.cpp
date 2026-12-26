@@ -38,7 +38,7 @@ void edt::preview_language::apply()
 	if (loc::localization* localization = service()) localization->set_preview(m_chosen);
 }
 
-std::string edt::preview_language::choose(std::string_view code)
+std::string edt::preview_language::show(std::string_view code)
 {
 	loc::localization* localization = service();
 	if (!localization || localization->languages().empty()) return "the project has no languages (res://locale/localization.desc)";
@@ -48,6 +48,12 @@ std::string edt::preview_language::choose(std::string_view code)
 	}
 	m_chosen = code;
 	apply();
+	return {};
+}
+
+std::string edt::preview_language::choose(std::string_view code)
+{
+	if (std::string problem = show(code); !problem.empty()) return problem;
 	if (m_ports.persisted && !write_setting(m_ports.resources, k_setting, m_chosen)) {
 		egLOG_WARN("editor/settings", "edt://settings/{} could not be written: the choice lasts until the editor closes", k_setting);
 	}
@@ -64,8 +70,8 @@ edt::registration edt::register_preview_language_command(action_registry& action
 	cmd::command_desc choose;
 	choose.id = "viewport.preview_language";
 	choose.summary = "The language the editor shows the project in: a code of its manifest, \"qps\" (the pseudo-locale: accented and "
-		"35 % longer base strings) or \"\" for the project's setting. language: the one to show, default nothing changes. The "
-		"project and the player's settings are not written";
+		"35 % longer base strings) or \"\" for the project's setting. language: the one to show until the editor closes, default "
+		"nothing changes. Nothing is written: the choice the person keeps is the one of the Viewport toolbar";
 	choose.category = cmd::agent_category::read;
 	choose.args_schema = json::parse(R"({"type":"object","properties":{"language":{"type":"string","maxLength":15}},"additionalProperties":false})");
 	choose.result_schema = json::parse(R"({"type":"object","properties":{"chosen":{"type":"string"},"shown":{"type":"string"},
@@ -74,7 +80,7 @@ edt::registration edt::register_preview_language_command(action_registry& action
 	choose.invoke = [&preview](const cmd::call& call) {
 		if (const json::value* given = call.args.as_object().if_contains("language")) {
 			const json::string& code = given->as_string();
-			if (std::string problem = preview.choose({ code.data(), code.size() }); !problem.empty()) {
+			if (std::string problem = preview.show({ code.data(), code.size() }); !problem.empty()) {
 				return cmd::result::failure(cmd::codes::invalid_args, std::move(problem));
 			}
 		}

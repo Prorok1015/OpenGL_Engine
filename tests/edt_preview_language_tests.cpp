@@ -3,6 +3,11 @@
 #include "controller/edt_preview_language.h"
 #include "core/edt_settings.h"
 
+#include <snk/command/cmd_registry.h>
+#include <snk/editor/edt_action_registry.h>
+
+#include <boost/json.hpp>
+
 #include <snk/config/cfg_variables.h>
 #include <snk/scene/scn_localization.h>
 
@@ -60,6 +65,21 @@ BOOST_FIXTURE_TEST_CASE(TheChoiceIsKeptWithTheSettingsOfTheEditor, preview_fixtu
 	edt::preview_language next = preview(true);
 	BOOST_CHECK_EQUAL(next.chosen(), "ru");
 	BOOST_CHECK_EQUAL(service->preview(), "ru");
+}
+
+BOOST_FIXTURE_TEST_CASE(TheCommandShowsALanguageWithoutKeepingIt, preview_fixture)
+{
+	edt::preview_language shown = preview(true);
+	BOOST_REQUIRE(shown.choose("ru").empty());
+	edt::action_registry actions;
+	const edt::registration command = edt::register_preview_language_command(actions, shown);
+
+	const cmd::result answer = actions.commands().invoke("viewport.preview_language",
+		boost::json::parse(R"({"language":"qps"})"), cmd::origin::agent("s1"));
+	BOOST_REQUIRE_MESSAGE(answer.ok, answer.error);
+	settle();
+	BOOST_CHECK_EQUAL(service->language(), "qps");
+	BOOST_CHECK(edt::read_setting(*rs, "preview_language") == "ru");
 }
 
 BOOST_FIXTURE_TEST_CASE(AHeadlessRunNeitherReadsNorWritesTheChoice, preview_fixture)

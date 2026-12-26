@@ -29,8 +29,10 @@ namespace edt
 		explicit preview_language(ports from);
 
 		const std::string& chosen() const { return m_chosen; }
-		// Empty, or why nothing was changed.
+		// The person's choice, written to the file. Empty, or why nothing was changed.
 		std::string choose(std::string_view code);
+		// The choice of an agent or a script: shown until the editor closes, so that it does not outlive the one who made it.
+		std::string show(std::string_view code);
 		// The language a game chose in Play was shown until now.
 		void on_play_stopped();
 		loc::localization* service() const { return m_ports.localization(); }
