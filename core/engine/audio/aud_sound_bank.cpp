@@ -1,9 +1,16 @@
 #include "aud_sound_bank.h"
+#include <snk/audio/aud_pcm_stream.h>
 #include <snk/common/logger/engine_log.h>
 #include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <utility>
+
+namespace
+{
+	// `auto` keeps a sound in memory up to this, about 11 s of stereo at 48 kHz.
+	constexpr std::size_t k_longest_in_memory = std::size_t{ 2 } << 20;
+}
 
 aud::sound_bank::sound_bank(res::resource_system& resources, ds::task_system& tasks, std::size_t budget)
 	: m_resources(resources)
@@ -115,6 +122,14 @@ std::size_t aud::sound_bank::pcm_bytes_of(const clip_resource& clip)
 {
 	const std::uint64_t bytes = clip.info().frames * clip.info().channels * sizeof(std::int16_t);
 	return static_cast<std::size_t>(std::min<std::uint64_t>(bytes, std::numeric_limits<std::size_t>::max()));
+}
+
+bool aud::sound_bank::is_streamed(const sound_desc& settings, const clip_resource& clip)
+{
+	// Such a loop would be decoded over and over, and in memory it is smaller than the ring of a stream.
+	const double seconds = static_cast<double>(clip.info().frames) / clip.info().sample_rate;
+	if (settings.loop && seconds < pcm_stream::k_buffered_seconds) return false;
+	return settings.load == sound_load::stream || (settings.load == sound_load::automatic && pcm_bytes_of(clip) > k_longest_in_memory);
 }
 
 void aud::sound_bank::say_damaged(const res::tag& file)

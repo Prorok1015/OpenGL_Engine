@@ -71,12 +71,17 @@ namespace aud
 		std::size_t streams = 0;
 		// How often one of them had to wait for that, since the start.
 		std::uint64_t interruptions = 0;
+		// Sets whose music plays or stands. Music is in none of the numbers above but the last.
+		std::size_t music = 0;
+		// Music that fades out.
+		std::size_t music_fading = 0;
 	};
 
 	// Plays what the sets of worlds ask for (EPIC-75 sections 5 to 8, #1972). It knows no world: the frame stage "audio" tells it
 	// the state of every set and every audio_source, once a frame. A set, a world or an entity it is not told of is gone, and its
 	// sounds fade out in 10 ms.
 	//   begin_frame(); for each set in Play, Pause or Step: update_set(), update_source() for its entities; end_frame()
+	// The music of a set does so once nobody keeps its command_queue::music_ticket.
 	// Sounds are loaded through `resources`, the engine's root system: they outlive a game module. Main thread; files are decoded
 	// on ds::lane::compute, long ones on a thread of its own while they play (aud::stream_feeder). Both services outlive it.
 	class SNK_API audio_system

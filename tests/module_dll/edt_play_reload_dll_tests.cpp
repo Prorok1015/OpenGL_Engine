@@ -637,6 +637,7 @@ BOOST_AUTO_TEST_CASE(a_short_sound_of_the_level_is_not_heard_again_after_a_reloa
 	aud::register_sound_descs(*descs);
 	aud::register_sound_support(*rs, *descs);
 	rs->store(tag_of("tone.wav"), test_util::wav_of(0.1f, 5.f));
+	put("theme.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/tone.wav"],"loop":true,"load":"stream"})");
 	put("shout.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/tone.wav"]})");
 	put("wind.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/tone.wav"],"loop":true})");
 	aud::audio_system audio(*rs, tasks);
@@ -659,17 +660,25 @@ BOOST_AUTO_TEST_CASE(a_short_sound_of_the_level_is_not_heard_again_after_a_reloa
 	BOOST_REQUIRE(play.start());
 	frames(5);
 	BOOST_TEST(audio.stats().voices == 2u);
+	BOOST_TEST(aud::play_music(play_world()->state(), tag_of("theme.sound.desc")));
+	frames(4);
+	BOOST_TEST(audio.stats().music == 1u);
 
 	project.rebuild(g_v2_path);
 	const core::reload_report report = reload_play();
 	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
 	BOOST_REQUIRE((play.state() == edt::play_state::playing));
+	// Nothing of the first build is kept, and the music is the one of before.
+	BOOST_TEST(!test_util::resident(project.copy(0)));
 	frames(20);
+	BOOST_TEST(audio.stats().music == 1u);
+	BOOST_TEST(audio.stats().music_fading == 0u);
 	BOOST_TEST(audio.stats().sources == 2u);
 	BOOST_TEST(audio.stats().voices == 1u);
 	play.stop();
 	frames(2);
 	BOOST_TEST(audio.stats().voices == 0u);
+	BOOST_TEST(audio.stats().music == 0u);
 }
 
 BOOST_AUTO_TEST_CASE(play_keeps_its_world_when_the_reload_rolls_back_to_the_previous_build)

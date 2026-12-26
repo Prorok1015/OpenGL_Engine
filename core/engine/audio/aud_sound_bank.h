@@ -50,6 +50,8 @@ namespace aud
 		void say_damaged(const res::tag& file);
 		// Decoded whole, in memory.
 		static std::size_t pcm_bytes_of(const clip_resource& clip);
+		// Decoded while it plays, by its desc and its length.
+		static bool is_streamed(const sound_desc& settings, const clip_resource& clip);
 
 		// Starts the load the first time.
 		sound& get(const res::tag& tag);
