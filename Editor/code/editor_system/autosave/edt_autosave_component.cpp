@@ -87,7 +87,7 @@ namespace
 			}
 		}
 		order.meta.saved_at = edt::autosave_time_now();
-		return edt::write_autosave_files(order.root, order.file, bytes, edt::autosave_meta_text(order.meta));
+		return edt::write_autosave_files(order.root, order.file, bytes, order.meta);
 	}
 
 	std::string run_write(write_order& order) noexcept

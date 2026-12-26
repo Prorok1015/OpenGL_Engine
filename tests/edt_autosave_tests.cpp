@@ -150,7 +150,12 @@ struct autosave_fixture : test_util::scene_env
 		});
 	}
 
-	fs::path file_of(std::string_view relative) const { return cache / fs::path(std::string(relative)); }
+	// The payload of the record `relative`: the one its meta names.
+	fs::path file_of(std::string_view relative) const
+	{
+		const auto meta = edt::parse_autosave_meta(read_file(meta_of(relative)));
+		return cache / fs::path(meta ? edt::autosave_payload_of(relative, *meta) : std::string(relative));
+	}
 	fs::path meta_of(std::string_view relative) const { return cache / fs::path(edt::autosave_meta_of(relative)); }
 	bool written(std::string_view relative) const { return fs::exists(file_of(relative)) && fs::exists(meta_of(relative)); }
 	bool nothing_at(std::string_view relative) const { return !fs::exists(file_of(relative)) && !fs::exists(meta_of(relative)); }
@@ -858,6 +863,69 @@ BOOST_AUTO_TEST_CASE(TheSettings_ParseClampAndRefuse)
 	const edt::autosave_settings round = edt::parse_autosave_settings(edt::serialize_autosave_settings({ .enabled = true, .interval_seconds = 90 })).settings;
 	BOOST_TEST(round.interval_seconds == 90);
 	BOOST_TEST(round.enabled);
+}
+
+BOOST_AUTO_TEST_CASE(AWriteCutShortAtAnyPointLeavesTheOldPairOrTheNewOne)
+{
+	using point = edt::autosave_write_point;
+	const auto bytes = [](std::string_view text) {
+		const auto* first = reinterpret_cast<const std::byte*>(text.data());
+		return std::vector<std::byte>(first, first + text.size());
+	};
+	const auto meta_for = [](const std::vector<std::byte>& payload) {
+		edt::autosave_meta meta;
+		meta.payload_size = payload.size();
+		meta.payload_sha256 = cmn::sha256_hex(payload);
+		return meta;
+	};
+	test_util::temp_dir root{ "edt_autosave_cut" };
+	const auto read_pair = [&root](const std::string& file) -> std::string {
+		const auto meta = edt::parse_autosave_meta(read_file(root.path() / edt::autosave_meta_of(file)));
+		if (!meta) return "no meta";
+		const std::string payload = read_file(root.path() / edt::autosave_payload_of(file, *meta));
+		const auto* first = reinterpret_cast<const std::byte*>(payload.data());
+		return cmn::sha256_hex(std::span<const std::byte>(first, payload.size())) == meta->payload_sha256 ? payload : "torn";
+	};
+	const auto files_in = [&root](const std::string& file) {
+		std::size_t count = 0;
+		for ([[maybe_unused]] const auto& entry : fs::directory_iterator((root.path() / file).parent_path())) ++count;
+		return count;
+	};
+	struct cut {};
+	const std::string session(32, 'a');
+	for (const std::string_view kind : { "scene", "data" }) {
+		const std::string file = edt::autosave_file_of(session, kind, res::tag::make("a.desc"));
+		const std::vector<std::byte> old_payload = bytes("old");
+		const std::vector<std::byte> new_payload = bytes("the new one");
+		BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, old_payload, meta_for(old_payload)), "");
+		for (const point at : { point::before_payload, point::before_meta, point::before_cleanup }) {
+			BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, old_payload, meta_for(old_payload)), "");
+			BOOST_CHECK_THROW(edt::write_autosave_files(root.path(), file, new_payload, meta_for(new_payload),
+				[at](point reached) { if (reached == at) throw cut{}; }), cut);
+			BOOST_CHECK_EQUAL(read_pair(file), at == point::before_cleanup ? "the new one" : "old");
+			BOOST_CHECK_LE(files_in(file), 3u);
+		}
+		BOOST_REQUIRE_EQUAL(edt::write_autosave_files(root.path(), file, new_payload, meta_for(new_payload)), "");
+		BOOST_CHECK_EQUAL(files_in(file), 2u);
+		BOOST_REQUIRE_EQUAL(edt::remove_autosave_files(root.path(), file), "");
+		BOOST_CHECK_EQUAL(files_in(file), 0u);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(ARecordOfTheOldFormatIsReplacedWhole_AndAnotherNameIsNotAPayload)
+{
+	BOOST_CHECK(edt::is_autosave_payload_of("a.desc", "a.desc"));
+	BOOST_CHECK(edt::is_autosave_payload_of("a.desc", "a.desc.0123456789abcdef"));
+	for (const char* other : { "a.desc.0123456789abcde", "a.desc.0123456789ABCDEF", "a.desc-0123456789abcdef",
+			"b.desc.0123456789abcdef", "a.desc.autosave.json", "../a.desc.0123456789abcdef" }) {
+		BOOST_CHECK_MESSAGE(!edt::is_autosave_payload_of("a.desc", other), other);
+	}
+	const auto old = edt::parse_autosave_meta(R"({"format":2,"source":"a.desc","kind":"data","generation":1,"saved_at":"t",
+		"session":"s","host":"h","payload_size":0,"payload_sha256":""})");
+	BOOST_REQUIRE(old.has_value());
+	BOOST_CHECK(old->payload.empty());
+	BOOST_CHECK(!edt::parse_autosave_meta(R"({"format":3,"source":"a.desc","kind":"data","generation":1,"saved_at":"t",
+		"session":"s","host":"h","payload_size":0,"payload_sha256":""})"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

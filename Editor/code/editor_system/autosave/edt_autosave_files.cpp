@@ -12,6 +12,9 @@
 #include <iterator>
 #include <exception>
 #include <format>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <random>
 #include <system_error>
 #include <vector>
@@ -34,7 +37,11 @@ namespace fs = std::filesystem;
 namespace
 {
 	// File names stay well below the 255 bytes most file systems allow, with room for the meta suffix and a temp name.
+	// A payload of format 3 is 17 longer and its temp file 22 more, still below 255.
 	constexpr std::size_t k_max_name = 160;
+	constexpr std::size_t k_payload_digits = 16;
+	constexpr std::size_t k_max_meta_bytes = 64 * 1024;
+	constexpr std::size_t k_max_entries = 4096;
 
 	std::string one_file_name(std::string_view path)
 	{
@@ -67,10 +74,15 @@ namespace
 		return out;
 	}
 
-	std::string temp_leaf_of(const fs::path& leaf)
+	std::uint64_t random_number()
 	{
 		thread_local std::mt19937_64 random{ std::random_device{}() };
-		return std::format(".{}.{:016x}.tmp", fs_paths::utf8_of(leaf.filename()), random());
+		return random();
+	}
+
+	std::string temp_leaf_of(const fs::path& leaf)
+	{
+		return std::format(".{}.{:016x}.tmp", fs_paths::utf8_of(leaf.filename()), random_number());
 	}
 
 	std::string write_one(platform::beneath::pinned_root& root, const fs::path& relative, std::span<const std::byte> data)
@@ -93,6 +105,56 @@ namespace
 			return {};
 		}
 		return platform::beneath::remove_beneath(root, relative.parent_path(), relative.filename(), true);
+	}
+
+	// A record is written and removed by one thread at a time: a removal of another's payload of the same record would
+	// leave its meta naming nothing. Per record, so a level written on the io lane holds nothing else up.
+	std::unique_lock<std::mutex> hold_record(const fs::path& cache_root, std::string_view file)
+	{
+		static std::mutex guard;
+		static std::map<std::string, std::unique_ptr<std::mutex>, std::less<>> records;
+		const std::string key = fs_paths::utf8_of(cache_root) + '|' + std::string(file);
+		std::mutex* record = nullptr;
+		{
+			const std::lock_guard lock(guard);
+			auto& slot = records[key];
+			if (!slot) slot = std::make_unique<std::mutex>();
+			record = slot.get();
+		}
+		return std::unique_lock{ *record };
+	}
+
+	// The name of the payload the meta of `file` on disk names; empty when no meta reads.
+	std::string named_payload(const fs::path& cache_root, std::string_view file)
+	{
+		const fs::path meta = fs_paths::path_from_utf8(edt::autosave_meta_of(file));
+		platform::beneath::read_request request;
+		request.root = cache_root;
+		request.folder = meta.parent_path();
+		request.leaf = meta.filename();
+		request.max_bytes = k_max_meta_bytes;
+		std::vector<std::byte> bytes;
+		if (platform::beneath::read_beneath(request, bytes).status != platform::beneath::read_status::ok) return {};
+		const std::optional<edt::autosave_meta> read = edt::parse_autosave_meta(
+			std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+		if (!read) return {};
+		const std::string_view leaf = edt::autosave_leaf_of(file);
+		if (read->payload.empty()) return std::string(leaf);
+		return edt::is_autosave_payload_of(leaf, read->payload) ? read->payload : std::string{};
+	}
+
+	// Every payload of the record but `keep`; the first that cannot be removed is told.
+	std::string remove_payloads(platform::beneath::pinned_root& root, const fs::path& folder, std::string_view leaf,
+		std::string_view keep)
+	{
+		const platform::beneath::list_result listed = platform::beneath::list_beneath(root, folder, k_max_entries);
+		std::string out;
+		for (const platform::beneath::listed_entry& entry : listed.entries) {
+			const std::string name = fs_paths::utf8_of(fs::path(entry.name));
+			if (name == keep || !edt::is_autosave_payload_of(leaf, name)) continue;
+			if (std::string error = remove_one(root, folder / fs_paths::path_from_utf8(name)); out.empty()) out = std::move(error);
+		}
+		return out;
 	}
 }
 
@@ -161,6 +223,7 @@ std::string edt::autosave_meta_text(const autosave_meta& meta)
 	root["host"] = meta.host;
 	root["payload_size"] = meta.payload_size;
 	root["payload_sha256"] = meta.payload_sha256;
+	if (!meta.payload.empty()) root["payload"] = meta.payload;
 	if (meta.source_size) {
 		root["source_size"] = *meta.source_size;
 		root["source_sha256"] = meta.source_sha256;
@@ -194,11 +257,15 @@ std::optional<edt::autosave_meta> edt::parse_autosave_meta(std::string_view text
 	const json::string* host = string_of("host");
 	const std::optional<std::uint64_t> payload_size = number_of("payload_size");
 	const json::string* payload_sha256 = string_of("payload_sha256");
-	if (!format || *format != static_cast<std::uint64_t>(k_autosave_format) || !source || !kind || !generation || !saved_at || !session || !host
+	const json::string* payload = string_of("payload");
+	const bool named = format && *format == static_cast<std::uint64_t>(k_autosave_meta_format);
+	if (!format || (!named && *format != static_cast<std::uint64_t>(k_autosave_format)) || (named && !payload) || !source || !kind || !generation || !saved_at || !session || !host
 		|| !payload_size || !payload_sha256) {
 		return std::nullopt;
 	}
 	autosave_meta meta;
+	meta.format = static_cast<int>(*format);
+	if (named) meta.payload = std::string(*payload);
 	meta.source = std::string(*source);
 	meta.kind = std::string(*kind);
 	meta.generation = *generation;
@@ -302,19 +369,51 @@ std::string edt::autosave_time_now()
 	return std::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()));
 }
 
-std::string edt::write_autosave_files(const fs::path& cache_root, std::string_view file, std::span<const std::byte> data,
-	std::string_view meta)
+bool edt::is_autosave_payload_of(std::string_view leaf, std::string_view name)
 {
+	if (name == leaf) return true;
+	if (name.size() != leaf.size() + 1 + k_payload_digits || !name.starts_with(leaf) || name[leaf.size()] != '.') return false;
+	return std::ranges::all_of(name.substr(leaf.size() + 1), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+std::string edt::autosave_payload_of(std::string_view file, const autosave_meta& meta)
+{
+	if (meta.payload.empty()) return std::string(file);
+	return std::string(file.substr(0, file.size() - autosave_leaf_of(file).size())) + meta.payload;
+}
+
+std::string edt::write_autosave_files(const fs::path& cache_root, std::string_view file, std::span<const std::byte> data,
+	autosave_meta meta, const std::function<void(autosave_write_point)>& hook)
+{
+	const auto held = hold_record(cache_root, file);
 	const fs::path relative = fs_paths::path_from_utf8(file);
 	platform::beneath::pinned_root root{ cache_root };
 	if (std::string error = platform::beneath::make_folders_beneath(root, relative.parent_path()); !error.empty()) {
 		return error;
 	}
-	if (std::string error = write_one(root, relative, data); !error.empty()) {
+	const std::string_view leaf = autosave_leaf_of(file);
+	// What the meta on disk names stays until the new meta is in place.
+	const std::string previous = named_payload(cache_root, file);
+	remove_payloads(root, relative.parent_path(), leaf, previous);
+
+	meta.format = k_autosave_meta_format;
+	meta.payload = std::format("{}.{:016x}", leaf, random_number());
+	const fs::path payload = relative.parent_path() / fs_paths::path_from_utf8(meta.payload);
+	if (hook) hook(autosave_write_point::before_payload);
+	if (std::string error = write_one(root, payload, data); !error.empty()) {
 		return error;
 	}
-	const auto* first = reinterpret_cast<const std::byte*>(meta.data());
-	return write_one(root, fs_paths::path_from_utf8(autosave_meta_of(file)), std::span<const std::byte>(first, meta.size()));
+	if (hook) hook(autosave_write_point::before_meta);
+	const std::string text = autosave_meta_text(meta);
+	const auto* first = reinterpret_cast<const std::byte*>(text.data());
+	if (std::string error = write_one(root, fs_paths::path_from_utf8(autosave_meta_of(file)),
+			std::span<const std::byte>(first, text.size())); !error.empty()) {
+		static_cast<void>(remove_one(root, payload));
+		return error;
+	}
+	if (hook) hook(autosave_write_point::before_cleanup);
+	remove_payloads(root, relative.parent_path(), leaf, meta.payload);
+	return {};
 }
 
 std::string edt::write_autosave_file(const fs::path& cache_root, std::string_view file, std::string_view text)
@@ -361,11 +460,12 @@ std::string edt::remove_autosave_tree(const fs::path& cache_root, std::string_vi
 std::string edt::remove_autosave_files(const fs::path& cache_root, std::string_view file)
 {
 	try {
+		const auto held = hold_record(cache_root, file);
 		platform::beneath::pinned_root root{ cache_root };
 		if (std::string error = remove_one(root, fs_paths::path_from_utf8(autosave_meta_of(file))); !error.empty()) {
 			return error;
 		}
-		return remove_one(root, fs_paths::path_from_utf8(file));
+		return remove_payloads(root, fs_paths::path_from_utf8(file).parent_path(), autosave_leaf_of(file), {});
 	} catch (const std::exception& error) {
 		return error.what();
 	} catch (...) {

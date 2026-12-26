@@ -446,7 +446,8 @@ struct recovery_fixture : test_util::scene_env
 	std::vector<std::byte> own_payload(std::string_view kind, std::string_view source) const
 	{
 		const std::string file = edt::autosave_file_of(autosave->session(), kind, source.empty() ? res::tag{} : res::tag::make(source));
-		return bytes_of(read_file(cache / file));
+		const std::optional<edt::autosave_meta> meta = edt::parse_autosave_meta(read_file(cache / edt::autosave_meta_of(file)));
+		return bytes_of(read_file(cache / (meta ? edt::autosave_payload_of(file, *meta) : file)));
 	}
 
 	std::optional<edt::autosave_meta> own_meta(std::string_view kind, std::string_view source) const
@@ -1829,8 +1830,9 @@ BOOST_AUTO_TEST_CASE(TheStringTablesAreAutosaved_RecoveredByTheNextRun_AndTheirR
 	BOOST_REQUIRE(restored != nullptr);
 	BOOST_TEST((restored->model().value("ru", "play", k_other_form) == "Mine"));
 	BOOST_TEST(!session_exists(crashed));
-	const fs::path own_strings = cache / edt::autosave_file_of(autosave->session(), "strings", manifest);
-	const fs::path own_data = cache / edt::autosave_file_of(autosave->session(), "data", res::tag::make("settings.desc"));
+	const fs::path own_strings = cache / edt::autosave_meta_of(edt::autosave_file_of(autosave->session(), "strings", manifest));
+	const fs::path own_data = cache / edt::autosave_meta_of(
+		edt::autosave_file_of(autosave->session(), "data", res::tag::make("settings.desc")));
 	BOOST_TEST(fs::exists(openable(own_strings)));
 	BOOST_TEST(fs::exists(openable(own_data)));
 
