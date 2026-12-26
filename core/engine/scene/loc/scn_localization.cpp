@@ -8,7 +8,7 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <set>
+#include <map>
 #include <utility>
 
 #ifdef _WIN32
@@ -20,6 +20,8 @@ namespace
 	CFG_VAR_DEF_STRING(cfg_language, std::string{ loc::k_language_setting }, "");
 
 	constexpr std::size_t k_logged_text_bytes = 120;
+	// Keys a generation logs; a project without its tables would otherwise fill the log with every key it has.
+	constexpr std::size_t k_logged_keys = 256;
 
 	std::string lower(std::string_view code)
 	{
@@ -104,9 +106,12 @@ struct loc::localization::impl {
 	// The language of the tables being loaded.
 	std::string next_language;
 	std::string setting_seen;
+	bool overridden = false;
+	// What an override shows: nullopt the setting, "" the system's language.
 	std::optional<std::string> override_code;
-	// The keys already logged in the generation `reported_generation`.
-	std::set<std::string, std::less<>> reported;
+	// The keys already logged in the generation `reported_generation`, a bit a problem.
+	std::map<std::string, std::uint8_t, std::less<>> reported;
+	bool reported_full = false;
 	std::uint64_t reported_generation = 0;
 	std::uint64_t generation = 0;
 	bool manifest_changed = true;
@@ -151,7 +156,7 @@ struct loc::localization::impl {
 
 	std::string chosen_language() const
 	{
-		const std::string& setting = override_code && !override_code->empty() ? *override_code : *cfg_language;
+		const std::string& setting = overridden && override_code ? *override_code : *cfg_language;
 		std::vector<std::string> codes;
 		for (const language_info& info : languages) codes.push_back(info.code);
 		if (auto match = match_language(setting.empty() ? system_language : setting, codes)) return std::move(*match);
@@ -167,9 +172,21 @@ struct loc::localization::impl {
 		if (reported_generation != generation) {
 			reported_generation = generation;
 			reported.clear();
+			reported_full = false;
 		}
-		if (reported.contains(key)) return;
-		reported.emplace(key);
+		const auto bit = static_cast<std::uint8_t>(1u << static_cast<unsigned>(problem));
+		auto found = reported.find(key);
+		if (found == reported.end()) {
+			if (reported.size() >= k_logged_keys) {
+				if (!std::exchange(reported_full, true)) {
+					egLOG_WARN("loc", "more than {} keys have a problem, the rest are not logged", k_logged_keys);
+				}
+				return;
+			}
+			found = reported.emplace(std::string{ key }, std::uint8_t{ 0 }).first;
+		}
+		if (found->second & bit) return;
+		found->second |= bit;
 		egLOG_WARN("loc", "'{}' ({}): {}", text_escape::escaped_text(key, k_logged_text_bytes), language, text_of(problem));
 	}
 
@@ -253,6 +270,12 @@ void loc::localization::update()
 		return;
 	}
 	if (!state.manifest.is_ready()) return;
+	if (state.manifest.get()->base.empty()) {
+		egLOG_ERROR("loc", "{} names no base language", state.manifest_tag.string());
+		state.manifest = {};
+		state.show_nothing();
+		return;
+	}
 	if (state.choose) state.request_tables();
 	if (state.loading) state.show_loaded_tables();
 }
@@ -277,8 +300,8 @@ bool loc::localization::set_language(std::string_view code)
 	if (!code.empty() && std::ranges::find(m_impl->languages, code, &language_info::code) == m_impl->languages.end()) {
 		return false;
 	}
-	if (m_impl->override_code) {
-		m_impl->override_code = code.empty() ? m_impl->system_language : std::string{ code };
+	if (m_impl->overridden) {
+		m_impl->override_code = std::string{ code };
 		m_impl->choose = true;
 		return true;
 	}
@@ -292,13 +315,15 @@ bool loc::localization::set_language(std::string_view code)
 
 void loc::localization::override_language(std::string_view code)
 {
-	m_impl->override_code = std::string{ code };
+	m_impl->overridden = true;
+	m_impl->override_code = code.empty() ? std::nullopt : std::optional<std::string>{ code };
 	m_impl->choose = true;
 }
 
 void loc::localization::end_override()
 {
-	if (!m_impl->override_code) return;
+	if (!m_impl->overridden) return;
+	m_impl->overridden = false;
 	m_impl->override_code.reset();
 	m_impl->choose = true;
 }
@@ -313,7 +338,9 @@ bool loc::localization::settled() const
 
 bool loc::localization::first_language_pending() const
 {
-	return m_impl->language.empty() && m_impl->manifest.is_valid();
+	const impl& state = *m_impl;
+	if (!state.language.empty() || !state.manifest.is_valid() || state.manifest.has_error()) return false;
+	return !state.manifest.is_ready() || state.choose || state.loading;
 }
 
 void loc::localization::set_save(std::function<void()> save)

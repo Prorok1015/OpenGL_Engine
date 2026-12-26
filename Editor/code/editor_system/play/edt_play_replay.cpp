@@ -18,9 +18,6 @@ namespace fs = std::filesystem;
 
 namespace
 {
-	// How long a replay waits for the tables of its language before it starts without them.
-	constexpr std::chrono::seconds k_language_patience{ 10 };
-
 	constexpr int k_names_tried = 100;
 
 	fs::path new_recording_path(const fs::path& folder)
@@ -237,10 +234,14 @@ void edt::play_replay::begin_replay()
 		start_play();
 		return;
 	}
-	const auto deadline = std::chrono::steady_clock::now() + k_language_patience;
+	const auto deadline = std::chrono::steady_clock::now() + m_ports.language_patience;
 	m_ports.each_frame("replay.language", [this, deadline, serial = m_serial, alive = std::weak_ptr<int>(m_alive)] {
 		if (alive.expired() || serial != m_serial || m_state.at != phase::loading) return false;
-		if (!m_ports.language_settled() && std::chrono::steady_clock::now() < deadline) return true;
+		if (!m_ports.language_settled()) {
+			if (std::chrono::steady_clock::now() < deadline) return true;
+			m_state.warnings.push_back("the string tables of the recording's language did not load, it starts without them");
+			egLOG_WARN("replay", "{}", m_state.warnings.back());
+		}
 		start_play();
 		return false;
 	});

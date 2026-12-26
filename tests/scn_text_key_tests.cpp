@@ -4,6 +4,7 @@
 
 #include <snk/common/mem_allocator.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/desc/desc_schema_ops.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/ecs/ecs_system_plan.hpp>
 #include <snk/scene/scn_localization.h>
@@ -192,6 +193,45 @@ BOOST_FIXTURE_TEST_CASE(AnOverrideOfOneArgument_ThroughNestedPrefabs_LeavesTheOt
 		BOOST_CHECK(key.args.values[1] == (loc::argument{ "name", std::string("Ann") }));
 	}
 	BOOST_CHECK_EQUAL(keys, 1u);
+}
+
+BOOST_FIXTURE_TEST_CASE(ATextWithAKeyIsBlankWhileTheFirstTablesLoad, text_key_fixture)
+{
+	const res::tag table = tag_of("ui.en.strings.desc");
+	ram->hold(table);
+	rs->signal_changed(table);
+	loc::localization late(*rs, tag_of("localization.desc"), "en");
+	ecs::system_factory systems;
+	scn::init_localize_text_system(systems, late);
+	const std::vector<std::string> names{ "scn::localize_text" };
+	const ecs::system_plan plan = ecs::build_system_plan(systems.registry(), names, { .validate_access = false });
+	entt::registry reg;
+	ecs::runtime_context context{ .current_registry = reg };
+	const entt::entity label = reg.create();
+	reg.emplace<scn::text_key>(label, cards(1));
+
+	for (int frame = 0; frame < 3; ++frame) {
+		late.update();
+		pump();
+	}
+	BOOST_REQUIRE(late.first_language_pending());
+	for (const auto& phase : plan.phases) {
+		for (const auto& node : phase.nodes) node(context);
+	}
+	BOOST_REQUIRE(reg.all_of<scn::localized_text>(label));
+	BOOST_CHECK(reg.get<scn::localized_text>(label).text.empty());
+	ram->release(table);
+}
+
+BOOST_FIXTURE_TEST_CASE(AnEditOfOneArgumentIsAChangeOfThatArgumentAlone, text_key_fixture)
+{
+	const desc::type_schema* schema = descs->find_schema("text_key_desc");
+	BOOST_REQUIRE(schema);
+	const json::value before = json::parse(R"({ "key": "cards", "args": { "count": 1, "name": "Ann" } })");
+	const json::value after = json::parse(R"({ "key": "cards", "args": { "count": 2, "name": "Ann" } })");
+	const std::vector<desc::json_change> changes = desc::diff(*schema, before, after, &descs->schemas());
+	BOOST_REQUIRE_EQUAL(changes.size(), 1u);
+	BOOST_CHECK_EQUAL(changes.front().pointer, "/args/count");
 }
 
 BOOST_AUTO_TEST_CASE(TheArgumentsAreReadInTheOrderOfTheirNames_AndSavedWithWhatTheyCannotRead)

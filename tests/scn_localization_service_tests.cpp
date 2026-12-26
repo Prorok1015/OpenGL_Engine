@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/scene/scn_localization.h>
 
@@ -163,6 +164,47 @@ BOOST_FIXTURE_TEST_CASE(AManifestMadeWhileTheServiceRunsIsTakenWithoutARestart, 
 	settle(service);
 	BOOST_CHECK_EQUAL(service.language(), "ru");
 	BOOST_CHECK_EQUAL(text_of(service, "play"), "Играть");
+}
+
+BOOST_FIXTURE_TEST_CASE(AProblemOfAKeyIsLoggedOnceAGeneration_AndEachKindApart, localization_fixture)
+{
+	std::atomic<int> warnings{ 0 };
+	loc::localization service(*rs, put_project(), "en");
+	settle(service);
+	const auto sink = engine::add_log_sink([&warnings](std::string_view category, engine::log_level level, std::string_view) {
+		if (level == engine::log_level::warn && category == "loc") ++warnings;
+	});
+	std::string out;
+	service.format(out, "menu.none");
+	service.format(out, "menu.none");
+	BOOST_CHECK_EQUAL(warnings.load(), 1);
+
+	for (int i = 0; i < 300; ++i) service.format(out, "menu." + std::to_string(i));
+	BOOST_CHECK_EQUAL(warnings.load(), 257);
+}
+
+BOOST_FIXTURE_TEST_CASE(AManifestWithoutABaseShowsNothingAndIsNotWaitedFor, localization_fixture)
+{
+	const res::tag manifest = put("localization.desc",
+		R"({ "__type": "localization_desc", "base": "", "languages": [] })");
+	loc::localization service(*rs, manifest, "en");
+	settle(service);
+	BOOST_CHECK(service.language().empty());
+	BOOST_CHECK(!service.first_language_pending());
+	BOOST_CHECK(service.settled());
+}
+
+BOOST_FIXTURE_TEST_CASE(UnderAnOverrideNoLanguageIsTheSystems_NotThePlayersSetting, localization_fixture)
+{
+	const res::tag manifest = put_project();
+	cfg::set_variable(loc::k_language_setting, "ru");
+	loc::localization service(*rs, manifest, "");
+	service.override_language("ru");
+	settle(service);
+	BOOST_REQUIRE_EQUAL(service.language(), "ru");
+	BOOST_REQUIRE(service.set_language(""));
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "en");
 }
 
 BOOST_FIXTURE_TEST_CASE(AProjectWithoutAManifestHasNoLanguage, localization_fixture)

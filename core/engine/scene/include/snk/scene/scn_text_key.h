@@ -49,7 +49,7 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<scn::text_key_desc> = attrs(
 		f("key").tooltip("The key of the string in the string tables"),
-		f("args").kind(field_kind::custom).keyed().optional().tooltip("Name to a string or a number, for {name} in the string; count chooses the plural form"));
+		f("args").kind(field_kind::custom).keyed().free_json().optional().tooltip("Name to a string or a number, for {name} in the string; count chooses the plural form"));
 }
 
 namespace ecs

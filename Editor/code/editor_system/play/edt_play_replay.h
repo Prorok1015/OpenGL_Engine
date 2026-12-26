@@ -54,6 +54,8 @@ namespace edt
 			std::function<bool()> language_settled;
 			std::function<bool(const std::string& code)> has_language;
 			std::filesystem::path project_root;
+			// How long a replay waits for the tables of its language before it starts without them.
+			std::chrono::milliseconds language_patience{ 10000 };
 		};
 
 		enum class phase : std::uint8_t { none, loading, running, matched, diverged, stuck, stopped, refused };
