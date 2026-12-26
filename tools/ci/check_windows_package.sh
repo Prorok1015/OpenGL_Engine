@@ -258,13 +258,26 @@ PY
 # New Project stamps the engine's version and the editor gives the files their ids (EdtNewProjectCookTests); a copy of the
 # template gets both from the migration, which reads the types of the built module.
 (cd "${game_project}/code" && cmake --preset debuggame && cmake --build --preset debuggame)
+# As a person starts it by a double click: no --config, another working directory (the engine's folder is then an absolute
+# path with ".."), and no developer shell: the editor finds Visual Studio, CMake and its own SDK itself.
+elsewhere="${work}/elsewhere"
+mkdir -p "$elsewhere"
+as_a_person() {
+	local name keep=()
+	for name in SYSTEMROOT SystemRoot SYSTEMDRIVE SystemDrive WINDIR windir COMSPEC ComSpec PATHEXT TEMP TMP USERNAME USERPROFILE APPDATA \
+		LOCALAPPDATA PROGRAMDATA ProgramData ALLUSERSPROFILE PUBLIC PROGRAMFILES ProgramFiles 'ProgramFiles(x86)' ProgramW6432 \
+		COMMONPROGRAMFILES CommonProgramFiles 'CommonProgramFiles(x86)' CommonProgramW6432 NUMBER_OF_PROCESSORS PROCESSOR_ARCHITECTURE OS; do
+		if printenv "$name" > /dev/null; then keep+=("${name}=$(printenv "$name")"); fi
+	done
+	env -i "${keep[@]}" "PATH=/c/Windows/System32:/c/Windows:/c/Windows/System32/Wbem:/c/Windows/System32/WindowsPowerShell/v1.0" "$@"
+}
 rc=0
-(cd "$root" && timeout 300 bin/editor.exe --config config/editor.cfg --headless --project "$game_project" \
+(cd "$elsewhere" && as_a_person /usr/bin/timeout 300 "${root}/bin/editor.exe" --headless --project "$game_project" \
 	--trust-project --migrate > "${work}/package_migrate.stdout" 2> "${work}/package_migrate.stderr") || rc=$?
 tail -40 "${work}/package_migrate.stderr"
 if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --migrate exited with ${rc}"; exit 1; fi
 rc=0
-(cd "$root" && timeout 1800 bin/editor.exe --config config/editor.cfg --headless --project "$game_project" \
+(cd "$elsewhere" && as_a_person /usr/bin/timeout 1800 "${root}/bin/editor.exe" --headless --project "$game_project" \
 	--trust-project --package > "${work}/package.stdout" 2> "${work}/package.stderr") || rc=$?
 tail -60 "${work}/package.stderr"
 if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --package exited with ${rc}"; exit 1; fi
