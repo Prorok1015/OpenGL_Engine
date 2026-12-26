@@ -21,26 +21,30 @@ jobs:
       - name: Install Linux packages
         uses: ./.github/actions/apt-install
         with:
-          packages: xvfb libgl1-mesa-dri libgl1 xdotool imagemagick
+          packages: xvfb libgl1-mesa-dri libgl1 xdotool imagemagick x11-xserver-utils
 
       - uses: actions/download-artifact@v4
         with:
           name: snake-linux-x64-Release
-          run-id: 51880528651
+          run-id: 51888532650
           github-token: ${{ github.token }}
 
       - name: Take the pictures
         run: |
           tar xzf snake-linux-x64-Release.tar.gz
           cat Snake/main/COMMIT
-          CLICKS="" LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1920x1080x24 -noreset -nolisten tcp" \
-            python3 shots/timeline_shots.py Snake/main "$RUNNER_TEMP/shots_out"
+          export LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0
+          for dpi in 96 144; do
+            CLICKS="" xvfb-run -a -s "-screen 0 1920x1080x24 -noreset -nolisten tcp" \
+              bash -c 'echo "Xft.dpi: $0" | xrdb -merge && python3 shots/timeline_shots.py Snake/main "$RUNNER_TEMP/shots_out/$0"' $dpi || failed=1
+          done
+          test -z "${failed:-}"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: timeline-shots
           path: |
-            ${{ runner.temp }}/shots_out/*.png
-            ${{ runner.temp }}/shots_out/*.log
+            ${{ runner.temp }}/shots_out/*/*.png
+            ${{ runner.temp }}/shots_out/*/*.log
           if-no-files-found: warn

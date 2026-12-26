@@ -81,7 +81,11 @@ def main():
                                           "clientInfo": {"name": "timeline_shots", "version": "1"}})
         session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         time.sleep(15)
-        subprocess.run(["xdotool", "mousemove", "744", "960"], check=True)
+        files = probed("levels")
+        if not files:
+            shot("0_no_item")
+            raise SmokeFailure("the asset browser drew no folder")
+        subprocess.run(["xdotool", "mousemove", str(files[0]), str(files[1])], check=True)
         time.sleep(0.5)
         for _ in range(30):
             subprocess.run(["xdotool", "click", "5"], check=True)
