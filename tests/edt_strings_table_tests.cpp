@@ -1,8 +1,10 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
+#include "test_inspector_window.hpp"
 #include "controller/edt_desc_file_commands.h"
 #include "localization/edt_strings_document.h"
+#include "localization/edt_strings_panel.h"
 
 #include <snk/resource/res_system.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
@@ -13,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 
 namespace
 {
@@ -79,6 +82,60 @@ namespace
 		test_util::temp_dir dir{ "edt_strings_table" };
 		const std::filesystem::path res_root = dir.path() / "res";
 		res::tag elsewhere;
+	};
+
+	// The window of a document, driven by a mouse and a keyboard at the places its cells report.
+	struct panel_driver
+	{
+		explicit panel_driver(edt::strings_document& document)
+			: panel({ .document = [&document] { return &document; }, .open = [] { return std::string{}; }, .save = [] {},
+				.overwrite = [] {}, .reload = [] {}, .close = [] {}, .show_manifest = [] {},
+				.on_cell = [this](const std::string& cell, float x, float y) { cells[cell] = ImVec2(x, y); } })
+		{
+			frames(3);
+		}
+
+		void frames(int count)
+		{
+			for (int i = 0; i < count; ++i) {
+				imgui.frame([this] {
+					ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+					ImGui::SetNextWindowSize(ImVec2(800.f, 600.f));
+					panel.render();
+				});
+			}
+		}
+
+		void click(const std::string& cell)
+		{
+			BOOST_REQUIRE_MESSAGE(cells.contains(cell), cell);
+			ImGuiIO& io = ImGui::GetIO();
+			const ImVec2 at = cells.at(cell);
+			io.AddMousePosEvent(at.x, at.y);
+			frames(1);
+			io.AddMouseButtonEvent(0, true);
+			frames(1);
+			io.AddMouseButtonEvent(0, false);
+			frames(3);
+		}
+
+		void type(const char* text)
+		{
+			ImGui::GetIO().AddInputCharactersUTF8(text);
+			frames(2);
+		}
+
+		void press(ImGuiKey key)
+		{
+			ImGui::GetIO().AddKeyEvent(key, true);
+			frames(1);
+			ImGui::GetIO().AddKeyEvent(key, false);
+			frames(2);
+		}
+
+		test_util::imgui_ctx imgui;
+		std::map<std::string, ImVec2> cells;
+		edt::strings_panel panel;
 	};
 }
 
@@ -181,6 +238,49 @@ BOOST_FIXTURE_TEST_CASE(ASaveWritesTheChangedTable_AndNotOverAChangeOnDisk, docu
 	BOOST_CHECK(read_text(russian).find("Старт") != std::string::npos);
 	BOOST_CHECK(document.overwrite().saved);
 	BOOST_CHECK(read_text(russian).find("Старт") == std::string::npos);
+}
+
+BOOST_FIXTURE_TEST_CASE(WhatIsTypedInACellIsOfTheDocument_UntilEscTakesItBack, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	panel_driver driver(document);
+
+	driver.click("play/ru/3");
+	driver.type("Play it");
+	BOOST_CHECK(document.is_dirty());
+	BOOST_CHECK(document.has_unsaved(res::tag{ "res://locale/ui.ru.strings.desc" }));
+	BOOST_CHECK(document.model().value("ru", "play", k_other) == "Play it");
+	BOOST_CHECK(document.undo());
+	BOOST_CHECK(!document.is_dirty());
+
+	driver.frames(2);
+	driver.click("play/ru/3");
+	driver.type("Start");
+	driver.press(ImGuiKey_Escape);
+	BOOST_CHECK(!document.is_dirty());
+	BOOST_CHECK(!document.model().value("ru", "play", k_other));
+}
+
+BOOST_FIXTURE_TEST_CASE(ASaveFromAnOpenCellWritesIt_AndAMoveToAnotherCellKeepsEachText, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	panel_driver driver(document);
+
+	driver.click("play/ru/3");
+	driver.type("One");
+	driver.click("play/en/3");
+	BOOST_CHECK(document.model().value("ru", "play", k_other) == "One");
+	BOOST_CHECK(document.model().value("en", "play", k_other) == "Play");
+
+	driver.click("play/ru/3");
+	driver.press(ImGuiKey_End);
+	driver.type(" two");
+	BOOST_REQUIRE(document.save().saved);
+	BOOST_CHECK(read_text(res_root / "locale" / "ui.ru.strings.desc").find("two") != std::string::npos);
+	driver.frames(2);
+	BOOST_CHECK(!document.is_dirty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

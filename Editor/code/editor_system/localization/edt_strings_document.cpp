@@ -30,6 +30,7 @@ std::string edt::strings_document::reload()
 		return why;
 	}
 	unwatch();
+	m_typed.reset();
 	m_model.load(std::move(project), std::move(read_only));
 	watch();
 	m_disk_changed = false;
@@ -70,12 +71,36 @@ void edt::strings_document::tick()
 	const bool manifest = std::exchange(m_manifest_changed, false);
 	// A save of its own is told too: only what differs from what was read or written counts.
 	if (!(std::exchange(m_disk_changed, false) && differs_from_disk()) && !manifest) return;
-	if (!m_model.dirty()) {
+	if (!is_dirty()) {
 		if (const std::string why = reload(); !why.empty()) egLOG_WARN("editor", "the string tables were not read again: {}", why);
 		return;
 	}
 	m_conflicted = true;
 	changed();
+}
+
+void edt::strings_document::type(std::string_view language, const std::string& key, std::size_t form, const std::string& text)
+{
+	if (m_typed && (m_typed->language != language || m_typed->key != key || m_typed->form != form)) flush();
+	m_typed = typed_cell{ std::string(language), key, form, text };
+}
+
+bool edt::strings_document::typed_differs() const
+{
+	return m_typed && m_model.value(m_typed->language, m_typed->key, m_typed->form).value_or(std::string{}) != m_typed->text;
+}
+
+std::string edt::strings_document::flush()
+{
+	const bool differs = typed_differs();
+	const std::optional<typed_cell> typed = std::exchange(m_typed, std::nullopt);
+	return differs ? set(typed->language, typed->key, typed->form, typed->text) : std::string{};
+}
+
+bool edt::strings_document::has_unsaved(const res::tag& file)
+{
+	flush();
+	return m_model.dirty(file);
 }
 
 std::string edt::strings_document::set(std::string_view language, const std::string& key, std::size_t form, const std::string& text)
@@ -88,6 +113,7 @@ std::string edt::strings_document::set(std::string_view language, const std::str
 std::string edt::strings_document::add_key(const std::string& key, const std::string& base_text, bool plural,
 	const res::tag& table)
 {
+	flush();
 	std::string why = m_model.add_key(key, base_text, plural, table);
 	if (why.empty()) changed();
 	return why;
@@ -95,6 +121,7 @@ std::string edt::strings_document::add_key(const std::string& key, const std::st
 
 bool edt::strings_document::undo()
 {
+	flush();
 	if (!m_model.undo()) return false;
 	changed();
 	return true;
@@ -102,6 +129,7 @@ bool edt::strings_document::undo()
 
 bool edt::strings_document::redo()
 {
+	flush();
 	if (!m_model.redo()) return false;
 	changed();
 	return true;
@@ -109,7 +137,7 @@ bool edt::strings_document::redo()
 
 std::optional<edt::history_entry> edt::strings_document::next_undo_entry() const
 {
-	const std::string label = m_model.undo_label();
+	const std::string label = typed_differs() ? std::format("{} ({})", m_typed->key, m_typed->language) : m_model.undo_label();
 	return label.empty() ? std::nullopt : std::optional<history_entry>{ { label, cmd::origin::ui() } };
 }
 
@@ -127,6 +155,7 @@ void edt::strings_document::changed()
 
 edt::save_result edt::strings_document::write(bool over)
 {
+	if (const std::string why = flush(); !why.empty()) return save_result::failure(why);
 	const desc_file_layout layout = m_ports.layout();
 	if (layout.write_blocker) {
 		if (const std::optional<std::string> why = layout.write_blocker()) return save_result::failure(*why);

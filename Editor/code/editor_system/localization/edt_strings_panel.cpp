@@ -12,6 +12,7 @@
 #include <cfloat>
 #include <cctype>
 #include <format>
+#include <utility>
 
 namespace
 {
@@ -39,8 +40,17 @@ edt::strings_panel::strings_panel(ports from)
 {
 }
 
+void edt::strings_panel::end_edit()
+{
+	if (!std::exchange(m_editing, false)) return;
+	if (strings_document* document = m_ports.document()) {
+		if (std::string why = document->flush(); !why.empty()) m_problem = std::move(why);
+	}
+}
+
 void edt::strings_panel::on_hidden()
 {
+	end_edit();
 	if (!is_open() && m_ports.document()) m_ports.close();
 }
 
@@ -52,9 +62,13 @@ void edt::strings_panel::on_render()
 		if (!m_problem.empty()) ImGui::TextWrapped("%s", m_problem.c_str());
 		return;
 	}
+	if (m_editing && m_edit.generation != document->generation()) m_editing = false;
 	draw_toolbar(*document);
 	if (m_stale || m_built_generation != document->generation()) rebuild(*document);
+	m_edit.drawn = false;
 	draw_table(*document);
+	// A filter or a fold took the row away.
+	if (m_editing && !m_edit.drawn) end_edit();
 }
 
 void edt::strings_panel::draw_toolbar(strings_document& document)
@@ -77,7 +91,7 @@ void edt::strings_panel::draw_toolbar(strings_document& document)
 	ImGui::SameLine();
 	ImGui::SetNextItemWidth(edt::em(220.0f));
 	if (ImGui::InputTextWithHint("##search", "search keys and strings", &m_search)) m_stale = true;
-	ImGui::TextDisabled("The text in the scene changes after Save.");
+	ImGui::TextDisabled("The text in the scene changes after Save. Edits here are not autosaved.");
 
 	if (document.conflicted()) {
 		ImGui::TextColored(colors().warning, "A string table changed on disk.");
@@ -228,27 +242,40 @@ void edt::strings_panel::draw_cell(strings_document& document, const row& shown,
 		const std::optional<std::string> text = model.value(language, shown.key, shown.form);
 		ImGui::TextDisabled("%s", text ? one_line(*text).c_str() : "-");
 	} else if (m_editing && m_edit.key == shown.key && m_edit.language == language && m_edit.form == shown.form) {
-		if (m_edit.focus) ImGui::SetKeyboardFocusHere();
-		m_edit.focus = false;
+		m_edit.drawn = true;
+		ImGui::PushID(m_session);
+		const bool focusing = std::exchange(m_edit.focus, false);
+		if (focusing) ImGui::SetKeyboardFocusHere();
 		// Enter is a new line, Ctrl+Enter and leaving the field take the text, Esc drops it.
-		ImGui::InputTextMultiline("##edit", &m_edit.text, ImVec2(-FLT_MIN, ImGui::GetFrameHeight()));
-		if (ImGui::IsItemDeactivated()) {
+		const bool typed = ImGui::InputTextMultiline("##edit", &m_edit.text, ImVec2(-FLT_MIN, ImGui::GetFrameHeight()));
+		const bool dropped = ImGui::IsKeyPressed(ImGuiKey_Escape) && (ImGui::IsItemActive() || ImGui::IsItemDeactivated());
+		if (dropped) {
+			document.drop_typed();
 			m_editing = false;
-			if (ImGui::IsItemDeactivatedAfterEdit()) {
-				m_problem = document.set(language, shown.key, shown.form, m_edit.text);
-			}
+		} else {
+			if (typed) document.type(language, shown.key, shown.form, m_edit.text);
+			if (!focusing && ImGui::IsItemDeactivated()) end_edit();
 		}
+		ImGui::PopID();
 	} else {
 		const std::optional<std::string> text = model.value(language, shown.key, shown.form);
 		const bool mismatched = model.mismatched(language, shown.key, shown.form);
 		if (mismatched) ImGui::PushStyleColor(ImGuiCol_Text, colors().warning);
 		else if (!text) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 		if (ImGui::Selectable(text ? std::format("{}##value", one_line(*text)).c_str() : "-##value")) {
-			m_edit = { shown.key, language, shown.form, text.value_or(""), true };
+			const std::string key = shown.key;
+			end_edit();
+			m_edit = { key, language, shown.form, model.value(language, key, shown.form).value_or(""), true, document.generation(), true };
 			m_editing = true;
+			++m_session;
 		}
 		if (mismatched || !text) ImGui::PopStyleColor();
 		if (mismatched && ImGui::IsItemHovered()) ImGui::SetTooltip("Its {names} are not the ones of the base string");
+	}
+	if (m_ports.on_cell) {
+		const ImVec2 min = ImGui::GetItemRectMin();
+		m_ports.on_cell(std::format("{}/{}/{}", shown.key, language, shown.form), min.x + edt::em(10.0f),
+			min.y + ImGui::GetFrameHeight() * 0.5f);
 	}
 	ImGui::PopID();
 }

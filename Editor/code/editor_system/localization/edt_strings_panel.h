@@ -2,6 +2,7 @@
 #include <snk/editor/edt_panel_base.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <set>
 #include <string>
@@ -26,6 +27,8 @@ namespace edt
 			std::function<void()> reload;
 			std::function<void()> close;
 			std::function<void()> show_manifest;
+			// Where a cell was drawn, by "key/language/form", for a test that clicks it; null: nobody asks.
+			std::function<void(const std::string& cell, float x, float y)> on_cell = {};
 		};
 
 		explicit strings_panel(ports from);
@@ -50,7 +53,12 @@ namespace edt
 			std::size_t form = 0;
 			std::string text;
 			bool focus = true;
+			// Of the document when the field opened: another one means the cell was taken in or changed under it.
+			std::uint64_t generation = 0;
+			bool drawn = false;
 		};
+
+		void end_edit();
 
 		void draw_toolbar(strings_document& document);
 		void draw_add_key(strings_document& document);
@@ -67,6 +75,8 @@ namespace edt
 		bool m_missing_only = false;
 		cell m_edit;
 		bool m_editing = false;
+		// An id a field: what ImGui keeps of one goes to no other.
+		int m_session = 0;
 		std::uint64_t m_built_generation = 0;
 		bool m_stale = true;
 		std::string m_problem;

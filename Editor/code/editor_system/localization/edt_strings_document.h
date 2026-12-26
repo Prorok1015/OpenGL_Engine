@@ -38,6 +38,13 @@ namespace edt
 		std::string reload();
 		const strings_model& model() const { return m_model; }
 		std::string set(std::string_view language, const std::string& key, std::size_t form, const std::string& text);
+		// What the open cell holds, told at every change of it. It is part of the document from then on: save, undo, redo
+		// and the questions of unsaved edits take it in first, whether or not the field was left.
+		void type(std::string_view language, const std::string& key, std::size_t form, const std::string& text);
+		// Records what was typed as an edit. Empty, or why it was refused (it is dropped then).
+		std::string flush();
+		// The typing is taken back (Esc).
+		void drop_typed() { m_typed.reset(); }
 		std::string add_key(const std::string& key, const std::string& base_text, bool plural, const res::tag& table);
 		// Writes over a table that changed on disk since it was read.
 		save_result overwrite() { return write(true); }
@@ -49,7 +56,9 @@ namespace edt
 		std::string_view kind() const override { return "strings"; }
 		const std::string& title() const override { return m_title; }
 		const res::tag& source() const override { return m_manifest; }
-		bool is_dirty() const override { return m_model.dirty(); }
+		bool is_dirty() const override { return m_model.dirty() || typed_differs(); }
+		// The file has edits that are not saved, the typing taken in.
+		bool has_unsaved(const res::tag& file);
 		std::uint64_t generation() const override { return m_generation; }
 		bool can_save() const override { return true; }
 		save_result save() override { return write(false); }
@@ -60,6 +69,15 @@ namespace edt
 		void bind_events(editor_events* events) override { m_events = events; }
 
 	private:
+		struct typed_cell
+		{
+			std::string language;
+			std::string key;
+			std::size_t form = 0;
+			std::string text;
+		};
+
+		bool typed_differs() const;
 		save_result write(bool over);
 		void changed();
 		void watch();
@@ -68,6 +86,7 @@ namespace edt
 
 		ports m_ports;
 		strings_model m_model;
+		std::optional<typed_cell> m_typed;
 		res::tag m_manifest;
 		std::string m_title = "Strings";
 		std::vector<res::tag> m_watched;

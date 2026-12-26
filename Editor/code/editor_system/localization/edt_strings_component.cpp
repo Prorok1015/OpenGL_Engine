@@ -145,8 +145,8 @@ void edt::strings_component::drop_dirty()
 
 bool edt::strings_component::has_unsaved(const res::tag& file) const
 {
-	const strings_document* open_document = document();
-	return open_document && open_document->model().dirty(file);
+	strings_document* open_document = document();
+	return open_document && open_document->has_unsaved(file);
 }
 
 void edt::strings_component::report(const std::string& why) const
