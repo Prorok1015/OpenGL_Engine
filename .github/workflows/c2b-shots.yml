@@ -1,0 +1,429 @@
+name: C2b pictures
+
+# Branch wip/1474-c2b-tests only, never merged: every picture step of the visual smoke for one commit; a difference with a reference does not
+# stop the next step (refs #1474).
+on:
+  push:
+    branches: [wip/1474-c2b-tests]
+    paths: [.github/workflows/c2b-shots.yml]
+
+permissions:
+  contents: read
+
+env:
+  TEST_SHA: 98cafac89c19e834882c99b632b4d99e7b657224
+
+jobs:
+  editor-smoke:
+    name: Editor visual smoke (Linux)
+    runs-on: ubuntu-latest
+
+    env:
+      SNK_SMOKE_MAX_DIFF_PCT: 100
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      EDITOR_BIN: ${{ github.workspace }}/build/ci-linux-gcc-debug/Editor/editor
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TEST_SHA }}
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick
+
+      # Own ccache key; the preset is the one the removed Linux GCC Debug build job used.
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-debug
+
+      - name: Cache FetchContent (Boost)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FC_DIR }}
+          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Configure
+        run: cmake --preset ci-linux-gcc-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+
+      - name: Build editor
+        run: cmake --build build/ci-linux-gcc-debug --target editor --parallel
+
+      - name: Compiler cache statistics
+        if: always()
+        run: ccache -s
+
+      # #403: a non-interactive run (-n) refuses a project of another engine version before any window opens and
+      # exits with code 3. timeout turns a hang (waiting on a dialog nobody answers) into a failed step, not a stuck job.
+      - name: Non-interactive run refuses a newer project (exit 3)
+        run: |
+          mkdir -p headless_out/non_interactive
+          log=headless_out/non_interactive/editor.log
+          rc=0
+          timeout 60 "$EDITOR_BIN" --config Editor/config/editor.cfg --project tests/data/projects/newer_engine -n >"$log" 2>&1 || rc=$?
+          tail -20 "$log"
+          if [ "$rc" -ne 3 ]; then echo "expected exit code 3, got $rc (124 = timed out)"; exit 1; fi
+          grep -q "a non-interactive run does not ask" "$log"
+
+      # #452: --headless runs with no display at all (no Xvfb, DISPLAY unset): a null window, the null renderer, no
+      # panels. stdout stays empty (it is reserved for a protocol), the log goes to stderr. The level load is async and
+      # logs nothing else on success: editor/exit_after_level_loaded ends the run with 0 once "level loaded" is logged,
+      # app/exit_after_frames is only the cap (reaching it means the level never loaded). "level loaded" waits for the
+      # loads the level started (#669, up to scene/level_settle_seconds = 10 s): at 1000 fps the cap is >= 20 s, still
+      # before the timeout. Without --project the run
+      # is a project error (exit 2).
+      - name: Headless run (no display)
+        run: |
+          mkdir -p headless_out/headless
+          out=headless_out/headless/stdout.txt
+          err=headless_out/headless/stderr.log
+          rc=0
+          env -u DISPLAY -u WAYLAND_DISPLAY timeout 120 "$EDITOR_BIN" --config Editor/config/editor.cfg --headless \
+            --project projects/sandbox --set editor/startup_level levels/smoke_level.desc \
+            editor/exit_after_level_loaded true app/exit_after_frames 20000 app/headless_target_fps 1000 \
+            >"$out" 2>"$err" || rc=$?
+          tail -20 "$err"
+          if [ "$rc" -ne 0 ]; then echo "expected exit code 0, got $rc (124 = timed out)"; exit 1; fi
+          if [ -s "$out" ]; then echo "::error::stdout is not empty:"; head -20 "$out"; exit 1; fi
+          grep -q "headless: no display; agent actions run without a human" "$err"
+          if ! grep -q "level loaded: .*smoke_level.desc" "$err"; then
+            echo "::error::the startup level did not load (exit_after_frames cap reached?)"; exit 1
+          fi
+          grep -q "exit after the level loaded" "$err"
+          if grep -q "loads still pending after" "$err"; then echo "::error::the startup level did not settle (#669)"; exit 1; fi
+          # #591: the positive control of the game host's checks (it must log neither).
+          grep -q "watching files under" "$err"
+          grep -q "level '.*smoke_level.desc' watched for hot reload" "$err"
+          if grep -E '\[(error|critical)\]' "$err"; then echo "::error::errors in the headless log"; exit 1; fi
+          if grep -F "are still referenced:" "$err"; then echo "::error::resources outlived their layer at shutdown (#657)"; exit 1; fi
+
+          rc=0
+          env -u DISPLAY -u WAYLAND_DISPLAY timeout 60 "$EDITOR_BIN" --config Editor/config/editor.cfg --headless \
+            >headless_out/headless/no_project.stdout 2>headless_out/headless/no_project.log || rc=$?
+          tail -5 headless_out/headless/no_project.log
+          if [ "$rc" -ne 2 ]; then echo "expected exit code 2 without --project, got $rc"; exit 1; fi
+          grep -q -- "--headless needs --project" headless_out/headless/no_project.log
+
+      # #160: without --config the editor loads <exe>/../config/editor.cfg; the build tree has none, so it stops with a
+      # reason and exit code 2 instead of starting without the engine's base resources. A default config that is not
+      # valid yaml stops it the same way, naming the file.
+      - name: The editor without a config file stops with a reason
+        run: |
+          default_config="$(dirname "$EDITOR_BIN")/../config/editor.cfg"
+          if [ -e "$default_config" ]; then echo "::error::$default_config exists in the build tree"; exit 1; fi
+          rc=0
+          (cd "$RUNNER_TEMP" && env -u DISPLAY -u WAYLAND_DISPLAY timeout 60 "$EDITOR_BIN" --headless --project "$GITHUB_WORKSPACE/projects/sandbox" \
+            > /dev/null 2> "$GITHUB_WORKSPACE/headless_out/headless/no_config.log") || rc=$?
+          cat headless_out/headless/no_config.log
+          if [ "$rc" -ne 2 ]; then echo "::error::expected exit code 2 without a config, got $rc"; exit 1; fi
+          grep -q "no configuration: pass --config" headless_out/headless/no_config.log
+
+          mkdir -p "$(dirname "$default_config")"
+          printf 'resource: [unclosed\n' > "$default_config"
+          rc=0
+          (cd "$RUNNER_TEMP" && env -u DISPLAY -u WAYLAND_DISPLAY timeout 60 "$EDITOR_BIN" --headless --project "$GITHUB_WORKSPACE/projects/sandbox" \
+            > /dev/null 2> "$GITHUB_WORKSPACE/headless_out/headless/broken_config.log") || rc=$?
+          rm -f "$default_config"
+          cat headless_out/headless/broken_config.log
+          if [ "$rc" -ne 2 ]; then echo "::error::expected exit code 2 with a broken default config, got $rc"; exit 1; fi
+          grep -q "config .*/config/editor.cfg could not be loaded" headless_out/headless/broken_config.log
+
+      # #713: the editor started in an empty folder writes nothing there: its log is the project's .cache/logs/engine.log
+      # (with the lines it logged before the config named the file), its layout and settings go to editor/user_data_path.
+      - name: Headless run from an empty folder writes nothing there
+        run: |
+          empty="$(mktemp -d)"
+          user="$(mktemp -d)"
+          rm -rf projects/sandbox/.cache/logs
+          rc=0
+          (cd "$empty" && env -u DISPLAY -u WAYLAND_DISPLAY timeout 120 "$EDITOR_BIN" --config "$GITHUB_WORKSPACE/Editor/config/editor.cfg" --headless \
+            --project "$GITHUB_WORKSPACE/projects/sandbox" --set editor/startup_level levels/smoke_level.desc \
+            editor/exit_after_level_loaded true app/exit_after_frames 20000 app/headless_target_fps 1000 editor/user_data_path "$user" \
+            >"$RUNNER_TEMP/editor_cwd.out" 2>"$RUNNER_TEMP/editor_cwd.log") || rc=$?
+          tail -5 "$RUNNER_TEMP/editor_cwd.log"
+          if [ "$rc" -ne 0 ]; then echo "::error::the editor started in an empty folder exited with $rc"; exit 1; fi
+          if [ -n "$(find "$empty" -mindepth 1)" ]; then
+            echo "::error::the editor wrote into the folder it was started from (#713):"; find "$empty" -mindepth 1; exit 1
+          fi
+          log=projects/sandbox/.cache/logs/engine.log
+          test -f "$log"
+          grep -q "opened project" "$log"
+
+      # MCP over stdio (#452): an agent drives the headless editor through its stdin/stdout. Every stdout line must be
+      # JSON-RPC, problems_list must answer, Play must start, step 2 frames and stop (#491), and closing stdin must end
+      # the editor with 0.
+      - name: Headless MCP over stdio
+        run: |
+          mkdir -p headless_out/mcp_stdio
+          err=headless_out/mcp_stdio/stderr.log
+          rc=0
+          env -u DISPLAY -u WAYLAND_DISPLAY timeout 240 python3 tools/headless_mcp_smoke.py --editor "$EDITOR_BIN" \
+            --stderr "$err" --play -- --config Editor/config/editor.cfg --project projects/sandbox || rc=$?
+          tail -20 "$err" || true
+          if [ "$rc" -ne 0 ]; then echo "::error::the MCP stdio smoke failed (rc $rc, 124 = timed out)"; exit 1; fi
+          grep -q "agent server: MCP over stdin/stdout" "$err"
+          if grep -E '\[(error|critical)\]' "$err"; then echo "::error::errors in the headless MCP log"; exit 1; fi
+
+      # Project migration over MCP (#761, EPIC-58 S8): a copy of tests/data/projects/migration_v1 is planned (code 1),
+      # migrated in place by an agent the --agent-policy answers allow, and the job's report and its journal are checked.
+      - name: Headless MCP project migration
+        run: |
+          mkdir -p headless_out/mcp_migrate
+          err=headless_out/mcp_migrate/stderr.log
+          rc=0
+          env -u DISPLAY -u WAYLAND_DISPLAY timeout 240 python3 tools/headless_mcp_smoke.py --editor "$EDITOR_BIN" \
+            --stderr "$err" --migrate tests/data/projects/migration_v1 -- --config Editor/config/editor.cfg || rc=$?
+          tail -30 "$err" || true
+          if [ "$rc" -ne 0 ]; then echo "::error::the MCP migration smoke failed (rc $rc, 124 = timed out)"; exit 1; fi
+          grep -q "agent server: MCP over stdin/stdout" "$err"
+          if grep -E '\[(error|critical)\]' "$err"; then echo "::error::errors in the headless MCP migration log"; exit 1; fi
+
+      - name: Smoke run (smoke_level)
+        run: |
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot headless_out/smoke/final.png \
+            -- --project projects/sandbox --set editor/startup_level levels/smoke_level.desc
+          tools/headless/check_smoke.sh headless_out/smoke/final.png headless_out/smoke/editor.log \
+            200x200+860+450 0.055 tools/headless/reference/smoke.png
+
+      # The same run on a copy of the test project outside the repository (EPIC-42 #157): nothing in the engine or the
+      # editor may reach the project's files through a path of the repository. Same reference picture.
+      - name: Smoke run (project outside the repository)
+        if: ${{ !cancelled() }}
+        run: |
+          copy="${RUNNER_TEMP}/sandbox_copy"
+          rm -rf "$copy"
+          cp -r projects/sandbox "$copy"
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot headless_out/outside/final.png \
+            -- --project "$copy" --set editor/startup_level levels/smoke_level.desc
+          tools/headless/check_smoke.sh headless_out/outside/final.png headless_out/outside/editor.log \
+            200x200+860+450 0.055 tools/headless/reference/smoke.png
+          grep -q "opened project 'Sandbox' (${copy}/project.snkproj)" headless_out/outside/editor.log
+
+      # Click-driven scenario (zoom, select, toolbar, light selection); a crash or error log fails it.
+      # On the classic theme: its reference image (tools/headless/reference/checklist.png) was taken in it
+      # (#1109, #1130).
+      - name: Smoke run (checklist actions)
+        if: ${{ !cancelled() }}
+        run: |
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --actions tools/headless/smoke_checklist.actions --size 1920x1080 \
+            --shot headless_out/checklist/final.png \
+            -- --project projects/sandbox --set editor/startup_level levels/smoke_level.desc editor/ui_probe true \
+            gui/theme engine://themes/classic.desc
+          tools/headless/check_smoke.sh headless_out/checklist/final.png headless_out/checklist/editor.log \
+            200x200+860+450 0 tools/headless/reference/checklist.png
+
+      # Game view opened at startup (editor/show_game_view): it docks to the right half of the central
+      # area and must show the "Game Camera" of smoke_level, so a crop of that panel cannot be flat.
+      - name: Smoke run (Game view)
+        if: ${{ !cancelled() }}
+        run: |
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot headless_out/game_view/final.png \
+            -- --project projects/sandbox --set editor/startup_level levels/smoke_level.desc editor/show_game_view true
+          tools/headless/check_smoke.sh headless_out/game_view/final.png headless_out/game_view/editor.log \
+            200x200+940+260 0.03 tools/headless/reference/game_view.png
+
+      # Two worlds in one level (WORLD_MESSAGING W4, #272): "3d_scene" on render layer 0 and "overlay" on layer 1 (an
+      # orthographic camera that clears only the depth). The Game view shows their shared texture: the overlay
+      # robot must sit over the 3D scene, which must not be wiped.
+      - name: Smoke run (two worlds, Game view)
+        if: ${{ !cancelled() }}
+        run: |
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot headless_out/two_worlds/final.png \
+            -- --project projects/sandbox --set editor/startup_level levels/smoke_two_worlds.desc editor/show_game_view true
+          tools/headless/check_smoke.sh headless_out/two_worlds/final.png headless_out/two_worlds/editor.log \
+            320x360+980+180 0.03 tools/headless/reference/two_worlds.png
+
+      # #518: --game loads the start level behind a neutral loading screen and then enters game mode, which starts Play.
+      # No picture is compared (the shot is only kept in the artifact). run_headless.sh --frames waits for "deterministic
+      # scene settled" (no pending loads or main-thread tasks; Play adds none that stay), then --wait-for-log for the
+      # controller's INFO "game mode". app/exit_after_frames is only a cap: run_headless.sh needs
+      # the editor alive for its shot and stops it itself.
+      - name: Smoke run (game mode)
+        if: ${{ !cancelled() }}
+        run: |
+          log=headless_out/game_mode/editor.log
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot headless_out/game_mode/final.png \
+            --wait-for-log '\[editor\] game mode$' \
+            -- --project projects/sandbox --game=res://levels/smoke_level.desc --set app/exit_after_frames 20000
+          if ! grep -q "level loaded: .*smoke_level.desc" "$log"; then
+            echo "::error::the start level did not load"; tail -20 "$log"; exit 1
+          fi
+          if ! grep -qE "\[editor\] game mode$" "$log"; then
+            echo "::error::the editor did not enter game mode"; tail -20 "$log"; exit 1
+          fi
+          if grep -E '\[(error|critical)\]' "$log"; then echo "::error::errors in the game mode log"; exit 1; fi
+          if grep -F "are still referenced:" "$log"; then echo "::error::resources outlived their layer at shutdown (#657)"; exit 1; fi
+
+      # The same deterministic run, but the picture is taken inside the process: capture/on_settled makes the editor
+      # run the command viewport.capture (rnd::driver::read_texture -> PNG) once the scene settled. It is the Scene
+      # view alone (no panels, gizmos or overlays), so it has its own reference, made from this same path
+      # (the reference is the capture scaled to 400 px wide).
+      - name: Capture run (viewport.capture)
+        if: ${{ !cancelled() }}
+        run: |
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot headless_out/capture/final.png \
+            --wait-for-log 'captured viewport' \
+            -- --project projects/sandbox --set editor/startup_level levels/smoke_level.desc capture/on_settled "$PWD/headless_out/capture/scene.png"
+          tools/headless/check_smoke.sh headless_out/capture/scene.png headless_out/capture/editor.log \
+            100x100+100+100 0 tools/headless/reference/capture_scene.png
+
+      # #419: the click-driven editor actions behind US-36-2/#165. File -> New Level and "+" (a new world) each log their
+      # success (Editor/NewLevel, Editor/CreateWorld) and, when they fail, a line of the same category; the Asset Browser
+      # drag-drop onto the viewport logs "Added '...' to scene" (Editor/Drop). The screenshots of every step are in the
+      # artifact; no reference image is compared (the layouts differ from the checklist reference on purpose).
+      - name: Smoke run (New Level, new world)
+        if: ${{ !cancelled() }}
+        run: |
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --actions tools/headless/new_level_world.actions --size 1920x1080 \
+            --shot headless_out/new_level_world/final.png \
+            -- --project projects/sandbox --set editor/startup_level levels/smoke_level.desc editor/ui_probe true
+          tools/headless/check_smoke.sh headless_out/new_level_world/final.png headless_out/new_level_world/editor.log 200x200+860+450 0
+          tools/headless/check_log.sh headless_out/new_level_world/editor.log 'Editor/NewLevel|Editor/CreateWorld' \
+            'Created a new level with [0-9]+ world' "Created world 'world2'"
+
+      - name: Smoke run (drag-drop from the Asset Browser)
+        if: ${{ !cancelled() }}
+        run: |
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --actions tools/headless/drag_drop_asset.actions --size 1920x1080 \
+            --shot headless_out/drag_drop/final.png \
+            -- --project projects/sandbox --set editor/startup_level levels/smoke_level.desc editor/ui_probe true
+          tools/headless/check_smoke.sh headless_out/drag_drop/final.png headless_out/drag_drop/editor.log 200x200+860+450 0
+          tools/headless/check_log.sh headless_out/drag_drop/editor.log 'Editor/Drop' "Added 'base_material' to scene"
+
+      # #1109: the same tour under every shipped theme preset (engine://themes/<variant>.desc), kept in the artifact
+      # (headless_out/themes/<variant>/). No reference: only a crash or an error in the log fails a run.
+      - name: Theme snapshots
+        if: ${{ !cancelled() }}
+        run: |
+          shoot() {
+            local variant="$1"; shift
+            local out="headless_out/themes/$variant"
+            mkdir -p "$out"
+            sed "s|@OUT@|$out|g" tools/headless/theme_tour.actions > "$out/tour.actions"
+            tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --actions "$out/tour.actions" --size 1920x1080 \
+              --shot "$out/final.png" \
+              -- --project projects/sandbox --set editor/startup_level levels/smoke_level.desc editor/ui_probe true "$@"
+            tools/headless/check_smoke.sh "$out/final.png" "$out/editor.log" 200x200+860+450 0
+          }
+          for variant in classic dark_neutral dark_contrast light; do
+            shoot "$variant" gui/theme "engine://themes/${variant}.desc"
+          done
+          # #1130: the scripts that click by name (editor/ui_probe) also work in a theme other than classic.
+          probe_run() {
+            local name="$1" actions="$2"
+            local out="headless_out/themes/$name"
+            mkdir -p "$out"
+            sed "s|headless_out/[a-z_]*/|$out/|" "tools/headless/$actions" > "$out/run.actions"
+            tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --actions "$out/run.actions" --size 1920x1080 \
+              --shot "$out/final.png" \
+              -- --project projects/sandbox --set editor/startup_level levels/smoke_level.desc editor/ui_probe true \
+              gui/theme engine://themes/light.desc
+            tools/headless/check_smoke.sh "$out/final.png" "$out/editor.log" 200x200+860+450 0
+          }
+          probe_run light_new_level new_level_world.actions
+          tools/headless/check_log.sh headless_out/themes/light_new_level/editor.log \
+            'Editor/NewLevel|Editor/CreateWorld' 'Created a new level with [0-9]+ world' "Created world 'world2'"
+          probe_run light_drag_drop drag_drop_asset.actions
+          tools/headless/check_log.sh headless_out/themes/light_drag_drop/editor.log 'Editor/Drop' \
+            "Added 'base_material' to scene"
+
+      # #1197: the samples submodule (update = none, ~700 MB) is not checked out above; only its card/ folder is fetched,
+      # at the SHA the engine pins, with a partial clone and a sparse checkout. A missing card/ fails the job: the card
+      # capture below is the visual check of the card material. Done after the other runs, whose pictures and click
+      # positions were taken with an empty samples folder.
+      - name: Fetch the samples (card/ only)
+        if: ${{ !cancelled() }}
+        run: |
+          sha=$(git rev-parse HEAD:projects/sandbox/res/samples)
+          echo "samples pinned at $sha"
+          samples=projects/sandbox/res/samples
+          git -C "$samples" init -q
+          git -C "$samples" remote add origin https://github.com/Prorok1015/OpenGL_Engine_samples.git
+          fetched=0
+          for attempt in 1 2 3; do
+            if git -C "$samples" fetch -q --depth 1 --filter=blob:none origin "$sha"; then fetched=1; break; fi
+            echo "fetch attempt $attempt failed"; [ "$attempt" = 3 ] || sleep $((attempt * 10))
+          done
+          [ "$fetched" = 1 ] || { echo "::error::could not fetch the samples at $sha"; exit 1; }
+          git -C "$samples" sparse-checkout set card
+          git -C "$samples" checkout -q FETCH_HEAD
+          test -f projects/sandbox/res/samples/card/card_demo.desc || { echo "::error::samples submodule (card/) missing"; exit 1; }
+
+      # #1197: the card material in the Scene view, captured in-process like "Capture run (viewport.capture)". The level
+      # (samples/card/card_demo.desc) puts a card showing its face on the left, one showing its back on the right and a
+      # lone frame in front of a green plane in the middle; check_card.sh checks that layout's regions: (a) the face card
+      # is drawn, (b) the frame is drawn and its transparent centre shows the green behind it, (c) the back is the back
+      # texture's blue. No reference picture yet: check_smoke.sh only checks the log (min stddev 0).
+      - name: Capture run (card)
+        if: ${{ !cancelled() }}
+        run: |
+          HEADLESS_USER_DIR="$PWD/headless_out/card/user" \
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot headless_out/card/final.png \
+            --wait-for-log 'captured viewport' \
+            -- --project projects/sandbox --set editor/startup_level samples/card/card_demo.desc capture/on_settled "$PWD/headless_out/card/scene.png"
+          if ! grep -q "level loaded: .*card_demo.desc" headless_out/card/editor.log; then
+            echo "::error::the card level did not load"; tail -20 headless_out/card/editor.log; exit 1
+          fi
+          tools/headless/check_smoke.sh headless_out/card/scene.png headless_out/card/editor.log 100x100+100+100 0
+          tools/headless/check_card.sh headless_out/card/scene.png
+
+      # #1473: an object's own material parameters. The project tools/headless/card_glow (in this repo, no samples) has
+      # two levels that put two cards of one grey material side by side; on the left card of glow_cards.desc a
+      # timeline_player_desc (#1539) plays a clip of "material" tracks (its own albedo and emissive, blue). In Edit only a
+      # preview writes, and the preview is the editor's switch, never saved: tools/headless/card_glow_mcp.py runs the
+      # editor with a window under Xvfb and drives it over MCP on stdio (scene_query until the level is there,
+      # timeline_preview on the left card, viewport_capture of the Scene view until two shots agree). check_card_glow.sh:
+      # the left card turns blue, the right one is the same in both shots (the shared material is untouched).
+      # #1472 PR 5: flip_cards.desc plays one clip that turns the card and makes it glow; the preview holds the moment a
+      # third of the turn in (timeline_preview {time}), so the shot is still: the card is narrower and still blue.
+      - name: Capture run (card glow)
+        if: ${{ !cancelled() }}
+        run: |
+          for level in glow_cards_plain glow_cards flip_cards; do
+            out="$PWD/headless_out/card_glow/$level"
+            mkdir -p "$out"
+            preview=()
+            [ "$level" = glow_cards ] && preview=(--preview "Glow card")
+            [ "$level" = flip_cards ] && preview=(--preview "Glow card" --preview-time 0.3333)
+            rc=0
+            LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 timeout 300 xvfb-run -a -s "-screen 0 1600x900x24 -noreset -nolisten tcp" \
+              python3 tools/headless/card_glow_mcp.py --editor "$EDITOR_BIN" --level "levels/$level.desc" \
+                --out "$out/scene.png" --stderr "$out/editor.log" "${preview[@]}" -- \
+                --config Editor/config/editor.cfg --non-interactive --set editor/user_data_path "$out/user" || rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::the card glow run of $level failed (rc $rc, 124 = timed out)"; tail -30 "$out/editor.log" || true; exit 1
+            fi
+            if ! grep -q "level loaded: .*$level.desc" "$out/editor.log"; then
+              echo "::error::the level $level did not load"; tail -20 "$out/editor.log"; exit 1
+            fi
+            # Loud on what would leave the card as its material draws it: a component no spawner takes, a track the
+            # binding refused, a player that cannot bind.
+            if grep -E 'No ECS spawner|track [0-9]+ of a timeline|play_timeline .*: no such entity|no layer to bind them' "$out/editor.log"; then
+              echo "::error::the $level run logged a problem (above)"; exit 1
+            fi
+          done
+          tools/headless/check_card_glow.sh headless_out/card_glow/glow_cards_plain/scene.png headless_out/card_glow/glow_cards/scene.png \
+            headless_out/card_glow/flip_cards/scene.png
+
+      # #713: every run above started with the repository root as the working directory (a GL backend under Xvfb included):
+      # none of them may have left the layout file or a log folder there.
+      - name: Smoke runs leave nothing in the working directory
+        if: ${{ !cancelled() }}
+        run: |
+          for leftover in layout_settings.ini logs imgui.ini; do
+            if [ -e "$leftover" ]; then echo "::error::a run wrote $leftover into the working directory (#713)"; exit 1; fi
+          done
+
+      - name: Upload screenshots, diff images and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-shots
+          path: headless_out
+          if-no-files-found: warn
