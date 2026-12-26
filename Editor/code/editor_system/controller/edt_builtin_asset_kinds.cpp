@@ -9,7 +9,7 @@
 std::vector<edt::registration> edt::register_builtin_asset_kinds(asset_kind_registry& registry, asset_kind_hooks hooks)
 {
 	std::vector<registration> out;
-	out.reserve(7 + std::size(k_picture_suffixes));
+	out.reserve(8 + std::size(k_picture_suffixes) + std::size(k_sound_suffixes));
 	out.push_back(registry.add({
 		.id = "prefab",
 		.suffix = ".prefab.desc",
@@ -42,6 +42,12 @@ std::vector<edt::registration> edt::register_builtin_asset_kinds(asset_kind_regi
 			.icon = "[A]",
 			.open = [open = hooks.open_desc](editor_context&, const res::tag& tag) { open(tag); },
 		}));
+		out.push_back(registry.add({
+			.id = "sound_desc",
+			.suffix = ".sound.desc",
+			.icon = "[SND]",
+			.open = [open = hooks.open_desc](editor_context&, const res::tag& tag) { open(tag); },
+		}));
 		// The id is the document type: Create Document and New Material name its files by this suffix (#1198). It opens as
 		// any desc does: the data document host picks the material window by `__type`.
 		out.push_back(registry.add({
@@ -67,6 +73,16 @@ std::vector<edt::registration> edt::register_builtin_asset_kinds(asset_kind_regi
 				.suffix = std::string(suffix),
 				.icon = "[I]",
 				.open = [open = hooks.open_picture](editor_context&, const res::tag& tag) { open(tag); },
+			}));
+		}
+	}
+	if (hooks.open_sound) {
+		for (const std::string_view suffix : k_sound_suffixes) {
+			out.push_back(registry.add({
+				.id = std::format("sound{}", suffix),
+				.suffix = std::string(suffix),
+				.icon = "[SND]",
+				.open = [open = hooks.open_sound](editor_context&, const res::tag& tag) { open(tag); },
 			}));
 		}
 	}

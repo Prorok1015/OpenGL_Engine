@@ -5,6 +5,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/resource/resources/res_resource_base.h>
 #include <snk/resource/resources/res_resource_handle.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -53,6 +54,11 @@ namespace aud
 		std::vector<std::shared_ptr<const clip_resource>> m_clips;
 		std::vector<res::res_handle<clip_resource>> m_cached;
 	};
+
+	// What a file takes once it is decoded whole.
+	SNK_API std::size_t decoded_bytes(const sound_info& info);
+	// Whether a file of such a sound is decoded while it plays, by its desc and its length.
+	SNK_API bool is_streamed(const sound_desc& settings, const sound_info& info);
 
 	// The type "sound_desc", a document. Main thread.
 	SNK_API void register_sound_descs(desc::desc_system& descs);

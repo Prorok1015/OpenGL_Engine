@@ -2,6 +2,7 @@
 #include "gs_module_images.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/game/gs_audio_settings.h>
 #include <snk/game/gs_game_settings_registry.h>
 #include <snk/game/gs_package_assets.h>
 #include <snk/game/gs_player_bindings.h>
@@ -151,6 +152,7 @@ namespace {
 			if (m_render && m_render->material_compiler() != m_compiler_at_load) {
 				m_registered_compiler = m_render->material_compiler().get();
 			}
+			gs::audio_settings::declare(m_storage.require<gs::game_settings>());
 			// The module has registered: a value of game/ that no setting claims is a typo or belongs to a module that is not loaded.
 			cfg::warn_unused_layers();
 			m_contexts.set_game_layer(m_layer);

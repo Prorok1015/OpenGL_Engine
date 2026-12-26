@@ -9,6 +9,7 @@
 #include "edt_texture_window_panel.h"
 #include "edt_font_window_panel.h"
 #include "edt_timeline_window_panel.h"
+#include "../audio/edt_sound_window_panel.h"
 #include "edt_timeline_node_preview.h"
 #include "edt_pipeline_window_panel.h"
 #include <snk/desc/desc_node_id.h>
@@ -200,6 +201,7 @@ constexpr std::string_view k_texture_type = "texture_2d_desc";
 constexpr std::string_view k_font_type = "font_desc";
 constexpr std::string_view k_pipeline_type = "pipeline_desc";
 constexpr std::string_view k_timeline_type = "timeline_desc";
+constexpr std::string_view k_sound_type = "sound_desc";
 // The problems of the open pipeline windows (the renderer's own rows of a pipeline file are another source).
 constexpr const char* k_pipeline_problem_source = "render.pipeline";
 
@@ -218,7 +220,8 @@ std::string orphan_note(edt::orphan_reason reason)
 
 bool has_window_of_its_own(std::string_view type)
 {
-	return type == rnd::material_desc::__type || type == k_texture_type || type == k_font_type || type == k_timeline_type;
+	return type == rnd::material_desc::__type || type == k_texture_type || type == k_font_type || type == k_timeline_type
+		|| type == k_sound_type;
 }
 
 edt::preview_stage* stage_of(edt::data_document_panel& panel)
@@ -436,7 +439,9 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 				return m_timeline_preview->node_name(*node);
 			} });
 		panel = std::move(timeline);
-	} else if (kind == data_window_kind::by_type && has_window_of_its_own(data.type())) {
+	} else if (kind == data_window_kind::by_type && data.type() == k_sound_type && m_sound_preview && m_services.writable_resources()) {
+		panel = std::make_shared<sound_window_panel>(data, m_services, *m_sound_preview, *m_services.writable_resources(), id, quiet);
+	} else if (kind == data_window_kind::by_type && data.type() == rnd::material_desc::__type) {
 		auto material = std::make_shared<material_window_panel>(data, m_services, id, quiet, view);
 		material->set_picture_texture(m_picture_texture);
 		panel = std::move(material);

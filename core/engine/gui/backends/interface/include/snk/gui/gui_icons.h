@@ -44,6 +44,8 @@ namespace gui::icon
 	inline constexpr char settings[]    = "\xee\x85\x94";
 	inline constexpr char skybox[]      = "\xee\x88\x96";
 	inline constexpr char sound[]       = "\xee\x84\xa2";
+	inline constexpr char sound_off[]   = "\xee\x86\xac";
+	inline constexpr char sound_on[]    = "\xee\x86\xab";
 	inline constexpr char stop[]        = "\xee\x85\xa7";
 	inline constexpr char sun[]         = "\xee\x85\xb8";
 	inline constexpr char up[]          = "\xee\x81\x8a";

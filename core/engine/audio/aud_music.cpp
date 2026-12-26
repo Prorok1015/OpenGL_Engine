@@ -64,7 +64,7 @@ aud::music_places::readiness aud::music_places::prepare(next_track& next)
 	}
 	const sound_resource& loaded = *next.sound->loaded;
 	if (!next.file) next.file = loaded.clips()[m_rng() % loaded.clips().size()];
-	if (!next.as_stream && !sound_bank::is_streamed(loaded.settings(), *next.file)) {
+	if (!next.as_stream && !is_streamed(loaded.settings(), next.file->info())) {
 		sound_bank::pcm_result decoded = m_bank.pcm_of(next.file);
 		if (decoded.status == sound_bank::pcm_state::decoding) return readiness::wait;
 		if (decoded.status == sound_bank::pcm_state::failed) return readiness::failed;

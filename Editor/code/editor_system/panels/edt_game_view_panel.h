@@ -29,6 +29,13 @@ namespace edt
 		void set_notice(std::function<std::string()> notice) { m_notice = std::move(notice); }
 		// Shown above the picture while not empty ("Paused by the game: ...").
 		void set_banner(std::function<std::string()> banner) { m_banner = std::move(banner); }
+		// The "no sound" button beside the camera (#1976). Unset: none.
+		struct sound_button
+		{
+			std::function<bool()> is_muted;
+			std::function<void(bool muted)> set_muted;
+		};
+		void set_sound_button(sound_button button) { m_sound = std::move(button); }
 		// The worlds were rebuilt (play_session_options::forget_runtime_entities).
 		void forget_runtime_entities() { m_selection.forget(); }
 		// Visits every world's registry: the overlay worlds of a set draw into the picked camera's texture, and the
@@ -72,12 +79,14 @@ namespace edt
 		// Sizes the picked camera of `reg` to `avail` (window units) and draws its image letterboxed into `avail` at the
 		// cursor; true when the image was drawn.
 		bool draw_picked_camera(entt::registry& reg, glm::vec2 avail);
+		void draw_sound_button();
 
 		std::function<entt::registry*()> m_get_registry;
 		std::function<std::string()> m_get_world_name;
 		std::function<std::string()> m_notice;
 		std::string m_notice_text;
 		std::function<std::string()> m_banner;
+		sound_button m_sound;
 		std::function<void(const registry_visitor&)> m_for_each_registry;
 		game_view::selection m_selection;
 		inp::input_router* m_router = nullptr;

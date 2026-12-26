@@ -23,6 +23,8 @@ ICONS = {
 	"model": "box",
 	"image": "image",
 	"sound": "music",
+	"sound_on": "volume-2",
+	"sound_off": "volume-x",
 	"desc": "scroll-text",
 	"search": "search",
 	"back": "arrow-left",

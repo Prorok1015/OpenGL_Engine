@@ -33,6 +33,7 @@ namespace edt
 	class data_document;
 	class data_document_panel;
 	class editor_context;
+	class sound_preview;
 	namespace picker { class catalog; }
 	struct editor_services;
 	class timeline_node_preview;
@@ -144,6 +145,8 @@ namespace edt
 		void set_picture_texture(std::function<res::tag(const res::tag& picture)> lookup) { m_picture_texture = std::move(lookup); }
 		// The text services whose glyph atlas a font window shows (#1658); null at a call: none.
 		void set_text_services(std::function<const rnd::text_services*()> source) { m_text_services = std::move(source); }
+		// What the sound windows listen with (#1976); null: a sound opens as plain data. For the windows opened after; outlives them.
+		void set_sound_preview(sound_preview* preview) { m_sound_preview = preview; }
 		// The snap step of the timeline windows (#1989); unset: each window keeps its own.
 		void set_timeline_snap(std::function<float()> get, std::function<std::string(float)> set)
 		{
@@ -195,6 +198,7 @@ namespace edt
 		std::function<const picker::catalog*()> m_asset_source;
 		std::function<res::tag(const res::tag& picture)> m_picture_texture;
 		std::function<const rnd::text_services*()> m_text_services;
+		sound_preview* m_sound_preview = nullptr;
 		std::function<float()> m_timeline_snap;
 		std::function<std::string(float)> m_set_timeline_snap;
 

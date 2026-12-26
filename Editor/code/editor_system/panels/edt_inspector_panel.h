@@ -18,6 +18,7 @@ namespace desc { class desc_system; struct type_schema; }
 namespace edt  { class inspector_registry; }
 namespace edt::override_edit { class view_cache; }
 namespace edt::picker { class catalog; }
+namespace edt { class sound_preview; }
 
 namespace edt
 {
@@ -57,6 +58,8 @@ namespace edt
 		void set_asset_source(std::function<const picker::catalog*()> source) { m_asset_source = std::move(source); }
 		// Says under the `font` field of a text component whether that font can lay a text out now (#1658); null: nothing is said.
 		void set_font_status_source(std::function<font_status(std::string_view font_tag)> source) { m_font_status = std::move(source); }
+		// Puts a Play button under the fields of an audio_source (#1976); null: none. Outlives the panel or is taken back.
+		void set_sound_preview(sound_preview* preview) { m_sound_preview = preview; }
 		// Drawn under each component in the node's own components (never inside an instance), after its fields, given its type;
 		// each section picks the types it draws for. The id takes it out again.
 		using component_section = std::function<void(const std::string& type, const scn::prefab_desc::prefab_comp_node& comp, const gui::theme_semantic_colors& colors)>;
@@ -103,6 +106,7 @@ namespace edt
 		// The status line under the `font` of a text component (a settled status is asked again once a second, a loading one at each frame; none
 		// while an item is being edited: the tag typed so far is no font to load).
 		void draw_font_status(const boost::json::value& shown);
+		void draw_sound_button(const std::string& key, const boost::json::value& shown);
 		// Schema UI over a full effective component of an instance node; the edit lands in `scratch.overrides`.
 		bool render_schema_override(scn::prefab_desc::prefab_comp_node& scratch, const boost::json::object& base_json, const desc::type_schema& schema,
 			const std::string& key);
@@ -126,6 +130,7 @@ namespace edt
 			bool known = false;
 		};
 		font_status_memo m_font_status_memo;
+		sound_preview* m_sound_preview = nullptr;
 		std::vector<std::pair<int, component_section>> m_component_sections;
 		int m_next_section = 1;
 		desc::desc_system* descs() const { return m_desc_source ? m_desc_source() : nullptr; }

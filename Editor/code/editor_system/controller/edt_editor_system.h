@@ -82,6 +82,7 @@ namespace edt {
 	class editor_context;
 	class editor_layer;
 	class asset_open_component;
+	class audio_component;
 	class import_component;
 	class scene_hierarchy_panel;
 	class inspector_panel;
@@ -240,6 +241,9 @@ namespace edt {
 		// What the Problems panel shows and where a row leads (#1004): the publishers sit here. Before the panels, the prefab
 		// editor, the loads and the drop, which report into them, so it goes after them.
 		std::unique_ptr<problems_component> m_problems;
+
+		// The sound of the editor (#1976): the Inspector, the Game View and the asset windows point at it, so it goes after them.
+		std::unique_ptr<audio_component> m_audio;
 
 		// The editor's panels (#1004): made, wired to the controllers and registered by panels_component, in the View menu order.
 		// The agent's camera (#1513): editor state the panels (the viewport's camera list, the "agent" capture view) read; before m_panels, which points at it.
