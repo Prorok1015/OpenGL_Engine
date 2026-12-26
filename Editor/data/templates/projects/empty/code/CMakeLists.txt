@@ -24,7 +24,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
 
 # DebugGame: the game's code unoptimized and with symbols, against the engine's release runtime (no _DEBUG). With
-# GCC/Clang NDEBUG stays undefined, which the host compares too: such a module loads into a Debug engine build.
+# GCC/Clang the SDK defines NDEBUG for it when its engine is a Release one, which the editor compares: ASSERT_MSG still
+# works there, assert() does not.
 set(CMAKE_CONFIGURATION_TYPES DebugGame Release)
 if(MSVC)
 	set(CMAKE_C_FLAGS_DEBUGGAME "/Od /Ob0 /Zi")
