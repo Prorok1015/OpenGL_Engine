@@ -20,6 +20,7 @@
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_api.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/editor/edt_asset_kind_registry.h>
@@ -1923,6 +1924,39 @@ struct multi_prefab_fixture : desc_problems_fixture
 	edt::inspector_panel* inspector = nullptr;
 	edt::prefab_editor_panel* window = nullptr;
 };
+
+// #2023: Cyrillic names on Windows without the UTF-8 manifest, as unit_tests runs. No letter of them is in the runner's code
+// page (1252), so path::string() throws there; in 1251 it gives bytes that are no UTF-8, and the tag names no file.
+BOOST_FIXTURE_TEST_CASE(ALevelAndAPrefabWithCyrillicNames_OpenAndSave, multi_prefab_fixture)
+{
+	const std::u8string name = u8"\u0418\u0433\u0440\u0430 \u0410";
+	const std::string text_name = fs_paths::utf8_of(fs::path(name));
+	const fs::path level = project.write(fs::path("res/levels") / (name + u8".desc"),
+		R"json({"__type":"level_desc","__version":2,"name":"other","worlds":[
+			{"__type":"world_desc","__version":4,"name":"cyrillic_world","systems":[],"children":[]}]})json");
+	project.write(fs::path("res/prefabs") / (name + u8".prefab.desc"), k_text);
+
+	// The way of File > Open: a person's call with the path the dialog gave.
+	cmd::result opened;
+	gui().run_without_drawing([&] {
+		opened = registry().invoke("file.open", boost::json::object{ { "path", fs_paths::utf8_of(level) }, { "discard_unsaved", true } }, cmd::origin::ui());
+	});
+	BOOST_REQUIRE_MESSAGE(opened.ok, opened.error);
+	BOOST_REQUIRE(pump_until([this] { return !editor().level_load_in_progress(); }));
+	BOOST_TEST(std::string(editor().current_level_tag().relative()) == "levels/" + text_name + ".desc");
+
+	cmd::result saved;
+	gui().run_without_drawing([&] { saved = registry().invoke("file.save", boost::json::object{}, cmd::origin::ui()); });
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	const auto on_disk = boost::json::parse(read_bytes(level)).as_object();
+	BOOST_TEST(std::string(on_disk.at("name").as_string()) == text_name);
+	BOOST_TEST(on_disk.at("worlds").as_array().at(0).at("name").as_string() == "cyrillic_world");
+
+	const res::tag prefab = res::tag::make("prefabs/" + text_name + ".prefab.desc");
+	open_prefab(prefab);
+	BOOST_TEST(std::ranges::any_of(edt::prefabs_of(documents()),
+		[&prefab](const edt::prefab_document* document) { return document->source_tag() == prefab && document->is_open(); }));
+}
 
 // #1824: an agent's new prefab is a file; a person's opens in the prefab window.
 BOOST_FIXTURE_TEST_CASE(PrefabCreate_ByAnAgent_OpensNoPrefab_ByAPersonItDoes, multi_prefab_fixture)
