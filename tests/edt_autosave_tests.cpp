@@ -444,7 +444,7 @@ BOOST_AUTO_TEST_CASE(TheMetaFile_HasTheDocumentedFields)
 	BOOST_REQUIRE(written(level_file()));
 
 	const json::object meta = json::parse(read_file(meta_of(level_file()))).as_object();
-	BOOST_TEST(meta.at("format").to_number<int>() == 2);
+	BOOST_TEST(meta.at("format").to_number<int>() == edt::k_autosave_meta_format);
 	BOOST_TEST(std::string(meta.at("host").as_string()) == edt::this_host_name());
 	BOOST_TEST(std::string(meta.at("source").as_string()) == "levels/a.desc");
 	BOOST_TEST(std::string(meta.at("kind").as_string()) == "scene");
@@ -503,13 +503,13 @@ BOOST_AUTO_TEST_CASE(AProjectSwitch_DuringAWrite_LeavesNothingUnderEitherFolder)
 	pump();
 
 	BOOST_TEST(nothing_at(untitled_file()));
-	BOOST_TEST(!fs::exists(other / untitled_file()));
+	BOOST_TEST(!fs::exists(other / edt::autosave_meta_of(untitled_file())));
 	BOOST_TEST(autosave->written_file(state.id()).empty());
 
 	// The next write goes into the new folder, an interval after the switch.
 	after(61s);
 	pump();
-	BOOST_TEST(fs::exists(other / untitled_file()));
+	BOOST_TEST(fs::exists(other / edt::autosave_meta_of(untitled_file())));
 	const fs::path other_session = other / session_folder();
 	autosave.reset();
 	BOOST_TEST(!fs::exists(other_session));
@@ -530,7 +530,7 @@ BOOST_AUTO_TEST_CASE(AWriteFinishedBeforeTheSwitchIsSeen_IsRemovedFromTheOldFold
 
 	after(1s);
 	BOOST_TEST(nothing_at(untitled_file()));
-	BOOST_TEST(!fs::exists(other / untitled_file()));
+	BOOST_TEST(!fs::exists(other / edt::autosave_meta_of(untitled_file())));
 	autosave.reset();
 }
 
