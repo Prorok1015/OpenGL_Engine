@@ -13,6 +13,7 @@
 #include "edt_timeline_targets.h"
 #include "edt_timeline_edit.h"
 #include "edt_world_controller.h"
+#include <snk/render/rnd_shader_desc.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/desc/desc_describe_ops.h>
 #include <snk/desc/desc_node_id.h>
@@ -1288,6 +1289,8 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 	light.ambient = glm::vec4(0.1f, 0.2f, 0.3f, 1.0f);
 	light.specular = glm::vec4(0.4f, 0.5f, 0.6f, 1.0f);
 	world().emplace_or_replace<scn::directional_light>(card, light);
+	// A material does not wait for its shader, and nothing pumps here: the fields are offered once it is loaded.
+	BOOST_REQUIRE(rs->require_sync<rnd::shader_desc>(res::tag::make("glow.shader.desc")).is_ready());
 	const auto material = rs->require_sync<scn::material_desc>(res::tag::make("textured.desc"));
 	BOOST_REQUIRE(material.is_ready());
 	scn::material_desc_component drawn;
