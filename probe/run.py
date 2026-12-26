@@ -170,6 +170,9 @@ def person():
     shutil.copy2("probe/SnkGameHost.cmake", os.path.join(base, "lib", "cmake", "snake_sdk", "SnkGameHost.cmake"))
     # Nobody may write into the editor's folder, as in Program Files.
     subprocess.run(["icacls", base, "/deny", "*S-1-1-0:(OI)(CI)(WD,AD,WEA,WA,DE,DC)", "/T", "/Q"], check=True)
+    developer = dict(os.environ)
+    developer["SNAKE_SDK_DIR"] = os.path.join(base, "lib", "cmake", "snake_sdk")
+    cmake = shutil.which("cmake")
     keep = ("SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERNAME", "USERPROFILE", "PROGRAMDATA", "PROGRAMFILES",
             "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS")
     env = {k: v for k, v in os.environ.items() if k.upper() in keep}
@@ -187,6 +190,11 @@ def person():
         data["package"] = {"version": "1.2.3"}
         with open(manifest, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=4)
+        # Build Game has no console form: the module comes from a developer shell, the migration reads its types.
+        for step in (["--preset", "debuggame"], ["--build", "--preset", "debuggame"]):
+            built = subprocess.run([cmake] + step, cwd=os.path.join(project, "code"), env=developer, capture_output=True)
+            if built.returncode:
+                print(f"==== {label}: cmake {step} failed", built.stdout.decode("utf-8", "replace")[-3000:], built.stderr.decode("utf-8", "replace")[-2000:])
         # Relative --config: the released editor needs it for Package (#2030).
         tail = [os.path.join(base, "bin", "editor.exe"), "--config", "config/editor.cfg", "--headless", "--project", project, "--trust-project"]
         run(f"person_{label}_migrate", tail + ["--migrate"], base, 900)
