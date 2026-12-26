@@ -169,6 +169,14 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		return e;
 	}
 
+	// add_quad turns the plane's normal away from the camera, which the light of a shadow test must not: a quad of `width` by
+	// `height` in the same place with the normal towards it.
+	void face_the_camera(entt::entity quad, float width, float height)
+	{
+		glm::mat4& at = world->state().get<scn::world_transform>(quad).world;
+		at = glm::mat4{ glm::vec4{ width, 0.f, 0.f, 0.f }, glm::vec4{ 0.f, 0.f, 1.f, 0.f }, glm::vec4{ 0.f, -height, 0.f, 0.f }, at[3] };
+	}
+
 	// A world whose camera sees the same square as the picture's, and draws it into `viewport` of `texture`.
 	scn::world_context& add_shown_world(std::string_view name, const res::tag& texture, const glm::ivec4& viewport)
 	{
@@ -496,14 +504,8 @@ BOOST_AUTO_TEST_CASE(AFaceTheLightGrazes_HasNoStripes_AndIsShadedByWhatStandsAbo
 	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
 	const entt::entity face = add_quad({ 0.f, 0.f, -2.f }, white);
 	const entt::entity card = add_quad({ -0.5f, 0.5f, -1.95f }, white);
-	const auto scaled = [&](entt::entity e, float x, float y) {
-		glm::mat4 at = reg.get<scn::world_transform>(e).world;
-		at[0] *= x;
-		at[2] *= y;
-		reg.get<scn::world_transform>(e).world = at;
-	};
-	scaled(face, 2.f, 2.f);
-	scaled(card, 0.5f, 0.25f);
+	face_the_camera(face, 2.f, 2.f);
+	face_the_camera(card, 0.5f, 0.25f);
 	const entt::entity camera = reg.view<scn::camera_component>().front();
 	// Past the default shadow distance, which then decides the size of a texel.
 	reg.get<scn::camera_component>(camera).far_distance = 100.f;
@@ -540,13 +542,10 @@ BOOST_AUTO_TEST_CASE(ACardLyingOnATable_ShadesIt, * tt::disabled())
 	auto& reg = world->state();
 	scn::material_desc white = material({ "LIGHTS_ENABLED" });
 	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
-	add_quad({ 0.f, 0.f, -2.f }, white);
+	face_the_camera(add_quad({ 0.f, 0.f, -2.f }, white), 1.f, 1.f);
 	// The card ends at the middle of the picture and throws 8 mm of shadow to the right of it.
 	const entt::entity card = add_quad({ -0.25f, 0.f, -1.998f }, white);
-	glm::mat4 at = reg.get<scn::world_transform>(card).world;
-	at[0] *= 0.5f;
-	at[2] *= 0.5f;
-	reg.get<scn::world_transform>(card).world = at;
+	face_the_camera(card, 0.5f, 0.5f);
 	reg.get<scn::camera_component>(reg.view<scn::camera_component>().front()).ortho_size = 0.1f;
 	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.970143f, 0.f, -0.242536f, 0.f },
 		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f },
