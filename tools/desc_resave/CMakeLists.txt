@@ -4,6 +4,7 @@ project(desc_resave)
 # Loads every .desc under a resources directory through the engine and writes it back in the current
 # format (see main.cpp). Console tool: no window, no GPU.
 add_executable(${PROJECT_NAME} main.cpp)
+snk_utf8_code_page(${PROJECT_NAME})
 # config_system is in snk_engine when it is shared: its headers only, or the binary carries a second registry (#874).
 snk_usage_only(_desc_resave_config snk::config_system)
 target_link_libraries(${PROJECT_NAME} PRIVATE snk::engine PRIVATE snk::engine_api PRIVATE ${_desc_resave_config} PRIVATE snk::sanitizers)

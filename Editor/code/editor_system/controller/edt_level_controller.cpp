@@ -25,6 +25,7 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/resource/res_pretty_json.h>
 
@@ -496,8 +497,8 @@ bool edt::level_controller::write_level_to_disk(const std::string& rel_path, boo
 	// Live transforms written back are the level as it is, not an edit to undo.
 	m_state.rebase_history();
 
-	std::filesystem::path frel(rel_path);
-	const std::string stem = frel.stem().string();
+	const std::filesystem::path frel = fs_paths::path_from_utf8(rel_path);
+	const std::string stem = fs_paths::utf8_of(frel.stem());
 	const std::string level_name = stem.empty() ? m_state.level_name : stem;
 
 	// The level's ID is its .resource (EPIC-57): a save keeps the __guid the file had until the project's migration takes
@@ -585,7 +586,7 @@ edt::autosave_snapshot edt::level_controller::capture_autosave() const
 	res::tag target = res::tag::make(k_untitled_level_file);
 	if (m_state.level_tag.is_valid()) {
 		target = m_state.level_tag;
-		const std::string stem = std::filesystem::path(std::string(target.relative())).stem().string();
+		const std::string stem = fs_paths::utf8_of(fs_paths::path_from_utf8(target.relative()).stem());
 		if (!stem.empty()) name = stem;
 	}
 	out.tree = level_file_json(worlds, name, m_state.level_guid, target);
@@ -793,7 +794,7 @@ bool edt::level_controller::take_disk_bytes(const std::vector<std::byte>& bytes,
 	if (const std::string why = level_bytes_problem(bytes); !why.empty()) return refuse(why);
 
 	// Tried under a tag of its own first: bytes that do not load never reach the working copy the level is read from.
-	std::string stem = std::filesystem::path(std::string(m_state.level_tag.relative())).stem().string();
+	std::string stem = fs_paths::utf8_of(fs_paths::path_from_utf8(m_state.level_tag.relative()).stem());
 	if (stem.empty()) stem = "level";
 	const res::tag probe{ std::string(k_disk_probe_prefix) + std::to_string(++m_probe_serial) + "/" + stem + ".desc" };
 	writable->store(probe, bytes);

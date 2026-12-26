@@ -6,6 +6,7 @@
 #include <snk/editor/edt_selection_service.h>
 #include <snk/command/cmd_json_schema.h>
 #include <snk/common/engine_assert.h>
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_json_schema.h>
 #include <snk/desc/desc_node_id.h>
@@ -729,7 +730,7 @@ namespace {
 				const bool is_dir = status.type() == fs::file_type::directory;
 				// Links, devices and sockets are not assets (and a link could lead out of the layer).
 				if (!is_dir && status.type() != fs::file_type::regular) continue;
-				std::string name = it->path().filename().string();
+				std::string name = fs_paths::utf8_of(it->path().filename());
 				// The asset walk's rule (#854): it neither lists nor enters a skipped entry (hidden, temporary, system, the
 				// project's own code/build/project.snkproj in the project folder); a .resource belongs to its file.
 				if (res::is_skipped_asset_entry(name, is_dir, at_project_folder_root) || (!is_dir && res::is_asset_meta_sidecar(name))) continue;
@@ -743,11 +744,11 @@ namespace {
 			}
 		}
 		for (const auto& [key, entry] : merged) {
-			const fs::path relative = directory / entry.name;
+			const fs::path relative = directory / fs_paths::path_from_utf8(entry.name);
 			if (entry.is_dir) {
 				if (!state.truncated) collect_assets(layers, relative, depth + 1, out, state);
 			} else {
-				out.push_back({ relative.generic_string(), entry.path, entry.layer });
+				out.push_back({ fs_paths::generic_utf8_of(relative), entry.path, entry.layer });
 			}
 		}
 	}
@@ -805,10 +806,10 @@ namespace {
 			return cmd::result::failure(cmd::codes::invalid_args, "glob, kind and directory take no control characters and no backslashes");
 		}
 		if (directory.starts_with("res://")) directory.erase(0, 6);
-		fs::path relative = fs::path(directory).lexically_normal();
+		fs::path relative = fs_paths::path_from_utf8(directory).lexically_normal();
 		bool plain = directory.find(':') == std::string::npos && !relative.is_absolute() && !relative.has_root_name() && !relative.has_root_directory();
 		for (const auto& part : relative) {
-			const std::string text = part.string();
+			const std::string text = fs_paths::utf8_of(part);
 			// Windows drops a trailing dot or space from a name, so "..." or ".. " would reach the parent there.
 			if (text == ".." || (text != "." && !text.empty() && (text.back() == '.' || text.back() == ' '))) plain = false;
 		}
@@ -817,7 +818,7 @@ namespace {
 		}
 		if (relative == ".") relative.clear();
 
-		const std::uint64_t filter = hash_text(glob + '\n' + kind + '\n' + relative.generic_string());
+		const std::uint64_t filter = hash_text(glob + '\n' + kind + '\n' + fs_paths::generic_utf8_of(relative));
 		std::optional<std::string> after;
 		if (const json::value* text = args.if_contains("cursor")) {
 			if (!cursor_ok(std::string_view(text->as_string()))) {
