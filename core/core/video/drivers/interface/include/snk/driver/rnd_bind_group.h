@@ -67,11 +67,16 @@ namespace rnd::driver
 		// Slots a set has for each binding_type, in the order of the enum.
 		using set_slots = std::array<std::uint8_t, binding_type_count>;
 
-		constexpr explicit binding_table(const std::array<set_slots, max_bind_sets>& slots) noexcept : m_slots(slots) {}
+		// `appended`: more slots of the frame set, numbered after the slots of every set, so that adding one moves no
+		// binding a shader may have written as a number.
+		constexpr explicit binding_table(const std::array<set_slots, max_bind_sets>& slots, const set_slots& appended = {}) noexcept
+			: m_slots(slots), m_appended(appended) {}
 
 		constexpr std::uint32_t slots(std::uint32_t set, binding_type type) const noexcept
 		{
-			return set < max_bind_sets ? m_slots[set][static_cast<std::size_t>(type)] : 0;
+			if (set >= max_bind_sets) return 0;
+			const auto at = static_cast<std::size_t>(type);
+			return m_slots[set][at] + (set == frame_set ? m_appended[at] : 0);
 		}
 
 		constexpr bool contains(std::uint32_t set, std::uint32_t slot, binding_type type) const noexcept
@@ -85,11 +90,13 @@ namespace rnd::driver
 			if (!contains(set, slot, type)) {
 				return std::nullopt;
 			}
+			const auto at = static_cast<std::size_t>(type);
 			std::uint32_t first = 0;
 			for (std::uint32_t s = 0; s < set; ++s) {
-				first += slots(s, type);
+				first += m_slots[s][at];
 			}
-			return first + slot;
+			if (slot < m_slots[set][at]) return first + slot;
+			return total(type) - m_appended[at] + slot - m_slots[set][at];
 		}
 
 		// Bindings of one type over all sets.
@@ -104,17 +111,18 @@ namespace rnd::driver
 
 	private:
 		std::array<set_slots, max_bind_sets> m_slots;
+		set_slots m_appended;
 	};
 
 	// The table of backends that number each resource type on its own (GL, and the null backend that models it):
-	// 9 uniform blocks (frame set 3, the others 2), 2 storage buffers (object set) and 13 texture units (frame set 1,
-	// pass set 4, material set 8).
+	// 8 uniform blocks (2 per set), 2 storage buffers (object set) and 12 texture units (pass set 4, material set 8), and
+	// after them the shadow block and map of the frame set.
 	inline constexpr binding_table per_type_binding_table{ { {
-		binding_table::set_slots{ 3, 0, 1 },
+		binding_table::set_slots{ 2, 0, 0 },
 		binding_table::set_slots{ 2, 0, 4 },
 		binding_table::set_slots{ 2, 0, 8 },
 		binding_table::set_slots{ 2, 2, 0 },
-	} } };
+	} }, binding_table::set_slots{ 1, 0, 1 } };
 
 	struct binding_decl
 	{

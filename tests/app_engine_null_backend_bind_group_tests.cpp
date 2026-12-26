@@ -347,36 +347,36 @@ BOOST_AUTO_TEST_CASE(ShadersComeOutOfThePreprocessorWithTheBindingsOfTheBackend,
 					BOOST_TEST(code.find("layout(std140, binding = 1) uniform GlobalLights") != std::string::npos);
 				}
 				if (code.find("uniform Shadows") != std::string::npos) {
-					BOOST_TEST(code.find("layout(std140, binding = 2) uniform Shadows") != std::string::npos);
-					BOOST_TEST(code.find("layout(binding = 0) uniform sampler2DShadow shadowMap") != std::string::npos);
+					BOOST_TEST(code.find("layout(std140, binding = 8) uniform Shadows") != std::string::npos);
+					BOOST_TEST(code.find("layout(binding = 12) uniform sampler2DShadow shadowMap") != std::string::npos);
 				}
 				// The block sits behind the vertex and fragment stage defines in the common source (#1473).
 				if ((vertex || fragment) && code.find("uniform ObjectData") != std::string::npos) {
-					BOOST_TEST(code.find("layout(std140, binding = 7) uniform ObjectData") != std::string::npos);
+					BOOST_TEST(code.find("layout(std140, binding = 6) uniform ObjectData") != std::string::npos);
 				}
 				if (code.find("buffer BoneMatrices") != std::string::npos) {
 					BOOST_TEST(code.find("layout(std430, binding = 0) readonly buffer BoneMatrices") != std::string::npos);
 					BOOST_TEST(code.find("layout(std430, binding = 1) readonly buffer IndexesBuffer") != std::string::npos);
 				}
 				if (code.find("uniform MaterialParams") != std::string::npos) {
-					BOOST_TEST(code.find("layout(std140, binding = 5) uniform MaterialParams") != std::string::npos);
+					BOOST_TEST(code.find("layout(std140, binding = 4) uniform MaterialParams") != std::string::npos);
 				}
 				if (code.find("sampler2D diffuseTxm") != std::string::npos) {
-					BOOST_TEST(code.find("layout(binding = 5) uniform sampler2D diffuseTxm") != std::string::npos);
+					BOOST_TEST(code.find("layout(binding = 4) uniform sampler2D diffuseTxm") != std::string::npos);
 				}
 				if (code.find("sampler2D specularTxm") != std::string::npos) {
-					BOOST_TEST(code.find("layout(binding = 6) uniform sampler2D specularTxm") != std::string::npos);
+					BOOST_TEST(code.find("layout(binding = 5) uniform sampler2D specularTxm") != std::string::npos);
 				}
 				if (code.find("sampler2D normalTxm") != std::string::npos) {
-					BOOST_TEST(code.find("layout(binding = 7) uniform sampler2D normalTxm") != std::string::npos);
+					BOOST_TEST(code.find("layout(binding = 6) uniform sampler2D normalTxm") != std::string::npos);
 				}
 				BOOST_TEST(free_uniforms(code).empty());
 				if (code.find("samplerCube diffuse") != std::string::npos) {
-					BOOST_TEST(code.find("layout(binding = 1) uniform samplerCube diffuse") != std::string::npos);
+					BOOST_TEST(code.find("layout(binding = 0) uniform samplerCube diffuse") != std::string::npos);
 				}
 				if (code.find("sampler2D reveal") != std::string::npos) {
-					BOOST_TEST(code.find("layout(binding = 1) uniform sampler2D accum") != std::string::npos);
-					BOOST_TEST(code.find("layout(binding = 2) uniform sampler2D reveal") != std::string::npos);
+					BOOST_TEST(code.find("layout(binding = 0) uniform sampler2D accum") != std::string::npos);
+					BOOST_TEST(code.find("layout(binding = 1) uniform sampler2D reveal") != std::string::npos);
 				}
 				BOOST_TEST(code.find("hightlight") == std::string::npos);
 				BOOST_TEST(code.find("uWorldMeshMatr") == std::string::npos);

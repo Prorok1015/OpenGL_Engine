@@ -47,6 +47,9 @@ rnd::ShaderManager::ShaderManager(driver::driver_interface* ptr, res::resource_s
 	map.usage = driver::texture_usage::depth_target | driver::texture_usage::sampled;
 	map.depth_compare = true;
 	m_no_shadow_map = drv->create_texture(map);
+	// Lit everywhere, also for a shader that reads the map without asking the block whether there is one.
+	const float far_depth = 1.0f;
+	drv->update_texture(m_no_shadow_map, &far_depth, {});
 
 	m_frame_group = drv->create_bind_group(frame_group_of(m_no_shadow_map), driver::lifetime::persistent);
 }
