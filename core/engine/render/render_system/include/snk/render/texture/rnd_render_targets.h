@@ -20,6 +20,7 @@ namespace rnd::render_targets
 		driver::texture_header::FILTERING min = driver::texture_header::FILTERING::NEAREST;
 		driver::texture_header::FILTERING mag = driver::texture_header::FILTERING::NEAREST;
 		driver::texture_header::WRAPPING wrap = driver::texture_header::WRAPPING::CLAMP_TO_EDGE;
+		bool compare = false;
 	};
 
 	// Whether a camera's target takes its size and format from a texture desc: any tag but a memory:// one, which is made as

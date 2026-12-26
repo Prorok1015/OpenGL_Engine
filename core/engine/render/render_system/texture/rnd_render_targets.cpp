@@ -10,7 +10,7 @@ rnd::driver::texture_handle rnd::render_targets::ensure(texture_manager& texture
 		}
 		const driver::texture_header& have = textures.info(existing);
 		if (have.data.extent.width == static_cast<uint32_t>(size.x) && have.data.extent.height == static_cast<uint32_t>(size.y)
-			&& have.data.format == format && have.usage == usage) {
+			&& have.data.format == format && have.usage == usage && have.depth_compare == params.compare) {
 			return textures.binding(existing).handle;
 		}
 		textures.remove(tag);
@@ -24,6 +24,7 @@ rnd::driver::texture_handle rnd::render_targets::ensure(texture_manager& texture
 	header.wrap = params.wrap;
 	header.min = params.min;
 	header.mag = params.mag;
+	header.depth_compare = params.compare;
 	return textures.binding(textures.generate(tag, header)).handle;
 }
 
