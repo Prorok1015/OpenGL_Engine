@@ -59,6 +59,8 @@ namespace edt
 			viewport_panel& viewport;
 			game_view_panel& game_view;
 			problems_panel& problems;
+			// Play is about to start: what only the editor put into the live worlds goes.
+			std::function<void()> before_start;
 			play_preflight_publisher& preflight;
 			// Null without a project.
 			const prj::project_context* project;
