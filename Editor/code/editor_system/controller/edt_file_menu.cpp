@@ -1,5 +1,8 @@
 #include "edt_file_menu.h"
 #include "edt_font_import.h"
+#include "edt_sound_import.h"
+#include <snk/audio/aud_sound_desc.h>
+#include <snk/desc/desc_describe.h>
 #include "edt_image_import.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/project/prj_project.h>
@@ -626,8 +629,53 @@ void edt::file_menu::register_image_import()
 void edt::file_menu::register_font_import()
 {
 #if SNK_HAS_FREETYPE
-	const auto request_of = [](const json::object& args) {
-		font_import_request request;
+	register_asset_import(*m_hooks.font_import, { .id = "file.import_font", .label = "Import Font",
+		.result_text = "The import job: job.get shows its progress and, when done, {font, resource, desc, desc_resource, guid, "
+			"desc_guid, warnings} (res:// tags of the font file, its .resource, its <name>.font.desc and that desc's .resource, "
+			"the asset IDs of the font and of the desc, and what is wrong with the font without refusing it).",
+		.folder_text = "Folder below res:// (default: fonts). Nothing is ever overwritten.",
+		.args = json::object{
+			{ "path", json::object{ { "type", "string" }, { "minLength", 1 },
+				{ "description", "Absolute path of the font file (.ttf, or .otf with TrueType outlines); a regular file, not a link, at "
+					"most 64 MiB. Copied into the project as it is, with a <name>.font.desc beside it. An agent's import asks a person "
+					"first, and its source must lie on a local fixed or removable disk (no share, network drive or mount, no '..')." } } },
+			{ "name", json::object{ { "type", "string" }, { "minLength", 1 },
+				{ "description", "File name in the project (default: the source's name); the source's extension is added when it has "
+					"none. The .font.desc is named by it without the extension." } } } },
+		.fields = {} });
+#endif
+}
+
+void edt::file_menu::register_sound_import()
+{
+	register_asset_import(*m_hooks.sound_import, { .id = "file.import_sound", .label = "Import Sound",
+		.result_text = "The import job: job.get shows its progress and, when done, {sound, resource, desc, desc_resource, guid, "
+			"desc_guid, warnings} (res:// tags of the sound file, its .resource, its <name>.sound.desc and that desc's .resource, "
+			"the asset IDs of the file and of the desc, and what is wrong with the file without refusing it).",
+		.folder_text = "Folder below res:// (default: sounds). Nothing is ever overwritten.",
+		.args = json::object{
+			{ "path", json::object{ { "type", "string" }, { "minLength", 1 },
+				{ "description", "Absolute path of the sound file (.wav, or .ogg with Vorbis); a regular file, not a link, at most 64 MiB. "
+					"Copied into the project as it is, with a <name>.sound.desc beside it. An agent's import asks a person first, and its "
+					"source must lie on a local fixed or removable disk (no share, network drive or mount, no '..')." } } },
+			{ "name", json::object{ { "type", "string" }, { "minLength", 1 },
+				{ "description", "File name in the project (default: the source's name); the source's extension is added when it has "
+					"none. The .sound.desc is named by it without the extension." } } },
+			{ "category", json::object{ { "type", "string" }, { "enum", json::array{ "music", "sfx", "ui", "voice" } },
+				{ "description", "Which of the player's volumes the sound follows (default sfx)." } } },
+			{ "loop", json::object{ { "type", "boolean" }, { "description", "It starts again at its end (default false)." } } } },
+		.fields = [](const json::object& args) {
+			const json::value* category = args.if_contains("category");
+			const json::value* loop = args.if_contains("loop");
+			return sound_importer::fields_of(category ? sound_importer::category_of(category->as_string()) : aud::category::sfx,
+				loop && loop->as_bool());
+		} });
+}
+
+void edt::file_menu::register_asset_import(asset_importer& importer, asset_import_command wanted)
+{
+	const auto request_of = [fields = std::move(wanted.fields)](const json::object& args) {
+		asset_import_request request;
 		const auto text_of = [&args](const char* key) -> std::optional<std::string> {
 			const json::value* value = args.if_contains(key);
 			if (value == nullptr || !value->is_string()) return std::nullopt;
@@ -636,52 +684,38 @@ void edt::file_menu::register_font_import()
 		request.path = text_of("path").value_or(std::string{});
 		request.folder = text_of("folder");
 		request.name = text_of("name").value_or(std::string{});
+		if (fields) request.fields = fields(args);
 		return request;
 	};
 	cmd::command_desc command;
-	command.id = "file.import_font";
-	command.summary = "Import Font";
+	command.id = std::move(wanted.id);
+	command.summary = wanted.label;
 	command.mutates = true;
-	command.invoke = [this, request_of](const cmd::call& request) {
-		const font_importer::started started =
-			m_hooks.font_import->start(request_of(request.args.as_object()), request.from, request.confirmation);
+	command.invoke = [&importer, request_of](const cmd::call& request) {
+		const asset_importer::started started = importer.start(request_of(request.args.as_object()), request.from, request.confirmation);
 		if (!started.ok()) return action_result::failure(started.code, started.error);
 		return action_result::success(json::object{ { "job", static_cast<std::int64_t>(started.job) } });
 	};
-	command.args_schema = json::object{
-		{ "type", "object" },
-		{ "properties", json::object{
-			{ "path", json::object{ { "type", "string" }, { "minLength", 1 },
-				{ "description", "Absolute path of the font file (.ttf, or .otf with TrueType outlines); a regular file, not a link, at "
-					"most 64 MiB. Copied into the project as it is, with a <name>.font.desc beside it. An agent's import asks a person "
-					"first, and its source must lie on a local fixed or removable disk (no share, network drive or mount, no '..')." } } },
-			{ "folder", json::object{ { "type", "string" }, { "minLength", 1 },
-				{ "description", "Folder below res:// (default: fonts). Nothing is ever overwritten." } } },
-			{ "name", json::object{ { "type", "string" }, { "minLength", 1 },
-				{ "description", "File name in the project (default: the source's name); the source's extension is added when it has "
-					"none. The .font.desc is named by it without the extension." } } } } },
-		{ "required", json::array{ "path" } },
-		{ "additionalProperties", false } };
+	json::object properties = std::move(wanted.args);
+	properties["folder"] = json::object{ { "type", "string" }, { "minLength", 1 }, { "description", wanted.folder_text } };
+	command.args_schema = json::object{ { "type", "object" }, { "properties", std::move(properties) },
+		{ "required", json::array{ "path" } }, { "additionalProperties", false } };
 	command.result_schema = json::object{
 		{ "type", "object" },
-		{ "properties", json::object{ { "job", json::object{ { "type", "integer" }, { "minimum", 0 },
-			{ "description", "The import job: job.get shows its progress and, when done, {font, resource, desc, desc_resource, guid, "
-				"desc_guid, warnings} (res:// tags of the font file, its .resource, its <name>.font.desc and that desc's .resource, "
-				"the asset IDs of the font and of the desc, and what is wrong with the font without refusing it)." } } } } },
+		{ "properties", json::object{ { "job", json::object{ { "type", "integer" }, { "minimum", 0 }, { "description", wanted.result_text } } } } },
 		{ "additionalProperties", false } };
 	command.category = cmd::agent_category::scene_edit;
 	command.risk = cmd::danger::confirm;
-	command.describe = [this, request_of](const cmd::call& request) -> std::optional<std::string> {
-		return m_hooks.font_import->describe(request_of(request.args.as_object()), request.from, request.confirmation);
+	command.describe = [&importer, request_of](const cmd::call& request) -> std::optional<std::string> {
+		return importer.describe(request_of(request.args.as_object()), request.from, request.confirmation);
 	};
 	// As file.import_image: the registry describes a call the policy allows only with this set, and the import runs an agent's call only
 	// with the plan describe remembered for it.
 	command.describe_before_allowed_invoke = true;
 	command.starts_job = true;
 	action_ui ui;
-	ui.label = "Import Font";
+	ui.label = std::move(wanted.label);
 	m_registrations.push_back(m_actions.add(std::move(command), std::move(ui)));
-#endif
 }
 
 void edt::file_menu::register_image_reimport(const json::object& settings_schema)
@@ -1023,6 +1057,7 @@ void edt::file_menu::register_actions()
 
 	if (m_hooks.image_import != nullptr) register_image_import();
 	if (m_hooks.font_import != nullptr) register_font_import();
+	if (m_hooks.sound_import != nullptr) register_sound_import();
 
 	add({ .id = "file.new_project", .label = "New Project...", .menu_path = "File", .separator_before = true,
 		.execute = [this](const json::value& args) {

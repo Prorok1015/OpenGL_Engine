@@ -20,7 +20,9 @@
 
 namespace edt
 {
+	class asset_importer;
 	class font_importer;
+	class sound_importer;
 	class image_importer;
 
 	// What a level file below the resource root is: an agent may open or overwrite only a plain file.
@@ -103,6 +105,8 @@ namespace edt
 		image_importer* image_import = nullptr;
 		// The import of a font file (#1652): file.import_font. Null: the command is not registered.
 		font_importer* font_import = nullptr;
+		// The import of a sound file (#1976): file.import_sound. Null: the command is not registered.
+		sound_importer* sound_import = nullptr;
 		// Why the level may not be replaced now (the start level of --game is loading, #518): file.new and file.open
 		// answer `busy` with it, whoever calls. Null or nullopt: they run.
 		std::function<std::optional<std::string>()> level_change_blocker;
@@ -204,6 +208,19 @@ namespace edt
 		void register_image_import();
 		// file.import_font (#1652): an agent's or a script's import of a font file, over m_hooks.font_import.
 		void register_font_import();
+		void register_sound_import();
+		// What the two commands above share: the rights, the question, the job. `args` are the schemas of the arguments besides `folder`.
+		struct asset_import_command
+		{
+			std::string id;
+			std::string label;
+			std::string result_text;
+			std::string folder_text;
+			boost::json::object args;
+			// The fields of the desc, from the arguments; null: none.
+			std::function<boost::json::object(const boost::json::object& args)> fields;
+		};
+		void register_asset_import(asset_importer& importer, asset_import_command wanted);
 		// file.reimport_image (#1194): a person's re-import of a picture, registered with file.import_image.
 		void register_image_reimport(const boost::json::object& settings_schema);
 		// The level file changed on disk and a person saves: asks Reload / Overwrite / Cancel and runs `then` once it was

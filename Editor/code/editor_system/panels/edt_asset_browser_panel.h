@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <snk/audio/aud_category.h>
 #include <snk/model_codec/res_tag.h>
 #include <string>
 #include <vector>
@@ -23,6 +24,7 @@ namespace edt
 	class document_create_form;
 	class asset_import_form;
 	class font_importer;
+	class sound_importer;
 	class image_import_form;
 	class material_creator;
 	class material_create_form;
@@ -61,6 +63,8 @@ namespace edt
 		// "Import Font..." in the same menus (#1652): the same picker and a window over the font importer. `importer` outlives the panel.
 		// Null: no item. Does nothing without FreeType.
 		void set_font_importer(font_importer* importer, image_picker pick_file);
+		// The same for "Import Sound..." (#1976).
+		void set_sound_importer(sound_importer* importer, image_picker pick_file);
 		// "Re-import..." on a `.prefab.desc` row whose `.resource` is beside it (#1194): `reimport` gets the prefab's
 		// tag (the picker and the window are its). Null: no item.
 		void set_model_reimport(std::function<void(const res::tag&)> reimport)
@@ -203,8 +207,19 @@ namespace edt
 		prefab_create_form::submit_fn m_create_prefab;
 		prefab_create_window m_prefab_window{ "New Prefab" };
 		void draw_image_window();
-		void draw_font_window();
-		bool has_folder_menu() const { return m_create_form || m_create_prefab || m_image_form || m_font_form; }
+		// "Import Font..." and "Import Sound...": a picked file, its name in the project, and what else the kind asks for.
+		struct import_window
+		{
+			const char* title;
+			const char* item;
+			std::unique_ptr<asset_import_form> form;
+			image_picker pick;
+			bool requested = false;
+		};
+		void draw_import_item(import_window& window, const std::filesystem::path& folder);
+		void draw_import_window(import_window& window, const std::function<void(asset_import_form&)>& draw_choice = {});
+		void draw_sound_choice(asset_import_form& form);
+		bool has_folder_menu() const { return m_create_form || m_create_prefab || m_image_form || m_font_import.form || m_sound_import.form; }
 
 		std::shared_ptr<document_creator> m_creator;
 		std::unique_ptr<document_create_form> m_create_form;
@@ -214,9 +229,10 @@ namespace edt
 		std::unique_ptr<material_create_form> m_material_form;
 		bool m_material_requested = false;
 
-		std::unique_ptr<asset_import_form> m_font_form;
-		image_picker m_pick_font;
-		bool m_font_requested = false;
+		import_window m_font_import{ .title = "Import Font", .item = "Import Font...", .form = {}, .pick = {} };
+		import_window m_sound_import{ .title = "Import Sound", .item = "Import Sound...", .form = {}, .pick = {} };
+		aud::category m_sound_category = aud::category::sfx;
+		bool m_sound_loop = false;
 		std::unique_ptr<image_import_form> m_image_form;
 		image_picker m_pick_image;
 		bool m_image_requested = false;

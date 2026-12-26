@@ -17,6 +17,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The import of a file into the project as it is, with a desc beside it (the font's #1652, the sound's #1976): `<name>` is copied, its
@@ -48,10 +49,13 @@ namespace edt
 		// Why the first k_head_bytes of a file show that it is none of the kind; empty: they do not.
 		std::string (*head_problem)(std::span<const std::byte> head);
 		// Why the file would not load; empty: it does. `warnings` takes what is wrong but does not refuse it.
-		std::string (*file_problem)(std::span<const std::byte> bytes, std::vector<std::string>* warnings);
+		// `stopped`: the job was cancelled, whatever is answered then does not count.
+		std::string (*file_problem)(std::span<const std::byte> bytes, const std::function<bool()>& stopped, std::vector<std::string>* warnings);
 		boost::json::object (*settings)();
-		// The desc written beside the file `guid`.
-		boost::json::object (*desc)(const res::tag& file, const res::asset_id& guid);
+		// The desc written beside the file `guid`, with the caller's fields.
+		boost::json::object (*desc)(const res::tag& file, const res::asset_id& guid, const boost::json::object& fields);
+		// What the person who is asked reads of the fields.
+		std::string (*fields_text)(const boost::json::object& fields);
 
 		static constexpr std::size_t k_head_bytes = 12;
 	};
@@ -65,6 +69,8 @@ namespace edt
 		// The file name in the project; empty: the source's name. Without an extension of the kind the source's is added. The desc is named by it
 		// without the extension.
 		std::string name;
+		// Of the desc, beside the reference to the file: what the caller chose.
+		boost::json::object fields;
 	};
 
 	// The request resolved: the file a person approves and the four files the import writes. An agent's plan made for the question holds
@@ -80,6 +86,7 @@ namespace edt
 		std::optional<platform::beneath::file_stamp> stamp{};
 		std::string folder;	// below res://, no protocol; empty: the root
 		std::string name;	// file name in the project, with its extension
+		boost::json::object fields;
 		res::tag file;
 		res::tag meta;
 		res::tag desc;
@@ -217,6 +224,8 @@ namespace edt
 		const std::string& name() const { return m_name; }
 		// Checks the names again (the folders are walked then, not at every frame).
 		void set_name(std::string name);
+		// asset_import_request::fields; empty after open().
+		void set_fields(boost::json::object fields) { m_fields = std::move(fields); }
 
 		// The four files the import writes, as res:// tags; empty while the name is refused.
 		std::vector<std::string> final_names() const;
@@ -235,6 +244,7 @@ namespace edt
 		std::string m_folder;
 		std::filesystem::path m_source;
 		std::string m_name;
+		boost::json::object m_fields;
 		asset_import_plan m_plan;
 		std::string m_problem;
 		std::string m_error;

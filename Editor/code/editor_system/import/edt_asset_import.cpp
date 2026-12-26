@@ -84,7 +84,8 @@ namespace
 		const std::vector<std::byte> bytes = edt::import_support::read_checked_source(state_of(in.plan), in.agent ? &in.volumes : nullptr);
 		ctx.set_progress(0.3f, std::string(in.kind.check_text));
 		std::vector<std::string> warnings;
-		if (const std::string why = in.kind.file_problem(bytes, &warnings); !why.empty()) {
+		if (const std::string why = in.kind.file_problem(bytes, [&ctx] { return ctx.stop.stop_requested(); }, &warnings); !why.empty()) {
+			ctx.throw_if_stopped();
 			throw std::runtime_error(why);
 		}
 		ctx.throw_if_stopped();
@@ -107,15 +108,16 @@ namespace
 	std::string call_key(const edt::asset_import_request& request, const cmd::origin& caller)
 	{
 		const std::string folder = request.folder ? "=" + *request.folder : std::string{ "-" };
-		return std::format("{}:{}|{}:{}|{}:{}|{}:{}", caller.session.size(), caller.session, request.path.size(), request.path,
-			folder.size(), folder, request.name.size(), request.name);
+		return std::format("{}:{}|{}:{}|{}:{}|{}:{}|{}", caller.session.size(), caller.session, request.path.size(), request.path,
+			folder.size(), folder, request.name.size(), request.name,
+			json::serialize(request.fields));
 	}
 }
 
 bool edt::asset_import_plan::same_as(const asset_import_plan& other) const
 {
 	return folder == other.folder && name == other.name && file == other.file && meta == other.meta && desc == other.desc
-		&& desc_meta == other.desc_meta;
+		&& desc_meta == other.desc_meta && fields == other.fields;
 }
 
 edt::asset_importer::asset_importer(job_service& jobs, asset_import_kind kind, asset_import_options options)
@@ -329,6 +331,7 @@ void edt::asset_importer::plan_targets(const asset_import_request& request, std:
 		return refuse(cmd::codes::invalid_args, "the asset list hides a name like this (a leading dot, a temporary file)");
 	}
 	plan.name = name;
+	plan.fields = request.fields;
 	if (!request.folder) {
 		plan.folder = std::string(m_kind.default_folder);
 	} else if (!request.folder->empty()) {
@@ -366,9 +369,9 @@ std::optional<std::string> edt::asset_importer::describe(const asset_import_requ
 	if (!plan.ok()) return "This request will be refused: " + text_escape::escaped_message(plan.error, 1024);
 	const std::string size = plan.on_disk ? size_text(plan.size) : std::string{ "(its size is read once approved)" };
 	std::string text = std::format("Import the {} file\n  {}\n  {}\ninto the project as\n  {}  (the bytes as they are)\n"
-		"  {}  (importer {})\n  {}  (its default settings)\n  {}  (the desc's ID)\nNothing is overwritten.",
+		"  {}  (importer {})\n  {}  ({})\n  {}  (the desc's ID)\nNothing is overwritten.",
 		m_kind.name, shown(fs_paths::generic_utf8_of(plan.source)), size, shown(plan.file.view()), shown(plan.meta.view()), m_kind.importer,
-		shown(plan.desc.view()), shown(plan.desc_meta.view()));
+		shown(plan.desc.view()), m_kind.fields_text(plan.fields), shown(plan.desc_meta.view()));
 	remember(call_key(request, caller), caller.session, std::string(ticket), std::move(plan));
 	return text;
 }
@@ -446,7 +449,7 @@ edt::asset_import_written edt::write_imported_files(const asset_import_kind& kin
 	res::asset_meta desc_meta;
 	desc_meta.guid = out.desc_guid;
 	const std::string desc_meta_text = res::write_asset_meta(desc_meta);
-	const std::vector<std::byte> desc_bytes = res::pretty_json_bytes(kind.desc(plan.file, out.guid));
+	const std::vector<std::byte> desc_bytes = res::pretty_json_bytes(kind.desc(plan.file, out.guid, plan.fields));
 
 	const std::vector<fs::path> roots{ top };
 	const auto private_text = [&](std::string text) {
@@ -495,6 +498,7 @@ void edt::asset_import_form::open(std::string folder, fs::path source)
 	m_folder = std::move(folder);
 	m_source = std::move(source);
 	m_name = fs_paths::utf8_of(m_source.filename());
+	m_fields.clear();
 	m_error.clear();
 	check();
 }
@@ -515,6 +519,7 @@ edt::asset_import_request edt::asset_import_form::request() const
 	out.path = fs_paths::utf8_of(m_source);
 	out.folder = m_folder;
 	out.name = m_name;
+	out.fields = m_fields;
 	return out;
 }
 

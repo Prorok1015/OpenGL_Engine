@@ -239,6 +239,42 @@ void edt::problems_component::follow_timelines()
 	});
 }
 
+namespace
+{
+	// Changes with the bytes of the file; empty: no such file.
+	std::string stamp_of(const edt::asset_database& database, const res::tag& tag)
+	{
+		const edt::asset_record* record = database.find_any_case(tag);
+		if (!record) return {};
+		return std::format("{}:{}:{}:{}:{}", record->size, record->mtime, record->meta_size, record->meta_mtime, record->content_hash);
+	}
+
+	std::vector<res::tag> files_named(const edt::asset_database& database, std::string_view suffix)
+	{
+		std::vector<res::tag> out;
+		for (const auto& [path, record] : database.records()) {
+			if (path.ends_with(suffix)) out.push_back(record.path);
+		}
+		return out;
+	}
+}
+
+void edt::problems_component::follow_sounds(ds::task_system& tasks)
+{
+	asset_component* assets = m_ports.assets ? m_ports.assets() : nullptr;
+	if (!assets) {
+		m_sounds.clear(m_ports.context.problems());
+		return;
+	}
+	const asset_database& database = assets->database();
+	m_sounds.follow(m_ports.context.problems(), database.revision(), m_ports.context.resources(), tasks,
+		[&database] { return files_named(database, ".sound.desc"); }, [&database](const res::tag& tag) -> std::string {
+			// Without the hash, which comes later than the file: it would have every sound played through twice.
+			const asset_record* record = database.find_any_case(tag);
+			return record ? std::format("{}:{}", record->size, record->mtime) : std::string{};
+		});
+}
+
 void edt::problems_component::follow_fonts()
 {
 #if SNK_HAS_FREETYPE
@@ -249,19 +285,9 @@ void edt::problems_component::follow_fonts()
 	}
 	asset_database& database = assets->database();
 	m_fonts.follow(m_ports.context.problems(), database.revision(),
-		[&database] {
-			std::vector<res::tag> fonts;
-			for (const auto& [path, record] : database.records()) {
-				if (path.ends_with(".font.desc")) fonts.push_back(record.path);
-			}
-			return fonts;
-		},
+		[&database] { return files_named(database, ".font.desc"); },
 		[this](const res::tag& tag) { return load_font(m_ports.context.resources(), tag); },
-		[&database](const res::tag& tag) -> std::string {
-			const asset_record* record = database.find_any_case(tag);
-			if (!record) return {};
-			return std::format("{}:{}:{}:{}:{}", record->size, record->mtime, record->meta_size, record->meta_mtime, record->content_hash);
-		});
+		[&database](const res::tag& tag) { return stamp_of(database, tag); });
 #endif
 }
 
@@ -344,7 +370,7 @@ void edt::problems_component::go_to_problem(const std::string& source, const pro
 		go_to_package_problem(item);
 		return;
 	}
-	if (source == font_problem_publisher::source || source == atlas_problem_publisher::source) {
+	if (source == font_problem_publisher::source || source == sound_problem_publisher::source || source == atlas_problem_publisher::source) {
 		if (item.file.empty()) return;
 		desc_target target;
 		target.resource = item.file;

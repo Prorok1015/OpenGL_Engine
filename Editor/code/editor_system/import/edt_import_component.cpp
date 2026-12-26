@@ -8,6 +8,7 @@
 #include "edt_file_identity.h"
 #include "edt_file_menu.h"
 #include "edt_font_import.h"
+#include "edt_sound_import.h"
 #include "edt_image_import.h"
 #include "edt_import_problems.h"
 #include "edt_model_importer.h"
@@ -186,22 +187,8 @@ void edt::import_component::build()
 	image_options.resource_layers = [&resources] { return resources.get_resource_layers(); };
 	image_options.resources_path = [&resources] { return resources.get_resources_path(); };
 	image_options.project_open = [this] { return m_ports.project_open && m_ports.project_open(); };
-	image_options.blocker = [this]() -> std::optional<std::string> {
-		if (m_ports.write_blocker) {
-			if (std::optional<std::string> why = m_ports.write_blocker()) return why;
-		}
-		const play_session* play = m_ports.play ? m_ports.play() : nullptr;
-		if (play && play->active()) return std::string{ "Stop Play to import." };
-		if (m_dialog_open) return std::string{ "an import is waiting in the editor's export dialog" };
-		if (person_import_running()) return std::string{ "a model import is running in the editor" };
-		if (agent_import_running()) return std::string{ "a model import asked for by an agent is running" };
-		return std::nullopt;
-	};
-	image_options.written = [this](const std::vector<res::tag>& tags) {
-		// What the cache knew of these names (nothing there) goes.
-		for (const res::tag& tag : tags) m_ports.resources.signal_changed(tag);
-		if (m_ports.assets_written) m_ports.assets_written(tags);
-	};
+	image_options.blocker = [this] { return import_blocker(); };
+	image_options.written = [this](const std::vector<res::tag>& tags) { report_written(tags); };
 	image_options.rewritten = [this](const std::vector<res::tag>& tags) {
 		for (const res::tag& tag : tags) m_ports.resources.signal_changed(tag);
 		if (m_ports.assets_rewritten) m_ports.assets_rewritten(tags);
@@ -211,29 +198,39 @@ void edt::import_component::build()
 	};
 	m_image_import = std::make_unique<image_importer>(m_ports.context.jobs(), std::move(image_options));
 
+	const auto asset_options = [this, &resources] {
+		asset_import_options options;
+		options.resource_layers = [&resources] { return resources.get_resource_layers(); };
+		options.resources_path = [&resources] { return resources.get_resources_path(); };
+		options.project_open = [this] { return m_ports.project_open && m_ports.project_open(); };
+		options.blocker = [this] { return import_blocker(); };
+		options.written = [this](const std::vector<res::tag>& tags) { report_written(tags); };
+		return options;
+	};
+	m_sound_import = std::make_unique<sound_importer>(m_ports.context.jobs(), asset_options());
 #if SNK_HAS_FREETYPE
-	font_import_options font_options;
-	font_options.resource_layers = [&resources] { return resources.get_resource_layers(); };
-	font_options.resources_path = [&resources] { return resources.get_resources_path(); };
-	font_options.project_open = [this] { return m_ports.project_open && m_ports.project_open(); };
-	font_options.blocker = [this]() -> std::optional<std::string> {
-		if (m_ports.write_blocker) {
-			if (std::optional<std::string> why = m_ports.write_blocker()) return why;
-		}
-		const play_session* play = m_ports.play ? m_ports.play() : nullptr;
-		if (play && play->active()) return std::string{ "Stop Play to import." };
-		if (m_dialog_open) return std::string{ "an import is waiting in the editor's export dialog" };
-		if (person_import_running()) return std::string{ "a model import is running in the editor" };
-		if (agent_import_running()) return std::string{ "a model import asked for by an agent is running" };
-		return std::nullopt;
-	};
-	font_options.written = [this](const std::vector<res::tag>& tags) {
-		// What the cache knew of these names (nothing there) goes.
-		for (const res::tag& tag : tags) m_ports.resources.signal_changed(tag);
-		if (m_ports.assets_written) m_ports.assets_written(tags);
-	};
-	m_font_import = std::make_unique<font_importer>(m_ports.context.jobs(), std::move(font_options));
+	m_font_import = std::make_unique<font_importer>(m_ports.context.jobs(), asset_options());
 #endif
+}
+
+std::optional<std::string> edt::import_component::import_blocker() const
+{
+	if (m_ports.write_blocker) {
+		if (std::optional<std::string> why = m_ports.write_blocker()) return why;
+	}
+	const play_session* play = m_ports.play ? m_ports.play() : nullptr;
+	if (play && play->active()) return std::string{ "Stop Play to import." };
+	if (m_dialog_open) return std::string{ "an import is waiting in the editor's export dialog" };
+	if (person_import_running()) return std::string{ "a model import is running in the editor" };
+	if (agent_import_running()) return std::string{ "a model import asked for by an agent is running" };
+	return std::nullopt;
+}
+
+void edt::import_component::report_written(const std::vector<res::tag>& tags)
+{
+	// What the cache knew of these names (nothing there) goes.
+	for (const res::tag& tag : tags) m_ports.resources.signal_changed(tag);
+	if (m_ports.assets_written) m_ports.assets_written(tags);
 }
 
 edt::import_component::~import_component()

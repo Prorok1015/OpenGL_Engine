@@ -46,9 +46,14 @@ namespace
 		.desc_suffix = edt::k_font_desc_suffix,
 		.check_text = "Reading the font's tables",
 		.head_problem = container_problem,
-		.file_problem = edt::font_importer::font_problem,
+		.file_problem = [](std::span<const std::byte> bytes, const std::function<bool()>&, std::vector<std::string>* warnings) {
+			return edt::font_importer::font_problem(bytes, warnings);
+		},
 		.settings = edt::font_importer::font_settings_json,
-		.desc = edt::font_importer::font_desc_json,
+		.desc = [](const res::tag& font, const res::asset_id& guid, const json::object&) {
+			return edt::font_importer::font_desc_json(font, guid);
+		},
+		.fields_text = [](const json::object&) { return std::string{ "its default settings" }; },
 	};
 }
 

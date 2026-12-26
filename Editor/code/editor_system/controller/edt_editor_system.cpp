@@ -704,6 +704,13 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		};
 		m_panels->asset_browser()->set_font_importer(fonts, pick);
 	}
+	m_panels->asset_browser()->set_sound_importer(m_import->sound_import(), [this](std::function<void(const std::filesystem::path&)> picked) {
+		pick_file_options options;
+		options.title = "Import Sound";
+		options.start_path = std::filesystem::current_path();
+		options.extensions = { ".wav", ".ogg" };
+		m_context->dialogs().pick_file(std::move(options), std::move(picked));
+	});
 
 	// Registration order is the render order and the View menu order (panels_component::install).
 	m_panels->install(m_registrations, [this] {
@@ -1420,6 +1427,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context) m_problems->follow_embedded_worlds();
 		if (m_context) m_problems->follow_ui_layout();
 		if (m_context) m_problems->follow_fonts();
+		if (m_context && m_tasks) m_problems->follow_sounds(*m_tasks);
 		if (m_context && data.has_value<rnd::text_services>()) m_problems->follow_atlas(data.require<rnd::text_services>());
 		if (m_context) m_problems->follow_texts();
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
