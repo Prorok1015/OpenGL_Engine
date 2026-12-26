@@ -1,6 +1,6 @@
 name: Editor for screenshots (Linux)
 
-# Branch wip/editor-linux-shots only, never merged: the installed Release editor of one commit (main and the timeline window of #2003), for screenshots of the
+# Branch wip/editor-linux-shots only, never merged: the installed Release editor of one commit (#2006 over main), for screenshots of the
 # Preview toggle (#1474).
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  EDITOR_SHA: adedcfcd19392a7c838a99822b98d4e7abc82a7e
+  EDITOR_SHA: 9cfc840b0ea84f015821a41bf758f11f95f98d80
 
 jobs:
   package:
