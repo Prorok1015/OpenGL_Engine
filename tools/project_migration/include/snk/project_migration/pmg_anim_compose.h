@@ -26,7 +26,8 @@ namespace prj::migration::anim
 	// it still takes its key: a record of that key changes the dead component, whatever type the record has.
 	enum class reading { before, after };
 
-	enum class component_kind { controller, player, collection, prefab };
+	// other: it plays nothing, but it takes a key a controller or a player may have elsewhere.
+	enum class component_kind { controller, player, collection, prefab, other };
 
 	struct component
 	{

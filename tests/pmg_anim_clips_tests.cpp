@@ -1048,6 +1048,23 @@ std::vector<project_case> project_cases()
 	out.push_back({ "a field of a nested model whose prefab gets a player of its own", { { "res/@mid/squad.prefab.desc", holder_of(of_guard) },
 		{ level, world_of("res://@mid/squad.prefab.desc", { at_first("/default_animation", R"("Idle")"), at_first("", R"({"speed":2.0})") }) } }, library(run_slow),
 		{ { { 0xc0, 0xd1 }, "Run", 0.5 }, { { 0xc1, 0xd1 }, "Idle", 2.0 } }, "it did nothing before either" });
+	// A controller of the instance hides the library's; the record takes away the one that is seen.
+	json::value hidden = json::parse(world_of(of_guard, { R"({"target":[],"op":"remove","component":"animation_controller_desc"})", "" }));
+	hidden.at("children").at(0).at("components").as_object()["animation_controller_desc"] = json::object{ { "__type", "animation_controller_desc" } };
+	out.push_back({ "a controller over one that is not written, taken away", { { level, json::serialize(hidden) } }, library(R"({"speed":2.0})"),
+		{ { { 0xc0 }, "Idle" }, { { 0xc1 }, "Idle", 2.0 } } });
+	// Without a __type the engine takes the key for the type: nothing it knows, but it stands where the controller of the model was.
+	out.push_back({ "a record without a type under a key that is not one", { { model, robot(run_slow, "controller") }, { "res/@mid/squad.prefab.desc", holder_of(of_robot) },
+		{ level, world_of("res://@mid/squad.prefab.desc", { R"({"target":["00000000000000d1"],"component":"controller","path":"","value":{"speed":2.0},"version":1})" }) } }, {},
+		{ { { 0xc0, 0xd1 }, "Idle" } } });
+	json::value squad = json::parse(holder_of(of_robot));
+	squad.at("children").at(0).at("components").as_object()["animation_controller_desc"] =
+		json::object{ { "__type", "animation_controller_desc" }, { "loop", false } };
+	auto holder = library("{}");
+	holder.emplace("library/holder.prefab.desc", holder_of("res://models/squad.prefab.desc",
+		R"({"target":["00000000000000d1"],"op":"remove","component":"animation_controller_desc"})"));
+	out.push_back({ "a model only one of the two readings looks into", { { model, robot("") }, { "res/models/squad.prefab.desc", json::serialize(squad) },
+		{ level, world_of("res://library/holder.prefab.desc", { "" }) } }, holder, { { { 0xc0, 0xd1, 0xd1 }, "Idle" } } });
 	return out;
 }
 

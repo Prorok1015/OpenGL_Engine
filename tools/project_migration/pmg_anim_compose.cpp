@@ -36,6 +36,14 @@ namespace
 		return key.ends_with("_desc");
 	}
 
+	// Kept only under a key that may stand for something else too: most components are under the name of their type.
+	std::optional<component> of_no_interest(component one)
+	{
+		if (under_type_key(one.key) && one.key != k_controller_type && one.key != k_player_type) return std::nullopt;
+		one.kind = component_kind::other;
+		return one;
+	}
+
 	// `list` keeps the order of the keys: the engine takes the first reference in it.
 	void put(std::vector<component>& list, component one)
 	{
@@ -184,7 +192,7 @@ std::optional<component> composer::read_component(std::string_view key, const js
 		const prefab_file& file = m_open(value);
 		const std::string_view type = file.root ? text_in(*file.root, "__type") : std::string_view{};
 		if (!file.root || is_prefab_type(type)) {
-			if (!file.root && !file.name.ends_with(".desc") && !is_model_file(file.name)) return std::nullopt;
+			if (!file.root && !file.name.ends_with(".desc") && !is_model_file(file.name)) return of_no_interest(std::move(out));
 			out.kind = component_kind::prefab;
 			return out;
 		}
@@ -194,7 +202,7 @@ std::optional<component> composer::read_component(std::string_view key, const js
 			out.problem = "it is a reference to another file";
 			return out;
 		}
-		if ((type != k_player_type && type != k_collection_type) || depth > k_max_parents) return std::nullopt;
+		if ((type != k_player_type && type != k_collection_type) || depth > k_max_parents) return of_no_interest(std::move(out));
 		std::optional<component> held = read_component(type, json::value(*file.root), depth + 1);
 		if (!held) return std::nullopt;
 		held->key = key;
@@ -209,7 +217,7 @@ std::optional<component> composer::read_component(std::string_view key, const js
 	const json::value* parent = object->if_contains("__parent");
 	out.typed = true;
 	if (is_prefab_type(type)) {
-		if (!parent) return std::nullopt;
+		if (!parent) return of_no_interest(std::move(out));
 		out.kind = component_kind::prefab;
 		out.reference = *parent;
 		return out;
@@ -230,7 +238,7 @@ std::optional<component> composer::read_component(std::string_view key, const js
 		out.fields = default_fields(out.kind);
 		if (parent) out.problem = "it takes its fields from another file";
 	} else {
-		return std::nullopt;
+		return of_no_interest(std::move(out));
 	}
 	for (const auto& member : *object) set_field(out, member.key(), member.value());
 	return out;

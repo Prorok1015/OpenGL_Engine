@@ -598,14 +598,18 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 		before = look(m_before, reading::before, as_before, *unit.place.root);
 		after = look_after();
 	}
-	// The models this file says something about.
+	// The models this file says something about in the words of a controller, and those it says something about as they are now.
 	std::set<node_path> told;
+	std::set<node_path> settled;
 	for (const auto& [source, path] : controllers) {
 		if (place_of(source)) told.insert(path);
 	}
 	for (const applied_record& one : records) {
 		const bool did_nothing = one.result == record_result::other || one.result == record_result::no_component || one.result == record_result::no_node;
-		if (!did_nothing && place_of(one.source)) told.insert(one.at);
+		if (did_nothing || !place_of(one.source)) continue;
+		const json::object& record = one.source->as_object();
+		const bool old = text_in(record, "component") == k_controller_type || speaks_of_controller(record);
+		(old ? told : settled).insert(one.at);
 	}
 	const auto differs = [&](const node_path& path, const played& was) {
 		return was.any && was.problem.empty() && !was.both && !model_at(after, path).same_as(was);
@@ -735,7 +739,7 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 	for (const auto& [path, was] : before) {
 		if (waits(was.problem)) unit.later = unit.later || file.migrates;
 		const played& now = model_at(after, path);
-		if (was.stood && now.automatic && !told.contains(path)) {
+		if (was.stood && now.automatic && (!file.edited || !told.contains(path))) {
 			// A file of the project names its own controller.
 			if (file.edited) stood.add(path);
 			else unit.same = false;
@@ -743,8 +747,11 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 		if (!differs(path, was)) continue;
 		unit.same = false;
 		if (!file.edited) continue;
-		if (as_before.migrated && !told.contains(path)) later.add(path);
-		else file.plan.left.push_back(std::format("the model at {} played {} and plays {} now. {}", path_text(path), was.text(), now.text(), k_advice));
+		if (as_before.migrated && !told.contains(path)) {
+			if (!settled.contains(path)) later.add(path);
+			continue;
+		}
+		file.plan.left.push_back(std::format("the model at {} played {} and plays {} now. {}", path_text(path), was.text(), now.text(), k_advice));
 	}
 	for (const auto& [path, now] : after) {
 		if (before.contains(path) || !now.any || !now.problem.empty()) continue;
