@@ -780,6 +780,46 @@ BOOST_AUTO_TEST_CASE(AVariant_TakesThePlayerAway_AndFindsTheClipsOfItsBase)
 	BOOST_TEST(!planned(plan()));
 }
 
+// The migration leaves a file with a type of a module that is not loaded alone, its controller too.
+BOOST_AUTO_TEST_CASE(AnInstanceOfAPrefabFileTheMigrationSkips_GetsAWholePlayer)
+{
+	const std::string still = R"({"__type":"timeline_desc","__version":1,"duration":1.0,"wrap":"loop","tracks":[]})";
+	write_text(at("res/models/guard.Idle.anim.desc"), still);
+	write_text(at("res/models/guard.Run.anim.desc"), still);
+	write_text(at("res/models/guard.prefab.desc"), R"({"__type":"prefab_desc","__version":5,"components":{
+		"gun":{"__type":"desc_of_a_module_that_is_gone"},
+		"animation_collection_desc":{"__type":"animation_collection_desc","__version":2,"clips":[
+			{"name":"Idle","timeline":"res://models/guard.Idle.anim.desc"},{"name":"Run","timeline":"res://models/guard.Run.anim.desc"}]},
+		"animation_controller_desc":{"__type":"animation_controller_desc","default_animation":"Run","loop":false}}})");
+	write_text(at("res/levels/guards.desc"), world_of("res://models/guard.prefab.desc", { changes_controller(R"({"speed":2.0})") }));
+	migrate();
+	BOOST_TEST(json::parse(read_text(at("res/models/guard.prefab.desc"))).at("components").as_object().contains("animation_controller_desc"));
+	const played_world guards(*this, "res/levels/guards.desc");
+	BOOST_TEST(guards.plays(0xc0, "res://models/guard.Run.anim.desc"));
+	BOOST_TEST(guards.player(0xc0).speed == 2.0f);
+	BOOST_TEST((guards.player(0xc0).wrap == scn::timeline_player_wrap::once));
+	BOOST_TEST(!planned(plan()));
+}
+
+// The step does not write a file nobody reads, so it must not be offered for it.
+BOOST_AUTO_TEST_CASE(APrefabAHigherRootCovers_IsListed_AndNotOfferedAgain)
+{
+	json::object manifest = json::parse(read_text(copy.root() / "project.snkproj")).as_object();
+	manifest["content_roots"] = json::array{ "res", "base" };
+	write_text(copy.root() / "project.snkproj", json::serialize(manifest));
+	const std::string robot = controlled_prefab_json(clip_json("Idle") + "," + clip_json("Run"), R"({ "default_animation": "Run" })");
+	write_text(at(k_prefab), robot);
+	write_text(at("base/models/robot.prefab.desc"), robot);
+	migrate();
+	const pmg::migration_plan again = plan();
+	BOOST_TEST(!planned(again));
+	const pmg::scanned_file* covered = again.scan.find("base/models/robot.prefab.desc");
+	BOOST_REQUIRE(covered);
+	BOOST_TEST(!covered->inline_clips);
+	BOOST_TEST(covered->clips_left.find("a file of a higher content root covers it") != std::string::npos, covered->clips_left);
+	BOOST_TEST(again.scan.find(k_prefab)->clips_left.empty());
+}
+
 #ifndef _WIN32 // the path is longer than MAX_PATH
 BOOST_AUTO_TEST_CASE(AClipWithNoRoomForAFileName_IsListed_AndNotOfferedAgainAndAgain)
 {

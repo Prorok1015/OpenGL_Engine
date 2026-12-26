@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include <boost/json/serialize.hpp>
 #include "test_scene_env.hpp"
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -535,6 +536,29 @@ BOOST_AUTO_TEST_CASE(ASnapshotWithoutVersions_IsReadAsBefore)
 	const auto view = target.state().view<bullet>();
 	BOOST_REQUIRE(view.size() == 1u);
 	BOOST_TEST(view.get<bullet>(view.front()).speed == 2.5f);
+}
+
+// #1474: the clips of such a snapshot are gone with its controllers, so play_animation would find none.
+BOOST_AUTO_TEST_CASE(ASnapshotWithAnimationControllers_SaysHowToMoveTheModelsAgain)
+{
+	scn::world_context source{ 1, "main" };
+	source.state().emplace<bullet>(source.state().create(), bullet{ 7 });
+	scn::snapshot_report report;
+	json::object snapshot = scn::capture_world(source, layer, *descs, report);
+	snapshot.at("entities").as_array().at(0).as_object().at("components").as_object()["scn.animation_controller"] =
+		json::object{ { "current_time", 0.5 }, { "playing", true } };
+
+	std::vector<std::string> warnings;
+	const engine::log_sink_handle sink = engine::add_log_sink([&warnings](std::string_view, engine::log_level level, std::string_view text) {
+		if (level == engine::log_level::warn && text.find("animation controller") != std::string_view::npos) warnings.emplace_back(text);
+	});
+	scn::world_context target{ 1, "main" };
+	scn::snapshot_report restored;
+	BOOST_REQUIRE(scn::restore_world(target, snapshot, layer, read_context(), restored));
+	BOOST_TEST(target.state().view<bullet>().size() == 1u);
+	BOOST_REQUIRE(warnings.size() == 1u);
+	BOOST_TEST(warnings[0].find("until the game calls scn::play_timeline") != std::string::npos, warnings[0]);
+	BOOST_TEST(warnings[0].find("scn::play_animation finds none") != std::string::npos, warnings[0]);
 }
 
 // #601 (HOT_RELOAD_PLAY.md 7): a field the schema no longer has is dropped, and the report says which type lost one.
