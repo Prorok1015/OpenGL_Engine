@@ -3,7 +3,7 @@ name: Preview screenshots (Linux)
 # Branch wip/editor-linux-shots only, never merged: runs the editor that editor-linux-shots.yml built and takes pictures (#1474).
 on:
   push:
-    branches: [wip/editor-linux-shots]
+    branches: [wip/editor-linux-shots-timeline]
     paths: [.github/workflows/preview-shots.yml, 'shots/**']
 
 permissions:
@@ -26,20 +26,20 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: snake-linux-x64-Release
-          run-id: 51875759156
+          run-id: 51880528651
           github-token: ${{ github.token }}
 
       - name: Take the pictures
         run: |
           tar xzf snake-linux-x64-Release.tar.gz
           cat Snake/main/COMMIT
-          LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1920x1080x24 -noreset -nolisten tcp" \
-            python3 shots/preview_shots.py Snake/main "$RUNNER_TEMP/shots_out"
+          CLICKS="" LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1920x1080x24 -noreset -nolisten tcp" \
+            python3 shots/timeline_shots.py Snake/main "$RUNNER_TEMP/shots_out"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: preview-shots
+          name: timeline-shots
           path: |
             ${{ runner.temp }}/shots_out/*.png
             ${{ runner.temp }}/shots_out/*.log
