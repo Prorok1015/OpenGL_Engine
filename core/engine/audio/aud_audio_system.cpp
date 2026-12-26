@@ -624,8 +624,13 @@ void aud::audio_system::update_source(const world_sound_state& world, entt::enti
 	const float volume = volume_of(source);
 	if (added || record.sound != source.sound) {
 		self.end_voice(record.voice, k_cut_fade_seconds);
-		record = source_record{ .start = { .set = *self.current_set, .sound = &self.bank.get(source.sound) }, .sound = source.sound,
-			.volume = volume, .restored = added && self.find_set(*self.current_set)->restored, .frame = self.frame };
+		record = {};
+		record.start.set = *self.current_set;
+		record.start.sound = &self.bank.get(source.sound);
+		record.sound = source.sound;
+		record.volume = volume;
+		record.restored = added && self.find_set(*self.current_set)->restored;
+		record.frame = self.frame;
 	}
 	record.start.unscaled = world.unscaled;
 
