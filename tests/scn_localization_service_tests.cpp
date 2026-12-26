@@ -207,6 +207,41 @@ BOOST_FIXTURE_TEST_CASE(UnderAnOverrideNoLanguageIsTheSystems_NotThePlayersSetti
 	BOOST_CHECK_EQUAL(service.language(), "en");
 }
 
+BOOST_FIXTURE_TEST_CASE(AChangeIsToldOnce_AndSaysWhetherTheLanguageIsAnother, localization_fixture)
+{
+	loc::localization service(*rs, put_project(), "en");
+	loc::strings_changed change{};
+	BOOST_CHECK(!service.take_change(change));
+	settle(service);
+	BOOST_REQUIRE(service.take_change(change));
+	BOOST_CHECK_EQUAL(std::string_view(change.language), "en");
+	BOOST_CHECK(change.language_changed);
+	BOOST_CHECK(!service.take_change(change));
+
+	rs->signal_changed(tag_of("ui.en.strings.desc"));
+	settle(service);
+	BOOST_REQUIRE(service.take_change(change));
+	BOOST_CHECK(!change.language_changed);
+}
+
+BOOST_FIXTURE_TEST_CASE(ALanguageCodeTooLongForTheEventRefusesTheManifest, localization_fixture)
+{
+	const res::tag manifest = put("localization.desc", R"({ "__type": "localization_desc", "base": "en", "languages": [
+		{ "code": "zh-Hant-TW-x-private", "name": "Long", "tables": [] } ] })");
+	loc::localization service(*rs, manifest, "en");
+	settle(service);
+	BOOST_CHECK(service.language().empty());
+	BOOST_CHECK(service.languages().empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheEventIsJsonWhateverTheCodeHolds)
+{
+	loc::strings_changed change{ "a\"b\\c", true };
+	const boost::json::value read = boost::json::parse(loc::strings_changed_json(change));
+	BOOST_CHECK_EQUAL(std::string_view(read.as_object().at("language").as_string()), "a\"b\\c");
+	BOOST_CHECK(read.as_object().at("language_changed").as_bool());
+}
+
 BOOST_FIXTURE_TEST_CASE(AProjectWithoutAManifestHasNoLanguage, localization_fixture)
 {
 	loc::localization service(*rs, tag_of("localization.desc"), "en");

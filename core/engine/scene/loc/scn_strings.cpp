@@ -58,6 +58,31 @@ namespace
 		return static_cast<std::int64_t>(*real);
 	}
 
+	// Gives `literal` the text between the placeholders and `placeholder` each `{name}`, with how it is written.
+	template<class Literal, class Placeholder>
+	void scan_pattern(std::string_view pattern, Literal&& literal, Placeholder&& placeholder)
+	{
+		std::size_t at = 0;
+		while (at < pattern.size()) {
+			const std::size_t brace = pattern.find_first_of("{}", at);
+			literal(pattern.substr(at, brace - at));
+			if (brace == std::string_view::npos) return;
+			if (brace + 1 < pattern.size() && pattern[brace + 1] == pattern[brace]) {
+				literal(pattern.substr(brace, 1));
+				at = brace + 2;
+				continue;
+			}
+			const std::size_t end = pattern[brace] == '{' ? pattern.find('}', brace + 1) : std::string_view::npos;
+			if (end == std::string_view::npos) {
+				literal(pattern.substr(brace, 1));
+				at = brace + 1;
+				continue;
+			}
+			placeholder(pattern.substr(brace + 1, end - brace - 1), pattern.substr(brace, end - brace + 1));
+			at = end + 1;
+		}
+	}
+
 	// `digits` is what to_chars wrote: an optional '-', digits and an optional fraction after '.'.
 	void append_number(std::string& out, std::string_view digits, const language_rules& rules)
 	{
@@ -149,33 +174,26 @@ bool loc::format_into(std::string& out, std::string_view pattern, std::span<cons
 	out.clear();
 	const language_rules& rules = rules_of(language);
 	bool every_name_found = true;
-	std::size_t at = 0;
-	while (at < pattern.size()) {
-		const std::size_t brace = pattern.find_first_of("{}", at);
-		out += pattern.substr(at, brace - at);
-		if (brace == std::string_view::npos) break;
-		if (brace + 1 < pattern.size() && pattern[brace + 1] == pattern[brace]) {
-			out += pattern[brace];
-			at = brace + 2;
-			continue;
-		}
-		const std::size_t end = pattern[brace] == '{' ? pattern.find('}', brace + 1) : std::string_view::npos;
-		if (end == std::string_view::npos) {
-			out += pattern[brace];
-			at = brace + 1;
-			continue;
-		}
-		const std::string_view name = pattern.substr(brace + 1, end - brace - 1);
+	scan_pattern(pattern, [&out](std::string_view text) { out += text; }, [&](std::string_view name, std::string_view written) {
 		const auto found = std::ranges::find(arguments, name, &argument::name);
 		if (found != arguments.end()) {
 			append_value(out, *found, rules);
 		} else {
-			out += pattern.substr(brace, end - brace + 1);
+			out += written;
 			every_name_found = false;
 		}
-		at = end + 1;
-	}
+	});
 	return every_name_found;
+}
+
+std::vector<std::string> loc::placeholders_of(std::string_view pattern)
+{
+	std::vector<std::string> names;
+	scan_pattern(pattern, [](std::string_view) {}, [&names](std::string_view name, std::string_view) { names.emplace_back(name); });
+	std::ranges::sort(names);
+	const auto repeated = std::ranges::unique(names);
+	names.erase(repeated.begin(), repeated.end());
+	return names;
 }
 
 loc::string_catalog::string_catalog() = default;
