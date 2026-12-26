@@ -30,6 +30,8 @@ namespace edt
 		virtual ~autosave_source() = default;
 		// The bytes Save would write for the document as it is now.
 		virtual autosave_snapshot autosave_capture() const = 0;
+		// True: a capture is whole also while the person is in the middle of typing in the document, so it does not wait.
+		virtual bool captures_during_gesture() const { return false; }
 	};
 
 	// The bytes of a snapshot; any thread (printing a tree reads no schema).

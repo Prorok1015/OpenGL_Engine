@@ -3,6 +3,7 @@
 #include "test_temp_dir.hpp"
 #include "test_inspector_window.hpp"
 #include "controller/edt_desc_file_commands.h"
+#include "localization/edt_strings_autosave.h"
 #include "localization/edt_strings_document.h"
 #include "localization/edt_strings_panel.h"
 
@@ -403,6 +404,74 @@ BOOST_FIXTURE_TEST_CASE(ASavedCellStaysOpenForMoreTyping, document_fixture)
 	BOOST_CHECK(document.is_dirty());
 	BOOST_REQUIRE(document.save().saved);
 	BOOST_CHECK(read_text(res_root / "locale" / "ui.ru.strings.desc").find("One more") != std::string::npos);
+}
+
+BOOST_FIXTURE_TEST_CASE(WhatWasNotSavedComesBackFromTheAutosave_TheOpenCellToo, document_fixture)
+{
+	std::vector<std::byte> record;
+	{
+		edt::strings_document before(ports());
+		BOOST_REQUIRE(before.reload().empty());
+		BOOST_REQUIRE(before.set("ru", "cards", k_one, "{count} карта").empty());
+		before.type("ru", "play", k_other, "Играть");
+		record = before.autosave_capture().bytes;
+		BOOST_CHECK(!before.model().value("ru", "play", k_other));
+	}
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	const auto done = document.restore(record);
+	BOOST_REQUIRE_MESSAGE(done.error.empty(), done.error);
+	BOOST_CHECK(done.left_out.empty());
+	BOOST_CHECK(document.model().value("ru", "play", k_other) == "Играть");
+	BOOST_CHECK(document.model().value("ru", "cards", k_one) == "{count} карта");
+	BOOST_CHECK(!document.model().value("ru", "cards", k_other));
+	BOOST_CHECK(document.restore(record).error.empty());
+	BOOST_CHECK(document.undo());
+	BOOST_CHECK(!document.is_dirty());
+}
+
+BOOST_FIXTURE_TEST_CASE(AKeyChangedSinceTheAutosaveIsNotTakenOver_AndStaysInTheRecord, document_fixture)
+{
+	std::vector<std::byte> record;
+	{
+		edt::strings_document before(ports());
+		BOOST_REQUIRE(before.reload().empty());
+		BOOST_REQUIRE(before.set("ru", "play", k_other, "Mine").empty());
+		BOOST_REQUIRE(before.set("en", "play", k_other, "Start").empty());
+		record = before.autosave_capture().bytes;
+	}
+	write_text(res_root / "locale" / "ui.ru.strings.desc", table("ru", R"({"play": "Theirs"})"));
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	const auto done = document.restore(record);
+	BOOST_REQUIRE_MESSAGE(done.error.empty(), done.error);
+	BOOST_REQUIRE_EQUAL(done.left_out.size(), 1u);
+	BOOST_CHECK(done.left_out[0].find("Mine") != std::string::npos);
+	BOOST_CHECK(document.model().value("ru", "play", k_other) == "Theirs");
+	BOOST_CHECK(document.model().value("en", "play", k_other) == "Start");
+	const auto kept = edt::read_strings_autosave(document.autosave_capture().bytes);
+	BOOST_CHECK_EQUAL(kept.edits.size(), 2u);
+}
+
+BOOST_FIXTURE_TEST_CASE(ARecordThatIsNotOneChangesNothing, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	const auto restored = [&document](std::string_view text) {
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		return document.restore({ data, text.size() });
+	};
+	for (const std::string_view broken : { "{", "[]", R"({"format":2,"tables":[]})",
+			R"({"format":1,"tables":[{"file":"res://locale/ui.en.strings.desc","keys":{"play":{"was":"Play","now":5}}}]})" }) {
+		BOOST_CHECK(!restored(broken).error.empty());
+	}
+	const auto elsewhere_file = restored(
+		R"({"format":1,"tables":[{"file":"res://other.desc","keys":{"x":{"was":null,"now":"y"}}}]})");
+	BOOST_CHECK(!elsewhere_file.error.empty());
+	const auto bad_key = restored(
+		R"({"format":1,"tables":[{"file":"res://locale/ui.en.strings.desc","keys":{"a\nb":{"was":null,"now":"y"}}}]})");
+	BOOST_CHECK(!bad_key.error.empty());
+	BOOST_CHECK(!document.is_dirty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -14,6 +14,15 @@ namespace edt
 {
 	inline constexpr std::size_t k_max_new_key = 256;
 
+	// A key of a table as it was and as it is now; nullopt: the table has none.
+	struct edited_string
+	{
+		res::tag file;
+		std::string key;
+		std::optional<loc::string_entry> was;
+		std::optional<loc::string_entry> now;
+	};
+
 	class strings_model
 	{
 	public:
@@ -52,6 +61,14 @@ namespace edt
 		std::vector<res::tag> base_tables() const;
 		std::string add_key(const std::string& key, const std::string& base_text, bool plural, const res::tag& table);
 
+		// What is not saved, and what `set` of this cell would add to it (the cell that is being typed in).
+		std::vector<edited_string> unsaved() const;
+		std::optional<edited_string> preview(std::string_view language, const std::string& key, std::size_t form,
+			const std::string& text) const;
+		// Puts `edits` of another run in, as one step of undo. An edit is taken where the table still has what it was
+		// made over; one that is in already is left; the others come back.
+		std::vector<edited_string> restore(const std::vector<edited_string>& edits);
+
 		bool undo();
 		bool redo();
 		// What the next undo (redo) is about; empty when there is nothing.
@@ -80,10 +97,19 @@ namespace edt
 			std::string key;
 			std::optional<loc::string_entry> before;
 			std::optional<loc::string_entry> after;
+		};
+
+		// One step of undo.
+		struct step_record
+		{
+			std::vector<change> changes;
 			std::string label;
 		};
 
 		const strings_exchange::table* target(std::string_view language, const std::string& key) const;
+		std::optional<change> change_for(std::string_view language, const std::string& key, std::size_t form,
+			const std::string& text) const;
+		void push(step_record step);
 		void apply(const change& step, const std::optional<loc::string_entry>& entry);
 		std::optional<loc::string_entry> saved_entry(std::size_t table, const std::string& key) const;
 
@@ -92,7 +118,7 @@ namespace edt
 		std::vector<strings_exchange::table> m_tables;
 		// The entries as the files have them, a table of m_tables each.
 		std::vector<loc::string_table> m_saved;
-		std::vector<change> m_done;
-		std::vector<change> m_undone;
+		std::vector<step_record> m_done;
+		std::vector<step_record> m_undone;
 	};
 }

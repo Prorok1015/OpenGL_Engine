@@ -1,4 +1,5 @@
 #include "edt_strings_document.h"
+#include "edt_strings_autosave.h"
 #include "edt_strings_exchange_commands.h"
 #include "../controller/edt_desc_file_commands.h"
 
@@ -31,6 +32,7 @@ std::string edt::strings_document::reload()
 	}
 	unwatch();
 	m_typed.reset();
+	m_left_out.clear();
 	m_model.load(std::move(project), std::move(read_only));
 	watch();
 	m_disk_changed = false;
@@ -99,6 +101,8 @@ void edt::strings_document::type(std::string_view language, const std::string& k
 {
 	if (m_typed && (m_typed->language != language || m_typed->key != key || m_typed->form != form)) flush();
 	m_typed = typed_cell{ std::string(language), key, form, text };
+	// Typing is an edit of the document: what follows its generation (the autosave) sees it.
+	changed();
 }
 
 bool edt::strings_document::typed_differs() const
@@ -111,6 +115,60 @@ std::string edt::strings_document::flush()
 	const bool differs = typed_differs();
 	const std::optional<typed_cell> typed = std::exchange(m_typed, std::nullopt);
 	return differs ? set(typed->language, typed->key, typed->form, typed->text) : std::string{};
+}
+
+edt::autosave_snapshot edt::strings_document::autosave_capture() const
+{
+	std::vector<edited_string> edits = m_model.unsaved();
+	const auto put = [&edits](const edited_string& edit, bool over) {
+		const auto same = std::ranges::find_if(edits, [&](const edited_string& each) {
+			return each.file == edit.file && each.key == edit.key;
+		});
+		if (same == edits.end()) edits.push_back(edit);
+		else if (over) same->now = edit.now;
+	};
+	if (m_typed) {
+		if (const std::optional<edited_string> typed = m_model.preview(m_typed->language, m_typed->key, m_typed->form, m_typed->text)) {
+			put(*typed, true);
+		}
+	}
+	for (const edited_string& edit : m_left_out) put(edit, false);
+
+	autosave_snapshot out;
+	out.bytes = write_strings_autosave(edits);
+	if (out.bytes.size() > k_max_strings_autosave) {
+		out.bytes.clear();
+		out.error = "the unsaved strings are larger than an autosave takes";
+	}
+	return out;
+}
+
+edt::strings_document::restored edt::strings_document::restore(std::span<const std::byte> bytes)
+{
+	restored out;
+	read_strings_autosave_result read = read_strings_autosave(bytes);
+	if (!read.error.empty()) {
+		out.error = std::move(read.error);
+		return out;
+	}
+	flush();
+	const std::vector<edited_string> refused = m_model.restore(read.edits);
+	for (const edited_string& edit : refused) {
+		std::string text;
+		for (const std::optional<std::string>& form : edit.now ? edit.now->forms : decltype(loc::string_entry::forms){}) {
+			if (form) text += (text.empty() ? "" : " | ") + *form;
+		}
+		out.left_out.push_back(std::format("{} in {}: {}", strings_exchange::shown(edit.key),
+			strings_exchange::shown(edit.file.string()), strings_exchange::shown(text)));
+	}
+	if (!refused.empty() && !m_model.dirty()) {
+		out.error = "nothing of it goes into the tables as they are now:";
+		for (const std::string& line : out.left_out) out.error += "\n" + line;
+		return out;
+	}
+	m_left_out = refused;
+	changed();
+	return out;
 }
 
 bool edt::strings_document::has_unsaved(const res::tag& file) const
@@ -211,6 +269,7 @@ edt::save_result edt::strings_document::write(bool over)
 	});
 	if (!failed.empty()) return save_result::failure(failed);
 	m_model.mark_saved(plan.files);
+	m_left_out.clear();
 	m_conflicted = false;
 	changed();
 	if (m_manifest_stale) read_again();

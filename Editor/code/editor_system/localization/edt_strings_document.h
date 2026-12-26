@@ -3,11 +3,14 @@
 
 #include <snk/editor/edt_document.h>
 #include <snk/editor/edt_editor_events.h>
+#include "../autosave/edt_autosave_source.h"
 #include <snk/model_codec/res_tag.h>
 
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <cstddef>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -19,7 +22,7 @@ namespace edt
 	struct desc_file_layout;
 
 	// The string tables of the project as one document (EPIC-76 US-76-H): one history, saved together.
-	class strings_document : public document
+	class strings_document : public document, public autosave_source
 	{
 	public:
 		struct ports
@@ -52,6 +55,18 @@ namespace edt
 		bool conflicted() const { return m_conflicted; }
 		// Empty, or why the last reading of the tables on its own failed; what is shown is from before.
 		const std::string& reload_error() const { return m_reload_error; }
+		struct restored
+		{
+			// Not empty: nothing was taken in.
+			std::string error;
+			// The keys that did not go in, with the text that was to be restored: one line each.
+			std::vector<std::string> left_out;
+		};
+		// Takes an autosave of another run in as one step of undo; nothing is written. What did not go in stays in this
+		// document's own autosave until it is saved or its edits are dropped.
+		restored restore(std::span<const std::byte> bytes);
+		autosave_snapshot autosave_capture() const override;
+		bool captures_during_gesture() const override { return true; }
 		// Once a frame: takes what changed on disk, when nothing is unsaved.
 		void tick();
 
@@ -92,6 +107,8 @@ namespace edt
 		ports m_ports;
 		strings_model m_model;
 		std::optional<typed_cell> m_typed;
+		// Edits of a restored autosave that did not go in: still part of this document's autosave.
+		std::vector<edited_string> m_left_out;
 		res::tag m_manifest;
 		std::string m_title = "Strings";
 		std::vector<res::tag> m_watched;

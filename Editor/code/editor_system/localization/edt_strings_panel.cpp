@@ -107,7 +107,7 @@ void edt::strings_panel::draw_toolbar(strings_document& document)
 	ImGui::SameLine();
 	ImGui::SetNextItemWidth(edt::em(220.0f));
 	if (ImGui::InputTextWithHint("##search", "search keys and strings", &m_search)) m_stale = true;
-	ImGui::TextDisabled("The text in the scene changes after Save. Edits here are not autosaved.");
+	ImGui::TextDisabled("The text in the scene changes after Save.");
 
 	if (!document.reload_error().empty()) {
 		ImGui::TextColored(colors().error, "The string tables were not read again: %s", document.reload_error().c_str());
@@ -273,7 +273,10 @@ void edt::strings_panel::draw_cell(strings_document& document, const row& shown,
 			document.drop_typed();
 			m_editing = false;
 		} else {
-			if (typed) document.type(language, shown.key, shown.form, m_edit.text);
+			if (typed) {
+				document.type(language, shown.key, shown.form, m_edit.text);
+				m_edit.generation = document.generation();
+			}
 			if (!focusing && ImGui::IsItemDeactivated()) end_edit();
 		}
 		ImGui::PopID();

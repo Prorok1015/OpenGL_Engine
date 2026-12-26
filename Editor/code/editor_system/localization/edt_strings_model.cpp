@@ -8,6 +8,17 @@
 namespace
 {
 	constexpr std::size_t k_other = static_cast<std::size_t>(loc::plural_form::other);
+
+	std::string key_problem(const std::string& key)
+	{
+		if (key.empty()) return "the key is empty";
+		if (std::ranges::any_of(key, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == '\x7f'; })) {
+			return "the key has a line break, a tab or another control character";
+		}
+		if (key.front() == ' ' || key.back() == ' ') return "the key begins or ends with a space";
+		if (key.size() > edt::k_max_new_key) return std::format("the key is longer than {} bytes", edt::k_max_new_key);
+		return {};
+	}
 }
 
 void edt::strings_model::load(strings_exchange::project_tables project, std::vector<res::tag> read_only)
@@ -142,31 +153,93 @@ bool edt::strings_model::mismatched(std::string_view language, const std::string
 	return text && source && loc::placeholders_of(*text) != loc::placeholders_of(strings_exchange::base_text(*source, form));
 }
 
-std::string edt::strings_model::set(std::string_view language, const std::string& key, std::size_t form, const std::string& text)
+std::optional<edt::strings_model::change> edt::strings_model::change_for(std::string_view language, const std::string& key,
+	std::size_t form, const std::string& text) const
 {
-	if (std::string why = read_only_reason(language, key); !why.empty()) return why;
-	strings_exchange::table* into = strings_exchange::table_for(m_tables, base(), language, key);
-
+	const strings_exchange::table* into = target(language, key);
 	const auto found = into->strings.entries.find(key);
-	change step;
-	step.table = static_cast<std::size_t>(into - m_tables.data());
-	step.key = key;
-	if (found != into->strings.entries.end()) step.before = found->second;
+	change out;
+	out.table = static_cast<std::size_t>(into - m_tables.data());
+	out.key = key;
+	if (found != into->strings.entries.end()) out.before = found->second;
 
-	loc::string_entry entry = step.before.value_or(loc::string_entry{});
-	entry.plural = entry.plural || (plural(key) && (form != k_other || strings_exchange::entry_of(m_tables, base(), key) == nullptr
-		|| strings_exchange::entry_of(m_tables, base(), key)->plural));
+	loc::string_entry entry = out.before.value_or(loc::string_entry{});
+	const loc::string_entry* source = strings_exchange::entry_of(m_tables, base(), key);
+	entry.plural = entry.plural || (plural(key) && (form != k_other || !source || source->plural));
 	if (text.empty() && language != base()) entry.forms[form].reset();
 	else entry.forms[form] = text;
 
-	const bool empty = std::ranges::none_of(entry.forms, [](const auto& each) { return each.has_value(); });
-	if (!empty) step.after = entry;
-	if (step.after == step.before) return {};
-	step.label = std::format("{} ({})", key, language);
-	apply(step, step.after);
+	if (std::ranges::any_of(entry.forms, [](const auto& each) { return each.has_value(); })) out.after = entry;
+	if (out.after == out.before) return std::nullopt;
+	return out;
+}
+
+std::string edt::strings_model::set(std::string_view language, const std::string& key, std::size_t form, const std::string& text)
+{
+	if (std::string why = read_only_reason(language, key); !why.empty()) return why;
+	if (std::optional<change> one = change_for(language, key, form, text)) {
+		push({ { std::move(*one) }, std::format("{} ({})", key, language) });
+	}
+	return {};
+}
+
+void edt::strings_model::push(step_record step)
+{
+	for (const change& each : step.changes) apply(each, each.after);
 	m_done.push_back(std::move(step));
 	m_undone.clear();
-	return {};
+}
+
+std::vector<edt::edited_string> edt::strings_model::unsaved() const
+{
+	std::vector<edited_string> out;
+	for (std::size_t i = 0; i < m_tables.size(); ++i) {
+		const strings_exchange::table& each = m_tables[i];
+		for (const std::string& key : each.changed) {
+			const auto now = each.strings.entries.find(key);
+			out.push_back({ each.file, key, saved_entry(i, key),
+				now != each.strings.entries.end() ? std::optional{ now->second } : std::nullopt });
+		}
+	}
+	return out;
+}
+
+std::optional<edt::edited_string> edt::strings_model::preview(std::string_view language, const std::string& key, std::size_t form,
+	const std::string& text) const
+{
+	if (!read_only_reason(language, key).empty()) return std::nullopt;
+	const std::optional<change> one = change_for(language, key, form, text);
+	if (!one) return std::nullopt;
+	return edited_string{ m_tables[one->table].file, key, saved_entry(one->table, key), one->after };
+}
+
+std::vector<edt::edited_string> edt::strings_model::restore(const std::vector<edited_string>& edits)
+{
+	std::vector<edited_string> refused;
+	step_record step{ {}, "recovered edits" };
+	std::set<std::pair<std::size_t, std::string>> taken;
+	for (const edited_string& edit : edits) {
+		const auto found = std::ranges::find_if(m_tables, [&](const strings_exchange::table& each) {
+			return each.file == edit.file && each.refused.empty();
+		});
+		if (found == m_tables.end() || found->strings.unreadable.contains(edit.key)) {
+			refused.push_back(edit);
+			continue;
+		}
+		const auto held = found->strings.entries.find(edit.key);
+		const std::optional<loc::string_entry> current =
+			held != found->strings.entries.end() ? std::optional{ held->second } : std::nullopt;
+		if (current == edit.now) continue;
+		// A key the table does not have yet is a new one, and is checked as one.
+		const std::size_t table = static_cast<std::size_t>(found - m_tables.begin());
+		if (current != edit.was || (!current && !key_problem(edit.key).empty()) || !taken.emplace(table, edit.key).second) {
+			refused.push_back(edit);
+			continue;
+		}
+		step.changes.push_back({ table, edit.key, current, edit.now });
+	}
+	if (!step.changes.empty()) push(std::move(step));
+	return refused;
 }
 
 std::vector<res::tag> edt::strings_model::base_tables() const
@@ -182,12 +255,7 @@ std::vector<res::tag> edt::strings_model::base_tables() const
 std::string edt::strings_model::add_key(const std::string& key, const std::string& base_text, bool plural_key, const res::tag& table)
 {
 	if (std::string why = read_only_reason(base()); !why.empty()) return why;
-	if (key.empty()) return "the key is empty";
-	if (std::ranges::any_of(key, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == '\x7f'; })) {
-		return "the key has a line break, a tab or another control character";
-	}
-	if (key.front() == ' ' || key.back() == ' ') return "the key begins or ends with a space";
-	if (key.size() > k_max_new_key) return std::format("the key is longer than {} bytes", k_max_new_key);
+	if (std::string why = key_problem(key); !why.empty()) return why;
 	for (const strings_exchange::table& each : m_tables) {
 		if (each.strings.entries.contains(key) || each.strings.unreadable.contains(key)) {
 			return std::format("{} has this key already", strings_exchange::shown(each.file.string()));
@@ -198,9 +266,6 @@ std::string edt::strings_model::add_key(const std::string& key, const std::strin
 	});
 	if (into == m_tables.end()) return "no table of the base language";
 
-	change step;
-	step.table = static_cast<std::size_t>(into - m_tables.begin());
-	step.key = key;
 	loc::string_entry entry;
 	entry.plural = plural_key;
 	if (plural_key) {
@@ -208,11 +273,7 @@ std::string edt::strings_model::add_key(const std::string& key, const std::strin
 	} else {
 		entry.forms[k_other] = base_text;
 	}
-	step.after = entry;
-	step.label = std::format("new key {}", key);
-	apply(step, step.after);
-	m_done.push_back(std::move(step));
-	m_undone.clear();
+	push({ { { static_cast<std::size_t>(into - m_tables.begin()), key, std::nullopt, entry } }, std::format("new key {}", key) });
 	return {};
 }
 
@@ -234,7 +295,7 @@ std::optional<loc::string_entry> edt::strings_model::saved_entry(std::size_t tab
 bool edt::strings_model::undo()
 {
 	if (m_done.empty()) return false;
-	apply(m_done.back(), m_done.back().before);
+	for (const change& each : m_done.back().changes) apply(each, each.before);
 	m_undone.push_back(std::move(m_done.back()));
 	m_done.pop_back();
 	return true;
@@ -243,7 +304,7 @@ bool edt::strings_model::undo()
 bool edt::strings_model::redo()
 {
 	if (m_undone.empty()) return false;
-	apply(m_undone.back(), m_undone.back().after);
+	for (const change& each : m_undone.back().changes) apply(each, each.after);
 	m_done.push_back(std::move(m_undone.back()));
 	m_undone.pop_back();
 	return true;

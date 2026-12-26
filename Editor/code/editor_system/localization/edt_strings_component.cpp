@@ -3,6 +3,7 @@
 #include "edt_strings_panel.h"
 #include "../controller/edt_desc_file_commands.h"
 
+#include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_action_registry.h>
 #include <snk/editor/edt_asset_kind_registry.h>
 #include <snk/editor/edt_dialog_service.h>
@@ -68,6 +69,23 @@ std::string edt::strings_component::open()
 	m_shown = m_ports.context.documents().adopt(std::move(made)).id();
 	show();
 	return {};
+}
+
+edt::strings_component::restore_result edt::strings_component::restore(std::span<const std::byte> bytes)
+{
+	if (std::string why = open(); !why.empty()) return { std::move(why), {}, 0 };
+	strings_document& open_document = *document();
+	strings_document::restored done = open_document.restore(bytes);
+	if (!done.error.empty()) return { std::move(done.error), {}, 0 };
+	if (!done.left_out.empty()) {
+		std::string text = "Not restored, the table has changed since. These texts stay in the autosave until you save or drop the edits:";
+		for (const std::string& line : done.left_out) {
+			egLOG_WARN("editor/autosave", "not restored: {}", line);
+			text += "\n" + line;
+		}
+		report(text);
+	}
+	return { {}, m_shown, open_document.generation() };
 }
 
 void edt::strings_component::show()

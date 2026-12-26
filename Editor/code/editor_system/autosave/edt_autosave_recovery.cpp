@@ -43,6 +43,9 @@ namespace
 		if (kind == edt::k_autosave_kind_shader_source) {
 			return edt::is_shader_source(source) ? std::string{} : std::string{ "its source is not a shader source file" };
 		}
+		if (kind == edt::k_autosave_kind_strings) {
+			return source == "locale/localization.desc" ? std::string{} : std::string{ "its source is not the manifest of the string tables" };
+		}
 		const bool desc = source.ends_with(k_desc_suffix);
 		const bool special = source.ends_with(k_prefab_suffix) || source.ends_with(k_poly_suffix) || source.ends_with(k_geometry_suffix);
 		if (kind == edt::k_autosave_kind_scene) {
@@ -537,6 +540,7 @@ std::string_view edt::recovery_kind_label(std::string_view kind)
 	if (kind == k_autosave_kind_prefab) return "Prefab";
 	if (kind == k_autosave_kind_mesh) return "Mesh";
 	if (kind == k_autosave_kind_shader_source) return "Shader";
+	if (kind == k_autosave_kind_strings) return "Strings";
 	return "Data";
 }
 
@@ -896,6 +900,7 @@ edt::autosave_recovery::restore_port edt::autosave_recovery::port_of(std::string
 	if (kind == k_autosave_kind_mesh) return m_ports.restore_mesh;
 	if (kind == k_autosave_kind_data) return m_ports.restore_data;
 	if (kind == k_autosave_kind_shader_source) return m_ports.restore_shader_source;
+	if (kind == k_autosave_kind_strings) return m_ports.restore_strings;
 	return {};
 }
 

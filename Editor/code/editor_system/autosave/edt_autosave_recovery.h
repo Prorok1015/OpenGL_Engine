@@ -203,6 +203,7 @@ namespace edt
 			restore_port restore_mesh;
 			restore_port restore_data;
 			restore_port restore_shader_source;
+			restore_port restore_strings;
 			std::function<std::string()> host_name;
 			// platform::file_lock::acquire when null.
 			recovery_lock_port lock;

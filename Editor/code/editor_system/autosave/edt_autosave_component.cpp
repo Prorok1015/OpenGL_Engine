@@ -213,7 +213,7 @@ void edt::autosave_component::follow(document& doc, clock::time_point now, bool 
 	if (!gesture) {
 		gesture = m_ports.gesture_active && m_ports.gesture_active();
 	}
-	if (*gesture) {
+	if (const auto* source = dynamic_cast<const autosave_source*>(&doc); *gesture && !(source && source->captures_during_gesture())) {
 		return;
 	}
 	write(doc, record, id);

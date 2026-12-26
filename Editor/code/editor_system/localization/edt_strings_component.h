@@ -4,8 +4,11 @@
 #include <snk/editor/edt_registration.h>
 #include <snk/model_codec/res_tag.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -45,6 +48,15 @@ namespace edt
 		// Opens the window on the project's tables; empty, or why not (also said in a dialog).
 		std::string open();
 		void show();
+		// The window of a crash's autosave: opened and filled; what did not go in is said in a dialog. The document and its
+		// generation, or why nothing was restored.
+		struct restore_result
+		{
+			std::string error;
+			document_id document{};
+			std::uint64_t generation = 0;
+		};
+		restore_result restore(std::span<const std::byte> bytes);
 		void request_close();
 		// Ctrl+S: saves when the active document is this one; false when it is another.
 		bool save_active();

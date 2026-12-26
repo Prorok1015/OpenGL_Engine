@@ -1239,6 +1239,12 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 	};
 	openers.open_shader = [this](const res::tag& tag) { return m_shader_editor && m_shader_editor->open(tag, 0, true); };
 	install_restore_ports(ports, m_state, m_level_ctrl, m_context->documents(), m_services, std::move(openers), m_recovery_alive);
+	ports.restore_strings = [this](const autosave_recovery::restore_request& request,
+		std::function<void(autosave_recovery::restore_outcome)> done) {
+		if (!m_strings) return done({ "the string table window is not there", {}, 0 });
+		strings_component::restore_result restored = m_strings->restore(*request.bytes);
+		done({ std::move(restored.error), restored.document, restored.generation });
+	};
 	m_recovery = std::make_unique<autosave_recovery>(std::move(ports));
 	m_recovery->install();
 }
