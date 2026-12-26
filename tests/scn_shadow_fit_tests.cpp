@@ -4,6 +4,8 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <cmath>
+
 namespace
 {
 	const glm::mat4 k_projection = glm::perspective(glm::radians(60.f), 1.f, 0.1f, 1000.f);
@@ -34,10 +36,36 @@ BOOST_AUTO_TEST_CASE(ATreeAboveAndBehindTheCamera_CastsOnceTheNearPlaneIsPulledB
 {
 	const auto fit = scn::detail::fit_shadow(k_view, k_projection, k_down, 20.f);
 	BOOST_REQUIRE(fit.has_value());
-	const glm::vec3 treetop{ 0.f, 500.f, -5.f };
+	const glm::vec3 treetop{ 0.f, 100.f, -5.f };
 	BOOST_CHECK(!covers(fit->projection() * fit->view, treetop));
 	const float highest = (fit->view * glm::vec4{ treetop, 1.f }).z;
 	BOOST_CHECK(covers(fit->projection(highest + 0.5f) * fit->view, treetop));
+}
+
+BOOST_AUTO_TEST_CASE(ACasterPastThePullLimit_IsLeftOutOfTheMap)
+{
+	const auto fit = scn::detail::fit_shadow(k_view, k_projection, k_down, 20.f);
+	BOOST_REQUIRE(fit.has_value());
+	const glm::vec3 far_up{ 0.f, 500.f, -5.f };
+	const float highest = (fit->view * glm::vec4{ far_up, 1.f }).z;
+	BOOST_CHECK(!covers(fit->projection(highest + 0.5f) * fit->view, far_up));
+}
+
+BOOST_AUTO_TEST_CASE(WalkingAndTurningFarFromTheOrigin_KeepsTheSizeOfTheMap)
+{
+	for (const float near_distance : { 0.1f, 0.0001f }) {
+		const glm::mat4 projection = glm::perspective(glm::radians(60.f), 16.f / 9.f, near_distance, 1000.f);
+		const auto first = scn::detail::fit_shadow(k_view, projection, k_down, 20.f);
+		BOOST_REQUIRE(first.has_value());
+		int changed = 0;
+		for (int step = 0; step < 200; ++step) {
+			const glm::vec3 eye{ 2000.f + 0.37f * step, 2.f, -1500.f - 0.11f * step };
+			const glm::vec3 ahead{ std::sin(0.031f * step), -0.2f, -std::cos(0.031f * step) };
+			const auto fit = scn::detail::fit_shadow(glm::lookAt(eye, eye + ahead, glm::vec3{ 0, 1, 0 }), projection, k_down, 20.f);
+			changed += !fit || fit->radius != first->radius ? 1 : 0;
+		}
+		BOOST_TEST(changed == 0);
+	}
 }
 
 BOOST_AUTO_TEST_CASE(ASmallMoveOfTheCamera_KeepsTheTexelsInPlace)

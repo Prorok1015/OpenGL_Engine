@@ -2,6 +2,8 @@
 #include "null_engine_fixture.hpp"
 #include <snk/render/rnd_frame_context.h>
 #include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/rnd_render_system.h>
+#include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_world.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/scene/scn_model.h>
@@ -44,6 +46,22 @@ struct mesh_visible_fixture : test_util::null_engine_fixture
 			draws += packet.opaque_draws.size() + packet.transparent_draws.size();
 		}
 		return draws;
+	}
+
+	// The cameras of the level name no pipeline: give them one that has a shadow pass, and draw until it is built.
+	void draw_shadow_maps()
+	{
+		const res::tag tag{ res::tag::memory, "fixture_pipelines/casters.pipeline.desc" };
+		const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"targets":{)"
+			R"("shadow":{"format":"D32F","size":"fixed","resolution":64,"sampler":{"filter":"linear","compare":true}}},"passes":[)"
+			R"({"name":"map","__parent":"engine://passes/depth_prepass.pass.desc","filter":{"queue":"shadow"},)"
+			R"("targets":{"depth":{"name":"shadow","load":"clear"}}},)"
+			R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc"}]})";
+		const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(storage.require<res::resource_system>().store(tag, { bytes, bytes + text.size() }));
+		storage.require<rnd::render_system>().set_default_pipeline(tag);
+		test_util::pump(tasks);
+		BOOST_REQUIRE(run_frames(3) == 3);
 	}
 
 	// before[i] runs ahead of the extract stage of frame i; the draws of every frame are counted right behind it.
@@ -118,6 +136,7 @@ BOOST_AUTO_TEST_CASE(AMeshOutOfTheCamerasView_IsNotInTheRenderData)
 BOOST_AUTO_TEST_CASE(ACastingLight_ListsTheCasters_AndAnyOtherListsNone)
 {
 	load_quads_level();
+	draw_shadow_maps();
 	const mesh_ref mesh = first_drawn_mesh();
 	BOOST_REQUIRE(mesh.reg);
 	std::vector<std::size_t> casters;
@@ -144,6 +163,7 @@ BOOST_AUTO_TEST_CASE(ACastingLight_ListsTheCasters_AndAnyOtherListsNone)
 BOOST_AUTO_TEST_CASE(PastTheLimitOfMaps_ACameraDrawsWithoutShadows)
 {
 	load_quads_level();
+	draw_shadow_maps();
 	const mesh_ref mesh = first_drawn_mesh();
 	BOOST_REQUIRE(mesh.reg);
 	const auto lit = mesh.reg->create();

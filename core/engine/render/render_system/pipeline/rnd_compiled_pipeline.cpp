@@ -381,6 +381,18 @@ namespace
 					pass_ptr + "/targets/depth/load");
 			}
 
+			// The shadow queue is drawn with the light's matrices: into a map of its own size, never into a view.
+			if (pass.filter && pass.filter->queue == rnd::pass_filter_queue::shadow) {
+				const bool into_fixed = pass.targets && pass.targets->depth && pass.targets->depth->name && [&] {
+					const auto found = pipeline.targets.find(*pass.targets->depth->name);
+					return found != pipeline.targets.end() && found->second.size == rnd::pipeline_target_size_mode::fixed;
+				}();
+				if (!into_fixed) {
+					problems.push_back(make_problem(scope, "pipeline/target_size", pass_ptr + "/targets",
+						std::format("pass '{}' draws the shadow queue: its depth target has to be a \"size\": \"fixed\" one", name)));
+				}
+			}
+
 			std::vector<std::string> color_writes;
 			std::optional<std::string> depth_write;
 			// Of the window, and of the pipeline: a view of the window cannot have both in one pass.

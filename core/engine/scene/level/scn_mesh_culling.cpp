@@ -39,6 +39,7 @@ void scn::detail::mesh_culler::set_view(const glm::mat4& view_projection)
 	// against 1000 was the engine's own camera): a mesh in view would be left out. What lies past it is drawn and clipped.
 	m_view.planes[5] = glm::vec4{ 0.f, 0.f, 0.f, 1.f };
 	m_usable = true;
+	m_waited = false;
 	for (std::size_t i = 0; i < 5; ++i) {
 		const glm::vec4& plane = m_view.planes[i];
 		const glm::vec3 normal{ plane };
@@ -83,6 +84,8 @@ std::optional<ds::aabb3> scn::detail::mesh_culler::world_box(const std::shared_p
 			found->second.making.reset();
 		} else if (status == ds::task_status::error || status == ds::task_status::cancelled) {
 			found->second.making.reset();
+		} else {
+			m_waited = true;
 		}
 	}
 	if (!found->second.box) return std::nullopt;

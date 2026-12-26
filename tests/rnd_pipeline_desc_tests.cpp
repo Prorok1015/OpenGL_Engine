@@ -768,6 +768,8 @@ BOOST_AUTO_TEST_CASE(AFixedTarget_HasAResolution_AndItsPassHasOneSize)
 
 	expect(pipeline("none.pipeline.desc", writes, R"("shadow":{"format":"D32F","size":"fixed"})"),
 		"/targets/shadow/resolution", "pipeline/target_size");
+	expect(pipeline("window.pipeline.desc", R"({"name":"s","primitive":"draw","filter":{"queue":"shadow"}})", shadow),
+		"/passes/0/targets", "pipeline/target_size");
 	expect(pipeline("view.pipeline.desc", writes, R"("shadow":{"format":"D32F","resolution":1024})"),
 		"/targets/shadow/resolution", "pipeline/target_size");
 	expect(pipeline("camera.pipeline.desc", writes, R"("shadow":{"format":"D32F","size":"fixed","resolution":64,"camera":"depth_target"})"),

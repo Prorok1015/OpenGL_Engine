@@ -25,6 +25,9 @@ namespace scn::detail
 		// A range of more indices than this is boxed by a task of `tasks`; it is drawn until the box is there.
 		static constexpr std::size_t k_boxed_at_once = 20000;
 
+		// Whether a box asked for since set_view is still being made.
+		bool waited() const noexcept { return m_waited; }
+
 		explicit mesh_culler(ds::task_system* tasks = nullptr) : m_tasks(tasks) {}
 
 		// `view_projection` is any OpenGL clip matrix: a camera's, a light's. One that gives no frustum culls nothing.
@@ -69,5 +72,6 @@ namespace scn::detail
 		ds::task_system* m_tasks = nullptr;
 		ds::frustum m_view{};
 		bool m_usable = false;
+		bool m_waited = false;
 	};
 }
