@@ -56,10 +56,10 @@ namespace aud
 		{
 			sound_bank::sound* sound = nullptr;
 			float fade_seconds = 0.f;
-			std::shared_ptr<const clip_resource> file;
+			std::shared_ptr<const clip_resource> file{};
 			bool as_stream = false;
-			std::shared_ptr<pcm_stream> stream;
-			std::shared_ptr<const pcm_buffer> pcm;
+			std::shared_ptr<pcm_stream> stream{};
+			std::shared_ptr<const pcm_buffer> pcm{};
 		};
 
 		struct place
