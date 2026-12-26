@@ -7,6 +7,7 @@
 #include "edt_data_protocol.h"
 #include "edt_project_trust_service.h"
 #include <snk/application/app_module_source.h>
+#include <snk/audio/aud_command_queue.h>
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/common/fs_paths.h>
 #include <snk/config/cfg_variables.h>
@@ -448,6 +449,29 @@ BOOST_AUTO_TEST_CASE(a_blob_from_a_module_arena_is_kept_as_the_engines_copy)
 	BOOST_REQUIRE(kept->handles.size() == 1u);
 	BOOST_TEST((kept->handles[0].storage().get() == json::storage_ptr().get()));
 	BOOST_TEST(kept->handles[0].as_string() == dll_game::arena_blob_text);
+}
+
+BOOST_AUTO_TEST_CASE(a_system_of_a_module_plays_and_stops_a_sound)
+{
+	loader.load(game_library(), root);
+	BOOST_REQUIRE(contexts().load_level(put("sound_lv.desc", R"({"__type":"level_desc","name":"lv","worlds":[
+		{"__type":"world_desc","name":"w0","systems":["dll::sound"]}]})")));
+	pump();
+	scn::context_set& level = contexts().level_set();
+	level.set_mode(ecs::run_mode::play);
+	contexts().update(std::chrono::duration<float>(0.016f));
+
+	std::vector<aud::sound_command> asked;
+	level.sounds().take(asked);
+	BOOST_TEST_REQUIRE(asked.size() == 2u);
+	BOOST_TEST((asked[0].what == aud::sound_command::kind::play));
+	BOOST_TEST(asked[0].sound.view() == dll_game::sound_tag);
+	BOOST_TEST(asked[0].params.volume == 0.5f);
+	BOOST_TEST((asked[1].what == aud::sound_command::kind::stop));
+	BOOST_TEST((asked[1].voice == asked[0].voice));
+	const auto view = level.get("w0").state().view<dll_game::dll_component>();
+	BOOST_TEST_REQUIRE(view.size() == 1u);
+	BOOST_TEST(view.get<dll_game::dll_component>(view.front()).value == static_cast<int>(asked[0].voice.value));
 }
 
 // #738, #784: a C++ component of the module spawned through the sandbox reaches the world by the engine's code and the
