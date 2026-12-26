@@ -298,8 +298,11 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 		t.name = name;
 		t.camera = desc.camera;
 		t.format = to_driver_format(desc.format);
-		t.usage = is_depth_target_format(desc.format) ? driver::texture_usage::depth_target
-			: driver::texture_usage::color_target | driver::texture_usage::sampled;
+		const bool read = desc.sampler.has_value() || std::ranges::any_of(m_pipeline.passes, [&name](const compiled_pipeline_pass& pass) {
+			return pass.pass.inputs && std::ranges::find(*pass.pass.inputs, name, &pass_input_desc::name) != pass.pass.inputs->end();
+		});
+		t.usage = !is_depth_target_format(desc.format) ? driver::texture_usage::color_target | driver::texture_usage::sampled
+			: read ? driver::texture_usage::depth_target | driver::texture_usage::sampled : driver::texture_usage::depth_target;
 		t.sampling = desc.sampler.value_or(pipeline_sampler_desc{}).to_sampling();
 		t.side = desc.size == pipeline_target_size_mode::fixed ? static_cast<int>(desc.resolution) : 0;
 	}
