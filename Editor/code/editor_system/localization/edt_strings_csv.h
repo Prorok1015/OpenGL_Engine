@@ -21,8 +21,9 @@ namespace edt
 		// Not empty: the text was not read.
 		std::string error;
 	};
-	// The separator is the one of the first row: ',', ';' (Excel where the decimal mark is a comma) or a tab. A line
-	// break inside a cell is "\n" whatever the file had.
+	// The separator is the one of the first row: ',', ';' (Excel where the decimal mark is a comma) or a tab, or the one
+	// of Excel's "sep=" line. A line break inside a cell is "\n" whatever the file had. Text after a closing quote is an
+	// error: taking it would join what a person meant apart.
 	parsed_csv parse_csv(std::string_view text);
 
 	std::string with_unix_newlines(std::string_view text);

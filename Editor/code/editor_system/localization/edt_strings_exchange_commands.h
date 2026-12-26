@@ -37,6 +37,12 @@ namespace edt
 	std::filesystem::path csv_path(std::string_view text, const std::filesystem::path& project_root, bool inside_project,
 		std::string& error);
 
+	// Writes `text` into a file that did not exist: empty, or why not.
+	std::string write_new_file(const std::filesystem::path& path, std::string_view text);
+
+	// The report of an import as a person reads it: the rows not taken first, then the warnings.
+	std::string import_report_text(const strings_exchange::import_plan& plan, std::size_t max_lines);
+
 	// localization.export, localization.import and the two items of the File menu.
 	[[nodiscard]] std::vector<registration> register_strings_exchange(action_registry& actions, strings_exchange_deps deps);
 }

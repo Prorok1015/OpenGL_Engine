@@ -1,5 +1,8 @@
 #include "edt_strings_exchange.h"
 #include "edt_strings_csv.h"
+#include "../controller/edt_desc_file_commands.h"
+
+#include <snk/common/text_escape.h>
 
 #include <snk/resource/res_pretty_json.h>
 #include <snk/scene/scn_localization_checks.h>
@@ -9,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 #include <map>
 #include <optional>
@@ -27,9 +31,62 @@ namespace
 	// Enough to meet every form the CLDR rules of whole numbers have.
 	constexpr std::int64_t k_counts_tried = 200;
 
-	// What a cell that began like a formula comes back as, in the English and the Russian Excel.
-	constexpr std::array<std::string_view, 16> k_excel_errors{ "#NAME?", "#REF!", "#VALUE!", "#DIV/0!", "#N/A", "#NULL!",
-		"#NUM!", "#SPILL!", "#CALC!", "#ИМЯ?", "#ССЫЛКА!", "#ЗНАЧ!", "#ДЕЛ/0!", "#Н/Д", "#ПУСТО!", "#ЧИСЛО!" };
+	constexpr std::size_t k_shown_bytes = 120;
+	// Excel keeps 15 digits and shows fewer of a long number.
+	constexpr std::size_t k_long_number = 11;
+
+	std::string shown(std::string_view text)
+	{
+		return text_escape::escaped_text(text, k_shown_bytes);
+	}
+
+	bool is_error_letter(char32_t code)
+	{
+		return (code >= U'A' && code <= U'Z') || (code >= U'0' && code <= U'9') || code == U'/' || code == U'_'
+			|| (code >= 0x400 && code <= 0x42F) || (code >= 0xC0 && code <= 0xDE) || code == 0xA1 || code == 0xBF;
+	}
+
+	// What a cell that began like a formula comes back as, in whatever language of Excel or Google Sheets: "#NAME?",
+	// "#ERROR!", "#BEZUG!", "#ИМЯ?". The cells are UTF-8 already.
+	bool is_spreadsheet_error(std::string_view cell)
+	{
+		if (cell == "#N/A" || cell == "#Н/Д" || cell == "#NV") return true;
+		if (cell.size() < 3 || cell.front() != '#' || (cell.back() != '!' && cell.back() != '?')) return false;
+		const std::string_view inner = cell.substr(1, cell.size() - 2);
+		for (std::size_t i = 0; i < inner.size(); ++i) {
+			char32_t code = static_cast<unsigned char>(inner[i]);
+			if (code >= 0x80) {
+				if ((code & 0xE0) != 0xC0 || i + 1 >= inner.size()) return false;
+				code = ((code & 0x1F) << 6) | (static_cast<unsigned char>(inner[++i]) & 0x3F);
+			}
+			if (!is_error_letter(code)) return false;
+		}
+		return true;
+	}
+
+	bool excel_may_rewrite(std::string_view cell)
+	{
+		if (cell.find_first_of("0123456789") == std::string_view::npos
+			|| cell.find_first_not_of("0123456789 .,/:-+%eE") != std::string_view::npos) {
+			return false;
+		}
+		const std::string_view digits = cell.starts_with('-') ? cell.substr(1) : cell;
+		const bool whole = !digits.empty() && digits.find_first_not_of("0123456789") == std::string_view::npos;
+		return !whole || digits.size() > k_long_number || (digits.size() > 1 && digits.front() == '0');
+	}
+
+	bool has_infinite_number(const json::value& value, int depth = 0)
+	{
+		if (depth > 64) return false;
+		if (const double* number = value.if_double()) return !std::isfinite(*number);
+		if (const json::array* items = value.if_array()) {
+			return std::ranges::any_of(*items, [&](const json::value& item) { return has_infinite_number(item, depth + 1); });
+		}
+		if (const json::object* members = value.if_object()) {
+			return std::ranges::any_of(*members, [&](const auto& member) { return has_infinite_number(member.value(), depth + 1); });
+		}
+		return false;
+	}
 
 	struct table
 	{
@@ -42,12 +99,22 @@ namespace
 		std::set<std::string> changed;
 	};
 
-	std::string parse_tables(const project_tables& project, std::vector<table>& out)
+	// The tables of the base and of `language` only: a broken table of another one is not in the way.
+	std::string parse_tables(const project_tables& project, std::string_view language, std::vector<table>& out)
 	{
 		for (const edt::strings_exchange::table_file& file : project.tables) {
+			if (file.language != project.base && file.language != language) continue;
+			if (std::ranges::count(project.tables, file.file, &edt::strings_exchange::table_file::file) > 1) {
+				return std::format("{} is named more than once by the manifest: a table is of one language",
+					shown(file.file.string()));
+			}
 			boost::system::error_code ec;
 			json::value root = json::parse(file.text, ec);
-			if (ec || !root.is_object()) return std::format("{} is not a JSON object", file.file.string());
+			if (ec || !root.is_object()) return std::format("{} is not a JSON object", shown(file.file.string()));
+			if (has_infinite_number(root)) return std::format("{} holds a number too large", shown(file.file.string()));
+			if (root.as_object().contains("__parent")) {
+				return std::format("{} has a __parent: the strings it inherits would be lost or copied", shown(file.file.string()));
+			}
 			table read;
 			read.language = file.language;
 			read.file = file.file;
@@ -55,7 +122,7 @@ namespace
 			read.root = std::move(root.as_object());
 			if (const json::value* strings = read.root.if_contains("strings");
 				strings && !desc::json_codec<loc::string_table_entries>::from_json(read.strings, *strings)) {
-				return std::format("{}: \"strings\" is not an object", file.file.string());
+				return std::format("{}: \"strings\" is not an object", shown(file.file.string()));
 			}
 			if (const json::value* notes = read.root.if_contains("notes"); notes && notes->is_object()) {
 				for (const auto& note : notes->as_object()) {
@@ -103,9 +170,9 @@ namespace
 
 	std::string language_problem(const project_tables& project, std::string_view language)
 	{
-		if (language == project.base) return std::format("'{}' is the base language: it is edited in its tables", language);
+		if (language == project.base) return std::format("'{}' is the base language: it is edited in its tables", shown(language));
 		if (std::ranges::find(project.languages, language) == project.languages.end()) {
-			return std::format("the project has no language '{}'", language);
+			return std::format("the project has no language '{}'", shown(language));
 		}
 		return {};
 	}
@@ -162,12 +229,17 @@ namespace
 	}
 }
 
+bool edt::strings_exchange::was_skipped(const issue& found)
+{
+	return found.what != "base_changed" && found.what != "placeholders" && found.what != "missing_form";
+}
+
 edt::strings_exchange::export_result edt::strings_exchange::export_csv(const project_tables& project, std::string_view language)
 {
 	export_result out;
 	if (out.error = language_problem(project, language); !out.error.empty()) return out;
 	std::vector<table> tables;
-	if (out.error = parse_tables(project, tables); !out.error.empty()) return out;
+	if (out.error = parse_tables(project, language, tables); !out.error.empty()) return out;
 
 	std::map<std::string, std::pair<const loc::string_entry*, std::string>> keys;
 	for (const table& each : tables) {
@@ -183,9 +255,11 @@ edt::strings_exchange::export_result edt::strings_exchange::export_csv(const pro
 		const auto& [base, note] = source;
 		const loc::string_entry* target = entry_of(tables, language, key);
 		const bool plural = base->plural || (target && target->plural);
-		bool formula = looks_like_formula(note);
+		bool formula = looks_like_formula(key) || looks_like_formula(note);
+		bool rewritten = excel_may_rewrite(note);
 		const auto row = [&](std::string_view form, std::string from, std::string to) {
 			formula = formula || looks_like_formula(from) || looks_like_formula(to);
+			rewritten = rewritten || excel_may_rewrite(from) || excel_may_rewrite(to);
 			rows.push_back({ key, std::string(form), note, std::move(from), std::move(to) });
 		};
 		if (!plural) {
@@ -198,9 +272,11 @@ edt::strings_exchange::export_result edt::strings_exchange::export_csv(const pro
 			for (const std::size_t form : forms) row(k_form_names[form], base_text(*base, form), text_of(target, form));
 		}
 		if (formula) out.formula_keys.push_back(key);
+		if (rewritten) out.rewritten_keys.push_back(key);
 	}
 	out.rows = rows.size() - 1;
 	out.csv = write_csv(rows);
+	out.too_large = out.csv.size() > k_max_csv_bytes || rows.size() > k_max_csv_rows;
 	return out;
 }
 
@@ -212,7 +288,10 @@ edt::strings_exchange::import_plan edt::strings_exchange::plan_import(const proj
 		plan.error = std::move(read.error);
 		return plan;
 	}
-	if (read.rows.empty() || read.rows.front().size() < 5 || read.rows.front()[0] != "key" || read.rows.front()[1] != "form"
+	if (!read.rows.empty()) {
+		while (!read.rows.front().empty() && read.rows.front().back().empty()) read.rows.front().pop_back();
+	}
+	if (read.rows.empty() || read.rows.front().size() != 5 || read.rows.front()[0] != "key" || read.rows.front()[1] != "form"
 		|| read.rows.front()[2] != "note") {
 		plan.error = "the first row is not 'key, form, note, <base>, <language>'";
 		return plan;
@@ -220,14 +299,14 @@ edt::strings_exchange::import_plan edt::strings_exchange::plan_import(const proj
 	const std::string base = read.rows.front()[3];
 	plan.language = read.rows.front()[4];
 	if (base != project.base) {
-		plan.error = std::format("the file was exported from the base '{}', the project's is '{}'", base, project.base);
+		plan.error = std::format("the file was exported from the base '{}', the project's is '{}'", shown(base), shown(project.base));
 		return plan;
 	}
 	if (plan.error = language_problem(project, plan.language); !plan.error.empty()) return plan;
 	std::vector<table> tables;
-	if (plan.error = parse_tables(project, tables); !plan.error.empty()) return plan;
+	if (plan.error = parse_tables(project, plan.language, tables); !plan.error.empty()) return plan;
 	if (std::ranges::none_of(tables, [&](const table& each) { return each.language == plan.language; })) {
-		plan.error = std::format("the manifest names no table of '{}'", plan.language);
+		plan.error = std::format("the manifest names no table of '{}'", shown(plan.language));
 		return plan;
 	}
 
@@ -241,14 +320,18 @@ edt::strings_exchange::import_plan edt::strings_exchange::plan_import(const proj
 		const std::string& key = cells[0];
 		const std::string& form_name = cells[1];
 		const std::string& value = cells[4];
-		const auto report = [&](std::string_view what) { plan.issues.push_back({ std::string(what), key, form_name }); };
+		const auto report = [&](std::string_view what) { plan.issues.push_back({ std::string(what), key, form_name, i + 1 }); };
 
+		if (std::any_of(cells.begin() + 5, cells.end(), [](const std::string& cell) { return !cell.empty(); })) {
+			report("extra_cells");
+			continue;
+		}
+		if (value.empty()) continue;
 		if (!seen.emplace(key, form_name.empty() ? std::string(k_form_names[k_other]) : form_name).second) {
 			report("duplicate_row");
 			continue;
 		}
-		if (value.empty()) continue;
-		if (std::ranges::find(k_excel_errors, value) != k_excel_errors.end()) {
+		if (is_spreadsheet_error(value)) {
 			report("excel_error");
 			continue;
 		}
@@ -297,7 +380,15 @@ edt::strings_exchange::import_plan edt::strings_exchange::plan_import(const proj
 	report_checks(tables, project.base, touched, plan);
 	plan.changed_keys = touched.size();
 	for (const table& each : tables) {
-		if (!each.changed.empty()) plan.files.push_back({ each.file, written_text(each), *each.text });
+		if (each.changed.empty()) continue;
+		std::string text = written_text(each);
+		if (text.size() > k_desc_file_limit) {
+			plan.error = std::format("{} would be larger than the {} KiB a desc file may be: split the table",
+				shown(each.file.string()), k_desc_file_limit / 1024);
+			plan.files.clear();
+			return plan;
+		}
+		plan.files.push_back({ each.file, std::move(text), *each.text });
 	}
 	return plan;
 }

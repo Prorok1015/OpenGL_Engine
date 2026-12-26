@@ -98,7 +98,13 @@ edt::parsed_csv edt::parse_csv(std::string_view text)
 		out.error = "the file is not UTF-8: in Excel save it as \"CSV UTF-8\"";
 		return out;
 	}
-	const char separator = separator_of(text);
+	char separator = 0;
+	if (text.starts_with("sep=") && text.size() > 4) {
+		separator = text[4];
+		const std::size_t end = text.find('\n');
+		text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+	}
+	if (separator != ',' && separator != ';' && separator != '\t') separator = separator_of(text);
 
 	std::vector<std::string> row;
 	std::string cell;
@@ -123,6 +129,12 @@ edt::parsed_csv edt::parse_csv(std::string_view text)
 				++i;
 			} else {
 				quoted = false;
+				if (i + 1 < text.size() && text[i + 1] != separator && text[i + 1] != '\r' && text[i + 1] != '\n') {
+					const std::size_t row_number = out.rows.size() + 1;
+					out.rows.clear();
+					out.error = std::format("row {}: text follows a closing quote", row_number);
+					return out;
+				}
 			}
 			continue;
 		}

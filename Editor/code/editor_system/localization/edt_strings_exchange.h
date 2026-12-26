@@ -30,8 +30,12 @@ namespace edt::strings_exchange
 	{
 		std::string csv;
 		std::size_t rows = 0;
-		// Keys with a cell Excel reads as a formula.
+		// Keys with a cell, or themselves, Excel reads as a formula.
 		std::vector<std::string> formula_keys;
+		// Keys with a cell Excel may silently write otherwise: "1.10", "1/2", "007", a long number.
+		std::vector<std::string> rewritten_keys;
+		// localization.import would refuse the file for its size.
+		bool too_large = false;
 		// Not empty: nothing was made.
 		std::string error;
 	};
@@ -39,12 +43,17 @@ namespace edt::strings_exchange
 
 	struct issue
 	{
-		// unknown_key, duplicate_row, excel_error, base_changed, bad_form, unreadable_entry, needs_other, placeholders,
-		// missing_form.
+		// unknown_key, duplicate_row, excel_error, extra_cells, base_changed, bad_form, unreadable_entry, needs_other,
+		// placeholders, missing_form.
 		std::string what;
 		std::string key;
 		std::string form;
+		// The row of the file, the header being the first; 0: not of one row.
+		std::size_t row = 0;
 	};
+
+	// The issues whose cell was not taken, as opposed to a warning about one that was.
+	bool was_skipped(const issue& found);
 
 	struct changed_table
 	{
