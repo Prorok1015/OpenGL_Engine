@@ -4,6 +4,7 @@ name: C2b animation tests (Linux)
 on:
   push:
     branches: [wip/1474-c2b-tests]
+    paths: [.github/workflows/c2b-tests.yml]
 
 # A newer push takes the machine over.
 concurrency:
