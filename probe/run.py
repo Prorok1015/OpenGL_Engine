@@ -1,4 +1,4 @@
-import glob, os, shutil, subprocess, sys
+import glob, json, os, shutil, subprocess, sys, time
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 PAGES = {"1252": None, "1251": "ru-RU", "utf8": "UTF-8"}
 os.makedirs("logs", exist_ok=True)
@@ -53,27 +53,84 @@ def add_level(project, name):
     shutil.copy2(os.path.join(levels, "smoke_level.desc"), os.path.join(levels, name))
 
 
+def patch_in_place(base, page):
+    for name in ("editor", "snk_model_decoder"):
+        exe = os.path.join(base, "bin", name + ".exe")
+        original = os.path.join(base, "bin", name + ".original")
+        if not os.path.exists(original):
+            shutil.copy2(exe, original)
+        shutil.copy2(original, exe)
+        shutil.copy2(with_page(exe, page), exe)
+        os.remove(os.path.join(base, "bin", f"{name}_{page}.exe"))
+
+
+def talk(label, base, project, calls):
+    sys.path.insert(0, "tools")
+    import headless_mcp_smoke as mcp
+    policy = os.path.abspath("policy.json")
+    with open(policy, "w", encoding="utf-8") as f:
+        json.dump({"commands": {n: "allow" for n in ("file.open", "file.save", "file.save_as", "file.import_image", "asset.rename")}}, f)
+    log = os.path.abspath(f"logs/{label}.log")
+    print(f"==== {label}")
+    session = mcp.EditorSession([os.path.join(base, "bin", "editor.exe"), "--config", os.path.join(base, "config", "editor.cfg"), "--headless", "--mcp-stdio",
+        "--project", project, "--agent-policy", policy, "--set", "editor/startup_level", "levels/smoke_level.desc"], log, 60, 300)
+    number = 1
+    try:
+        session.request(number, "initialize", {"protocolVersion": mcp.PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": "probe", "version": "1"}})
+        session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        time.sleep(8)
+        for name, args in calls:
+            for attempt in range(20):
+                number += 1
+                answer = session.request(number, "tools/call", {"name": name, "arguments": args})
+                text = json.dumps(answer.get("structuredContent", answer.get("content")), ensure_ascii=False)
+                if not (answer.get("isError") and "busy" in text):
+                    break
+                time.sleep(1)
+            print(f"    {name} {json.dumps(args, ensure_ascii=False)}: {'ERROR ' if answer.get('isError') else ''}{text[:400]}")
+            time.sleep(3)
+        print("    exit", session.close_and_wait(60))
+    except Exception as error:
+        time.sleep(2)
+        print("    FAILED", error, "exit", session.process.poll())
+    session.kill()
+    for l in open(log, encoding="utf-8", errors="backslashreplace").read().splitlines():
+        if "[error]" in l or "[critical]" in l or "level loaded" in l:
+            print("   ", l[:400])
+    sys.stdout.flush()
+
+
 def editor():
     base = root()
     drive = "D:\\" if os.path.isdir("D:\\") else "C:\\"
-    places = {"ascii": os.path.join(drive, "probe_games", "proj"), "igry": os.path.join(drive, "Игры", "proj"),
-              "arena": os.path.join(drive, "Арена", "proj")}
-    for place in places.values():
-        shutil.copytree(os.path.join(base, "projects", "sandbox"), place)
-    for name in ("Игра.desc", "Арена.desc"):
-        add_level(places["ascii"], name)
-    installed = os.path.join(drive, "Игры", "Snake")
-    for page in PAGES:
-        exe = with_page(os.path.join(base, "bin", "editor.exe"), page)
-        cases = {"control": (places["ascii"], "smoke_level.desc"), "level_Igra": (places["ascii"], "Игра.desc"),
-                 "level_Arena": (places["ascii"], "Арена.desc"), "project_Igry": (places["igry"], "smoke_level.desc"),
-                 "project_Arena": (places["arena"], "smoke_level.desc")}
-        for label, (project, level) in cases.items():
-            run(f"editor_{page}_{label}", editor_command(exe, base, project, level), base)
-        run(f"editor_{page}_project_Igry_relative", editor_command(exe, base, ".", "smoke_level.desc"), places["igry"])
-    shutil.copytree(base, installed)
-    for page in PAGES:
-        run(f"editor_{page}_installed_in_Igry", editor_command(os.path.join(installed, "bin", f"editor_{page}.exe"), installed, places["ascii"], "smoke_level.desc"), installed)
+    for page in ("1251", "utf8"):
+        patch_in_place(base, page)
+        exe = os.path.join(base, "bin", "editor.exe")
+        ascii_project = os.path.join(drive, f"probe_{page}", "proj")
+        russian_project = os.path.join(drive, f"Игры_{page}", "proj")
+        for place in (ascii_project, russian_project):
+            shutil.copytree(os.path.join(base, "projects", "sandbox"), place)
+            for name in ("Игра.desc", "Арена.desc"):
+                add_level(place, name)
+        picture = os.path.join(drive, f"Игры_{page}", "Картинка.png")
+        shutil.copy2(os.path.join(base, "projects", "sandbox", "res", "ui", "textures", "art_00.png"), picture)
+        run(f"editor_{page}_control", editor_command(exe, base, ascii_project, "smoke_level.desc"), base)
+        run(f"editor_{page}_project_Igry", editor_command(exe, base, russian_project, "smoke_level.desc"), base)
+        calls = [("file_open", {"path": "levels/Игра.desc"}), ("file_save", {}), ("file_save_as", {"path": "levels/Проба.desc"}),
+                 ("file_open", {"path": "levels/Арена.desc"}), ("file_open", {"path": "levels/Проба.desc"}),
+                 ("file_import_image", {"path": picture}), ("job_get", {"job": 1}), ("problems_list", {})]
+        talk(f"mcp_{page}_ascii_project", base, ascii_project, calls)
+        talk(f"mcp_{page}_project_Igry", base, russian_project, calls)
+        manifest = os.path.join(ascii_project, "project.snkproj")
+        with open(manifest, encoding="utf-8") as f:
+            data = json.load(f)
+        data["start_scene"] = "res://levels/Игра.desc"
+        with open(manifest, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=4)
+        run(f"editor_{page}_start_scene_Igra", [exe, "--config", os.path.join(base, "config", "editor.cfg"), "--headless", "--project", ascii_project,
+            "--set", "editor/exit_after_level_loaded", "true", "app/exit_after_frames", "20000", "app/headless_target_fps", "1000"], base)
+    for name in ("editor", "snk_model_decoder"):
+        shutil.copy2(os.path.join(base, "bin", name + ".original"), os.path.join(base, "bin", name + ".exe"))
 
 
 def editor_command(exe, base, project, level):
@@ -85,6 +142,12 @@ def game():
     base = root()
     project = os.path.abspath("game_project")
     shutil.copytree("Editor/data/templates/projects/empty", project)
+    manifest = os.path.join(project, "project.snkproj")
+    with open(manifest, encoding="utf-8") as f:
+        data = json.load(f)
+    data["package"] = {"version": "1.2.3"}
+    with open(manifest, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=4)
     os.environ["SNAKE_SDK_DIR"] = os.path.join(base, "lib", "cmake", "snake_sdk")
     code = os.path.join(project, "code")
     subprocess.run(["cmake", "--preset", "debuggame"], cwd=code, check=True, stdout=subprocess.DEVNULL)
@@ -93,6 +156,8 @@ def game():
     common = [editor_exe, "--config", os.path.join(base, "config", "editor.cfg"), "--headless", "--project", project, "--trust-project"]
     run("game_migrate", common + ["--migrate"], base, 600)
     if run("game_package", common + ["--package"], base, 2400) != 0:
+        report = os.path.join(project, "build", "package", "report.md")
+        print(open(report, encoding="utf-8").read()[:4000])
         sys.exit(1)
     made = os.path.join(project, "build", "package", "Empty Project")
     drive = "D:\\" if os.path.isdir("D:\\") else "C:\\"
