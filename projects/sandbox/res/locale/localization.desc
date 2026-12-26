@@ -6,13 +6,23 @@
         {
             "code" : "en",
             "name" : "English",
-            "tables" : ["res://locale/ui.en.strings.desc"],
+            "tables" : [
+                {
+                    "guid" : "4a717f0c-4db3-470d-ad5f-fe21159f1bad",
+                    "path" : "res://locale/ui.en.strings.desc"
+                }
+            ],
             "fonts" : []
         },
         {
             "code" : "ru",
             "name" : "Русский",
-            "tables" : ["res://locale/ui.ru.strings.desc"],
+            "tables" : [
+                {
+                    "guid" : "50037584-3c41-4070-a586-f43762011d8b",
+                    "path" : "res://locale/ui.ru.strings.desc"
+                }
+            ],
             "fonts" : []
         }
     ]
