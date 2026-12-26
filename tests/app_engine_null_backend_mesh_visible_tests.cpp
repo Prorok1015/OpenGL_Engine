@@ -10,6 +10,7 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <functional>
+#include <string>
 #include <vector>
 
 // #560: the render data extractor draws a mesh only while it has scn::renderable (scn::set_visible).
@@ -24,6 +25,11 @@ struct mesh_ref
 
 struct mesh_visible_fixture : test_util::null_engine_fixture
 {
+	// The variable outlives the fixture, and an engine name keeps no config layers to clear: the value is put back.
+	~mesh_visible_fixture() { allow_shadow_maps(4); }
+
+	static void allow_shadow_maps(int count) { cfg::set_variable("render/max_shadow_maps", std::to_string(count)); }
+
 	mesh_ref first_drawn_mesh()
 	{
 		mesh_ref out;
@@ -185,10 +191,10 @@ BOOST_AUTO_TEST_CASE(PastTheLimitOfMaps_ACameraDrawsWithoutShadows)
 	});
 	BOOST_REQUIRE(run_frames(1) == 1);
 	BOOST_REQUIRE(with_shadow > 0u);
-	cfg::set_variable("render/max_shadow_maps", "0");
+	allow_shadow_maps(0);
 	BOOST_REQUIRE(run_frames(1) == 1);
 	stages.remove_stage("shadow_maps");
-	cfg::clear_layer_value(cfg::value_layer::cli, "render/max_shadow_maps");
+	allow_shadow_maps(4);
 	BOOST_TEST(with_shadow == 0u);
 }
 
@@ -212,7 +218,7 @@ BOOST_AUTO_TEST_CASE(ACameraOnRequestPastTheLimit_WaitsForAMap_WithoutDrawingEve
 		component.depth_target = res::tag{ res::tag::memory, "casters/depth" };
 		mesh.reg->get_or_emplace<scn::camera_pipeline>(camera).refresh = scn::camera_refresh::on_request;
 	}
-	cfg::set_variable("render/max_shadow_maps", "0");
+	allow_shadow_maps(0);
 	BOOST_REQUIRE(run_frames(12) == 12);
 
 	std::size_t drawn = 0;
@@ -226,7 +232,7 @@ BOOST_AUTO_TEST_CASE(ACameraOnRequestPastTheLimit_WaitsForAMap_WithoutDrawingEve
 	});
 	BOOST_REQUIRE(run_frames(3) == 3);
 	BOOST_TEST(drawn == 0u);
-	cfg::clear_layer_value(cfg::value_layer::cli, "render/max_shadow_maps");
+	allow_shadow_maps(4);
 	BOOST_REQUIRE(run_frames(3) == 3);
 	stages.remove_stage("shadow_maps");
 	BOOST_TEST(with_shadow > 0u);
