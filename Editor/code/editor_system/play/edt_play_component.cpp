@@ -92,6 +92,7 @@ edt::play_component::play_component(ports from)
 		m_ports.preflight.publish(m_ports.context.problems(), found);
 		return found;
 	};
+	options.before_start = m_ports.before_start;
 	options.before_worlds_go = [this](play_reason reason) { if (m_replay) m_replay->before_stop(reason); };
 	options.paused_by_break = [this] { if (m_replay) m_replay->paused_by_break(); };
 	options.breaks_are_off = [this] { return m_replay && m_replay->replaying(); };

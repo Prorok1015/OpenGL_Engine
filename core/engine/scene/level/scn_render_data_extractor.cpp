@@ -43,6 +43,7 @@
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_light_direction.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -704,7 +705,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         rnd::scene_lights_t world_lights;
         for (auto [l_ent, light] : reg.view<scn::directional_light>().each()) {
             rnd::scene_lights_t::directional_light_t dl;
-            dl.direction = light.direction;
+            const auto* node = reg.try_get<scn::world_transform>(l_ent);
+            dl.direction = node ? scn::light_direction_in_world(light.direction, node->world) : light.direction;
             dl.diffuse   = light.diffuse;
             dl.ambient   = light.ambient;
             dl.specular  = light.specular;

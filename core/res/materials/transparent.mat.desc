@@ -1,0 +1,11 @@
+{
+    "__type" : "material_desc",
+    "__version" : 3,
+    "__parent" : "res://base_material.desc",
+    "defines" : ["LIGHTS_ENABLED"],
+    "shader" : "res://shaders/mix_opaque_trans_scene.shader.desc",
+    "queue" : "mix",
+    "uniforms" : {
+        "albedo" : [0.75, 0.75, 0.75, 0.5]
+    }
+}

@@ -1208,6 +1208,8 @@ scn::tween_id scn::tween(entt::registry& reg, entt::entity entity, std::string_v
 	if (!read_track(*bound, ctx, 0, std::span<float>(now.data(), stride))) {
 		return refuse(error, std::format("the entity has no '{}' to tween", component));
 	}
+	// The one clip that changes while it is bound: no other binding has it, and with too few values for its times it was
+	// bound outside the one-pass runs, so its size is checked on every write.
 	std::vector<float>& values = timeline->tracks.front().values;
 	if (duration > 0.0f) {
 		std::vector<float> start;
