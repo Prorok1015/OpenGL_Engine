@@ -2,6 +2,8 @@
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
+#include "edt_data_document_view.h"
+#include "edt_timeline_edit.h"
 #include "edt_timeline_window_panel.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_node_id.h>
@@ -167,6 +169,79 @@ struct bench_fixture : test_util::scene_env
 
 }
 
+constexpr int part_runs = 21;
+
+// The median time of `work`; `before` runs ahead of each run and is not timed.
+template<class Before, class Work>
+double median_ms(const Before& before, const Work& work)
+{
+	std::vector<double> times;
+	for (int run = 0; run < part_runs; ++run) {
+		before(run);
+		const auto start = std::chrono::steady_clock::now();
+		work(run);
+		times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+	}
+	std::ranges::sort(times);
+	return times[times.size() / 2];
+}
+
+template<class Work>
+double median_ms(const Work& work)
+{
+	return median_ms([](int) {}, work);
+}
+
+// What one mouse move of a drag of a key of every track does, a part at a time.
+static json::object drag_parts(bench_fixture& bench, const clip_size& size)
+{
+	edt::data_document& document = bench.document;
+	const std::size_t key = static_cast<std::size_t>(std::min(10, size.keys / 2));
+	std::vector<edt::timeline_edit::key_ref> keys;
+	for (std::size_t track = 0; track < static_cast<std::size_t>(size.bones) * 3; ++track) keys.push_back({ track, key });
+
+	json::object parts;
+	const json::object before = document.shown().as_object();
+	json::object moved;
+	parts["copy_of_the_clip_ms"] = median_ms([&](int) { moved = json::object{}; }, [&](int) { moved = before; });
+	parts["move_keys_ms"] = median_ms([&](int) { moved = before; },
+		[&](int) { BOOST_REQUIRE(edt::timeline_edit::move_keys(moved, keys, key_step * 0.25f)); });
+	json::object other = before;
+	BOOST_REQUIRE(edt::timeline_edit::move_keys(other, keys, key_step * 0.125f));
+	parts["document_edit_ms"] = median_ms([&](int run) {
+		BOOST_REQUIRE(document.edit([&](json::value& shown) {
+			shown.as_object()["tracks"] = (run % 2 == 0 ? moved : other).at("tracks");
+			return true;
+		}));
+	});
+	json::value shown;
+	parts["document_shown_ms"] = median_ms([&](int) { shown = nullptr; }, [&](int) { shown = document.shown(); });
+	edt::timeline_window_model model;
+	parts["model_refresh_ms"] = median_ms([&](int) { model.refresh(shown.as_object()); });
+	std::string text;
+	parts["preview_serialize_ms"] = median_ms([&](int) { text = json::serialize(document.own()); });
+	const std::byte* first = reinterpret_cast<const std::byte*>(text.data());
+	const std::vector<std::byte> bytes(first, first + text.size());
+	std::vector<res::tag> mirrors;
+	for (int run = 0; run < part_runs; ++run) mirrors.emplace_back(std::format("memory://bench/{}.anim.desc", run));
+	std::vector<res::res_handle<scn::timeline_desc>> held(part_runs);
+	parts["preview_store_and_parse_ms"] = median_ms([&](int run) {
+		BOOST_REQUIRE(bench.rs->store_sync(mirrors[run], bytes));
+		held[run] = bench.rs->require_sync<scn::timeline_desc>(mirrors[run]);
+	});
+	BOOST_REQUIRE(held.back().is_ready());
+
+	// Asked on every frame, of a document whose own data differs from what is saved only at its last track.
+	BOOST_REQUIRE(document.reload().opened);
+	document.commit_pending();
+	bool sink = false;
+	parts["is_dirty_of_a_clean_clip_ms"] = median_ms([&](int) { sink ^= document.is_dirty(); });
+	parts["has_pending_edit_of_a_clean_clip_ms"] = median_ms([&](int) { sink ^= document.has_pending_edit(); });
+	parts["window_status_ms"] = median_ms([&](int) { sink ^= edt::status_of(document).dirty; });
+	BOOST_TEST(!sink);
+	return parts;
+}
+
 static void measure_clip(bench_fixture& bench, const clip_size& size)
 {
 	bench.write_clip(size);
@@ -189,6 +264,11 @@ static void measure_clip(bench_fixture& bench, const clip_size& size)
 	ImGui::SetWindowPos(panel.get_title().c_str(), ImVec2(0.f, 0.f));
 	ImGui::SetWindowSize(panel.get_title().c_str(), ImVec2(1600.f, 900.f));
 	bench.frames(5);
+	// For a profiler: nothing but frames at rest.
+	if (const char* rest = std::getenv("SNK_BENCH_REST_FRAMES")) {
+		bench.frames(std::atoi(rest));
+		return;
+	}
 	report["collapsed_whole_clip"] = bench.measure();
 
 	for (int bone = 0; bone < bones; ++bone) panel.model().expand_group_of(static_cast<std::size_t>(bone) * 3);
@@ -268,6 +348,7 @@ static void measure_clip(bench_fixture& bench, const clip_size& size)
 	});
 	report["history_records"] = document.history().size();
 	report["heap_with_history_bytes"] = heap_bytes() - heap_before;
+	report["drag_parts"] = drag_parts(bench, size);
 
 	const std::string text = json::serialize(report);
 	egLOG_INFO("bench", "timeline window: {}", text);
