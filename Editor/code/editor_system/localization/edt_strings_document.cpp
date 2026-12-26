@@ -4,14 +4,22 @@
 #include "../controller/edt_desc_file_commands.h"
 
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/text_escape.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_localization.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <format>
 #include <map>
 #include <utility>
+
+namespace
+{
+	constexpr std::array<std::string_view, loc::k_plural_forms> k_form_names{ "one", "few", "many", "other" };
+	constexpr std::size_t k_other = static_cast<std::size_t>(loc::plural_form::other);
+}
 
 edt::strings_document::strings_document(ports from)
 	: m_ports(std::move(from))
@@ -160,12 +168,16 @@ edt::strings_document::restored edt::strings_document::restore(std::span<const s
 	flush();
 	const std::vector<edited_string> refused = m_model.restore(read.edits);
 	for (const edited_string& edit : refused) {
-		std::string text;
-		for (const std::optional<std::string>& form : edit.now ? edit.now->forms : decltype(loc::string_entry::forms){}) {
-			if (form) text += (text.empty() ? "" : " | ") + *form;
+		// Whole: the file written from these is the one place a person reads them in full.
+		std::string entry = std::format("{} in {}:", text_escape::escaped_text(edit.key, k_max_strings_autosave), edit.file.string());
+		if (!edit.now) entry += "\n(removed)";
+		else if (!edit.now->plural) entry += "\n" + edit.now->forms[k_other].value_or(std::string{});
+		else {
+			for (std::size_t form = 0; form < loc::k_plural_forms; ++form) {
+				if (edit.now->forms[form]) entry += std::format("\n[{}] {}", k_form_names[form], *edit.now->forms[form]);
+			}
 		}
-		out.left_out.push_back(std::format("{} in {}:\n{}", strings_exchange::shown(edit.key),
-			strings_exchange::shown(edit.file.string()), edit.now ? text : "(removed)"));
+		out.left_out.push_back(std::move(entry));
 		const bool kept = std::ranges::any_of(m_left_out, [&](const edited_string& each) {
 			return each.file == edit.file && each.key == edit.key && each.was == edit.was && each.now == edit.now;
 		});
@@ -176,6 +188,10 @@ edt::strings_document::restored edt::strings_document::restore(std::span<const s
 		return out;
 	}
 	changed();
+	autosave_snapshot now = autosave_capture();
+	// An empty record in the place of the old one would be the loss of both: the old one stays.
+	if (!now.error.empty()) out.error = std::move(now.error);
+	else out.content = std::move(now.bytes);
 	return out;
 }
 

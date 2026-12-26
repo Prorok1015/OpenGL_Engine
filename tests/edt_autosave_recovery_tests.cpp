@@ -1867,7 +1867,7 @@ BOOST_AUTO_TEST_CASE(ARecoveredStringsRecordDoesNotTakeThePlaceOfWhatTheRunHasAl
 		const auto result = strings->restore(*request.bytes);
 		edt::autosave_recovery::restore_outcome outcome{ result.error, strings->id(), strings->generation() };
 		if (result.error.empty()) {
-			outcome.content = std::make_shared<const std::vector<std::byte>>(strings->autosave_capture().bytes);
+			outcome.content = std::make_shared<const std::vector<std::byte>>(result.content);
 		}
 		done(std::move(outcome));
 	};

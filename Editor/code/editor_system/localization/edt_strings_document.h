@@ -63,6 +63,8 @@ namespace edt
 			std::string error;
 			// The keys that did not go in, with the whole text that was to be restored: one entry each.
 			std::vector<std::string> left_out;
+			// The document's autosave with the record in it; empty when `error` says there is none to keep.
+			std::vector<std::byte> content = {};
 		};
 		// Takes an autosave of another run in as one step of undo; nothing is written. What did not go in stays in this
 		// document's own autosave until it is saved or its edits are dropped.

@@ -453,6 +453,24 @@ BOOST_FIXTURE_TEST_CASE(AKeyChangedSinceTheAutosaveIsNotTakenOver_AndStaysInTheR
 	BOOST_CHECK_EQUAL(kept.edits.size(), 2u);
 }
 
+BOOST_FIXTURE_TEST_CASE(ARestoreThatLeavesNoRoomForASnapshotIsRefused, document_fixture)
+{
+	const std::string half(5 * 1024 * 1024, 'x');
+	std::vector<std::byte> record;
+	{
+		edt::strings_document before(ports());
+		BOOST_REQUIRE(before.reload().empty());
+		BOOST_REQUIRE(before.set("ru", "play", k_other, half).empty());
+		record = before.autosave_capture().bytes;
+	}
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	BOOST_REQUIRE(document.set("en", "play", k_other, half).empty());
+	const auto done = document.restore(record);
+	BOOST_CHECK(!done.error.empty());
+	BOOST_CHECK(done.content.empty());
+}
+
 BOOST_FIXTURE_TEST_CASE(ARecordThatIsNotOneChangesNothing, document_fixture)
 {
 	edt::strings_document document(ports());

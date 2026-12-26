@@ -4,6 +4,7 @@
 #include "edt_strings_panel.h"
 #include "../controller/edt_desc_file_commands.h"
 
+#include <snk/common/hash/sha256.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_action_registry.h>
 #include <snk/editor/edt_asset_kind_registry.h>
@@ -19,7 +20,6 @@
 namespace
 {
 	constexpr std::size_t k_shown_left_out = 15;
-	constexpr std::size_t k_report_names = 100;
 }
 
 edt::strings_component::strings_component(ports from)
@@ -85,16 +85,14 @@ std::string edt::strings_component::write_left_out(const std::vector<std::string
 	if (root.empty()) return {};
 	std::string text = "Texts of an autosave that were not restored: their keys had changed.\n";
 	for (const std::string& entry : left_out) text += "\n" + entry + "\n";
-	for (std::size_t i = 1; i <= k_report_names; ++i) {
-		const std::filesystem::path name = root
-			/ (i == 1 ? std::string{ "strings-not-restored.txt" } : std::format("strings-not-restored-{}.txt", i));
-		std::error_code ec;
-		if (std::filesystem::exists(name, ec)) continue;
-		if (!write_new_file(name, text).empty()) return {};
-		const std::u8string shown = name.generic_u8string();
-		return { shown.begin(), shown.end() };
-	}
-	return {};
+	// Named by what it says: a record asked about at every start finds its file again.
+	const std::string hash = cmn::sha256_hex(std::as_bytes(std::span(text))).substr(0, 12);
+	const std::filesystem::path name = root / std::format("strings-not-restored-{}.txt", hash);
+	std::error_code ec;
+	const bool there = std::filesystem::exists(name, ec) && std::filesystem::file_size(name, ec) == text.size();
+	if (!there && !write_new_file(name, text).empty()) return {};
+	const std::u8string shown = name.generic_u8string();
+	return { shown.begin(), shown.end() };
 }
 
 edt::strings_component::restore_result edt::strings_component::restore(std::span<const std::byte> bytes)
@@ -106,7 +104,9 @@ edt::strings_component::restore_result edt::strings_component::restore(std::span
 	if (!done.left_out.empty()) {
 		const std::string whole = write_left_out(done.left_out);
 		// Without the file the record stays where it was: the texts are not shown in full anywhere else.
-		if (whole.empty()) return { "the texts that do not go back could not be written beside the project" };
+		if (whole.empty()) {
+			return { "the texts that do not go back could not be written beside the project; what went back is in the window" };
+		}
 		for (std::size_t i = 0; i < done.left_out.size() && i < k_shown_left_out; ++i) {
 			listed += "\n" + strings_exchange::shown(done.left_out[i]);
 		}
@@ -116,8 +116,7 @@ edt::strings_component::restore_result edt::strings_component::restore(std::span
 	}
 	if (!done.error.empty()) return { done.error + listed };
 	if (!listed.empty()) report("Not restored, the table has changed since:" + listed);
-	const autosave_snapshot now = open_document.autosave_capture();
-	return { {}, m_shown, open_document.generation(), now.bytes };
+	return { {}, m_shown, open_document.generation(), std::move(done.content) };
 }
 
 void edt::strings_component::show()
