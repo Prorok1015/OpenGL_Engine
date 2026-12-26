@@ -4,8 +4,9 @@
     check_desc_format.py --repo <root>
     check_desc_format.py --self-test
 
-Four spaces, "key" : value, a short list of simple values on one line, "\\n" line ends and one at the end. Only the style:
-the order of the fields and the defaults left out are the engine's to say, which desc_resave --check does in Coverage.
+Four spaces, "key" : value, a short list of simple values on one line, "\\n" line ends and one at the end, and the
+components of a node in the order of their names. The order of other fields and the defaults left out are the engine's to
+say, which desc_resave --check does in Coverage.
 """
 import json
 import sys
@@ -74,11 +75,25 @@ def refuse_constant(name):
     raise ValueError(f'{name} is no JSON number')
 
 
+def unsorted_components(value):
+    """The names of the first "components" the engine would write in another order (it keeps them sorted), else None."""
+    if isinstance(value, dict):
+        components = value.get('components')
+        if isinstance(components, dict) and list(components) != sorted(components):
+            return list(components)
+        value = value.values()
+    elif not isinstance(value, list):
+        return None
+    return next((names for item in value if (names := unsorted_components(item))), None)
+
+
 def problem_of(path, data):
     try:
         value = json.loads(data.decode('utf-8'), parse_constant=refuse_constant)
     except ValueError as error:
         return f'{path}: not JSON the engine would write: {error}'
+    if names := unsorted_components(value):
+        return f'{path}: the engine writes components in the order of their names {sorted(names)}, has {names}'
     expected = (written(value) + '\n').encode()
     if data == expected:
         return None
@@ -103,6 +118,8 @@ def self_test():
     for bad in ('{"a" : 1}\n', '{\n    "a": 1\n}\n', '{\n    "a" : 1\n}', '{\r\n    "a" : 1\r\n}\r\n',
                 '{\n\t"a" : 1\n}\n', '{\n    "a" : [\n        1\n    ]\n}\n', '{\n    "a" : 1.50\n}\n', '{\n    "a" : NaN\n}\n'):
         assert problem_of('a.desc', bad.encode()) is not None, bad
+    assert problem_of('a.desc', b'{\n    "components" : {\n        "b" : 1,\n        "a" : 2\n    }\n}\n') is not None
+    assert problem_of('a.desc', b'{\n    "components" : {\n        "a" : 1,\n        "b" : 2\n    }\n}\n') is None
     long_strings = ['x' * 30, 'y' * 30]
     assert written(long_strings) == f'[\n    "{long_strings[0]}",\n    "{long_strings[1]}"\n]'
     cases = {1.0: '1.0', -0.0: '-0.0', 0.1: '0.1', 100.0: '100.0', 0.0005: '5e-04', 0.001: '0.001', 1e22: '1e+22',
