@@ -173,7 +173,8 @@ struct preview_fixture : test_util::scene_env
 		state.commit("edit", edt::commit_mode::state_only);
 		BOOST_REQUIRE(level_ctrl.save_level_as("levels/a.desc"));
 		BOOST_REQUIRE(!state.is_dirty());
-		attach();
+		// A world of a game layer has the layer's services; attach() would swap them for the base ones.
+		if (!mgr->game_layer()) attach();
 	}
 
 	// What "+ Track" offers is read from the game layer's catalog; before open_level, whose worlds are the layer's.
@@ -1302,7 +1303,8 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 	light.specular = glm::vec4(0.4f, 0.5f, 0.6f, 1.0f);
 	world().emplace_or_replace<scn::directional_light>(card, light);
 	// A material does not wait for its shader, and nothing pumps here: the fields are offered once it is loaded.
-	BOOST_REQUIRE(rs->require_sync<rnd::shader_desc>(res::tag::make("glow.shader.desc")).is_ready());
+	const auto shader = rs->require_sync<rnd::shader_desc>(res::tag::make("glow.shader.desc"));
+	BOOST_REQUIRE(shader.is_ready());
 	const auto material = rs->require_sync<scn::material_desc>(res::tag::make("textured.desc"));
 	BOOST_REQUIRE(material.is_ready());
 	scn::material_desc_component drawn;
@@ -1378,12 +1380,15 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 
 	edt::timeline_node_preview live(services, {});
 	BOOST_REQUIRE(live.start(1, k_on_card, bytes_of_text(json::serialize(made)), 0.0f) == "");
+	BOOST_REQUIRE(mgr->game_layer()->resources()
+		.require<scn::timeline_desc>(world().get<scn::timeline_player>(card).clip).is_ready());
 	frame(0.0f);
 	ecs::event<scn::transform_updated> updated;
 	scn::finish_transforms(world(), updated);
+	BOOST_REQUIRE(world().get<scn::timeline_player>(card).preview);
+	BOOST_REQUIRE(world().get<scn::timeline_player>(card).runtime);
 	for (const scn::timeline_player_problem& problem : scn::timeline_player_problems(world())) {
-		BOOST_TEST_MESSAGE(problem.pointer << ": " << problem.reason);
-		BOOST_TEST(problem.warning);
+		BOOST_CHECK_MESSAGE(problem.warning, problem.pointer << ": " << problem.reason);
 	}
 	const std::vector<float> after = snapshot();
 	BOOST_REQUIRE(after.size() == before.size());
