@@ -1,36 +1,20 @@
 name: Probe 2023
-# Temporary (#47): not for merging.
+# Temporary (#2032): not for merging.
 on:
   push:
     branches: [probe/2023-code-page]
 permissions:
   contents: read
-  actions: read
 jobs:
   probe:
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 20
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: ilammy/msvc-dev-cmd@v1
         with:
-          name: snake-windows-x64-Release
-          run-id: 51946026890
-          github-token: ${{ github.token }}
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: snake-acceptance
-          run-id: 51946026890
-          github-token: ${{ github.token }}
-          path: dist
-      - name: WINDOWS.md without eyes
-        run: python probe/owner.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: probe-logs
-          path: logs
+          arch: x64
+      - run: python probe/cl_page.py
