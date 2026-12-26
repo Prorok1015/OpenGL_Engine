@@ -11,10 +11,11 @@ constexpr std::string_view scene_descs[] = {
 	"skinning_desc", "skin_weights_desc", "animation_controller_desc", "animated_node_desc",
 	"animation_clip_desc", "animation_collection_desc", "input_actions_desc", "timeline_desc", "timeline_player_desc",
 	"embedded_world_desc", "ui_root_desc", "ui_anchor_desc", "ui_capture_desc", "text_desc", "camera_pipeline_desc", "ui_clip_desc", "ui_image_desc", "ui_grid_desc", "ui_style_desc", "world_display_desc", "display_input_desc", "display_fit_desc", "text_effects_desc",
+	"localization_desc", "string_table_desc",
 };
 
 // Structure schemas of the elements of a desc's lists, registered and removed with the scope (#1472).
-constexpr std::string_view scene_schemas[] = { "timeline_track", "timeline_marker", "ortho_rect", "display_anchors", "ui_state_look" };
+constexpr std::string_view scene_schemas[] = { "timeline_track", "timeline_marker", "ortho_rect", "display_anchors", "ui_state_look", "localization_language" };
 
 constexpr std::string_view scene_spawners[] = {
 	"prefab_desc", "world_desc", "anchor_desc", "camera_desc", "directional_light_desc",
