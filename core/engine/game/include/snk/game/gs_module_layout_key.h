@@ -109,6 +109,7 @@
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
 #include <snk/scene/scn_text_key.h>
+#include <snk/scene/scn_localization.h>
 #include <snk/scene/scn_strings_desc.h>
 #include <snk/scene/scn_time.h>
 #include <snk/scene/scn_timeline_binding.h>
@@ -271,6 +272,8 @@ namespace gs
 			// #1964: the text key and string table descs, and the elements of their lists and of scn::text_key's arguments.
 			scn::text_key_desc, loc::argument, loc::string_table_desc, loc::string_entry, loc::localization_desc,
 			loc::localization_language,
+			// #1965: the event a module reads.
+			loc::strings_changed,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
 			// the input action entries, a world's input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:
 			// res::tag, res_handle<int> (every res_handle member), driver::texture_header, prefab_node and its parts,

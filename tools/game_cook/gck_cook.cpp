@@ -15,6 +15,13 @@
 #include <snk/resource/res_asset_walk.h>
 #include <snk/resource/res_desc_binary.h>
 #include <snk/resource/res_pack_writer.h>
+#include <snk/resource/res_system.h>
+#include <snk/scene/level/scn_level_desc.h>
+#include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/level/scn_world_desc.h>
+#include <snk/scene/scn_localization.h>
+#include <snk/scene/scn_localization_checks.h>
+#include <snk/scene/scn_text_key.h>
 #include <boost/json.hpp>
 #include <algorithm>
 #include <array>
@@ -25,6 +32,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <system_error>
 #include <utility>
@@ -235,6 +243,7 @@ namespace
 				if (m_files->files()[i].of_engine) add_source(i, std::nullopt, "engine");
 			}
 			walk();
+			check_localization();
 			list_unreached();
 			if (m_report.count(gck::severity::error) == 0) write();
 			list_files();
@@ -364,6 +373,8 @@ namespace
 			add_manifest_root("start_scene", project.data.start_scene);
 			add_manifest_root("input_actions", project.data.input_actions);
 			add_manifest_root("default_pipeline", project.default_pipeline);
+			// The manifest names its tables and fonts, so the walk takes them: no package_asset for them (EPIC-76 3.8).
+			if (const auto manifest = localization_manifest()) add_source(*manifest, std::nullopt, "localization");
 			// The engine's code and the files of the engine name these as res://, which the project's file answers.
 			for (std::size_t i = 0; i < m_files->files().size(); ++i) {
 				if (m_files->overrides_engine(i)) add_source(i, std::nullopt, "override of the engine's file");
@@ -386,6 +397,161 @@ namespace
 					continue;
 				}
 				add_declared(std::string{ view_of(tag.get_string()) }, "package.include");
+			}
+		}
+
+		std::optional<std::size_t> localization_manifest() const
+		{
+			return m_files->find(res::pack_path_of(res::tag{ loc::k_manifest }));
+		}
+
+		std::optional<json::object> read_object(std::size_t source) const
+		{
+			const auto bytes = read_file(m_files->files()[source].file);
+			if (!bytes) return std::nullopt;
+			boost::system::error_code error;
+			json::value document = json::parse(text_of(*bytes), error);
+			if (error || !document.is_object()) return std::nullopt;
+			return std::move(document.get_object());
+		}
+
+		// A tag as a file writes it: a path, or {guid, path}.
+		std::optional<std::size_t> source_of(const json::value& reference) const
+		{
+			if (reference.is_string()) return m_files->find(res::pack_path_of(res::tag{ view_of(reference.get_string()) }));
+			const json::object* object = reference.if_object();
+			if (!object) return std::nullopt;
+			if (const json::value* guid = object->if_contains("guid"); guid && guid->is_string()) {
+				if (const auto id = res::asset_id_from_text(view_of(guid->get_string()))) {
+					if (const auto found = m_files->find(*id)) return found;
+				}
+			}
+			const json::value* path = object->if_contains("path");
+			if (!path || !path->is_string()) return std::nullopt;
+			return m_files->find(res::pack_path_of(res::tag{ view_of(path->get_string()) }));
+		}
+
+		// The strings of a table as the game reads them: those of its __parent chain under its own.
+		json::object strings_of_table(std::size_t source) const
+		{
+			json::object strings;
+			std::optional<std::size_t> next = source;
+			for (int depth = 0; next && depth < 16; ++depth) {
+				const std::optional<json::object> table = read_object(*next);
+				if (!table) break;
+				if (const json::value* own = table->if_contains("strings"); own && own->is_object()) {
+					for (const auto& member : own->get_object()) strings.emplace(member.key(), member.value());
+				}
+				const json::value* parent = table->if_contains("__parent");
+				next = parent ? source_of(*parent) : std::nullopt;
+			}
+			return strings;
+		}
+
+		// Warnings only: a game with an untranslated string runs. A table that is no JSON is an error of the walk already.
+		void check_localization()
+		{
+			const std::optional<std::size_t> manifest_source = localization_manifest();
+			if (!manifest_source) return;
+			const std::optional<json::object> manifest = read_object(*manifest_source);
+			if (!manifest) return;
+			const json::value* base = manifest->if_contains("base");
+			const json::value* languages = manifest->if_contains("languages");
+			if (!base || !base->is_string() || !languages || !languages->is_array()) return;
+
+			std::deque<loc::string_table_entries> strings;
+			std::vector<loc::checked_table> tables;
+			for (const json::value& entry : languages->get_array()) {
+				const json::object* language = entry.if_object();
+				const json::value* code = language ? language->if_contains("code") : nullptr;
+				const json::value* listed = language ? language->if_contains("tables") : nullptr;
+				if (!code || !code->is_string() || !listed || !listed->is_array()) continue;
+				for (const json::value& reference : listed->get_array()) {
+					const std::optional<std::size_t> source = source_of(reference);
+					if (!source || !read_object(*source)) continue;
+					loc::string_table_entries& table = strings.emplace_back();
+					desc::json_codec<loc::string_table_entries>::from_json(table, strings_of_table(*source));
+					tables.push_back({ std::string{ view_of(code->get_string()) }, m_files->files()[*source].path(), &table });
+				}
+			}
+			report_findings(loc::check_tables(view_of(base->get_string()), tables));
+			report_findings(loc::check_keys(keys_of_the_levels(), tables));
+		}
+
+		// Whether a text_key can come out of each packed desc: it names one itself, or a file it takes does. Only those are
+		// loaded, so a level of meshes does not load them for this.
+		std::vector<bool> nodes_with_keys() const
+		{
+			std::vector<bool> with(m_nodes.size(), false);
+			for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+				with[i] = m_nodes[i].content && text_of(*m_nodes[i].content).find(scn::text_key_desc::__type) != std::string_view::npos;
+			}
+			for (bool grown = true; grown;) {
+				grown = false;
+				for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+					if (with[i] || std::ranges::none_of(m_nodes[i].dependencies, [&with](std::size_t on) { return with[on]; })) continue;
+					with[i] = grown = true;
+				}
+			}
+			return with;
+		}
+
+		// The keys the packed levels spawn, and those of the prefabs no packed one instantiates (code spawns them). A file a
+		// turn of the main thread.
+		std::vector<loc::named_key> keys_of_the_levels()
+		{
+			std::vector<loc::named_key> out;
+			const std::vector<bool> with_keys = nodes_with_keys();
+			if (std::ranges::find(with_keys, true) == with_keys.end()) return out;
+			if (!m_context.resources || !m_context.assembler) {
+				m_report.problems.push_back({ gck::severity::warning, gck::problem_kind::localization, {}, {},
+					"the keys of the text_keys were not checked: the cook has no loaded types", {} });
+				return out;
+			}
+			std::set<std::string> worlds_of_their_own;
+			for (const node& packed : m_nodes) {
+				if (packed.source && packed.type == scn::world_desc::__type) worlds_of_their_own.insert(packed.paths.front());
+			}
+			std::vector<res::tag> instantiated;
+			for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+				check_cancelled();
+				const node& packed = m_nodes[i];
+				if (!packed.source || !with_keys[i]) continue;
+				const res::tag file{ packed.paths.front() };
+				std::vector<std::string> keys;
+				const bool ran = run_on_main([&] {
+					const auto collect = [&](const auto& desc) {
+						loc::collect_text_keys(*m_context.assembler, desc->get_root(), file, keys, instantiated);
+					};
+					if (packed.type == scn::level_desc::__type) {
+						if (const auto level = m_context.resources->require_sync<scn::level_desc>(file).get_sync()) {
+							for (const auto& world : level->get_worlds()) {
+								// A world in a file of its own gives its rows there.
+								if (worlds_of_their_own.contains(world.get_tag().string())) continue;
+								if (const auto desc = world.get_sync()) collect(desc);
+							}
+						}
+					} else if (packed.type == scn::world_desc::__type) {
+						if (const auto world = m_context.resources->require_sync<scn::world_desc>(file).get_sync()) collect(world);
+					} else if (packed.type == scn::prefab_desc::__type) {
+						if (const auto prefab = m_context.resources->require_sync<scn::prefab_desc>(file).get_sync()) collect(prefab);
+					}
+				});
+				if (!ran) throw std::runtime_error("the main thread is going away");
+				for (std::string& key : keys) out.push_back({ packed.paths.front(), std::move(key) });
+			}
+			std::erase_if(out, [&instantiated](const loc::named_key& named) {
+				return std::ranges::any_of(instantiated, [&named](const res::tag& tag) { return tag.string() == named.file; });
+			});
+			return out;
+		}
+
+		void report_findings(std::vector<loc::finding> found)
+		{
+			for (loc::finding& each : found) {
+				std::string message = loc::describe(each);
+				m_report.problems.push_back({ gck::severity::warning, gck::problem_kind::localization, std::move(each.file), {},
+					std::move(message), {}, std::move(each.keys) });
 			}
 		}
 
