@@ -244,6 +244,7 @@ void edt::problems_component::follow_timelines()
 
 namespace
 {
+#if SNK_HAS_FREETYPE
 	// Changes with the bytes of the file; empty: no such file.
 	std::string stamp_of(const edt::asset_database& database, const res::tag& tag)
 	{
@@ -251,6 +252,7 @@ namespace
 		if (!record) return {};
 		return std::format("{}:{}:{}:{}:{}", record->size, record->mtime, record->meta_size, record->meta_mtime, record->content_hash);
 	}
+#endif
 
 	std::vector<res::tag> files_named(const edt::asset_database& database, std::string_view suffix)
 	{
