@@ -41,6 +41,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_scene_layer.h>
 #include "edt_inspector_panel.h"
+#include "edt_scene_hierarchy_panel.h"
 #include "edt_prefab_editor_panel.h"
 #include "edt_prefab_document.h"
 #include "edt_prefab_editor_component.h"
@@ -72,6 +73,8 @@
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/editor/edt_dialog_service.h>
 #include <boost/json.hpp>
+#include <imgui.h>
+#include <imgui_internal.h>
 #include <algorithm>
 #include <chrono>
 #include <thread>
@@ -1652,6 +1655,77 @@ BOOST_FIXTURE_TEST_CASE(OpeningANodeOfAPrefab_SelectsItThere_OnceThePrefabIsLoad
 
 	gui().run_without_drawing([&] { editor().prefab_editor().open_node(prefab, { 0xe3 }); });
 	BOOST_TEST(selected_name() == "other");
+}
+
+// #1474: the toggle was drawn for no node picked in the hierarchy, whose selection named no document.
+struct timeline_toggle_fixture : desc_problems_fixture
+{
+	timeline_toggle_fixture()
+	{
+		store(res::tag::make("toggle/move.anim.desc"), R"json({"__type":"timeline_desc","duration":1.0,"wrap":"loop","tracks":[
+			{"target":[],"component":"transform","path":"/position","type":"vec3","times":[0.0,1.0],"values":[0,0,0,4,0,0]}]})json");
+		store(res::tag::make("toggle/moving.prefab.desc"), R"json({"__type":"prefab_desc","__version":5,"components":{
+			"player":{"__type":"timeline_player_desc","clip":"res://toggle/move.anim.desc"}}})json");
+		store(res::tag::make("toggle/still.prefab.desc"), R"json({"__type":"prefab_desc","__version":5,"children":[
+			{"__id":"00000000000000e1","name":"part"}]})json");
+		open_level(R"json({"__type":"level_desc","__version":2,"name":"desc_problems","worlds":[
+			{"__type":"world_desc","__version":5,"name":"w0","systems":["scn::timeline","scn::timeline_trs"],"children":[
+				{"__id":"00000000000000d1","name":"moving","components":{"prefab":"res://toggle/moving.prefab.desc"}},
+				{"__id":"00000000000000d2","name":"still","components":{"prefab":"res://toggle/still.prefab.desc"}},
+				{"__id":"00000000000000d3","name":"own","components":{
+					"player":{"__type":"timeline_player_desc","clip":"res://toggle/move.anim.desc"}}}]}]})json");
+		inspector = dynamic_cast<edt::inspector_panel*>(editor().context()->panels().find("inspector"));
+		hierarchy = dynamic_cast<edt::scene_hierarchy_panel*>(editor().context()->panels().find("scene_hierarchy"));
+		BOOST_REQUIRE(inspector && hierarchy);
+		inspector->set_open(true);
+	}
+
+	// What the Inspector shows of the node as text, "[x] Label" for a ticked checkbox.
+	std::string inspector_text(std::uint64_t node)
+	{
+		gui().run_without_drawing([&] { BOOST_REQUIRE(hierarchy->select_path({ node }, {})); });
+		std::string text;
+		// A new window lays itself out on its first frames.
+		for (int frame = 0; frame < 3; ++frame) {
+			gui().run_without_drawing([&] {
+				ImGui::SetNextWindowPos(ImVec2(0.f, 0.f), ImGuiCond_Always);
+				ImGui::SetNextWindowSize(ImVec2(500.f, 600.f), ImGuiCond_Always);
+				ImGui::LogToBuffer();
+				inspector->render();
+				text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+				ImGui::LogFinish();
+			});
+		}
+		return text;
+	}
+
+	edt::inspector_panel* inspector = nullptr;
+	edt::scene_hierarchy_panel* hierarchy = nullptr;
+};
+
+BOOST_FIXTURE_TEST_CASE(ANodeWithAPlayer_PickedInTheHierarchy_ShowsThePreviewToggle, timeline_toggle_fixture)
+{
+	for (const std::uint64_t node : { std::uint64_t{ 0xd1 }, std::uint64_t{ 0xd3 } }) {
+		const std::string off = inspector_text(node);
+		BOOST_TEST(off.find("[ ] Preview") != std::string::npos, off);
+		BOOST_TEST(editor().context()->selection().current().document == editor().context()->documents().scene().id());
+
+		const std::string ref = R"({"ref":{"context":"w0","path":[")" + desc::format_node_id(node) + R"("]},"on":true})";
+		cmd::result started;
+		gui().run_without_drawing([&] {
+			started = registry().invoke("timeline.preview", boost::json::parse(ref).as_object(), cmd::origin::ui());
+		});
+		BOOST_REQUIRE_MESSAGE(started.ok, started.error);
+		const std::string on = inspector_text(node);
+		BOOST_TEST(on.find("[x] Preview") != std::string::npos, on);
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(AnInstanceWithoutAPlayer_ShowsNoPreviewToggle, timeline_toggle_fixture)
+{
+	const std::string text = inspector_text(0xd2);
+	BOOST_TEST(text.find("prefab_desc") != std::string::npos, text);
+	BOOST_TEST(text.find("Preview") == std::string::npos, text);
 }
 
 // #147: an edit that waits for its widget to go idle belongs to the prefab it was made in, whatever takes the Inspector next.
