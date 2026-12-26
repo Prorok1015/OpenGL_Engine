@@ -26,6 +26,24 @@ namespace
 		return a == b;
 	}
 
+	bool holds_no_containers(const json::array& items)
+	{
+		return std::ranges::none_of(items, [](const json::value& item) { return item.is_object() || item.is_array(); });
+	}
+
+	std::size_t scalars_in(const json::value& value)
+	{
+		std::size_t out = 0;
+		if (const json::array* items = value.if_array()) {
+			for (const json::value& item : *items) out += scalars_in(item);
+		} else if (const json::object* object = value.if_object()) {
+			for (const auto& entry : *object) out += scalars_in(entry.value());
+		} else {
+			return 1;
+		}
+		return out;
+	}
+
 	std::vector<std::string> keys_of(const json::object& object, bool root)
 	{
 		std::vector<std::string> out;
@@ -88,8 +106,9 @@ void edt::json_change::collect(std::vector<token>& path, const json::value& befo
 		if (was.size() == now.size()) {
 			std::size_t changed = 0;
 			for (std::size_t i = 0; i < was.size(); ++i) changed += same(was[i], now[i]) ? 0 : 1;
-			// Mostly changed (a clip's times scaled): the whole array once is smaller than a step per element.
-			if (changed * 2 > was.size()) {
+			// Mostly changed numbers or strings (a clip's times scaled): the whole array once is smaller than a step per element.
+			// Containers are walked: a clip whose every track moved a key would be stored whole, twice.
+			if (changed * 2 > was.size() && holds_no_containers(was) && holds_no_containers(now)) {
 				add_step(path).change = value_step{ before, after };
 				return;
 			}
@@ -166,6 +185,25 @@ namespace
 		for (auto& [key, value] : entries) out.emplace(key, std::move(value));
 		return out;
 	}
+}
+
+std::size_t edt::json_change::held_values() const
+{
+	std::size_t out = 0;
+	for (const step& step : m_steps) {
+		if (const value_step* replaced = std::get_if<value_step>(&step.change)) {
+			out += scalars_in(replaced->before) + scalars_in(replaced->after);
+		} else if (const splice_step* splice = std::get_if<splice_step>(&step.change)) {
+			for (const json::value& item : splice->before) out += scalars_in(item);
+			for (const json::value& item : splice->after) out += scalars_in(item);
+		} else {
+			for (const member& member : std::get<keys_step>(step.change).members) {
+				if (member.before) out += scalars_in(*member.before);
+				if (member.after) out += scalars_in(*member.after);
+			}
+		}
+	}
+	return out;
 }
 
 bool edt::json_change::apply(json::object& value, bool forward) const

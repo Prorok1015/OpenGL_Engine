@@ -188,8 +188,8 @@ void edt::timeline_window_panel::draw_body()
 {
 	refresh_model();
 	if (m_snap.get) m_model.set_snap(m_snap.get());
-	// Not while an edge is held: what is dragged is not stored yet.
-	if (m_widths.get && !ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+	// Not while an edge is held, nor in the frame it is let go in: what was dragged is stored only when the edge is drawn.
+	if (m_widths.get && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
 		std::tie(m_columns_width.names_width, m_columns_width.panel_width) = m_widths.get();
 	}
 	filter_tracks();
@@ -211,6 +211,7 @@ void edt::timeline_window_panel::draw_body()
 		if (problem->track < m_model.clip().tracks.size()) {
 			ImGui::SameLine();
 			if (ImGui::SmallButton("Show##problem")) {
+				m_search.clear();
 				m_model.expand_group_of(problem->track);
 				m_model.select_track(problem->track);
 			}
@@ -296,6 +297,7 @@ bool edt::timeline_window_panel::add_track(const timeline_target_node& node, con
 		return result;
 	});
 	if (added) {
+		m_search.clear();
 		m_model.expand_group_of(made);
 		m_model.clear_selection();
 		m_model.select_track(made);
@@ -565,9 +567,6 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 		const float lanes_from = m_lanes_left - pad;
 		shade_past_end(list, m_lanes_left + m_model.x_of(m_model.length()), lanes_from, m_lanes_left + m_lanes_width, top, bottom_edge);
 		const float edge = em(4.0f);
-		ImGui::SetCursorScreenPos({ origin.x + names_width - edge, origin.y });
-		m_names_edge = draw_edge("##names_edge", edge, std::max(row, bottom_edge - origin.y), m_columns_width.names_width, 1.0f,
-			k_timeline_min_names_width);
 		const auto on_screen = [&] { return y + row > top && y < bottom_edge; };
 		const auto name = [&](const std::string& text, float indent) {
 			list.PushClipRect({ origin.x, y }, { lanes_from - dpi_px(4.0f), y + row }, true);
@@ -671,9 +670,14 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 		}
 		list.PopClipRect();
 		y += row;
-		const float bottom = std::max(y, bottom_edge);
+		// The items end with the content or one window below its top, so a list that got shorter scrolls back.
+		const float bottom = std::max(y, origin.y + ImGui::GetWindowHeight());
 		const float cursor = m_lanes_left + m_model.x_of(m_model.cursor());
-		if (cursor >= lanes_from) list.AddLine({ cursor, origin.y }, { cursor, bottom }, ImGui::ColorConvertFloat4ToU32(colors().info));
+		if (cursor >= lanes_from) {
+			list.AddLine({ cursor, origin.y }, { cursor, std::max(y, bottom_edge) }, ImGui::ColorConvertFloat4ToU32(colors().info));
+		}
+		ImGui::SetCursorScreenPos({ origin.x + names_width - edge, origin.y });
+		m_names_edge = draw_edge("##names_edge", edge, bottom - origin.y, m_columns_width.names_width, 1.0f, k_timeline_min_names_width);
 		ImGui::SetCursorScreenPos({ lanes_from, origin.y });
 		ImGui::InvisibleButton("##canvas", { m_lanes_width + pad, std::max(row, bottom - origin.y) },
 			ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);

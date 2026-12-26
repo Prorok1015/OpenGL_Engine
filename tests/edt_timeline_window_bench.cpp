@@ -196,7 +196,7 @@ static void measure_clip(bench_fixture& bench, const clip_size& size)
 	report["expanded_top"] = bench.measure();
 
 	ImGuiIO& io = ImGui::GetIO();
-	const auto over = panel.lane_position(2, 0.5f);
+	const auto over = panel.lane_position(2, 0.1f);
 	BOOST_REQUIRE(over.has_value());
 	io.AddMousePosEvent(over->x, over->y);
 	bench.frames(2);
@@ -213,7 +213,7 @@ static void measure_clip(bench_fixture& bench, const clip_size& size)
 	// Zoomed until a key is some pixels from the next, so a drag without snapping can move.
 	panel.model().zoom(8.0f, 0.0f);
 	bench.frames(3);
-	constexpr std::size_t dragged = 10;
+	const std::size_t dragged = static_cast<std::size_t>(std::min(10, keys_per_track / 2));
 	for (std::size_t track = 0; track < static_cast<std::size_t>(bones) * 3; ++track) panel.model().toggle({ track, dragged });
 	bench.frames(3);
 	const auto at = panel.key_position({ 0, dragged });
@@ -226,16 +226,25 @@ static void measure_clip(bench_fixture& bench, const clip_size& size)
 	const float quarter_gap = panel.model().x_of(key_step) - panel.model().x_of(0.0f);
 	io.AddMousePosEvent(at->x + quarter_gap * 0.5f, at->y);
 	bench.frames(2);
-	report["dragging_a_key_of_every_track"] = bench.measure();
+	// The mouse moves every frame, so every frame writes the clip.
+	const std::uint64_t still = document.generation();
+	std::vector<double> moving;
+	moving.reserve(measured_frames);
+	for (int i = 0; i < measured_frames; ++i) {
+		io.AddMousePosEvent(at->x + quarter_gap * (i % 2 == 0 ? 0.75f : 0.5f), at->y);
+		moving.push_back(bench.frame());
+	}
+	std::ranges::sort(moving);
+	report["dragging_a_key_of_every_track"] = json::object{ { "p50_ms", moving[moving.size() / 2] },
+		{ "p95_ms", moving[moving.size() * 95 / 100] } };
+	report["writes_while_dragging"] = document.generation() - still;
 
-	const std::uint64_t before = document.generation();
 	io.AddMouseButtonEvent(0, false);
 	double release = 0.0;
 	for (int i = 0; i < 3; ++i) release = std::max(release, bench.frame());
 	io.AddKeyEvent(ImGuiMod_Shift, false);
 	bench.frames(2);
 	report["release_worst_frame_ms"] = release;
-	report["release_wrote"] = document.generation() != before;
 	report["expanded_after_edit"] = bench.measure();
 	report["is_dirty_ms"] = timed([&] { BOOST_TEST(document.is_dirty()); });
 	report["undo_and_frame_ms"] = timed([&] {

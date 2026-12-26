@@ -491,7 +491,7 @@ std::vector<edt::registration> edt::register_timeline_commands(cmd::command_regi
 		true, edit("timeline.interp.set", true, [](json::object& timeline, const json::object& args) {
 			return te::set_interps(timeline, keys_in(args.at("segments")), args.at("interp"));
 		}));
-	add("timeline.event.set", "Add an event, or with `event` change that one (`generation` then required). `data` is any JSON; left out, a changed event keeps "
+	add("timeline.event.set", "Add an event, or with `event` change that one (`generation` then required). `data` is a JSON object; left out, a changed event keeps "
 		"its data; null takes it away." + saved,
 		R"json({"type":"object","properties":{"source":{"type":"string","minLength":1},"event":{"type":"integer","minimum":0},
 			"time":{"type":"number"},"name":{"type":"string"},"data":{},"generation":{"type":"string"}},

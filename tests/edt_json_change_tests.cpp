@@ -70,7 +70,10 @@ struct random_edits
 
 	void edit_array(json::array& items, int depth)
 	{
-		if (!items.empty() && below(3) == 0) {
+		if (!items.empty() && below(4) == 0) {
+			// Every element at once: more than half changed.
+			for (json::value& item : items) edit(item, depth - 1);
+		} else if (!items.empty() && below(3) == 0) {
 			items.erase(items.begin() + below(items.size()));
 		} else if (!items.empty() && below(3) == 0) {
 			std::ranges::shuffle(items, rng);
@@ -110,6 +113,35 @@ BOOST_AUTO_TEST_CASE(RandomEdits_UndoAndRedoMatchTheFullSnapshots)
 			BOOST_REQUIRE_EQUAL(json::serialize(value), json::serialize(snapshots[i + 1]));
 		}
 	}
+}
+
+// A drag of a key of every track changes every element of "tracks": the record keeps the keys that moved, not the clip.
+BOOST_AUTO_TEST_CASE(AnElementOfEveryObjectOfAnArray_KeepsOnlyThose)
+{
+	json::array tracks;
+	for (int track = 0; track < 100; ++track) {
+		json::array times;
+		for (int key = 0; key < 100; ++key) times.emplace_back(key * 0.5);
+		tracks.emplace_back(json::object{ { "path", "/position" }, { "times", std::move(times) } });
+	}
+	const json::object before{ { "tracks", tracks } };
+	json::object after = before;
+	for (json::value& track : after.at("tracks").as_array()) track.as_object().at("times").as_array()[1] = 0.75;
+	const edt::json_change moved = edt::json_change::between(before, after);
+	BOOST_TEST(moved.held_values() == 200u);
+	json::object value = after;
+	BOOST_REQUIRE(moved.holds(value, false));
+	BOOST_REQUIRE(moved.apply(value, false));
+	BOOST_TEST((json::serialize(value) == json::serialize(before)));
+
+	// The first key of every track removed: each times array is one splice of one key.
+	json::object shorter = before;
+	for (json::value& track : shorter.at("tracks").as_array()) {
+		json::array& times = track.as_object().at("times").as_array();
+		times.erase(times.begin());
+	}
+	const edt::json_change removed = edt::json_change::between(before, shorter);
+	BOOST_TEST(removed.held_values() == 100u);
 }
 
 BOOST_AUTO_TEST_CASE(AGuidAddedBySave_StaysThroughUndo)
