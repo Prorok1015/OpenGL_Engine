@@ -64,6 +64,21 @@ std::string torn_ogg()
 	return file;
 }
 
+struct sound_env : test_util::scene_env
+{
+	sound_env()
+	{
+		aud::register_sound_descs(*descs);
+		aud::register_sound_support(*rs, *descs);
+	}
+
+	~sound_env()
+	{
+		aud::unregister_sound_support(*rs);
+		aud::unregister_sound_descs(*descs);
+	}
+};
+
 struct import_fixture
 {
 	import_fixture()
@@ -91,8 +106,15 @@ struct import_fixture
 		out.resource_layers = [this] { return std::vector<fs::path>{ top() }; };
 		out.resources_path = [this] { return top(); };
 		out.project_open = [] { return true; };
-		out.drive_type = [](char) { return edt::k_drive_fixed; };
-		out.mount_table = []() -> std::optional<std::string> { return std::string("/dev/sda1 / ext4 rw 0 0\n"); };
+		// One of the two is asked for an agent's source, by the system the tests run on.
+		out.drive_type = [this](char) {
+			if (on_volume_look) on_volume_look();
+			return edt::k_drive_fixed;
+		};
+		out.mount_table = [this]() -> std::optional<std::string> {
+			if (on_volume_look) on_volume_look();
+			return std::string("/dev/sda1 / ext4 rw 0 0\n");
+		};
 		out.warned = [this](const res::tag& file, std::string_view) { flawed.push_back(file); };
 		out.fail_step = [this](std::string_view step) { return step == failing_step; };
 		return out;
@@ -141,6 +163,7 @@ struct import_fixture
 	test_util::temp_dir dir{ "sound_import" };
 	fs::path source;
 	std::string failing_step;
+	std::function<void()> on_volume_look;
 	std::vector<res::tag> flawed;
 	ds::task_system tasks{ test_util::manual_tasks() };
 	edt::job_service jobs{ tasks };
@@ -186,6 +209,35 @@ BOOST_AUTO_TEST_CASE(TheCategoryAndTheLoop_GoIntoTheDesc)
 	BOOST_TEST(call(args({ { "category", "noise" } })).code == cmd::codes::invalid_args);
 }
 
+BOOST_AUTO_TEST_CASE(WhatTheImportWrote_LoadsAsASound_WhateverTheCaseOfTheExtension)
+{
+	sound_env env;
+	env.rs->unregistrate_resolver(res::tag::default_protocol());
+	auto& ram = env.rs->registrate_resolver<test_util::ram_resolver>(res::tag::default_protocol());
+	const std::string wav = text_of(test_util::wav_of(0.5f, 0.1f));
+	for (const auto& [name, bytes] : { std::pair{ "tap.wav", wav }, std::pair{ "KICK.WAV", wav }, std::pair{ "theme.ogg", tone_ogg() },
+			std::pair{ "hum.Ogg", tone_ogg() } }) {
+		BOOST_TEST_CONTEXT(name) {
+			write_source(name, bytes);
+			const json::object result = imported(args({ { "category", "music" }, { "loop", true } }));
+			const std::string file = std::format("res://sounds/{}", name);
+			BOOST_TEST(result.at("sound").as_string() == file);
+			const res::tag desc_tag{ std::string(result.at("desc").as_string()) };
+			for (const res::tag& written : { res::tag{ file }, desc_tag }) {
+				ram.files[written] = test_util::to_bytes(read_file(top() / std::string(written.relative())));
+			}
+			const auto sound = env.require_loaded<aud::sound_resource>(desc_tag);
+			BOOST_REQUIRE(sound.is_ready());
+			BOOST_REQUIRE(!sound.has_error());
+			BOOST_CHECK((sound->settings().category == aud::category::music));
+			BOOST_TEST(sound->settings().loop);
+			BOOST_REQUIRE_EQUAL(sound->clips().size(), 1u);
+			BOOST_TEST(sound->clips()[0]->get_tag().view() == file);
+			BOOST_TEST(sound->clips()[0]->info().frames > 0u);
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE(WhatDoesNotPlay_LeavesNothing)
 {
 	write_source("letter.wav", "Dear reader, this is no sound at all.");
@@ -224,11 +276,17 @@ BOOST_AUTO_TEST_CASE(NothingIsOverwritten_AndAFailedWriteIsTakenBack)
 	}
 	failing_step.clear();
 	imported(args());
-	BOOST_TEST(!call(args()).ok);
+	const std::string sound = read_file(top() / "sounds/step.wav");
+	const std::string desc_text = read_file(top() / "sounds/step.sound.desc");
+	write_source("step.wav", text_of(test_util::wav_of(0.25f, 0.2f)));
+	BOOST_TEST(call(args({ { "loop", true } })).code == cmd::codes::needs_input);
 	// The desc would be the same file.
 	write_source("step.ogg", tone_ogg());
-	BOOST_TEST(!call(args()).ok);
+	BOOST_TEST(call(args()).code == cmd::codes::needs_input);
+	test_util::pump(tasks);
 	BOOST_TEST(!fs::exists(top() / "sounds/step.ogg"));
+	BOOST_TEST((read_file(top() / "sounds/step.wav") == sound));
+	BOOST_TEST(read_file(top() / "sounds/step.sound.desc") == desc_text);
 }
 
 BOOST_AUTO_TEST_CASE(AnAgent_AsksAPersonFirst_AndTheQuestionNamesWhatItChose)
@@ -252,9 +310,45 @@ BOOST_AUTO_TEST_CASE(AnAgent_AsksAPersonFirst_AndTheQuestionNamesWhatItChose)
 	edt::asset_import_request other = request;
 	other.fields = edt::sound_importer::fields_of(aud::category::music, true);
 	BOOST_TEST(importer->start(other, agent, "ticket").code == cmd::codes::denied);
+	other.fields = edt::sound_importer::fields_of(aud::category::ui, false);
+	BOOST_TEST(importer->start(other, agent, "ticket").code == cmd::codes::denied);
 	BOOST_TEST(importer->start(request, agent, "ticket").ok());
 	test_util::pump(tasks);
 	BOOST_TEST(desc("sounds/step.sound.desc").at("category").as_string() == "ui");
+}
+
+BOOST_AUTO_TEST_CASE(TheQuestion_NamesTheFile_HoweverLongItsPathIs)
+{
+	fs::path folder = source.root_path();
+	for (int i = 0; i < 12; ++i) folder /= std::string(100, 'a');
+	edt::asset_import_request request;
+	request.path = (folder / "last_words.wav").string();
+	const std::optional<std::string> question = importer->describe(request, cmd::origin::agent("session-1"), "ticket");
+	BOOST_REQUIRE(question.has_value());
+	BOOST_TEST(question->find(".../last_words.wav\n") != std::string::npos, *question);
+}
+
+BOOST_AUTO_TEST_CASE(AnImportCancelledWhileItRuns_WritesNothing)
+{
+	write_source("theme.ogg", tone_ogg());
+	const cmd::origin agent = cmd::origin::agent("session-1");
+	edt::asset_import_request request;
+	request.path = source.string();
+	BOOST_REQUIRE(importer->describe(request, agent, "ticket").has_value());
+	const auto started = importer->start(request, agent, "ticket");
+	BOOST_REQUIRE_MESSAGE(started.ok(), started.error);
+	bool asked = false;
+	on_volume_look = [&] {
+		if (!asked) asked = jobs.cancel(started.job);
+	};
+	test_util::pump(tasks);
+	on_volume_look = nullptr;
+	BOOST_TEST(asked);
+	const auto info = jobs.info(started.job);
+	BOOST_REQUIRE(info.has_value());
+	BOOST_CHECK((info->status == edt::job_status::cancelled));
+	BOOST_TEST(!importer->running());
+	BOOST_TEST(nothing_written());
 }
 
 BOOST_AUTO_TEST_CASE(TheWindow_KeepsTheChoice_AndANewFileStartsWithout)
@@ -277,20 +371,9 @@ BOOST_AUTO_TEST_SUITE_END()
 
 namespace {
 
-struct problems_fixture : test_util::scene_env
+struct problems_fixture : sound_env
 {
-	problems_fixture()
-	{
-		aud::register_sound_descs(*descs);
-		aud::register_sound_support(*rs, *descs);
-		store("short.wav", test_util::wav_of(0.5f, 0.1f));
-	}
-
-	~problems_fixture()
-	{
-		aud::unregister_sound_support(*rs);
-		aud::unregister_sound_descs(*descs);
-	}
+	problems_fixture() { store("short.wav", test_util::wav_of(0.5f, 0.1f)); }
 
 	void store(std::string_view name, const std::vector<std::byte>& bytes)
 	{

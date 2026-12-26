@@ -1156,6 +1156,11 @@ res::resource_system::adapter res::resource_system::find_adapter(ds::type_id typ
     // Need to check magic number
   }
   auto it = m_adapters.find(key);
+  if (it == m_adapters.end()) {
+    std::ranges::transform(key.second, key.second.begin(),
+                           [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; });
+    it = m_adapters.find(key);
+  }
   if (it != m_adapters.end()) {
     return it->second;
   }

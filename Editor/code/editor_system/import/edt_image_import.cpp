@@ -470,7 +470,7 @@ std::optional<std::string> edt::image_importer::describe(const image_import_requ
 	const std::string size = plan.on_disk ? size_text(plan.size) : std::string{ "(its size is read once approved)" };
 	std::string text = std::format("Import the picture\n  {}\n  {}\ninto the project as\n  {}  (the bytes as they are)\n"
 		"  {}  (importer texture: wrap {}, filter {}, mips {})\n  {}\n  {}  (the texture's ID)\nNothing is overwritten.",
-		shown(fs_paths::generic_utf8_of(plan.source)), size, shown(plan.image.view()), shown(plan.meta.view()),
+		edt::import_support::shown_path(plan.source), size, shown(plan.image.view()), shown(plan.meta.view()),
 		image_wrap_name(plan.settings.wrap), image_filter_name(plan.settings.filter), plan.settings.mips ? "on" : "off",
 		shown(plan.texture.view()), shown(plan.texture_meta.view()));
 	remember(call_key(request, caller), caller.session, std::string(ticket), std::move(plan));

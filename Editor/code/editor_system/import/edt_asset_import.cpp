@@ -16,6 +16,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <system_error>
 #include <utility>
@@ -30,6 +31,7 @@ namespace
 	using edt::import_support::joined;
 	using edt::import_support::name_held;
 	using edt::import_support::shown;
+	using edt::import_support::shown_path;
 	using edt::import_support::size_text;
 	using edt::import_support::write_new;
 
@@ -81,7 +83,8 @@ namespace
 			if (!why.empty()) throw std::runtime_error(why);
 		}
 		ctx.set_progress(0.f, std::format("Reading the {}", in.kind.name));
-		const std::vector<std::byte> bytes = edt::import_support::read_checked_source(state_of(in.plan), in.agent ? &in.volumes : nullptr);
+		const auto bytes = std::make_shared<const std::vector<std::byte>>(
+			edt::import_support::read_checked_source(state_of(in.plan), in.agent ? &in.volumes : nullptr));
 		ctx.set_progress(0.3f, std::string(in.kind.check_text));
 		std::vector<std::string> warnings;
 		if (const std::string why = in.kind.file_problem(bytes, [&ctx] { return ctx.stop.stop_requested(); }, &warnings); !why.empty()) {
@@ -96,7 +99,7 @@ namespace
 			}
 		}
 		ctx.set_progress(0.8f, "Writing the files");
-		const edt::asset_import_written written = edt::write_imported_files(in.kind, in.top, in.plan, bytes, in.fail_step);
+		const edt::asset_import_written written = edt::write_imported_files(in.kind, in.top, in.plan, *bytes, in.fail_step);
 		if (!written.ok()) throw std::runtime_error(written.error);
 		json::array notes;
 		for (std::string& warning : warnings) notes.emplace_back(std::move(warning));
@@ -370,7 +373,7 @@ std::optional<std::string> edt::asset_importer::describe(const asset_import_requ
 	const std::string size = plan.on_disk ? size_text(plan.size) : std::string{ "(its size is read once approved)" };
 	std::string text = std::format("Import the {} file\n  {}\n  {}\ninto the project as\n  {}  (the bytes as they are)\n"
 		"  {}  (importer {})\n  {}  ({})\n  {}  (the desc's ID)\nNothing is overwritten.",
-		m_kind.name, shown(fs_paths::generic_utf8_of(plan.source)), size, shown(plan.file.view()), shown(plan.meta.view()), m_kind.importer,
+		m_kind.name, shown_path(plan.source), size, shown(plan.file.view()), shown(plan.meta.view()), m_kind.importer,
 		shown(plan.desc.view()), m_kind.fields_text(plan.fields), shown(plan.desc_meta.view()));
 	remember(call_key(request, caller), caller.session, std::string(ticket), std::move(plan));
 	return text;

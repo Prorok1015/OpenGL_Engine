@@ -31,6 +31,14 @@ std::string edt::import_support::shown(std::string_view text)
 	return text_escape::escaped_text(text, 1024);
 }
 
+std::string edt::import_support::shown_path(const fs::path& path)
+{
+	const std::string text = fs_paths::generic_utf8_of(path);
+	const std::size_t slash = text.rfind('/');
+	if (slash == std::string::npos) return shown(text);
+	return std::format("{}/{}", shown(std::string_view(text).substr(0, slash)), shown(std::string_view(text).substr(slash + 1)));
+}
+
 std::string edt::import_support::size_text(std::uintmax_t bytes)
 {
 	return std::format("{} bytes ({:.1f} MiB)", bytes, static_cast<double>(bytes) / (1024.0 * 1024.0));
