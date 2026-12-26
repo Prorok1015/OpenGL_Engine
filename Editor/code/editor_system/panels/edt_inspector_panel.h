@@ -136,7 +136,7 @@ namespace edt
 		std::function<bool(uint64_t)>  m_agent_marked;
 		std::function<bool()>          m_edits_locked;
 		std::function<void(std::string_view component, std::string_view pointer)> m_field_menu;
-		void transform_menu(const char* pointer);
+		void transform_menu(const char* label, const char* pointer);
 		instance_overrides_hooks m_instance_hooks;
 		instance_overrides_state m_instance_ui;
 		// Why the last "Edit..." of a material did not open anything; shown under the field.

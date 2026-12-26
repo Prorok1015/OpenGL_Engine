@@ -148,9 +148,11 @@ namespace edt
 		}
 	}
 
-	void inspector_panel::transform_menu(const char* pointer)
+	void inspector_panel::transform_menu(const char* label, const char* pointer)
 	{
-		if (m_field_menu && ImGui::BeginPopupContextItem(pointer)) {
+		if (!m_field_menu) return;
+		if (schema_ui::label_right_clicked(label)) ImGui::OpenPopup(pointer);
+		if (ImGui::BeginPopup(pointer)) {
 			m_field_menu("transform", pointer);
 			ImGui::EndPopup();
 		}
@@ -289,11 +291,11 @@ namespace edt
 		if (transform_header()) {
 			bool transform_changed = false;
 			if (ImGui::DragFloat3("Position", &node.position.x, 0.01f)) transform_changed = true;
-			transform_menu("/position");
+			transform_menu("Position", "/position");
 			if (ImGui::DragFloat3("Rotation", &node.rotation.x, 0.5f))  transform_changed = true;
-			transform_menu("/rotation");
+			transform_menu("Rotation", "/rotation");
 			if (ImGui::DragFloat3("Scale",    &node.scale.x,    0.01f, 0.001f, 100.f)) transform_changed = true;
-			transform_menu("/scale");
+			transform_menu("Scale", "/scale");
 			if (transform_changed) {
 				node.has_transform = true; // typed values, even 0/0/0, are the user's placement
 				changed = true;
@@ -421,11 +423,11 @@ namespace edt
 			oe::effective_transform(*m_owner, m_target, base, pos, rot, scl);
 			bool edited = false;
 			if (ImGui::DragFloat3("Position", &pos.x, 0.01f)) edited = true;
-			transform_menu("/position");
+			transform_menu("Position", "/position");
 			if (ImGui::DragFloat3("Rotation", &rot.x, 0.5f))  edited = true;
-			transform_menu("/rotation");
+			transform_menu("Rotation", "/rotation");
 			if (ImGui::DragFloat3("Scale",    &scl.x, 0.01f, 0.001f, 100.f)) edited = true;
-			transform_menu("/scale");
+			transform_menu("Scale", "/scale");
 			if (edited) {
 				oe::write_transform(*m_owner, m_target, base, pos, rot, scl);
 				changed = true;

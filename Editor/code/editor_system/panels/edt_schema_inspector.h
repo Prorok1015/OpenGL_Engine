@@ -280,6 +280,8 @@ namespace edt::schema_ui
 		std::function<named_value_hint(std::string_view name)> named_hint = nullptr;
 		// The items of a field's right-click menu (#1991, "Animate"); null: no menu.
 		std::function<void(std::string_view pointer)> field_menu = nullptr;
+		// Set while a field is drawn whose label was right-clicked this frame: its menu opens.
+		mutable bool label_clicked = false;
 		// The field to show (a JSON pointer from the root): what holds it is opened, the deepest field drawn on the way is
 		// outlined and, while *scroll, scrolled to. `revealed` is set by that field.
 		std::string_view reveal{};
@@ -290,6 +292,10 @@ namespace edt::schema_ui
 	// Draws the visible fields of `schema` for `object` (the whole component, or a nested structure) and edits it in
 	// place. True when the user changed a value. Needs an ImGui frame.
 	bool draw_fields(const desc::type_schema& schema, boost::json::value& object, const context& ctx);
+
+	// Whether the label of the widget just drawn was right-clicked: ImGui puts a label at the right end of its item. The
+	// widget itself keeps its own right-click menu (a colour's options).
+	bool label_right_clicked(const char* label);
 
 	// A float as a file shows it: the double of its shortest text, so 0.1f is written 0.1, not 0.10000000149011612.
 	boost::json::value float_json(float value);

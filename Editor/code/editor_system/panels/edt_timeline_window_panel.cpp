@@ -461,8 +461,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 			for (const std::size_t track : group.tracks) {
 				m_rows.push_back({ track, y - origin.y + row * 0.5f });
 				if (m_reveal_track == track) {
-					ImGui::SetCursorScreenPos({ origin.x, y });
-					ImGui::SetScrollHereY();
+					ImGui::SetScrollFromPosY(y + row * 0.5f - ImGui::GetWindowPos().y, 0.5f);
 					m_reveal_track.reset();
 				}
 				if (!on_screen()) {

@@ -169,6 +169,8 @@ std::vector<edt::timeline_target_node> edt::timeline_targets(const editor_servic
 		add_transform(reg, entity, node.fields);
 		add_material(reg, entity, node.fields);
 		catalog.for_each([&](const scn::component_entry& entry) {
+			// A resource of the world is no node's: a track of it never plays.
+			if (entry.category == scn::component_category::ctx) return;
 			if (!entry.schema || !entry.schema->schema || !entry.write || !scn::holds(entry, reg, entity)) return;
 			json::object values;
 			if (!entry.write(*entry.schema, reg, entity, values)) return;

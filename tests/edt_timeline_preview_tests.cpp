@@ -14,6 +14,7 @@
 #include "edt_timeline_edit.h"
 #include "edt_world_controller.h"
 #include <snk/command/cmd_registry.h>
+#include <snk/desc/desc_describe_ops.h>
 #include <snk/desc/desc_node_id.h>
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_document_manager.h>
@@ -68,6 +69,18 @@ namespace json = boost::json;
 
 constexpr std::uint64_t k_card = 0xa3;
 constexpr std::uint64_t k_crate = 0xa2;
+
+struct turning
+{
+	glm::quat turn = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+};
+BOOST_DESCRIBE_STRUCT(turning, (), (turn))
+
+struct world_setting
+{
+	float strength = 2.0f;
+};
+BOOST_DESCRIBE_STRUCT(world_setting, (), (strength))
 
 // The node object with this "__id" anywhere in a level file, null when there is none.
 const json::object* node_in(const json::value& value, std::string_view id)
@@ -1217,7 +1230,10 @@ BOOST_AUTO_TEST_CASE(AColourTrackOfAMaterial_StartsFromWhatIsDrawnNow)
 // The main rule of "+ Track": a first key holds what the object shows, so a new track changes nothing on screen.
 BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 {
-	std::ofstream(content / "textured.desc", std::ios::binary) << R"({"__type":"material_desc","__version":2,
+	// The shader declares no shininess, and the material's emissive is short of a color: what is drawn is not what it says.
+	std::ofstream(content / "glow.shader.desc", std::ios::binary) << R"({"__type":"shader_desc","vertex":"res://shaders/scene.vert",
+		"fragment":"res://shaders/scene.frag","parameters":[{"name":"emissive","type":"color","default":[0.5,0,0,1]}]})";
+	std::ofstream(content / "textured.desc", std::ios::binary) << R"({"__type":"material_desc","__version":2,"shader":"res://glow.shader.desc",
 		"defines":["USE_TXM_AS_DIFFUSE"],"uniforms":{"albedo":[1,0,0,1],"emissive":[0,1,0],"shininess":8}})";
 	open_level();
 	desc::schema_registry resolve;
@@ -1240,11 +1256,27 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 			{ "offset", json::array{ 1.0, 2.0, 3.0 } } }, context);
 	}
 	scn::emplace_schema_component(world(), card, glow, blob);
+	for (scn::component_catalog* into : { &*catalog, &mgr->game_layer()->catalog() }) {
+		BOOST_REQUIRE(into->add<turning>("test.turning", desc::bind_described<turning>("test.turning", 1, desc::schema_kind::component)));
+		BOOST_REQUIRE(into->add_ctx<world_setting>("test.world_setting",
+			desc::bind_described<world_setting>("test.world_setting", 1, desc::schema_kind::component)));
+	}
+	world().emplace<turning>(card, turning{ turned });
+	world().ctx().emplace<world_setting>();
 	scn::text_component text;
 	text.size = 21.0f;
+	text.font = res::tag::make("font.ttf");
+	text.color = { 0.25f, 0.5f, 0.75f, 1.0f };
+	text.align_h = scn::text_align_h::right;
+	text.box = { 30.0f, 10.0f };
+	text.wrap = scn::text_wrap::character;
+	text.pixel_snap = false;
 	world().emplace_or_replace<scn::text_component>(card, text);
 	scn::directional_light light{};
 	light.direction = glm::vec4(0.0f, -1.0f, 0.0f, 0.0f);
+	light.diffuse = glm::vec4(0.9f, 0.1f, 0.2f, 1.0f);
+	light.ambient = glm::vec4(0.1f, 0.2f, 0.3f, 1.0f);
+	light.specular = glm::vec4(0.4f, 0.5f, 0.6f, 1.0f);
 	world().emplace_or_replace<scn::directional_light>(card, light);
 	const auto material = rs->require_sync<scn::material_desc>(res::tag::make("textured.desc"));
 	BOOST_REQUIRE(material.is_ready());
@@ -1267,22 +1299,35 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 		BOOST_REQUIRE_MESSAGE(added, held.component << held.path << ": " << added.error);
 		offered.insert(held.component + held.path);
 	}
-	for (const char* name : { "transform/rotation", "mod.glow/turn", "mod.glow/tint", "mod.glow/on", "mod.glow/icon", "scn.text/size",
-			"scn.directional_light/direction", "material/uniforms/albedo" }) {
+	for (const char* name : { "transform/rotation", "mod.glow/turn", "mod.glow/tint", "mod.glow/on", "mod.glow/icon", "test.turning/turn",
+			"scn.text/size", "scn.text/color", "scn.text/align_h", "scn.text/font", "scn.text/box", "scn.text/pixel_snap",
+			"scn.directional_light/diffuse", "material/uniforms/albedo", "material/uniforms/emissive", "material/uniforms/shininess" }) {
 		BOOST_TEST(offered.contains(name), name);
 	}
+	BOOST_TEST(!offered.contains("test.world_setting/strength"));
 
 	const auto snapshot = [&] {
 		std::vector<float> out;
+		const auto put = [&out](const auto& values) {
+			for (int i = 0; i < values.length(); ++i) out.push_back(values[i]);
+		};
 		const glm::mat4& local = world().get<scn::local_transform>(card).local;
-		for (int column = 0; column < 4; ++column) {
-			for (int row = 0; row < 4; ++row) out.push_back(local[column][row]);
-		}
+		for (int column = 0; column < 4; ++column) put(local[column]);
 		for (std::uint8_t slot = 0; slot < 4; ++slot) {
 			for (const float value : scn::timeline_material_now(world(), card, slot)) out.push_back(value);
 		}
-		const glm::vec4 direction = world().get<scn::directional_light>(card).direction;
-		out.insert(out.end(), { direction.x, direction.y, direction.z, direction.w, world().get<scn::text_component>(card).size });
+		const auto& lit = world().get<scn::directional_light>(card);
+		put(lit.direction);
+		put(lit.diffuse);
+		put(lit.ambient);
+		put(lit.specular);
+		const auto& written = world().get<scn::text_component>(card);
+		put(written.color);
+		put(written.box);
+		out.insert(out.end(), { written.size, static_cast<float>(written.align_h), static_cast<float>(written.wrap),
+			written.pixel_snap ? 1.0f : 0.0f, written.font == res::tag::make("font.ttf") ? 1.0f : 0.0f });
+		const glm::quat& turn = world().get<turning>(card).turn;
+		out.insert(out.end(), { turn.x, turn.y, turn.z, turn.w });
 		return out;
 	};
 	const auto module_values = [&] {
@@ -1293,6 +1338,18 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 	};
 	const std::vector<float> before = snapshot();
 	const std::string module_before = module_values();
+
+	// Everything changes after the values were taken: only a track that writes brings them back.
+	world().replace<scn::local_transform>(card, scn::local_transform{ glm::mat4(1.0f) });
+	scn::material_params_override own;
+	own.mask = 15u;
+	for (glm::vec4& value : own.values) value = glm::vec4(0.125f);
+	world().emplace_or_replace<scn::material_params_override>(card, own);
+	world().replace<scn::directional_light>(card, scn::directional_light{});
+	world().replace<scn::text_component>(card, scn::text_component{});
+	world().replace<turning>(card);
+	scn::emplace_schema_component(world(), card, glow, desc::make_blob(*binding));
+	BOOST_TEST(module_values() != module_before);
 
 	edt::timeline_node_preview live(services, {});
 	BOOST_REQUIRE(live.start(1, k_on_card, bytes_of_text(json::serialize(made)), 0.0f) == "");
