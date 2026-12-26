@@ -196,7 +196,7 @@ static void measure_clip(bench_fixture& bench, const clip_size& size)
 	report["expanded_top"] = bench.measure();
 
 	ImGuiIO& io = ImGui::GetIO();
-	const auto over = panel.lane_position(2, 0.5f);
+	const auto over = panel.lane_position(2, 0.1f);
 	BOOST_REQUIRE(over.has_value());
 	io.AddMousePosEvent(over->x, over->y);
 	bench.frames(2);
@@ -213,7 +213,7 @@ static void measure_clip(bench_fixture& bench, const clip_size& size)
 	// Zoomed until a key is some pixels from the next, so a drag without snapping can move.
 	panel.model().zoom(8.0f, 0.0f);
 	bench.frames(3);
-	constexpr std::size_t dragged = 10;
+	const std::size_t dragged = static_cast<std::size_t>(std::min(10, keys_per_track / 2));
 	for (std::size_t track = 0; track < static_cast<std::size_t>(bones) * 3; ++track) panel.model().toggle({ track, dragged });
 	bench.frames(3);
 	const auto at = panel.key_position({ 0, dragged });
