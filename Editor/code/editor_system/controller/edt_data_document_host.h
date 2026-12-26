@@ -186,6 +186,8 @@ namespace edt
 		void release_previews();
 		// Nothing of a timeline preview stays in the live worlds: Play starts, the game module changes.
 		void end_timeline_previews(std::string_view reason);
+		// "Animate" of the Inspector's field menu (#1991): one item for every open timeline window, for the selected node.
+		void draw_animate_menu(std::string_view component, std::string_view pointer);
 		void rebuild_previews();
 
 	private:

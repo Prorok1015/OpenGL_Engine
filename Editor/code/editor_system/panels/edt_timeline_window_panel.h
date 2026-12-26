@@ -54,6 +54,8 @@ namespace edt
 		void set_preview_port(preview_port port) { m_preview = std::move(port); }
 		// A track for `field` of `node` with its first key at the cursor, shown selected. False: refused (refusal()).
 		bool add_track(const timeline_target_node& node, const timeline_target_field& field);
+		// The item of the Inspector's "Animate" for this window's clip and the field of the node at `path`.
+		void draw_animate_item(const std::vector<std::uint64_t>& path, std::string_view component, std::string_view pointer);
 		// Why the last edit was refused; empty: it was not.
 		const std::string& refusal() const { return m_refusal; }
 		// Where the last frame drew them, in screen coordinates; nullopt: not drawn.

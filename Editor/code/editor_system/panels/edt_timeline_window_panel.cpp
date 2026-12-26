@@ -209,6 +209,26 @@ bool edt::timeline_window_panel::add_track(const timeline_target_node& node, con
 	return added;
 }
 
+void edt::timeline_window_panel::draw_animate_item(const std::vector<std::uint64_t>& path, std::string_view component, std::string_view pointer)
+{
+	refresh_model();
+	std::string refused = read_only_note();
+	const std::vector<timeline_target_node> nodes = m_preview.targets ? m_preview.targets(m_model.clip()) : std::vector<timeline_target_node>{};
+	const auto node = std::ranges::find(nodes, path, &timeline_target_node::path);
+	const timeline_target_field* field = nullptr;
+	if (node != nodes.end()) {
+		const auto found = std::ranges::find_if(node->fields, [&](const timeline_target_field& held) { return held.component == component && held.path == pointer; });
+		if (found != node->fields.end()) field = &*found;
+	}
+	if (refused.empty()) {
+		if (node == nodes.end()) refused = "the node is not under the object this clip animates";
+		else if (!field) refused = "a timeline cannot animate this field";
+		else refused = field->refused;
+	}
+	if (ImGui::MenuItem(m_timeline.title().c_str(), nullptr, false, refused.empty())) add_track(*node, *field);
+	if (!refused.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", refused.c_str());
+}
+
 void edt::timeline_window_panel::draw_add_track(bool read_only)
 {
 	if (!m_preview.targets) return;

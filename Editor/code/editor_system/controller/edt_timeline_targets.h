@@ -28,6 +28,8 @@ namespace edt
 	{
 		// Node ids from the root down; empty: the root itself.
 		std::vector<std::string> target;
+		// The node ids from the world root.
+		std::vector<std::uint64_t> path;
 		std::string name;
 		std::vector<timeline_target_field> fields;
 	};

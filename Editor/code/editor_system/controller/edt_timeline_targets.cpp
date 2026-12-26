@@ -5,6 +5,11 @@
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_services.h>
+#include <snk/render/rnd_material_desc.h>
+#include <snk/render/rnd_shader_desc.h>
+#include <snk/render/shader/rnd_material_params.h>
+#include <snk/render/shader/rnd_shader_object_params.h>
+#include <snk/scene/scn_material_desc.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
@@ -68,27 +73,62 @@ namespace
 		out.push_back({ "transform", "/scale", "Scale", timeline_value_type::vec3, numbers({ scale.x, scale.y, scale.z }), {} });
 	}
 
+	// What a parameter the material does not set is drawn with: the shader's declared default, else phong's.
+	std::vector<float> undeclared_value(const rnd::material_desc& material, std::string_view name)
+	{
+		if (const rnd::shader_desc* shader = material.shader.get().get()) {
+			for (const rnd::shader_parameter& parameter : shader->parameters) {
+				if (parameter.usable && parameter.name == name && !parameter.default_value.empty()) {
+					return { parameter.default_value.begin(), parameter.default_value.end() };
+				}
+			}
+		}
+		const rnd::material_params phong;
+		if (name == "albedo") return { phong.diffuse_color.r, phong.diffuse_color.g, phong.diffuse_color.b, phong.diffuse_color.a };
+		if (name == "emissive") return { phong.emissive_color.r, phong.emissive_color.g, phong.emissive_color.b, phong.emissive_color.a };
+		return { name == "shininess" ? phong.shininess : phong.alpha_cutoff };
+	}
+
+	// The value of a material track's first key is what the object is drawn with now: its own override, else its
+	// material (parents and instance overrides composed). Unreadable: the track is refused, never a neutral value.
 	void add_material(const entt::registry& reg, entt::entity entity, std::vector<edt::timeline_target_field>& out)
 	{
-		if (!reg.all_of<scn::material_desc_component>(entity)) return;
+		const auto* component = reg.try_get<scn::material_desc_component>(entity);
+		if (!component) return;
+		const std::shared_ptr<scn::material_desc> material = component->mlt_desc.get();
 		std::string refused;
 		if (const auto* layout = reg.ctx().find<scn::material_params_layout>(); layout && layout->state && !layout->state->phong) {
 			refused = "the world's materials are made by a module's material compiler";
+		} else if (!material) {
+			refused = "the material of the node is not loaded";
+		} else if (material->shader.is_valid() && !material->shader.get()) {
+			refused = "the shader of the material is not loaded";
 		}
 		const auto* own = reg.try_get<scn::material_params_override>(entity);
 		for (const char* name : { "albedo", "emissive", "shininess", "alpha_cutoff" }) {
 			const std::string path = std::string("/uniforms/") + name;
 			const std::optional<scn::material_param_slot> param = scn::material_param_of(path);
 			if (!param) continue;
-			// The object's own value when it has one; else a neutral one, the material's own is not read here.
-			glm::vec4 held = std::string_view(name) == "albedo" ? glm::vec4(1.0f) : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
-			if (std::string_view(name) == "shininess") held = glm::vec4(32.0f);
-			if (std::string_view(name) == "alpha_cutoff") held = glm::vec4(0.0f);
-			if (own && (own->mask & (1u << param->slot))) held = own->values[param->slot];
-			json::value value = param->type == scn::timeline_value_type::color
-				? json::value(numbers({ held.r, held.g, held.b, held.a }))
-				: json::value(desc::float_json_number(held.x));
-			out.push_back({ "material", path, std::string("Material ") + name, param->type, std::move(value), refused });
+			const bool color = param->type == scn::timeline_value_type::color;
+			std::string reason = refused;
+			std::vector<float> held;
+			if (own && (own->mask & (1u << param->slot))) {
+				const glm::vec4& value = own->values[param->slot];
+				held = { value.r, value.g, value.b, value.a };
+			} else if (reason.empty()) {
+				const std::optional<std::vector<float>> set = material->uniform_floats(name);
+				held = set ? *set : undeclared_value(*material, name);
+				if (material->uniform(name) && !set) reason = "the value of the material is not numbers";
+			}
+			json::value value;
+			if (color && held.size() >= 3) {
+				value = numbers({ held[0], held[1], held[2], held.size() > 3 ? held[3] : 1.0f });
+			} else if (!color && !held.empty()) {
+				value = desc::float_json_number(held[0]);
+			} else if (reason.empty()) {
+				reason = "the value of the material could not be read";
+			}
+			out.push_back({ "material", path, std::string("Material ") + name, param->type, std::move(value), std::move(reason) });
 		}
 	}
 
@@ -148,6 +188,7 @@ std::vector<edt::timeline_target_node> edt::timeline_targets(const editor_servic
 
 	for (const auto& [id, entity] : nodes) {
 		timeline_target_node node;
+		node.path = id;
 		for (std::size_t i = path.size(); i < id.size(); ++i) node.target.push_back(desc::format_node_id(id[i]));
 		const auto* name = reg.try_get<scn::name_component>(entity);
 		node.name = name ? name->name : std::string{ "node" };

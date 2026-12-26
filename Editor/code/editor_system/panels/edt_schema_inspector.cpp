@@ -1201,6 +1201,11 @@ namespace
 		if (spec.disabled) {
 			ImGui::EndDisabled();
 		}
+		if (ctx.field_menu && spec.kind != widget::group && spec.kind != widget::list && spec.kind != widget::map
+			&& ImGui::BeginPopupContextItem((pointer + "#menu").c_str())) {
+			ctx.field_menu(pointer);
+			ImGui::EndPopup();
+		}
 		if (spec.kind != widget::group && spec.kind != widget::list && spec.kind != widget::map) {
 			show_tooltip(field, spec);
 		}

@@ -36,6 +36,8 @@
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_timeline_player_desc.h>
 #include <boost/json.hpp>
+#include <snk/desc/desc_float_text.h>
+#include <snk/scene/scn_material_desc.h>
 #include <snk/common/eng_transform_3d.hpp>
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -1184,6 +1186,27 @@ BOOST_AUTO_TEST_CASE(EveryOfferedFieldOfANode_BindsAsATrack_AndATakenOneIsRefuse
 	const auto again = edt::timeline_targets(services, "w0", { k_card }, taken);
 	BOOST_REQUIRE(again.size() == 1u);
 	BOOST_TEST(!again[0].fields.front().refused.empty());
+}
+
+BOOST_AUTO_TEST_CASE(AColourTrackOfAMaterial_StartsFromWhatIsDrawnNow)
+{
+	std::ofstream(content / "red.desc", std::ios::binary) << R"({"__type":"material_desc","__version":2,"uniforms":{"albedo":[1,0,0,1]}})";
+	open_level();
+	const auto red = rs->require_sync<scn::material_desc>(res::tag::make("red.desc"));
+	BOOST_REQUIRE(red.is_ready());
+	scn::material_desc_component drawn;
+	drawn.mlt_desc = red;
+	world().emplace_or_replace<scn::material_desc_component>(entity(k_card), drawn);
+
+	const auto nodes = edt::timeline_targets(services, "w0", { k_card }, scn::timeline_desc{});
+	BOOST_REQUIRE(nodes.size() == 1u);
+	const auto albedo = std::ranges::find_if(nodes[0].fields, [](const edt::timeline_target_field& held) {
+		return held.component == "material" && held.path == "/uniforms/albedo";
+	});
+	BOOST_REQUIRE(albedo != nodes[0].fields.end());
+	BOOST_REQUIRE_MESSAGE(albedo->refused.empty(), albedo->refused);
+	BOOST_TEST(json::serialize(albedo->value) == json::serialize(json::array{ desc::float_json_number(1.0f), desc::float_json_number(0.0f),
+		desc::float_json_number(0.0f), desc::float_json_number(1.0f) }));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -488,6 +488,25 @@ void edt::data_document_host::end_timeline_previews(std::string_view reason)
 	if (m_timeline_preview) m_timeline_preview->end_all(reason);
 }
 
+void edt::data_document_host::draw_animate_menu(std::string_view component, std::string_view pointer)
+{
+	const selection& selected = m_context.selection().current();
+	if (selected.empty() || selected.document != m_context.documents().scene().id() || !selected.target.empty()) return;
+	const std::vector<std::uint64_t> path{ selected.path.begin(), selected.path.end() };
+	if (!ImGui::BeginMenu("Animate")) return;
+	bool any = false;
+	for (const auto& [id, shown] : m_windows) {
+		if (auto* timeline = dynamic_cast<timeline_window_panel*>(shown.panel.get())) {
+			ImGui::PushID(static_cast<int>(id));
+			timeline->draw_animate_item(path, component, pointer);
+			ImGui::PopID();
+			any = true;
+		}
+	}
+	if (!any) ImGui::TextDisabled("Open the timeline of a clip first.");
+	ImGui::EndMenu();
+}
+
 void edt::data_document_host::release_previews()
 {
 	end_timeline_previews("the game module changed");

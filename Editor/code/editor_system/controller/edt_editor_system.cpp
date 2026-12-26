@@ -601,6 +601,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.open_is_quiet = [this] { return m_asset_open && m_asset_open->open_is_quiet(); },
 		.check_source = [this](const res::tag& source) { return check_shader_source_now(source); } });
 
+	m_panels->inspector()->set_field_menu([this](std::string_view component, std::string_view pointer) {
+		if (m_asset_open) m_asset_open->data_documents().draw_animate_menu(component, pointer);
+	});
 	m_panels->inspector()->set_font_status_source([&data](std::string_view font_tag) { return font_status_of(data, font_tag); });
 	m_panels->inspector()->set_instance_hooks(instance_overrides_hooks{
 		.open_prefab = [this](const res::tag& tag) { m_prefab->open(tag); },
