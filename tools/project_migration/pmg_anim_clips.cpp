@@ -235,14 +235,34 @@ namespace
 	{
 		const json::object* root = nullptr;
 		std::vector<std::string> path;
+		// How many ids of the path lead to the node whose override records are asked about.
+		std::size_t holder = 0;
 
 		node_spot at(std::span<const std::string> target) const
 		{
 			node_spot out = *this;
+			out.holder = path.size();
 			out.path.insert(out.path.end(), target.begin(), target.end());
 			return out;
 		}
 	};
+
+	// Words only the controller has: a record with one was written for it, also when the prefab has its player already.
+	bool of_controller(const json::object& record)
+	{
+		const auto old = [](std::string_view field) { return field == "default_animation" || field == "autoplay" || field == "loop"; };
+		const std::string_view path = text_in(record, "path");
+		if (!path.empty()) return old(path.substr(1));
+		const json::value* value = record.if_contains("value");
+		const json::object* fields = value ? value->if_object() : nullptr;
+		return fields && (text_in(*fields, "__type") == k_controller_type
+			|| std::ranges::any_of(*fields, [&old](const auto& member) { return old(member.key()); }));
+	}
+
+	std::string_view player_key(std::string_view key)
+	{
+		return key == k_controller_type ? k_player_type : key;
+	}
 
 	// What a node of a model has, from where it or an instance of the model stands: through the children, the prefabs nodes
 	// instantiate and the __parent of a prefab, in the project's files and the read-only layers.
@@ -307,39 +327,68 @@ namespace
 			return out;
 		}
 
-		enum class standing
+		// The player a node ends up with, as the engine composes it: the component of the innermost prefab that has one, then the
+		// records of every prefab around it, an outer one after an inner one.
+		struct composed
 		{
-			none,   // no component under the key
-			player, // a timeline_player_desc
-			moves,  // a controller the step makes a player of
-			stays,  // a controller that stays one: no engine reads it
-			other,  // a component of another type
-		};
-
-		struct component_standing
-		{
-			standing is = standing::none;
-			// Of a controller that stays.
-			const json::object* controller = nullptr;
-			// Of none: a file that could not be read may hold it.
+			// There is a controller or a player.
+			bool exists = false;
+			// Once the project is migrated the node has a player with just these values, under `key`.
+			bool lives = false;
+			// Under the key is a component of another type.
+			bool other = false;
+			std::string_view key = k_player_type;
+			// As timeline_player_desc has them, without the clip.
+			json::object fields;
+			answer clip;
+			// Why the values are not known, or why there is none.
 			std::string problem;
 		};
 
-		// What is under `key` of the node before the records of the asking file change it. The records name a component by its
+		// What is under `key` of the node before the records at `spot.holder` change it. The records name a component by its
 		// key, which need not be its type.
-		component_standing standing_of(const node_spot& spot, std::string_view key)
+		composed composed_at(const node_spot& spot, std::string_view key)
 		{
-			return standing_of(key, [&](const wanted& what) { return find(*spot.root, spot.path, what, m_here, 0); },
-				[&](std::string_view clip) { return clip_of(spot, clip).found(); });
+			composed out = innermost(spot, key);
+			if (out.other) return out;
+			std::vector<layer> layers;
+			collect_layers(*spot.root, spot.path, key, m_here, 0, spot, true, layers);
+			for (const layer& one : layers) put_on(out, one, spot);
+			return out;
 		}
 
-		// The same without what the variant `spot` is in says itself.
-		component_standing standing_in_base(const node_spot& spot, std::string_view key)
+		// One record over the player so far.
+		void merge(composed& into, const json::object& record, const node_spot& spot)
+		{
+			const std::string_view path = text_in(record, "path");
+			const json::value* value = record.if_contains("value");
+			if (text_in(record, "op") == "remove") {
+				if (path.empty()) into = composed{};
+				return;
+			}
+			if (!value || (path.empty() && !value->is_object())) return;
+			if (!into.exists) {
+				if (!path.empty()) return;
+				begin(into, text_in(record, "component") == k_player_type);
+				if (text_in(record, "component") != k_player_type) into.clip = clip_of(spot, {});
+			}
+			if (!path.empty()) {
+				set_field(into, path.substr(1), *value, spot);
+				return;
+			}
+			for (const auto& member : value->as_object()) set_field(into, member.key(), member.value(), spot);
+		}
+
+		// Whether the prefab under the variant `spot` is in has or gets a player where it had the controller `key`.
+		bool base_has_player(const node_spot& spot, std::string_view key)
 		{
 			const json::value* parent = spot.root->if_contains("__parent");
-			if (!parent) return {};
-			return standing_of(key, [&](const wanted& what) { return in_file(*parent, spot.path, what, 0); },
-				[&](std::string_view clip) { return clip_of(spot, clip).found(); });
+			if (!parent) return false;
+			const std::optional<place> player = in_file(*parent, spot.path, wanted{ {}, player_key(key) }, 0);
+			if (player && player->component && component_type(player_key(key), *player->value) == k_player_type) return true;
+			const std::optional<place> found = in_file(*parent, spot.path, wanted{ {}, key }, 0);
+			return found && found->component && component_type(key, *found->value) == k_controller_type
+				&& becomes_player(*found, clip_of(spot, text_in(*found->component, "default_animation")));
 		}
 
 		bool is_collection(const node_spot& spot, std::string_view key)
@@ -374,21 +423,142 @@ namespace
 			const file* from = nullptr;
 		};
 
-		template<class Find, class ClipFound>
-		component_standing standing_of(std::string_view key, Find&& look, ClipFound&& clip_found)
+		// The records of one prefab around the node that change the component.
+		struct layer
 		{
-			m_unread.clear();
-			const std::string_view now = key == k_controller_type ? k_player_type : key;
-			if (const std::optional<place> found = look(wanted{ {}, now }); found && found->component
-				&& component_type(now, *found->value) == k_player_type) {
-				return { standing::player, nullptr, {} };
+			const file* from = nullptr;
+			std::vector<const json::object*> records;
+		};
+
+		static bool becomes_player(const place& controller, const answer& clip)
+		{
+			return controller.from->migrates && !controller.component->contains("__parent")
+				&& !holds_component(*controller.node, k_player_type) && clip.found();
+		}
+
+		static void begin(composed& into, bool as_player)
+		{
+			into = composed{};
+			into.exists = true;
+			into.fields = json::object{ { "playing", true }, { "speed", 1.0 }, { "wrap", json::string(as_player ? "as_clip" : "loop") } };
+		}
+
+		void set_field(composed& into, std::string_view name, const json::value& value, const node_spot& spot)
+		{
+			if (name == "default_animation" && value.is_string()) {
+				into.clip = clip_of(spot, std::string_view{ value.as_string() });
+			} else if (name == "clip") {
+				into.clip = answer{ value, false, {} };
+			} else if (name == "playing" || name == "paused" || name == "unscaled" || name == "wrap") {
+				into.fields[name] = value;
+			} else if (auto field = player_field(name, value)) {
+				into.fields[field->first] = std::move(field->second);
 			}
-			const std::optional<place> found = look(wanted{ {}, key });
-			if (!found || !found->value || found->value->is_null()) return { standing::none, nullptr, found ? std::string{} : m_unread };
-			if (component_type(key, *found->value) != k_controller_type) return { standing::other, nullptr, {} };
-			const bool moves = found->from->migrates && !found->component->contains("__parent") && !holds_component(*found->node, k_player_type)
-				&& clip_found(text_in(*found->component, "default_animation"));
-			return moves ? component_standing{ standing::moves, nullptr, {} } : component_standing{ standing::stays, found->component, {} };
+		}
+
+		composed innermost(const node_spot& spot, std::string_view key)
+		{
+			composed out;
+			m_unread.clear();
+			const auto look = [&](std::string_view at) { return find(*spot.root, spot.path, wanted{ {}, at }, m_here, 0); };
+			std::optional<place> found = look(player_key(key));
+			const bool is_player = found && found->component && component_type(player_key(key), *found->value) == k_player_type;
+			if (!is_player) found = look(key);
+			if (!found || !found->value || found->value->is_null()) {
+				if (!found) out.problem = m_unread;
+				return out;
+			}
+			if (!is_player && component_type(key, *found->value) != k_controller_type) {
+				out.other = true;
+				return out;
+			}
+			begin(out, is_player);
+			out.key = player_key(key);
+			if (!is_player) out.clip = clip_of(spot, text_in(*found->component, "default_animation"));
+			for (const auto& member : *found->component) {
+				if (member.key() != "default_animation") set_field(out, member.key(), member.value(), spot);
+			}
+			if (found->component->contains("__parent")) out.problem = "the one of its prefab takes its fields from another file";
+			out.lives = is_player || becomes_player(*found, out.clip);
+			return out;
+		}
+
+		// What the records of one prefab leave, as the step treats them: they change a player in place, or make a whole one.
+		void put_on(composed& into, const layer& one, const node_spot& spot)
+		{
+			const bool lived = into.lives;
+			bool unchanged_by_step = true;
+			for (const json::object* record : one.records) {
+				const bool old = text_in(*record, "component") != k_player_type && of_controller(*record);
+				if (old || text_in(*record, "component") == k_controller_type) unchanged_by_step = false;
+				if (lived && old) {
+					composed tried = into;
+					merge(tried, *record, spot);
+					// A record of a clip that is not there stays as it is and does nothing.
+					if (tried.exists && !tried.clip.found() && into.clip.found()) continue;
+				}
+				merge(into, *record, spot);
+			}
+			if (!into.exists) {
+				into.lives = false;
+				return;
+			}
+			const bool step_does_it = unchanged_by_step || one.from->migrates;
+			if (lived) {
+				into.lives = step_does_it;
+				return;
+			}
+			into.lives = step_does_it && into.problem.empty() && into.clip.found();
+			if (into.lives) into.key = k_player_type;
+		}
+
+		void collect_layers(const json::value& reference, std::span<const std::string> target, std::string_view key, int depth,
+			const node_spot& spot, bool prefabs, std::vector<layer>& out)
+		{
+			const std::string unread = m_unread;
+			const file& from = file_of(reference);
+			m_unread = unread;
+			if (!from.root || std::ranges::find(m_open, from.root) != m_open.end()) return;
+			m_open.push_back(from.root);
+			collect_layers(*from.root, target, key, from, depth + 1, spot, prefabs, out);
+			m_open.pop_back();
+		}
+
+		// `prefabs` false: only the __parent chain. A component of a variant replaces the one of its base, but the records of the
+		// base still come over it.
+		void collect_layers(const json::object& node, std::span<const std::string> target, std::string_view key, const file& from, int depth,
+			const node_spot& spot, bool prefabs, std::vector<layer>& out)
+		{
+			if (depth > k_max_depth) return;
+			const json::value* components = node.if_contains("components");
+			const json::object* list = components ? components->if_object() : nullptr;
+			if (target.empty() && list && (list->contains(key) || list->contains(player_key(key)))) prefabs = false;
+			if (const json::value* parent = node.if_contains("__parent")) collect_layers(*parent, target, key, depth, spot, prefabs, out);
+			if (list && prefabs) {
+				for (const auto& member : *list) {
+					if (const json::value* reference = referred(member.value())) collect_layers(*reference, target, key, depth, spot, true, out);
+				}
+			}
+			const json::value* children = node.if_contains("children");
+			if (!target.empty() && children && children->is_array()) {
+				for (const json::value& item : children->as_array()) {
+					if (!item.is_object() || !same_node(text_in(item.as_object(), "__id"), target.front())) continue;
+					collect_layers(item.as_object(), target.subspan(1), key, from, depth + 1, spot, prefabs, out);
+				}
+			}
+			// In the asking file: only what is inside the node whose records are asked about.
+			if (&from == &m_here && spot.path.size() - target.size() <= spot.holder) return;
+			const json::value* overrides = node.if_contains("overrides");
+			if (!overrides || !overrides->is_array()) return;
+			layer own{ &from, {} };
+			for (const json::value& item : overrides->as_array()) {
+				const json::object* record = item.if_object();
+				if (!record || !record->contains("target")) continue;
+				const std::string_view component = text_in(*record, "component");
+				if (component != key && component != player_key(key) && component != k_player_type) continue;
+				if (std::ranges::equal(target_of(*record), target, same_node)) own.records.push_back(record);
+			}
+			if (!own.records.empty()) out.push_back(std::move(own));
 		}
 
 		const file& file_of(const json::value& reference)
@@ -490,8 +660,6 @@ namespace
 		bool m_without_ids = false;
 	};
 
-	using standing = model_clips::standing;
-
 	json::object player_of(const json::object& controller, json::value clip)
 	{
 		json::object player{ { "__type", json::string(k_player_type) }, { "__version", 1 }, { "clip", std::move(clip) }, { "playing", true },
@@ -519,11 +687,6 @@ namespace
 		// For the report: it stays.
 		std::string left;
 	};
-
-	std::string_view player_key(std::string_view key)
-	{
-		return key == k_controller_type ? k_player_type : key;
-	}
 
 	// Everything in a file that speaks of a controller or changes a clip by its place in the old list.
 	class controller_walk
@@ -596,9 +759,8 @@ namespace
 			if (component.is_null()) {
 				// A variant takes the controller of its base away: under its own name it would take nothing away any more.
 				if (key != k_controller_type) return;
-				const standing base = m_models.standing_in_base(spot, key).is;
-				if (base == standing::moves || base == standing::player) out.moved = json::value(nullptr);
-				else return;
+				if (!m_models.base_has_player(spot, key)) return;
+				out.moved = json::value(nullptr);
 				changes.push_back(std::move(out));
 				return;
 			}
@@ -649,18 +811,6 @@ namespace
 			}
 		}
 
-		// Words only the controller has: a record with one was written for it, also when the prefab has its player already.
-		static bool of_controller(const json::object& record)
-		{
-			const auto old = [](std::string_view field) { return field == "default_animation" || field == "autoplay" || field == "loop"; };
-			const std::string_view path = text_in(record, "path");
-			if (!path.empty()) return old(path.substr(1));
-			const json::value* value = record.if_contains("value");
-			const json::object* fields = value ? value->if_object() : nullptr;
-			return fields && (text_in(*fields, "__type") == k_controller_type
-				|| std::ranges::any_of(*fields, [&old](const auto& member) { return old(member.key()); }));
-		}
-
 		void of_component(const json::array& list, const std::string& at, const std::vector<std::size_t>& indices, const node_spot& spot, const std::string& key)
 		{
 			std::vector<const json::object*> asked;
@@ -678,22 +828,32 @@ namespace
 			});
 			// The key of a component is its type unless someone wrote the file by hand: only an own key is worth reading prefabs.
 			if (!named_so && !puts_one && key.ends_with("_desc")) return;
-			const model_clips::component_standing now = m_models.standing_of(spot, key);
-			if (now.is == standing::other || (now.is == standing::none && !named_so && !puts_one)) return;
+			const model_clips::composed before = m_models.composed_at(spot, key);
+			if (before.other || (!before.exists && !named_so && !puts_one)) return;
+			// Written for the player already.
+			const auto for_player = [&](const json::object* record) { return !named_so && !of_controller(*record); };
+			if (before.lives && std::ranges::all_of(asked, for_player)) return;
+			model_clips::composed after = before;
+			bool removed = false;
+			for (const json::object* record : asked) {
+				removed = removed || text_in(*record, "op") == "remove";
+				m_models.merge(after, *record, spot);
+			}
 			std::vector<controller_change> made;
 			for (const std::size_t i : indices) {
 				controller_change change;
 				change.pointer = std::format("{}/{}", at, i);
 				made.push_back(std::move(change));
 			}
-			if (now.is == standing::player || now.is == standing::moves) {
+			if (before.lives && !(removed && after.exists)) {
 				for (std::size_t n = 0; n < asked.size(); ++n) {
-					// Written for the player already.
-					if (!named_so && now.is == standing::player && !of_controller(*asked[n])) continue;
-					field_record(*asked[n], spot, key, made[n]);
+					if (!for_player(asked[n])) field_record(*asked[n], spot, before.key, made[n]);
 				}
-			} else {
-				whole_player(asked, now, spot, made);
+			} else if (after.exists) {
+				whole_player(*asked.front(), after, made);
+			} else if (!removed) {
+				const std::string_view why = after.problem.empty() ? std::string_view{ "the prefab has no animation controller" } : after.problem;
+				for (controller_change& change : made) change.left = record_left(change.pointer, why);
 			}
 			for (controller_change& change : made) {
 				if (change.moved || change.will_move || change.dropped || !change.left.empty()) changes.push_back(std::move(change));
@@ -714,14 +874,14 @@ namespace
 		}
 
 		// The prefab has a player: a record changes in it what it changed in the controller, and nothing else.
-		void field_record(const json::object& record, const node_spot& spot, const std::string& key, controller_change& out)
+		void field_record(const json::object& record, const node_spot& spot, std::string_view key, controller_change& out)
 		{
 			json::object made = record;
-			made["component"] = json::string(player_key(key));
+			made["component"] = json::string(key);
 			const std::string_view path = text_in(record, "path");
 			if (text_in(record, "op") == "remove") {
 				if (!path.empty()) out.left = record_left(out.pointer, "it removes one field");
-				else if (player_key(key) != key) out.moved = std::move(made);
+				else if (text_in(record, "component") != key) out.moved = std::move(made);
 				return;
 			}
 			const json::value* value = record.if_contains("value");
@@ -760,48 +920,23 @@ namespace
 			out.moved = std::move(made);
 		}
 
-		// The prefab has none and gets none (its controller stays, or there never was one): a record with a few fields would make
-		// a player without a clip. The records become one that says the whole player.
-		void whole_player(const std::vector<const json::object*>& records, const model_clips::component_standing& now, const node_spot& spot,
-			std::vector<controller_change>& out)
+		// The prefab gets no player, or one without all that was changed on the way here: a record with a few fields would make a
+		// player without a clip, or lose those changes. The records become one that says the whole player.
+		void whole_player(const json::object& first, const model_clips::composed& player, std::vector<controller_change>& out)
 		{
-			json::object fields = now.controller ? *now.controller : json::object{};
-			bool exists = now.controller != nullptr;
-			bool taken_away = false;
-			for (const json::object* record : records) {
-				const std::string_view path = text_in(*record, "path");
-				const json::value* value = record->if_contains("value");
-				if (text_in(*record, "op") == "remove") {
-					fields.clear();
-					exists = false;
-					taken_away = true;
-				} else if (path.empty() && value && value->is_object()) {
-					exists = true;
-					for (const auto& member : value->as_object()) fields[member.key()] = member.value();
-				} else if (exists && !path.empty() && value) {
-					fields[path.substr(1)] = *value;
-				}
-			}
-			if (!exists) {
-				// Taken away, the model plays its first clip, as it did: nothing to write.
-				if (taken_away) return;
-				for (controller_change& change : out) change.left = record_left(change.pointer, now.problem.empty() ? std::string_view{ "the prefab has no animation controller" } : now.problem);
-				return;
-			}
-			model_clips::answer clip;
-			if (fields.contains("__parent")) clip.problem = "the controller of its prefab takes its fields from another file";
-			else clip = m_models.clip_of(spot, text_in(fields, "default_animation"));
-			if (!clip.timeline) {
+			if (!player.problem.empty() || !player.clip.timeline) {
 				for (controller_change& change : out) {
-					change.will_move = clip.will_move;
-					change.left = record_left(change.pointer, clip.why());
+					change.will_move = player.problem.empty() && player.clip.will_move;
+					change.left = record_left(change.pointer, player.problem.empty() ? player.clip.why() : player.problem);
 				}
 				return;
 			}
-			json::object made{ { "target", records.front()->at("target") }, { "component", json::string(k_player_type) }, { "path", "" },
-				{ "value", player_of(fields, *clip.timeline) }, { "version", 1 } };
-			out.front().moved = std::move(made);
-			out.front().note = std::format("the instance changed at {} has a whole timeline_player_desc of its own now: its prefab has none", out.front().pointer);
+			json::object value{ { "__type", json::string(k_player_type) }, { "__version", 1 }, { "clip", *player.clip.timeline } };
+			for (const auto& member : player.fields) value[member.key()] = member.value();
+			out.front().moved = json::object{ { "target", first.at("target") }, { "component", json::string(k_player_type) }, { "path", "" },
+				{ "value", std::move(value) }, { "version", 1 } };
+			out.front().note = std::format("the instance changed at {} has a whole timeline_player_desc of its own now: its prefab gives it none with its values",
+				out.front().pointer);
 			for (std::size_t i = 1; i < out.size(); ++i) out[i].dropped = true;
 		}
 

@@ -645,6 +645,56 @@ BOOST_AUTO_TEST_CASE(AnInstanceWhosePrefabGetsNoPlayer_Plays_WithWhatItChanged)
 	}
 }
 
+// The changes a prefab between the model and the level makes are the instance's too: that prefab gets a whole player when it can be
+// written, else the instance does.
+BOOST_AUTO_TEST_CASE(TheChangesOfAPrefabInBetween_StayWithTheInstance)
+{
+	const test_util::temp_dir library("pmg_anim_clips_between");
+	const std::string still = R"({"__type":"timeline_desc","__version":1,"duration":1.0,"wrap":"loop","tracks":[]})";
+	write_text(library.path() / "models/guard.Idle.anim.desc", still);
+	write_text(library.path() / "models/guard.Run.anim.desc", still);
+	write_text(library.path() / "models/guard.prefab.desc", R"({"__type":"prefab_desc","__version":5,"components":{
+		"animation_collection_desc":{"__type":"animation_collection_desc","__version":2,"clips":[
+			{"name":"Idle","timeline":"res://models/guard.Idle.anim.desc"},{"name":"Run","timeline":"res://models/guard.Run.anim.desc"}]},
+		"animation_controller_desc":{"__type":"animation_controller_desc","loop":false}}})");
+	const auto nested = [](std::string_view model) {
+		return std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{{"__id":"00000000000000d1","name":"first","components":{{
+			"prefab":{{"__type":"prefab_desc","__version":5,"__parent":"{}"}}}},"overrides":[{}]}}]}})", model,
+			changes_controller(R"({"default_animation":"Run","speed":0.5})"));
+	};
+	write_text(library.path() / "models/locked.prefab.desc", nested("res://models/robot.prefab.desc"));
+	read_only = { library.path() };
+	rs->unregistrate_resolver(res::tag::default_protocol());
+	rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ library.path(), copy.res() });
+
+	write_text(at(k_prefab), controlled_prefab_json(clip_json("Idle") + "," + clip_json("Run"), R"({ "loop": false })"));
+	write_text(at("res/models/open.prefab.desc"), nested("res://models/guard.prefab.desc"));
+	const std::string faster = R"({"target":["00000000000000d1"],"component":"animation_controller_desc","path":"","value":{"speed":2.0},"version":1})";
+	for (const std::string_view folder : { "a", "z" }) {
+		write_text(at(std::format("res/{}/open.desc", folder)), world_of("res://models/open.prefab.desc", { faster }));
+		write_text(at(std::format("res/{}/locked.desc", folder)), world_of("res://models/locked.prefab.desc", { faster }));
+	}
+	migrate();
+	for (const std::string_view folder : { "a", "z" }) {
+		const std::string open = std::format("res/{}/open.desc", folder);
+		const std::string locked = std::format("res/{}/locked.desc", folder);
+		// The prefab in between is a file of the project and has the whole player: the level changes one field of it.
+		BOOST_TEST((record_of(open, 0).at("value") == json::value{ { "speed", 2.0 } }));
+		// Its layer is not written, so its choice of the clip is the level's to say.
+		BOOST_TEST((record_of(locked, 0).at("value").at("clip") == clips_of()[1].at("timeline")));
+		for (const std::string& level : { open, locked }) {
+			const played_world played(*this, level);
+			const auto* player = played.reg->try_get<scn::timeline_player>(played.node({ 0xc0, 0xd1 }));
+			BOOST_REQUIRE(player);
+			BOOST_TEST(player->playing);
+			BOOST_TEST(player->clip.string().ends_with(".Run.anim.desc"), player->clip.string());
+			BOOST_TEST(player->speed == 2.0f);
+			BOOST_TEST((player->wrap == scn::timeline_player_wrap::once));
+		}
+	}
+	BOOST_TEST(!planned(plan()));
+}
+
 BOOST_AUTO_TEST_CASE(AControllerUnderItsOwnKey_Moves_AndSoDoTheRecordsThatNameTheKey)
 {
 	json::value prefab = json::parse(controlled_prefab_json(clip_json("Idle") + "," + clip_json("Run"), R"({ "default_animation": "Run" })"));
