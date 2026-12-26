@@ -281,10 +281,14 @@ if grep -E '\[(error|critical)\]' "${log}_no_config.stderr"; then echo "::error:
 game_project="${work}/package_project"
 cp -r Editor/data/templates/projects/empty "$game_project"
 "$python" - "$game_project/project.snkproj" <<'PY'
-import json, sys
+import json, os, struct, sys
 with open(sys.argv[1], encoding="utf-8") as handle:
     manifest = json.load(handle)
-manifest["package"] = {"version": "1.2.3"}
+manifest["package"] = {"version": "1.2.3", "icon": "game.ico"}
+# 32x32, all pixels one red.
+image = struct.pack("<IiiHHIIiiII", 40, 32, 64, 1, 32, 0, 32 * 32 * 4, 0, 0, 0, 0) + b"\x20\x10\xe0\xff" * (32 * 32) + bytes(4 * 32)
+with open(os.path.join(os.path.dirname(sys.argv[1]), "game.ico"), "wb") as handle:
+    handle.write(struct.pack("<HHHBBBBHHII", 0, 1, 1, 32, 32, 0, 0, 1, 32, len(image), 22) + image)
 with open(sys.argv[1], "w", encoding="utf-8") as handle:
     json.dump(manifest, handle, indent=4)
 PY
@@ -309,6 +313,8 @@ test -f "${packaged}/Empty Project.pak"
 if [[ -e "${game_project}/build/package/.snk-package-staging" ]]; then echo "::error::the staging folder was left"; exit 1; fi
 version="$(powershell -NoProfile -Command "(Get-Item '$(cygpath -w "${packaged}/Empty Project.exe")').VersionInfo.FileVersion" | tr -d '\r')"
 if [[ "$version" != "1.2.3.0" ]]; then echo "::error::the packaged exe says version '${version}', not 1.2.3.0"; exit 1; fi
+pixel="$(powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; [System.Drawing.Icon]::ExtractAssociatedIcon('$(cygpath -w "${packaged}/Empty Project.exe")').ToBitmap().GetPixel(16, 16).Name" | tr -d '\r')"
+if [[ "$pixel" != "ffe01020" ]]; then echo "::error::the packaged exe does not show the project's icon (its pixel is '${pixel}')"; exit 1; fi
 if find "$packaged" -iname 'snk_*.dll' -o -iname 'game*.dll' | grep -q .; then
 	echo "::error::the packaged game carries the engine or a module as a DLL"; exit 1
 fi
