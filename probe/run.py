@@ -138,8 +138,12 @@ def editor_command(exe, base, project, level):
             "editor/exit_after_level_loaded", "true", "app/exit_after_frames", "20000", "app/headless_target_fps", "1000"]
 
 
-def game():
+def utf8():
     base = root()
+    for name in ("editor", "snk_model_decoder"):
+        exe = os.path.join(base, "bin", name + ".exe")
+        shutil.copy2(with_page(exe, "utf8"), exe)
+    subprocess.run(["icacls", base, "/grant", "*S-1-15-2-1:(OI)(CI)RX", "/T", "/Q"], check=True)
     project = os.path.abspath("game_project")
     shutil.copytree("Editor/data/templates/projects/empty", project)
     manifest = os.path.join(project, "project.snkproj")
@@ -150,34 +154,16 @@ def game():
         json.dump(data, f, indent=4)
     os.environ["SNAKE_SDK_DIR"] = os.path.join(base, "lib", "cmake", "snake_sdk")
     code = os.path.join(project, "code")
+    # The released SDK's host function has no manifest of its own: the one of the fix, so the packager's stamping is tried on it.
+    shutil.copy2("probe/SnkGameHost.cmake", os.path.join(base, "lib", "cmake", "snake_sdk", "SnkGameHost.cmake"))
     subprocess.run(["cmake", "--preset", "debuggame"], cwd=code, check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["cmake", "--build", "--preset", "debuggame"], cwd=code, check=True, stdout=subprocess.DEVNULL)
-    editor_exe = os.path.join(base, "bin", "editor.exe")
-    tail = ["--headless", "--project", project, "--trust-project"]
-    relative = [editor_exe, "--config", "config/editor.cfg"] + tail
-    run("game_migrate", relative + ["--migrate"], base, 600)
-    # As a double click: no --config, another working directory.
-    os.makedirs("elsewhere", exist_ok=True)
-    run("game_package_as_double_click", [editor_exe] + tail + ["--package"], os.path.abspath("elsewhere"), 2400)
-    report = os.path.join(project, "build", "package", "report.md")
-    if os.path.exists(report):
-        print(open(report, encoding="utf-8").read()[:3000])
-    if run("game_package", relative + ["--package"], base, 2400) != 0:
+    tail = [os.path.join(base, "bin", "editor.exe"), "--config", "config/editor.cfg", "--headless", "--project", project, "--trust-project"]
+    run("migrate", tail + ["--migrate"], base, 600)
+    if run("package", tail + ["--package"], base, 2400) != 0:
         sys.exit(1)
-    made = os.path.join(project, "build", "package", "Empty Project")
-    drive = "D:\\" if os.path.isdir("D:\\") else "C:\\"
-    for page in PAGES:
-        with_page(os.path.join(made, "Empty Project.exe"), page)
-    for label, place in {"ascii": "probe_game", "Igry": "Игры_игра"}.items():
-        there = os.path.join(drive, place)
-        shutil.copytree(made, there)
-        for page in PAGES:
-            exe = os.path.join(there, f"Empty Project_{page}.exe")
-            shutil.copy2(os.path.join(there, "Empty Project.pak"), os.path.join(there, f"Empty Project_{page}.pak"))
-            run(f"game_{page}_{label}", [exe, "--headless", "--set", "game/exit_after_level_loaded", "true",
-                "resource/user_path", os.path.abspath("user")], there)
-            run(f"game_{page}_{label}_user", [exe, "--headless", "--set", "game/exit_after_level_loaded", "true",
-                "resource/user_path", os.path.join(there, "Игрок")], there)
+    with open("base.txt", "w", encoding="utf-8") as f:
+        f.write(base.replace("\\", "/"))
 
 
-{"std": std, "editor": editor, "game": game}[sys.argv[1]]()
+{"std": std, "editor": editor, "utf8": utf8}[sys.argv[1]]()
