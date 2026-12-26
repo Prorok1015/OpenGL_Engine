@@ -15,6 +15,7 @@
 #include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_text_key.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -174,6 +175,35 @@ BOOST_AUTO_TEST_CASE(AText_IsExtracted_OnceItsFontAndGlyphsAreIn)
 		BOOST_TEST(same_place(last[0].glyphs[0][i], quads[i]));
 		BOOST_TEST(last[0].glyphs[0][i].uv_rect.z > last[0].glyphs[0][i].uv_rect.x);
 	}
+}
+
+BOOST_AUTO_TEST_CASE(ALocalizedText_IsDrawnInPlaceOfTheComponentsOwn)
+{
+	scn::world_context& w = world("text");
+	const entt::entity e = spawn(w, "AB");
+	w.state().emplace<scn::localized_text>(e).text = "ABC";
+	const std::vector<seen_world> last = settled();
+	BOOST_REQUIRE(last.size() == 1u);
+	BOOST_REQUIRE(last[0].glyphs.size() == 1u);
+	BOOST_TEST(last[0].glyphs[0].size() == 3u);
+}
+
+BOOST_AUTO_TEST_CASE(AKeyNothingShows_IsAProblemRowOfItsWorld)
+{
+	scn::world_context& w = world("text");
+	const entt::entity label = spawn(w, "AB");
+	w.state().emplace<scn::text_key>(label).key = "play";
+	const entt::entity bare = w.state().create();
+	w.state().emplace<scn::text_key>(bare).key = "play";
+	(void)settled();
+
+	const auto rows = [&] { return w.state().ctx().get<scn::text_problems>().rows; };
+	BOOST_TEST(std::ranges::count_if(rows(), [&](const auto& row) { return row.entity == label && row.key_without_system; }) == 1);
+	BOOST_TEST(std::ranges::count_if(rows(), [&](const auto& row) { return row.entity == bare && row.key_without_text; }) == 1);
+
+	w.set_systems({ std::string{ scn::k_localize_text_system } });
+	(void)settled();
+	BOOST_TEST(std::ranges::count_if(rows(), [](const auto& row) { return row.key_without_system; }) == 0);
 }
 
 BOOST_AUTO_TEST_CASE(TheRun_CarriesTheComponentsDrawingFields_AndTheLayoutsBounds)

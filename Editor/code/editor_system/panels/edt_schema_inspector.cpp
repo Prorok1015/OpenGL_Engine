@@ -1249,7 +1249,8 @@ edt::schema_ui::widget_spec edt::schema_ui::describe_widget(const desc::field_sc
 	case field_kind::structure: spec.kind = nested_known ? widget::group : widget::json; break;
 	case field_kind::array: spec.kind = widget::list; break;
 	case field_kind::map: spec.kind = widget::map; break;
-	case field_kind::custom: spec.kind = field.keyed ? widget::named : widget::json; break;
+	// Named rows edit numbers only (a material's uniforms); free JSON by name (a text_key's args) stays JSON until #1967.
+	case field_kind::custom: spec.kind = field.keyed && !field.free_json ? widget::named : widget::json; break;
 	// Written only by saving the mesh with its binary file.
 	case field_kind::binary_ref:
 		spec.kind = widget::label;
