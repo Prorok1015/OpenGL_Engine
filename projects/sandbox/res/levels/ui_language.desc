@@ -1,64 +1,64 @@
 {
-    "__type": "level_desc",
-    "__version": 2,
-    "name": "ui_language",
-    "worlds": [
+    "__type" : "level_desc",
+    "__version" : 2,
+    "name" : "ui_language",
+    "worlds" : [
         {
-            "__type": "world_desc",
-            "__version": 5,
-            "name": "room",
-            "systems": [
+            "__type" : "world_desc",
+            "__version" : 5,
+            "name" : "room",
+            "systems" : [
                 "inp::update_input_state",
                 "scn::depth_system",
                 "scn::transform_system",
                 "scn::update_camera_matrix_system"
             ],
-            "__id": "2100000000000001",
-            "components": {
-                "anchor": {
-                    "__type": "anchor_desc",
-                    "__version": 1
+            "__id" : "2100000000000001",
+            "components" : {
+                "anchor" : {
+                    "__type" : "anchor_desc",
+                    "__version" : 1
                 }
             },
-            "children": [
+            "children" : [
                 {
-                    "__id": "2100000000000002",
-                    "name": "camera",
-                    "components": {
-                        "camera": {
-                            "__type": "camera_desc",
-                            "__version": 2
+                    "__id" : "2100000000000002",
+                    "name" : "camera",
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2
                         }
                     }
                 },
                 {
-                    "__id": "2100000000000003",
-                    "name": "hud_display",
-                    "components": {
-                        "display": {
-                            "__type": "world_display_desc",
-                            "__version": 1,
-                            "world": "hud",
-                            "output": "screen"
+                    "__id" : "2100000000000003",
+                    "name" : "hud_display",
+                    "components" : {
+                        "display" : {
+                            "__type" : "world_display_desc",
+                            "__version" : 1,
+                            "world" : "hud",
+                            "output" : "screen"
                         },
-                        "fit": {
-                            "__type": "display_fit_desc",
-                            "__version": 1,
-                            "mode": "resize"
+                        "fit" : {
+                            "__type" : "display_fit_desc",
+                            "__version" : 1,
+                            "mode" : "resize"
                         },
-                        "input": {
-                            "__type": "display_input_desc",
-                            "__version": 1
+                        "input" : {
+                            "__type" : "display_input_desc",
+                            "__version" : 1
                         }
                     }
                 }
             ]
         },
         {
-            "__type": "world_desc",
-            "__version": 5,
-            "name": "hud",
-            "systems": [
+            "__type" : "world_desc",
+            "__version" : 5,
+            "name" : "hud",
+            "systems" : [
                 "inp::update_input_state",
                 "scn::ui_pointer",
                 "sandbox::ui_language",
@@ -68,179 +68,146 @@
                 "scn::transform_system",
                 "scn::update_camera_matrix_system"
             ],
-            "__id": "1100000000000000",
-            "components": {
-                "anchor": {
-                    "__type": "anchor_desc",
-                    "__version": 1
+            "__id" : "1100000000000000",
+            "components" : {
+                "anchor" : {
+                    "__type" : "anchor_desc",
+                    "__version" : 1
                 }
             },
-            "children": [
+            "children" : [
                 {
-                    "__id": "1100000000000001",
-                    "name": "camera",
-                    "components": {
-                        "camera": {
-                            "__type": "camera_desc",
-                            "__version": 2,
-                            "color_targets": [
-                                "memory://__ui_language_hud"
-                            ],
-                            "projection": "ortho",
-                            "layer": 1
+                    "__id" : "1100000000000001",
+                    "name" : "camera",
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2,
+                            "color_targets" : ["memory://__ui_language_hud"],
+                            "projection" : "ortho",
+                            "layer" : 1
                         },
-                        "pipeline": {
-                            "__type": "camera_pipeline_desc",
-                            "__version": 1,
-                            "pipeline": "engine://pipelines/ui.pipeline.desc",
-                            "rect": {
-                                "left": 0.0,
-                                "right": 1920.0,
-                                "top": 0.0,
-                                "bottom": 1080.0
+                        "pipeline" : {
+                            "__type" : "camera_pipeline_desc",
+                            "__version" : 1,
+                            "pipeline" : "engine://pipelines/ui.pipeline.desc",
+                            "rect" : {
+                                "left" : 0.0,
+                                "right" : 1920.0,
+                                "top" : 0.0,
+                                "bottom" : 1080.0
                             }
                         }
                     }
                 },
                 {
-                    "__id": "1100000000000002",
-                    "name": "layout",
-                    "components": {
-                        "root": {
-                            "__type": "ui_root_desc",
-                            "__version": 1,
-                            "size": [
-                                1920.0,
-                                1080.0
-                            ]
+                    "__id" : "1100000000000002",
+                    "name" : "layout",
+                    "components" : {
+                        "root" : {
+                            "__type" : "ui_root_desc",
+                            "__version" : 1,
+                            "size" : [1920.0, 1080.0]
                         }
                     },
-                    "children": [
+                    "children" : [
                         {
-                            "__id": "1100000000000003",
-                            "name": "title",
-                            "components": {
-                                "anchor": {
-                                    "__type": "ui_anchor_desc",
-                                    "__version": 1,
-                                    "offset_min": [
-                                        64.0,
-                                        64.0
-                                    ],
-                                    "offset_max": [
-                                        1200.0,
-                                        128.0
-                                    ]
+                            "__id" : "1100000000000003",
+                            "name" : "title",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "offset_min" : [64.0, 64.0],
+                                    "offset_max" : [1200.0, 128.0]
                                 },
-                                "text": {
-                                    "__type": "text_desc",
-                                    "__version": 1,
-                                    "text": "Title",
-                                    "size": 48.0,
-                                    "wrap": "none"
+                                "text" : {
+                                    "__type" : "text_desc",
+                                    "__version" : 1,
+                                    "text" : "Title",
+                                    "size" : 48.0,
+                                    "wrap" : "none"
                                 },
-                                "key": {
-                                    "__type": "text_key_desc",
-                                    "__version": 1,
-                                    "key": "language.title"
+                                "key" : {
+                                    "__type" : "text_key_desc",
+                                    "__version" : 1,
+                                    "key" : "language.title"
                                 }
                             }
                         },
                         {
-                            "__id": "1100000000000004",
-                            "name": "cards",
-                            "components": {
-                                "anchor": {
-                                    "__type": "ui_anchor_desc",
-                                    "__version": 1,
-                                    "offset_min": [
-                                        64.0,
-                                        176.0
-                                    ],
-                                    "offset_max": [
-                                        1200.0,
-                                        232.0
-                                    ]
+                            "__id" : "1100000000000004",
+                            "name" : "cards",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "offset_min" : [64.0, 176.0],
+                                    "offset_max" : [1200.0, 232.0]
                                 },
-                                "text": {
-                                    "__type": "text_desc",
-                                    "__version": 1,
-                                    "text": "Cards",
-                                    "size": 32.0,
-                                    "wrap": "none"
+                                "text" : {
+                                    "__type" : "text_desc",
+                                    "__version" : 1,
+                                    "text" : "Cards",
+                                    "size" : 32.0,
+                                    "wrap" : "none"
                                 },
-                                "key": {
-                                    "__type": "text_key_desc",
-                                    "__version": 1,
-                                    "key": "language.cards",
-                                    "args": {
-                                        "count": 1
+                                "key" : {
+                                    "__type" : "text_key_desc",
+                                    "__version" : 1,
+                                    "key" : "language.cards",
+                                    "args" : {
+                                        "count" : 1
                                     }
                                 }
                             }
                         },
                         {
-                            "__id": "1100000000000005",
-                            "name": "next_count",
-                            "components": {
-                                "anchor": {
-                                    "__type": "ui_anchor_desc",
-                                    "__version": 1,
-                                    "offset_min": [
-                                        64.0,
-                                        272.0
-                                    ],
-                                    "offset_max": [
-                                        384.0,
-                                        336.0
-                                    ]
+                            "__id" : "1100000000000005",
+                            "name" : "next_count",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "offset_min" : [64.0, 272.0],
+                                    "offset_max" : [384.0, 336.0]
                                 },
-                                "ref": "engine://ui/button.prefab.desc"
+                                "ref" : "engine://ui/button.prefab.desc"
                             },
-                            "overrides": [
+                            "overrides" : [
                                 {
-                                    "target": [
-                                        "00000000000000b1"
-                                    ],
-                                    "component": "key",
-                                    "path": "",
-                                    "value": {
-                                        "__type": "text_key_desc",
-                                        "__version": 1,
-                                        "key": "language.next"
+                                    "target" : ["00000000000000b1"],
+                                    "component" : "key",
+                                    "path" : "",
+                                    "value" : {
+                                        "__type" : "text_key_desc",
+                                        "__version" : 1,
+                                        "key" : "language.next"
                                     }
                                 }
                             ]
                         },
                         {
-                            "__id": "1100000000000006",
-                            "name": "switch_language",
-                            "components": {
-                                "anchor": {
-                                    "__type": "ui_anchor_desc",
-                                    "__version": 1,
-                                    "offset_min": [
-                                        416.0,
-                                        272.0
-                                    ],
-                                    "offset_max": [
-                                        736.0,
-                                        336.0
-                                    ]
+                            "__id" : "1100000000000006",
+                            "name" : "switch_language",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "offset_min" : [416.0, 272.0],
+                                    "offset_max" : [736.0, 336.0]
                                 },
-                                "ref": "engine://ui/button.prefab.desc"
+                                "ref" : "engine://ui/button.prefab.desc"
                             },
-                            "overrides": [
+                            "overrides" : [
                                 {
-                                    "target": [
-                                        "00000000000000b1"
-                                    ],
-                                    "component": "key",
-                                    "path": "",
-                                    "value": {
-                                        "__type": "text_key_desc",
-                                        "__version": 1,
-                                        "key": "language.switch"
+                                    "target" : ["00000000000000b1"],
+                                    "component" : "key",
+                                    "path" : "",
+                                    "value" : {
+                                        "__type" : "text_key_desc",
+                                        "__version" : 1,
+                                        "key" : "language.switch"
                                     }
                                 }
                             ]
