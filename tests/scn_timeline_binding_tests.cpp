@@ -819,6 +819,118 @@ BOOST_AUTO_TEST_CASE(TracksOfManyNodes_InAnyOrder_LookEachNodeUpOnce_AndWriteThe
 	}
 }
 
+// The transform tracks of a node are written in one pass, and one by one while a preview keeps what they overwrite (#1474):
+// the same bits either way, whatever happens to the node meanwhile.
+BOOST_AUTO_TEST_CASE(TransformTracks_InOnePassAndOneByOne_WriteTheSameBits)
+{
+	struct played_world
+	{
+		played_world(const scn::component_catalog& catalog, const std::shared_ptr<scn::timeline_desc>& timeline, bool one_by_one)
+		{
+			scn::node_index::get(reg);
+			root = spawn({ 1 });
+			ctx.registry = &reg;
+			ctx.root = root;
+			ctx.timeline = timeline;
+			ctx.catalog = &catalog;
+			for (const std::uint64_t id : { 2, 3, 4, 5, 6 }) spawn({ 1, id });
+			bound = scn::bind_timeline(ctx);
+			BOOST_TEST(scn::bind_errors(*bound).empty());
+			scn::keep_originals(*bound, one_by_one);
+		}
+
+		entt::entity spawn(std::vector<std::uint64_t> path)
+		{
+			const entt::entity node = reg.create();
+			const float turn = 0.3f * static_cast<float>(path.back());
+			reg.emplace<scn::local_transform>(node, scn::local_transform{ glm::rotate(
+				glm::translate(glm::mat4(1.0f), glm::vec3(turn, 2.0f, -turn)), turn, glm::normalize(glm::vec3(1.0f, turn, 0.5f))) });
+			reg.emplace<scn::node_id_component>(node, scn::node_id_component{ std::move(path) });
+			return node;
+		}
+
+		entt::entity node(std::uint64_t id) { return scn::node_index::get(reg).find(std::vector<std::uint64_t>{ 1, id }); }
+
+		void frame(float t, float weight)
+		{
+			scn::apply_timeline(*bound, ctx, t, weight, true);
+			ecs::event<scn::transform_updated> updated;
+			scn::finish_transforms(reg, updated);
+			moved = updated.list();
+		}
+
+		entt::registry reg;
+		entt::entity root = entt::null;
+		scn::timeline_bind_context ctx;
+		std::shared_ptr<scn::bound_timeline> bound;
+		std::vector<entt::entity> moved;
+	};
+
+	const std::vector<float> times{ 0.0f, 0.25f, 0.5f, 1.0f };
+	const auto channel = [](std::uint64_t node, std::string_view path, std::vector<float> at) {
+		const bool rotation = path == "/rotation";
+		scn::timeline_track track = track_of("transform", std::string{ path }, rotation ? scn::timeline_value_type::quat : scn::timeline_value_type::vec3, std::move(at));
+		track.target = { desc::format_node_id(node) };
+		for (std::size_t key = 0; key < track.times.size(); ++key) {
+			const float phase = 1.7f * static_cast<float>(key) + 0.4f * static_cast<float>(node);
+			// Neither unit nor on one side: the sampler makes them so.
+			if (rotation) track.values.insert(track.values.end(), { 3.0f * std::cos(phase), std::sin(phase), 0.5f * std::sin(phase), 0.1f });
+			else track.values.insert(track.values.end(), { std::sin(phase), 1.5f + std::cos(phase), 0.7f + 0.1f * phase });
+		}
+		return track;
+	};
+	// All three on the same times; each on its own; one key and a step; two channels with another node's track in between;
+	// a scale through 0.
+	scn::timeline_track held = channel(4, "/rotation", times);
+	held.interp = { { scn::timeline_interp{ .kind = scn::timeline_interp_kind::step } }, true };
+	scn::timeline_track flat = channel(6, "/scale", { 0.0f, 1.0f });
+	flat.values = { 1.0f, 1.0f, 1.0f, -1.0f, 1.0f, 1.0f };
+	timeline->tracks = { channel(2, "/position", times), channel(2, "/rotation", times), channel(2, "/scale", times),
+		channel(3, "/scale", { 0.0f, 1.0f }), channel(3, "/position", { 0.1f, 0.2f, 0.9f }), channel(3, "/rotation", times),
+		channel(4, "/position", { 0.5f }), held,
+		channel(5, "/rotation", times), flat, channel(5, "/position", times) };
+
+	played_world in_one_pass(catalog, timeline, false);
+	played_world one_by_one(catalog, timeline, true);
+	const auto same_bits = [&] {
+		BOOST_TEST(in_one_pass.moved.size() == one_by_one.moved.size());
+		BOOST_TEST(scn::live_tracks(*in_one_pass.bound) == scn::live_tracks(*one_by_one.bound));
+		BOOST_TEST(scn::parked_tracks(*in_one_pass.bound) == scn::parked_tracks(*one_by_one.bound));
+		for (const std::uint64_t id : { 2, 3, 4, 5, 6 }) {
+			const auto* a = in_one_pass.reg.try_get<scn::local_transform>(in_one_pass.node(id));
+			const auto* b = one_by_one.reg.try_get<scn::local_transform>(one_by_one.node(id));
+			BOOST_REQUIRE((a != nullptr) == (b != nullptr));
+			if (a) BOOST_TEST(std::memcmp(&a->local, &b->local, sizeof(glm::mat4)) == 0, "node " << id);
+			const auto* held_a = in_one_pass.reg.try_get<scn::animated_trs>(in_one_pass.node(id));
+			const auto* held_b = one_by_one.reg.try_get<scn::animated_trs>(one_by_one.node(id));
+			BOOST_REQUIRE((held_a != nullptr) == (held_b != nullptr));
+			if (held_a) BOOST_TEST(std::memcmp(&held_a->held_rotation, &held_b->held_rotation, sizeof(glm::quat)) == 0, "node " << id);
+		}
+	};
+	const auto play = [&](float weight = 1.0f) {
+		// Forward, across the keys, back, and past both ends.
+		for (const float t : { 0.0f, 0.1f, 0.24f, 0.25f, 0.26f, 0.5f, 0.77f, 1.0f, 0.3f, 0.05f, 1.5f, -0.5f, 0.6f }) {
+			in_one_pass.frame(t, weight);
+			one_by_one.frame(t, weight);
+			BOOST_TEST_CONTEXT("t " << t << ", weight " << weight) { same_bits(); }
+		}
+	};
+
+	play();
+	play(0.35f);
+	play();
+	for (played_world* world : { &in_one_pass, &one_by_one }) world->reg.destroy(world->node(2));
+	play();
+	for (played_world* world : { &in_one_pass, &one_by_one }) world->spawn({ 1, 2 });
+	play();
+	for (played_world* world : { &in_one_pass, &one_by_one }) world->reg.remove<scn::local_transform>(world->node(3));
+	play();
+	for (played_world* world : { &in_one_pass, &one_by_one }) world->reg.emplace<scn::local_transform>(world->node(3));
+	play();
+	for (played_world* world : { &in_one_pass, &one_by_one }) world->reg.remove<scn::animated_trs>(world->node(4));
+	play();
+}
+
 BOOST_AUTO_TEST_CASE(AnEnumEditedDuringAPreview_ToTheValueOfAnEarlierWrite_IsKept)
 {
 	reg.emplace<scn::camera_component>(root);

@@ -1,6 +1,7 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include "scn_timeline_binding_detail.h"
+#include "scn_timeline_sample_detail.h"
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_base.hpp>
@@ -106,6 +107,22 @@ struct scn::bound_timeline
 		entt::sparse_set* shadow_pool = nullptr;
 	};
 
+	// Transform tracks of one node that follow each other, as the clips of a skeleton have them. A frame that writes whole
+	// values and keeps none (no blend, no preview) reads only this, not the track_state of each: with many skeletons those
+	// do not fit the cache.
+	struct pose_run
+	{
+		entt::entity entity = entt::null;
+		std::uint32_t first = 0;
+		std::uint8_t count = 0;
+		// The tracks have the same times: one look for the segment serves them all.
+		bool same_times = false;
+		// The tracks were written one by one since the last spawn, all on `entity`.
+		bool live = false;
+		std::array<std::uint8_t, 3> channels{};
+		std::array<std::uint32_t, 3> hints{};
+	};
+
 	// Where a value a preview overwrites lives: one per entity and field, or per channel of its local_transform.
 	struct kept_key
 	{
@@ -143,6 +160,9 @@ struct scn::bound_timeline
 	entt::entity root = entt::null;
 	std::vector<target_state> targets;
 	std::vector<track_state> tracks;
+	std::vector<pose_run> runs;
+	// The node_index::spawn_generation the runs are live for.
+	std::uint64_t runs_placed_at = std::numeric_limits<std::uint64_t>::max();
 	std::vector<timeline_bind_error> errors;
 	// The path of the target looked up last: one buffer for all of them.
 	std::vector<std::uint64_t> lookup_path;
@@ -164,6 +184,7 @@ struct scn::bound_timeline
 namespace
 {
 	using track_state = scn::bound_timeline::track_state;
+	using pose_run = scn::bound_timeline::pose_run;
 	using kept_key = scn::bound_timeline::kept_key;
 	using kept_store = scn::bound_timeline::kept_store;
 
@@ -1009,6 +1030,32 @@ namespace
 		}
 	}
 
+	void find_runs(scn::bound_timeline& bound, const scn::timeline_desc& timeline)
+	{
+		const auto fits = [&](std::size_t index) {
+			return bound.tracks[index].trs && !bound.tracks[index].disabled && scn::detail::has_samples(timeline.tracks[index]);
+		};
+		for (std::size_t first = 0; first < bound.tracks.size();) {
+			if (!fits(first)) {
+				++first;
+				continue;
+			}
+			pose_run run;
+			run.first = static_cast<std::uint32_t>(first);
+			run.same_times = true;
+			std::size_t next = first;
+			// No more than three: a node has three channels, and two tracks of one channel do not both stay on.
+			while (next < bound.tracks.size() && run.count < run.hints.size() && fits(next) && bound.tracks[next].target == bound.tracks[first].target) {
+				run.same_times = run.same_times && timeline.tracks[next].times == timeline.tracks[first].times;
+				run.channels[run.count] = bound.tracks[next].trs_bit;
+				++run.count;
+				++next;
+			}
+			bound.runs.push_back(run);
+			first = next;
+		}
+	}
+
 	void check_material(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track);
 
 	void bind_all(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx)
@@ -1041,6 +1088,7 @@ namespace
 		bound.has_material = false;
 		bound.targets.clear();
 		bound.tracks.clear();
+		bound.runs.clear();
 		bound.shadow.clear();
 		if (!ctx.timeline) {
 			return;
@@ -1051,6 +1099,7 @@ namespace
 			resolve_track(bound, ctx, scratch, i);
 		}
 		refuse_overlaps(bound, *ctx.timeline);
+		find_runs(bound, *ctx.timeline);
 		if (!ctx.registry) {
 			return;
 		}
@@ -1706,6 +1755,74 @@ namespace
 		}
 		return key_write::done;
 	}
+
+	void write_track(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx, std::uint64_t spawn, std::size_t index, float t,
+		float weight, bool steps)
+	{
+		track_state& state = bound.tracks[index];
+		if (state.disabled || !place(bound, ctx, spawn, state)) {
+			return;
+		}
+		const scn::timeline_track& track = ctx.timeline->tracks[index];
+		if (!written_through_entry(track.type)) {
+			std::string refused;
+			if (!write_numbers(bound, *ctx.registry, index, state, track, t, weight, steps, refused)) {
+				fail(bound, index, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
+			} else if (!refused.empty()) {
+				fail(bound, index, "/path", std::move(refused));
+			}
+			return;
+		}
+		if (!steps) {
+			return;
+		}
+		switch (write_key(bound, ctx, index, state, track, t)) {
+		case key_write::done:
+			break;
+		case key_write::bad_layout:
+			fail(bound, index, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
+			break;
+		case key_write::refused: {
+			const std::size_t key = scn::step_index(track, t, state.hint);
+			fail(bound, index, std::format("/{}/{}", track.type == scn::timeline_value_type::enum_ ? "enums" : "tags", key),
+				std::format("the key's value does not fit '{}' of '{}'", track.path, track.component));
+			break;
+		}
+		}
+	}
+
+	// What write_track does for each track of a run that is live, with weight 1 and nothing to keep.
+	void write_run(pose_run& run, const scn::timeline_desc& timeline, scn::animated_trs& trs, float t)
+	{
+		std::size_t segment = 0;
+		for (std::size_t i = 0; i < run.count; ++i) {
+			const scn::timeline_track& track = timeline.tracks[run.first + i];
+			if (i == 0 || !run.same_times) {
+				segment = scn::find_segment(track.times, t, run.hints[i]);
+				run.hints[i] = static_cast<std::uint32_t>(segment);
+			}
+			std::array<float, 4> numbers{};
+			scn::detail::sample_segment(track, t, segment, std::span<float>(numbers.data(), scn::stride_of(track.type)));
+			const std::uint8_t channel = run.channels[i];
+			if (channel == scn::k_trs_rotation) {
+				trs.rotation.w = numbers[0];
+				trs.rotation.x = numbers[1];
+				trs.rotation.y = numbers[2];
+				trs.rotation.z = numbers[3];
+			} else {
+				(channel == scn::k_trs_position ? trs.position : trs.scale) = glm::vec3{ numbers[0], numbers[1], numbers[2] };
+			}
+			trs.mask = static_cast<std::uint8_t>(trs.mask | channel);
+		}
+	}
+
+	// The next frame places the tracks of every run one by one.
+	void forget_runs(scn::bound_timeline& bound)
+	{
+		for (pose_run& run : bound.runs) {
+			run.live = false;
+		}
+	}
 }
 
 std::shared_ptr<scn::bound_timeline> scn::bind_timeline(const timeline_bind_context& ctx)
@@ -1747,42 +1864,45 @@ void scn::apply_timeline(bound_timeline& bound, const timeline_bind_context& ctx
 		for (auto& state : bound.tracks) {
 			forget_place(state);
 		}
+		forget_runs(bound);
 	}
 
 	entt::registry& reg = *ctx.registry;
 	const auto* index = reg.ctx().find<node_index>();
 	const std::uint64_t spawn = index ? index->spawn_generation() : 0;
-	for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
-		track_state& state = bound.tracks[i];
-		if (state.disabled || !place(bound, ctx, spawn, state)) {
+	// A blend reads what the field holds, a preview keeps it: both go track by track.
+	const bool whole = weight >= 1.0f && !bound.keep_originals && !bound.runs.empty();
+	if (!whole || bound.runs_placed_at != spawn) {
+		forget_runs(bound);
+		bound.runs_placed_at = spawn;
+	}
+	if (!whole) {
+		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
+			write_track(bound, ctx, spawn, i, t, weight, steps);
+		}
+		return;
+	}
+	auto& poses = reg.storage<animated_trs>();
+	const auto& locals = reg.storage<local_transform>();
+	auto run = bound.runs.begin();
+	for (std::size_t i = 0; i < bound.tracks.size();) {
+		if (run == bound.runs.end() || run->first != i) {
+			write_track(bound, ctx, spawn, i, t, weight, steps);
+			++i;
 			continue;
 		}
-		const timeline_track& track = ctx.timeline->tracks[i];
-		if (!written_through_entry(track.type)) {
-			std::string refused;
-			if (!write_numbers(bound, reg, i, state, track, t, weight, steps, refused)) {
-				fail(bound, i, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
-			} else if (!refused.empty()) {
-				fail(bound, i, "/path", std::move(refused));
+		if (run->live && locals.contains(run->entity) && poses.contains(run->entity)) {
+			write_run(*run, *ctx.timeline, poses.get(run->entity), t);
+		} else {
+			run->live = true;
+			for (std::size_t track = i; track < i + run->count; ++track) {
+				write_track(bound, ctx, spawn, track, t, weight, steps);
+				run->live = run->live && writes_now(bound.tracks[track]);
 			}
-			continue;
+			run->entity = bound.tracks[i].entity;
 		}
-		if (!steps) {
-			continue;
-		}
-		switch (write_key(bound, ctx, i, state, track, t)) {
-		case key_write::done:
-			break;
-		case key_write::bad_layout:
-			fail(bound, i, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
-			break;
-		case key_write::refused: {
-			const std::size_t key = scn::step_index(track, t, state.hint);
-			fail(bound, i, std::format("/{}/{}", track.type == timeline_value_type::enum_ ? "enums" : "tags", key),
-				std::format("the key's value does not fit '{}' of '{}'", track.path, track.component));
-			break;
-		}
-		}
+		i += run->count;
+		++run;
 	}
 }
 
@@ -1795,6 +1915,8 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 	entt::registry& reg = *ctx.registry;
 	const auto* index = reg.ctx().find<node_index>();
 	if (state.disabled || !place(bound, ctx, index ? index->spawn_generation() : 0, state)) {
+		// The track may have parked here, unseen by its run.
+		forget_runs(bound);
 		return false;
 	}
 	const timeline_track& keys = bound.timeline->tracks[track];
