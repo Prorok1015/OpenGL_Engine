@@ -1044,7 +1044,13 @@ struct case_project : clips_fixture
 {
 	case_project(const project_case& one, std::string_view order) : library("pmg_anim_table_library")
 	{
-		for (const auto& [path, text] : one.files) write_text(at(with_order(path, order)), with_order(text, order));
+		for (const auto& [path, text] : one.files) {
+			std::string old = with_order(text, order);
+			// A world as 0.3 wrote it.
+			constexpr std::string_view now = R"("world_desc","__version":6)";
+			if (const std::size_t at_version = old.find(now); at_version != std::string::npos) old.replace(at_version, now.size(), R"("world_desc","__version":5)");
+			write_text(at(with_order(path, order)), old);
+		}
 		for (const auto& [path, text] : one.library) write_text(library.path() / path, text);
 		read_only = { library.path() };
 		rs->unregistrate_resolver(res::tag::default_protocol());
@@ -1121,7 +1127,7 @@ components_by_node composed_by_migration(case_project& project, std::string_view
 		return file;
 	};
 	components_by_node out;
-	pmg::anim::composer composer(how, open);
+	pmg::anim::composer composer(how, open, 16);
 	const pmg::anim::prefab_file& file = open(json::value("res://" + std::string(level.substr(4))));
 	BOOST_REQUIRE(file.root);
 	composer.visit(file, *file.root, {}, [&out](const pmg::anim::node_path& path, const pmg::anim::node& now) {
@@ -1193,6 +1199,23 @@ BOOST_AUTO_TEST_CASE(EveryModel_PlaysAfterTheMigration_WhatItPlayedBefore)
 			}
 		}
 	}
+}
+
+// An instance put in with the new engine never played by the controller of its prefab.
+BOOST_AUTO_TEST_CASE(ANewInstanceOfAModelThatKeepsItsController_IsNoReasonToMigrateAgain)
+{
+	const std::vector<project_case> cases = project_cases();
+	const auto one = std::ranges::find(cases, std::string_view{ "a model that is not written" }, &project_case::name);
+	BOOST_REQUIRE((one != cases.end()));
+	case_project project(*one, "a");
+	project.migrate();
+	write_text(project.at("res/levels/later.desc"), world_of("res://library/guard.prefab.desc", { "" }));
+	write_text(project.at("res/models/later.prefab.desc"), holder_of("res://library/guard.prefab.desc"));
+	const pmg::migration_plan again = project.plan();
+	BOOST_TEST(!project.planned(again));
+	BOOST_TEST(again.scan.find("res/levels/later.desc")->clips_left.empty());
+	const std::string& named = again.scan.find("res/models/later.prefab.desc")->clips_left;
+	BOOST_TEST(named.find(" and plays ") != std::string::npos, named);
 }
 
 // What the scan costs when a project is opened: the times go to the log (category "bench").

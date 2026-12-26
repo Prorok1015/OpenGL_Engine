@@ -1,6 +1,7 @@
 #pragma once
 #include "pmg_desc_finder.h"
 #include <snk/project_migration/pmg_anim_compose.h>
+#include <snk/project_migration/pmg_scan.h>
 #include <boost/json.hpp>
 #include <functional>
 #include <map>
@@ -13,7 +14,7 @@
 // the files in memory, works it out again and puts right what differs. Writes nothing.
 namespace prj::migration::anim
 {
-	struct file_plan
+	struct players_plan
 	{
 		// The file with players instead of controllers; null: nothing to change.
 		std::shared_ptr<const boost::json::value> changed;
@@ -24,17 +25,24 @@ namespace prj::migration::anim
 		std::vector<std::string> left;
 	};
 
+	struct planner_source
+	{
+		// The JSON of a project file whose clips have moved to their files. Throws when it cannot be read.
+		std::function<boost::json::value(const std::string& path)> read;
+		// Whether the step may change this file of the project.
+		std::function<bool(const std::string& path)> migrates;
+		// The type steps ran, so a file of an older format stays one.
+		bool types_done = false;
+		// What the scan found, before any step.
+		const scan_result& scan;
+	};
+
 	class player_planner
 	{
 	public:
-		// The JSON of a project file whose clips have moved to their files. Throws when it cannot be read.
-		using project_file = std::function<boost::json::value(const std::string& path)>;
+		player_planner(const desc_finder& finder, planner_source source);
 
-		// `migrates`: whether the step may change this file of the project. `types_done`: the type steps ran, so a file of an older
-		// format stays one.
-		player_planner(const desc_finder& finder, project_file read, std::function<bool(const std::string& path)> migrates, bool types_done);
-
-		const file_plan& plan(const std::string& path);
+		const players_plan& plan(const std::string& path);
 
 	private:
 		struct entry
@@ -50,7 +58,7 @@ namespace prj::migration::anim
 			bool of_controllers = false;
 			// Every model of it plays what it did, so a plain instance of it does too.
 			bool same = false;
-			file_plan plan;
+			players_plan plan;
 		};
 		struct unit_of_file;
 
@@ -62,9 +70,7 @@ namespace prj::migration::anim
 		bool is_same(const std::string& name) const;
 
 		const desc_finder& m_finder;
-		project_file m_read;
-		std::function<bool(const std::string& path)> m_migrates;
-		bool m_types_done = false;
+		planner_source m_source;
 		std::map<std::string, std::unique_ptr<entry>> m_files;
 		std::map<std::string, entry*> m_by_reference;
 		composer m_before;

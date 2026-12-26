@@ -193,6 +193,24 @@ namespace
 	{
 		return key == k_controller_type ? k_player_type : key;
 	}
+
+	// Whether what a file says nothing about was put there with the engine that has no controllers: it never played otherwise. A
+	// world shows it by its version; a prefab does not, so there the step having run in the project decides.
+	enum class origin { old, made_now, prefab_made_after };
+
+	origin origin_of(const scan_result& scan, const std::string& path, std::string_view unit)
+	{
+		// The step 5 -> 6 of world_desc came with the end of the controllers (#1474).
+		constexpr int first_world_without_controllers = 6;
+		const scanned_file* file = scan.find(path);
+		if (!file) return origin::old;
+		const auto object = std::ranges::find(file->objects, unit, &typed_object::pointer);
+		if (object != file->objects.end() && object->type == "world_desc") {
+			return object->version >= first_world_without_controllers ? origin::made_now : origin::old;
+		}
+		const std::vector<std::string>& ran = scan.manifest.applied_steps;
+		return std::ranges::find(ran, "engine.anim_clips") != ran.end() ? origin::prefab_made_after : origin::old;
+	}
 }
 
 struct player_planner::unit_of_file
@@ -204,10 +222,10 @@ struct player_planner::unit_of_file
 	bool later = false;
 };
 
-player_planner::player_planner(const desc_finder& finder, project_file read, std::function<bool(const std::string& path)> migrates, bool types_done)
-	: m_finder(finder), m_read(std::move(read)), m_migrates(std::move(migrates)), m_types_done(types_done),
-	  m_before(reading::before, [this](const json::value& reference) -> const prefab_file& { return open(reference).before; }),
-	  m_after(reading::after, [this](const json::value& reference) -> const prefab_file& { return open(reference).after; })
+player_planner::player_planner(const desc_finder& finder, planner_source source)
+	: m_finder(finder), m_source(std::move(source)),
+	  m_before(reading::before, [this](const json::value& reference) -> const prefab_file& { return open(reference).before; }, m_source.scan.manifest.prefab_nesting),
+	  m_after(reading::after, [this](const json::value& reference) -> const prefab_file& { return open(reference).after; }, m_source.scan.manifest.prefab_nesting)
 {
 }
 
@@ -252,9 +270,9 @@ player_planner::entry& player_planner::open_tag(const res::tag& tag)
 		try {
 			if (const std::optional<std::string> path = m_finder.project_path(tag)) {
 				out.path = *path;
-				out.migrates = m_migrates(*path);
-				out.before.waits_for_step = out.migrates && !m_types_done;
-				out.read = std::make_shared<const json::value>(m_read(*path));
+				out.migrates = m_source.migrates(*path);
+				out.before.waits_for_step = out.migrates && !m_source.types_done;
+				out.read = std::make_shared<const json::value>(m_source.read(*path));
 			} else {
 				out.read = std::make_shared<const json::value>(m_finder.read(tag));
 			}
@@ -274,7 +292,7 @@ bool player_planner::is_same(const std::string& name) const
 	return found != m_files.end() && found->second->at == entry::state::done && found->second->same;
 }
 
-const file_plan& player_planner::plan(const std::string& path)
+const players_plan& player_planner::plan(const std::string& path)
 {
 	const std::string name = name_of(path);
 	auto& made = m_files[name];
@@ -282,10 +300,10 @@ const file_plan& player_planner::plan(const std::string& path)
 		made = std::make_unique<entry>();
 		made->before.name = name;
 		made->path = path;
-		made->migrates = m_migrates(path);
-		made->before.waits_for_step = made->migrates && !m_types_done;
+		made->migrates = m_source.migrates(path);
+		made->before.waits_for_step = made->migrates && !m_source.types_done;
 		try {
-			made->read = std::make_shared<const json::value>(m_read(path));
+			made->read = std::make_shared<const json::value>(m_source.read(path));
 			made->before.root = made->read->if_object();
 		} catch (const std::exception& e) {
 			made->before.problem = journal_path_text(e.what());
@@ -521,11 +539,20 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 	const auto differs = [&](const node_path& path, const played& was) {
 		return was.any && was.problem.empty() && !was.both && !model_at(after, path).same_as(was);
 	};
+	// The models this file says something about.
+	std::set<node_path> told;
+	for (const auto& [source, path] : controllers) {
+		if (place_of(source)) told.insert(path);
+	}
+	for (const applied_record& one : records) {
+		if (one.result != record_result::other && place_of(one.source)) told.insert(one.at);
+	}
+	const origin made = origin_of(m_source.scan, file.path, unit.place.pointer);
 	if (file.edited) {
 		std::set<std::string> thinned;
 		bool fixed = false;
 		for (const auto& [path, was] : before) {
-			if (!differs(path, was)) continue;
+			if (!differs(path, was) || (made != origin::old && !told.contains(path))) continue;
 			// The nodes of the path this file spells out.
 			struct raw_node
 			{
@@ -618,7 +645,7 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 		if (waits(was.problem)) unit.later = unit.later || file.migrates;
 		if (!differs(path, was)) continue;
 		unit.same = false;
-		if (file.edited) {
+		if (file.edited && (made != origin::made_now || told.contains(path))) {
 			file.plan.left.push_back(std::format("the model at {} played {} and plays {} now. {}", path_text(path), was.text(), model_at(after, path).text(), k_advice));
 		}
 	}

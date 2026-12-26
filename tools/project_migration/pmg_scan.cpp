@@ -826,13 +826,13 @@ namespace
 			}
 			return made;
 		};
-		prj::migration::anim::player_planner planner(finder, [&prepare](const std::string& path) { return prepare(path)->root; },
-			[&migrates](const std::string& path) { return migrates.contains(path); }, false);
+		prj::migration::anim::player_planner planner(finder, { [&prepare](const std::string& path) { return prepare(path)->root; },
+			[&migrates](const std::string& path) { return migrates.contains(path); }, false, result });
 		for (prj::migration::scanned_file& file : result.files) {
 			if (file.kind != file_class::current && file.kind != file_class::outdated) continue;
 			if (!models.contains(file.path)) continue;
 			const auto prepared = prepare(file.path);
-			const prj::migration::anim::file_plan& plan = planner.plan(file.path);
+			const prj::migration::anim::players_plan& plan = planner.plan(file.path);
 			std::string left;
 			for (const std::vector<std::string>* list : { &prepared->left, &plan.left }) {
 				for (const std::string& one : *list) left += (left.empty() ? "" : "; ") + one;
@@ -1002,6 +1002,7 @@ prj::migration::scan_result prj::migration::scan_project(const fs::path& root, c
 	const fs::path project = normalized(root);
 	result.manifest = scan_manifest(project, manifest);
 	if (!manifest) return result;
+	result.manifest.prefab_nesting = manifest->prefab_limits.nesting_depth;
 
 	reference_texts texts;
 	reference_texts materials;

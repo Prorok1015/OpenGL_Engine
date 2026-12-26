@@ -16,8 +16,6 @@ using namespace prj::migration::anim;
 
 namespace
 {
-	// scn::spawn_limits::nesting_depth as it is without a project setting.
-	constexpr std::size_t k_nesting = 16;
 	// Files over files (__parent), and references of a collection to another.
 	constexpr int k_max_parents = 64;
 	// The first version of prefab_desc and world_desc with ids, an array of children and override records.
@@ -561,8 +559,8 @@ bool composer::materialize(const node& from, node& out, const std::shared_ptr<co
 		problem.clear();
 		if (scope_has(scope, file.name)) {
 			problem = std::format("{} is inside itself", file.name);
-		} else if (scope->depth >= k_nesting) {
-			problem = std::format("prefabs are nested deeper than {} there", k_nesting);
+		} else if (scope->depth >= m_nesting) {
+			problem = std::format("prefabs are nested deeper than {} there (project setting prefab_limits.nesting_depth)", m_nesting);
 		} else {
 			made_from = tree_of(file);
 			file_name = file.name;

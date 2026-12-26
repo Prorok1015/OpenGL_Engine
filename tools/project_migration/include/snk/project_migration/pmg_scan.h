@@ -2,6 +2,7 @@
 #include <snk/desc/desc_system.h>
 #include <snk/project_migration/pmg_assets.h>
 #include <snk/project_migration/pmg_geometry_check_cache.h>
+#include <snk/project/prj_manifest.h>
 #include <snk/project/prj_version.h>
 #include <snk/resource/res_asset_meta.h>
 #include <cstddef>
@@ -119,6 +120,8 @@ namespace prj::migration
 		// What the last migration wrote (EPIC-58 2): the engine it ran with and every project step that ever ran.
 		std::string migrated_with;
 		std::vector<std::string> applied_steps;
+		// Its "prefab_limits.nesting_depth", the default without one.
+		std::size_t prefab_nesting = prj::prefab_spawn_limits{}.nesting_depth;
 	};
 
 	struct scan_options

@@ -1,5 +1,6 @@
 #pragma once
 #include <boost/json.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -7,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The part of the engine's prefab expansion (scn_prefab_desc.cpp: deserialize, materialize, apply_records) that decides what a
@@ -122,7 +124,8 @@ namespace prj::migration::anim
 		// A node as it ends up. `path`: the ids from the root of the file.
 		using visitor = std::function<void(const node_path& path, const node& now)>;
 
-		composer(reading how, opener open) : m_how(how), m_open(std::move(open)) {}
+		// `nesting`: prefabs open one inside another, the project's prefab_limits.nesting_depth.
+		composer(reading how, opener open, std::size_t nesting) : m_how(how), m_open(std::move(open)), m_nesting(nesting) {}
 
 		// Every node of a prefab_desc or world_desc object of `file` with all it instantiates. `same`: a node that is nothing but
 		// an instance of such a file is not looked into.
@@ -164,6 +167,7 @@ namespace prj::migration::anim
 
 		reading m_how;
 		opener m_open;
+		std::size_t m_nesting;
 		std::map<std::string, std::shared_ptr<const tree>> m_trees;
 		std::vector<std::string> m_reading;
 		std::vector<applied_record> m_records;
