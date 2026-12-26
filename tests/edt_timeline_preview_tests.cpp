@@ -33,6 +33,7 @@
 #include <boost/json.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -115,7 +116,7 @@ struct preview_fixture : test_util::scene_env
 	// A level with the card's player (the clip moves the card along x) and a crate without one, saved as levels/a.desc.
 	// The world runs scn::timeline unless `timeline` is false; `instance` adds a node instancing a prefab whose node has a
 	// player of its own. The systems are not registered here: the frames are run by hand.
-	void open_level(bool timeline = true, bool instance = false)
+	void open_level(bool timeline = true, bool instance = false, std::string_view card_children = {})
 	{
 		std::ofstream(content / "card.prefab.desc", std::ios::binary) << R"({"__type":"prefab_desc","__version":5,"children":[
 			{"__id":"00000000000000c1","name":"Face","components":{"player":{"__type":"timeline_player_desc","clip":"res://flip.anim.desc"}}}]})";
@@ -129,6 +130,10 @@ struct preview_fixture : test_util::scene_env
 			? R"(,{"__id":"00000000000000a4","name":"Inst","components":{"inst":{"__type":"prefab_desc","__parent":"res://card.prefab.desc"}}})"
 			: "";
 		text.replace(text.find("INSTANCE"), 8, inst);
+		if (!card_children.empty()) {
+			const std::string_view card = R"("name":"Card",)";
+			text.insert(text.find(card) + card.size(), R"("children":[)" + std::string(card_children) + "],");
+		}
 		const res::tag tag = put("lv.desc", text);
 		state.editor_tag = tag;
 		auto handle = rs->require_sync<scn::level_desc>(tag);
@@ -777,6 +782,73 @@ BOOST_AUTO_TEST_CASE(TracksTheNodeHasNothingFor_AreCounted_AndTheOthersPlay)
 	frame(0.0f);
 	BOOST_TEST(held_x(k_card) == 4.0f);
 	BOOST_TEST(live.status_of(1).unbound == 1u);
+}
+
+// A tag of a tag track is read the same from the mirror as from the file: nothing of it depends on where the clip is.
+BOOST_AUTO_TEST_CASE(TagTracks_ReadTheSameFromTheMirrorAsFromTheFile)
+{
+	open_level();
+	const std::string text = R"({"__type":"timeline_desc","duration":1.0,"tracks":[
+		{"target":[],"component":"player","path":"/clip","type":"tag","times":[0.0,0.5,1.0],
+			"tags":["res://flip.anim.desc","marked.anim.desc","engine://shapes/box.geom.desc"]}]})";
+	std::ofstream(content / "refs.anim.desc", std::ios::binary) << text;
+	const std::byte* first = reinterpret_cast<const std::byte*>(text.data());
+	const res::tag mirror{ std::string(edt::k_timeline_mirror_prefix) + "refs.anim.desc" };
+	BOOST_REQUIRE(rs->store_sync(mirror, std::vector<std::byte>(first, first + text.size())));
+
+	const auto from_file = rs->require_sync<scn::timeline_desc>(res::tag::make("refs.anim.desc"));
+	const auto from_mirror = rs->require_sync<scn::timeline_desc>(mirror);
+	BOOST_REQUIRE((from_file.get() != nullptr) == (from_mirror.get() != nullptr));
+	if (from_file.get()) {
+		BOOST_REQUIRE(from_file.get()->tracks.size() == from_mirror.get()->tracks.size());
+		const auto& file_tags = from_file.get()->tracks[0].tags;
+		const auto& mirror_tags = from_mirror.get()->tracks[0].tags;
+		BOOST_REQUIRE(file_tags.size() == mirror_tags.size());
+		for (std::size_t i = 0; i < file_tags.size(); ++i) BOOST_TEST(file_tags[i].view() == mirror_tags[i].view());
+	}
+}
+
+// A report, not a limit: what a new version of a large clip costs, the player bound again (65 bones of 3 tracks of 300 keys).
+BOOST_AUTO_TEST_CASE(ALargeClip_ReportsTheCostOfANewVersion)
+{
+	std::string nodes;
+	std::string tracks;
+	std::string times;
+	std::string values;
+	for (int i = 0; i < 300; ++i) {
+		times += (i ? "," : "") + std::to_string(i / 300.0);
+		values += i ? ",1,1,1" : "1,1,1";
+	}
+	for (int bone = 0; bone < 65; ++bone) {
+		const std::string id = desc::format_node_id(0x1000 + static_cast<std::uint64_t>(bone));
+		nodes += std::string(bone ? "," : "") + R"({"__id":")" + id + R"(","name":"Bone"})";
+		for (const char* path : { "/position", "/scale", "/rotation" }) {
+			const bool quat = std::string_view(path) == "/rotation";
+			std::string held = values;
+			if (quat) {
+				held.clear();
+				for (int i = 0; i < 300; ++i) held += i ? ",1,0,0,0" : "1,0,0,0";
+			}
+			tracks += std::string(tracks.empty() ? "" : ",") + R"({"target":[")" + id + R"("],"component":"transform","path":")" + path
+				+ R"(","type":")" + (quat ? "quat" : "vec3") + R"(","times":[)" + times + R"(],"values":[)" + held + "]}";
+		}
+	}
+	open_level(true, false, nodes);
+	const std::string text = R"({"__type":"timeline_desc","duration":1.0,"tracks":[)" + tracks + "]}";
+	const std::byte* first = reinterpret_cast<const std::byte*>(text.data());
+	const std::vector<std::byte> bytes(first, first + text.size());
+
+	edt::timeline_node_preview live(services, {});
+	BOOST_REQUIRE(live.start(1, k_on_card, bytes, 0.5f) == "");
+	frame(0.0f);
+	BOOST_TEST(live.status_of(1).unbound == 0u);
+	const auto before = std::chrono::steady_clock::now();
+	for (int i = 0; i < 10; ++i) {
+		live.publish(1, bytes);
+		frame(0.0f);
+	}
+	const std::chrono::duration<double, std::milli> spent = std::chrono::steady_clock::now() - before;
+	BOOST_TEST_MESSAGE("timeline preview, a new version of a 65 x 3 x 300 clip: " << spent.count() / 10.0 << " ms");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

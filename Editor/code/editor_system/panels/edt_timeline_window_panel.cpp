@@ -16,6 +16,8 @@ namespace json = boost::json;
 namespace
 {
 	constexpr float k_hit_radius_em = 0.45f;
+	// A version makes the player bind again: during a drag at most this often.
+	constexpr double k_drag_publish_period = 1.0 / 15.0;
 
 	float tick_step(float pixels_per_second, float min_pixels)
 	{
@@ -221,7 +223,10 @@ void edt::timeline_window_panel::follow_preview()
 	timeline_node_preview& preview = *m_preview.preview;
 	const timeline_node_preview::status shown = preview.status_of(id());
 	if (!shown.active) return;
-	if (m_published_generation != m_timeline.generation() && m_preview.bytes) {
+	// A version held back stays due, so the last one arrives, after the release at the latest.
+	const bool due = !ImGui::IsAnyItemActive() || ImGui::GetTime() - m_published_at >= k_drag_publish_period;
+	if (due && m_published_generation != m_timeline.generation() && m_preview.bytes) {
+		m_published_at = ImGui::GetTime();
 		m_published_generation = m_timeline.generation();
 		preview.publish(id(), m_preview.bytes());
 	}

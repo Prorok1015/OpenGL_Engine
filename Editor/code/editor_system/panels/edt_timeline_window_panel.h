@@ -130,6 +130,7 @@ namespace edt
 		snap_port m_snap;
 		preview_port m_preview;
 		std::uint64_t m_published_generation = 0;
+		double m_published_at = 0.0;
 		float m_shown_time = 0.0f;
 		std::optional<key_drag> m_drag;
 		bool m_drag_cancelled = false;
