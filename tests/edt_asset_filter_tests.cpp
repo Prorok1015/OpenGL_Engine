@@ -281,6 +281,20 @@ BOOST_AUTO_TEST_CASE(AnAnimDesc_IsATimeline_OfferedAsAnimation)
 	BOOST_TEST(found->label == "Animation");
 }
 
+BOOST_AUTO_TEST_CASE(ASoundAndItsFiles_AreTwoKinds_EachOfferedOnce)
+{
+	edt::asset_kind_registry kinds;
+	const auto wav = kinds.add({ .id = "sound.wav", .suffix = ".wav", .open = [](edt::editor_context&, const res::tag&) {} });
+	const auto desc = kinds.add({ .id = "sound_desc", .suffix = ".sound.desc", .open = [](edt::editor_context&, const res::tag&) {} });
+	BOOST_TEST(edt::asset_kind_of(&kinds, "sounds/step.sound.desc") == "sound_desc");
+	BOOST_TEST(edt::asset_kind_of(&kinds, "sounds/step.WAV") == "sound");
+	BOOST_TEST(edt::asset_kind_of(nullptr, "sounds/step.ogg") == "sound");
+	const auto offered = ids_of(edt::asset_filter_kinds(&kinds));
+	BOOST_TEST(std::ranges::count(offered, "sound_desc") == 1);
+	BOOST_TEST(std::ranges::count(offered, "sound") == 1);
+	BOOST_TEST(std::ranges::count(offered, "sound.wav") == 0);
+}
+
 BOOST_AUTO_TEST_CASE(OnlyAKindThatOpensIsOffered)
 {
 	edt::asset_kind_registry kinds;
@@ -356,7 +370,8 @@ BOOST_AUTO_TEST_CASE(TheGlslEditorsKinds_AreTheKindShader_AndAreNotOfferedAgain)
 BOOST_AUTO_TEST_CASE(TheFixedKindsAreOfferedOnceEach)
 {
 	const auto offered = ids_of(edt::asset_filter_kinds(nullptr));
-	for (const std::string id : { "prefab", "level", "world", "mesh", "data", "shader_desc", "material_desc", "timeline_desc", "texture",
+	for (const std::string id : { "prefab", "level", "world", "mesh", "data", "shader_desc", "material_desc", "timeline_desc", "sound_desc",
+			"sound", "texture",
 			"model", "shader", "file" }) {
 		BOOST_TEST(std::ranges::count(offered, id) == 1);
 	}
