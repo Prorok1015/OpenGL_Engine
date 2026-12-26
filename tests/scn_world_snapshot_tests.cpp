@@ -13,7 +13,7 @@
 #include <snk/scene/scn_geometry_holds.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include <snk/scene/scn_model.h>
-#include <snk/scene/scn_animation_clip_desc.h>
+#include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_skybox_desc.h>
@@ -99,7 +99,7 @@ namespace snapshot_test
 					"skin":{"__type":"skinning_desc","bone_count":3}},
 					"children":[{"__id":"00000000000000b4","name":"Hand","transform":{"rotation":[0,45,0]},
 						"components":{"bone":{"__type":"bone_desc"}}}]},
-				{"__id":"00000000000000b5","name":"Animator","components":{"controller":{"__type":"animation_controller_desc"}}}
+				{"__id":"00000000000000b5","name":"Animator","components":{"player":{"__type":"timeline_player_desc"}}}
 			]})");
 			const entt::entity root = reg.create();
 			scn::assemble_prefab(*assembler, reg, root, *load<scn::prefab_desc>(tag), "level", tag);
@@ -561,7 +561,7 @@ BOOST_AUTO_TEST_CASE(DescReferencesComeBackThroughTheDescSystem)
 	const auto material_tag = put("plain.material.desc", R"({"__type":"material_desc","queue":"transparent"})");
 	const auto sky_tag = put("sky.desc", R"({"__type":"skybox_desc","material":{"__type":"material_desc","queue":"transparent",
 		"shader":"res://shaders/sky.shader.desc"}})");
-	const auto clip_tag = put("run.clip.desc", R"({"__type":"animation_clip_desc","name":"Run","duration":2.0,"ticks_per_second":30.0,"channels":{}})");
+	const scn::animation_clip_ref run = clip("Run", 2.0f);
 	const auto sky = std::dynamic_pointer_cast<scn::skybox_desc>(require_loaded<desc::desc_base>(sky_tag).get_sync());
 	BOOST_REQUIRE(sky && sky->material.is_valid());
 	BOOST_REQUIRE(desc::is_override_tag(sky->material.get_tag().view()));
@@ -575,9 +575,7 @@ BOOST_AUTO_TEST_CASE(DescReferencesComeBackThroughTheDescSystem)
 	};
 	from.emplace<scn::material_desc_component>(named("Tagged"), scn::material_desc_component{ require_loaded<scn::material_desc>(material_tag), false });
 	from.emplace<scn::material_desc_component>(named("Inline"), scn::material_desc_component{ sky->material, false });
-	scn::animation_collection_component clips;
-	clips.clips.push_back(require_loaded<scn::animation_clip_desc>(clip_tag));
-	from.emplace<scn::animation_collection_component>(named("Animator"), clips);
+	from.emplace<scn::animation_collection_component>(named("Animator"), scn::animation_collection_component{ { run } });
 	scn::prefab_instance instance;
 	instance.source_prefab = tag_of("p.prefab.desc");
 	instance.local_overrides.name = "Root";
@@ -610,7 +608,8 @@ BOOST_AUTO_TEST_CASE(DescReferencesComeBackThroughTheDescSystem)
 
 	const auto& restored_clips = to.get<scn::animation_collection_component>(find_named(to, "Animator")).clips;
 	BOOST_REQUIRE_EQUAL(restored_clips.size(), 1u);
-	BOOST_TEST((restored_clips[0].get_tag() == clip_tag));
+	BOOST_TEST(restored_clips[0].name == "Run");
+	BOOST_TEST((restored_clips[0].timeline.get_tag() == run.timeline.get_tag()));
 
 	const auto& restored_instance = to.get<scn::prefab_instance>(find_named(to, "Instance"));
 	BOOST_TEST((restored_instance.source_prefab == instance.source_prefab));

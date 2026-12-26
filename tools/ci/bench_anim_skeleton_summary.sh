@@ -13,12 +13,10 @@ jq -r '
 	def row($name): "| \($name) | \(.mean | ms) | \(.p50 | ms) | \(.p95 | ms) | \(.max | ms) |";
 	"### Skeleton benchmark (\(.build) build)",
 	"",
-	"\(.copies) copies of \(.bones_per_copy) bones, \(.frames) frames after \(.warmup_frames) warm-up, \(.spawn_rounds) spawns; ms. The controller and the timeline play the same clip in one run; the first frame after a spawn is where the timeline binds.",
+	"\(.copies) copies of \(.bones_per_copy) bones, \(.frames) frames after \(.warmup_frames) warm-up, \(.spawn_rounds) spawns; ms. The first frame after a spawn is where the timeline binds. Runners differ: compare a branch with main on one machine, not with another night.",
 	"",
 	"| | mean | p50 | p95 | max |",
 	"|---|---:|---:|---:|---:|",
-	(.frame_ms | row("controller, frame")),
-	(.timeline.frame_ms | row("timeline, frame")),
-	(.first_frame_ms | row("controller, first frame")),
-	(.timeline.first_frame_ms | row("timeline, first frame"))
+	(.frame_ms | row("frame")),
+	(.first_frame_ms | row("first frame"))
 ' "$report"

@@ -9,12 +9,9 @@
 #include <snk/resource/res_json_body.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
-#include <snk/scene/scn_animation_clip_desc.h>
-#include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_animation_job.h>
 #include <snk/scene/scn_clip_timeline.h>
 #include <snk/scene/scn_component_catalog.h>
-#include <snk/scene/scn_mesh_nodes.hpp>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_player.h>
@@ -36,10 +33,11 @@
 #include <string_view>
 #include <vector>
 
-// Skeleton benchmark of EPIC-83 section 10 (#1472 PR 3b, #1474): N copies of a 64-bone model played two ways in one run,
-// by the skeleton controller (channels found by name) and by a timeline player with the same clip converted as the model
-// import does. Measured for both: the frame of the systems, and the first frame after the copies were made, where the
-// timeline binds. The timeline must not be slower (US-83-C). Everything is loaded through the resource system (memory://).
+// Skeleton benchmark of EPIC-83 section 10 (#1472 PR 3b, #1474): N copies of a 64-bone model, each played by a timeline
+// player with a clip converted as the model import does. Measured: the frame of the systems, and the first frame after the
+// copies were made, where the timeline binds. Everything is loaded through the resource system (memory://).
+// A report without a threshold: the same code gives twice the time on another runner. A change is judged by running it and
+// main in turns on one machine.
 // Disabled by default, like AppEngineNullBackendBench: run it by name, in an optimized build,
 //
 //   unit_tests --run_test=AnimSkeletonBench
@@ -125,33 +123,23 @@ std::uint64_t bone_id(int bone)
 // One clip moving, turning and scaling every bone, keys spread evenly over the clip.
 json::object clip_json()
 {
-	scn::animation_clip_desc clip;
-	clip.name = "Run";
-	clip.duration = clip_ticks;
-	clip.ticks_per_second = ticks_per_second;
+	json::object channels;
 	for (int bone = 0; bone < bones_per_copy; ++bone) {
-		scn::animation_node channel;
+		json::array position;
+		json::array rotation;
+		json::array scale;
 		for (int key = 0; key < keys_per_channel; ++key) {
 			const float time = clip_ticks * static_cast<float>(key) / static_cast<float>(keys_per_channel - 1);
 			const float phase = static_cast<float>(key + bone) * 0.3f;
-			channel.pos_keys.push_back({ glm::vec3{ std::sin(phase), 0.5f, std::cos(phase) }, time });
-			channel.rotate_keys.push_back({ glm::angleAxis(phase, glm::normalize(glm::vec3{ 0.3f, 1.0f, 0.2f })), time });
-			channel.scale_keys.push_back({ glm::vec3{ 1.0f + 0.1f * std::sin(phase) }, time });
+			const glm::quat turn = glm::angleAxis(phase, glm::normalize(glm::vec3{ 0.3f, 1.0f, 0.2f }));
+			const float size = 1.0f + 0.1f * std::sin(phase);
+			position.push_back(json::object{ { "value", { std::sin(phase), 0.5f, std::cos(phase) } }, { "time", time } });
+			rotation.push_back(json::object{ { "value", { turn.w, turn.x, turn.y, turn.z } }, { "time", time } });
+			scale.push_back(json::object{ { "value", { size, size, size } }, { "time", time } });
 		}
-		clip.channels[bone_name(bone)] = std::move(channel);
+		channels[bone_name(bone)] = json::object{ { "position", std::move(position) }, { "rotation", std::move(rotation) }, { "scale", std::move(scale) } };
 	}
-	json::object out;
-	clip.serialize(out);
-	out["__type"] = "animation_clip_desc";
-	return out;
-}
-
-std::string clip_collection_json()
-{
-	json::object collection;
-	collection["__type"] = "animation_collection_desc";
-	collection["clips"] = json::array{ clip_json() };
-	return json::serialize(collection);
+	return { { "name", "Run" }, { "duration", clip_ticks }, { "ticks_per_second", ticks_per_second }, { "channels", std::move(channels) } };
 }
 
 std::string clip_timeline_json()
@@ -169,16 +157,8 @@ std::string clip_timeline_json()
 	return std::string(reinterpret_cast<const char*>(file.data()), file.size());
 }
 
-enum class skeleton_path { controller, timeline };
-
-std::vector<std::string> systems_of(skeleton_path path)
-{
-	if (path == skeleton_path::controller) {
-		return { "scn::animation_controller_update", "scn::animation_system_node", "scn::depth_system", "scn::transform_system",
-			"scn::animation_system_matrix" };
-	}
-	return { "scn::timeline", "scn::timeline_trs", "scn::depth_system", "scn::transform_system", "scn::animation_system_matrix" };
-}
+const std::vector<std::string> k_systems{ "scn::timeline", "scn::timeline_trs", "scn::depth_system", "scn::transform_system",
+	"scn::animation_system_matrix" };
 
 json::object json_of(const summary& values)
 {
@@ -190,37 +170,22 @@ json::array json_of(const std::vector<std::string>& names)
 	return json::array(names.begin(), names.end());
 }
 
-bool same_pose(const std::vector<glm::mat4>& a, const std::vector<glm::mat4>& b)
-{
-	constexpr float tolerance = 1e-2f;
-	if (a.size() != b.size()) return false;
-	for (std::size_t bone = 0; bone < a.size(); ++bone) {
-		for (glm::length_t column = 0; column < 4; ++column) {
-			for (glm::length_t row = 0; row < 4; ++row) {
-				if (std::fabs(a[bone][column][row] - b[bone][column][row]) > tolerance) return false;
-			}
-		}
-	}
-	return true;
-}
-
 struct bench_content
 {
-	std::shared_ptr<scn::animation_collection_desc> collection;
 	res::tag timeline;
 	scn::timeline_services services;
 	ecs::system_factory* systems = nullptr;
 };
 
-// Copies of the model in a world of their own, played one of the two ways.
+// Copies of the model in a world of their own.
 class skeleton_world
 {
 public:
-	skeleton_world(skeleton_path path, std::size_t copies, const bench_content& content)
-		: m_path(path), m_level("bench", nullptr)
+	skeleton_world(std::size_t copies, const bench_content& content)
+		: m_level("bench", nullptr)
 	{
 		auto& world = m_level.create_context("w", 0);
-		m_level.add_systems(world, systems_of(path), *content.systems);
+		m_level.add_systems(world, k_systems, *content.systems);
 		m_reg = &world.state();
 		scn::node_index::get(*m_reg);
 		scn::attach_timeline_services(*m_reg, content.services);
@@ -265,29 +230,14 @@ private:
 			const entt::entity e = node(parent, { id, bone_id(bone) });
 			bones[static_cast<std::size_t>(bone)] = e;
 			m_reg->emplace<scn::bone_component>(e, scn::bone_component{ glm::mat4(1.0f), bone });
-			if (m_path == skeleton_path::controller) {
-				m_reg->emplace<scn::animated_node_component>(e, scn::animated_node_component{ bone_name(bone) });
-			}
 		}
-		if (m_path == skeleton_path::controller) {
-			scn::animation_collection_component clips;
-			clips.clips = content.collection->clips;
-			m_reg->emplace<scn::animation_collection_component>(root, std::move(clips));
-			auto& controller = m_reg->emplace<scn::animation_controller_component>(root);
-			controller.current_animation = "Run";
-			controller.duration = clip_ticks;
-			controller.ticks_per_second = ticks_per_second;
-			controller.playing = true;
-		} else {
-			BOOST_REQUIRE(scn::play_timeline(*m_reg, root, content.timeline));
-		}
+		BOOST_REQUIRE(scn::play_timeline(*m_reg, root, content.timeline));
 		m_reg->emplace<scn::bone_matrices_component>(root).matrices.resize(bones_per_copy, glm::mat4(1.0f));
 		m_reg->ctx().emplace<ecs::event<scn::hierarchy_updated>>().emit(root);
 		m_reg->ctx().emplace<ecs::event<scn::transform_updated>>().emit(root);
 		return root;
 	}
 
-	skeleton_path m_path;
 	scn::context_set m_level;
 	entt::registry* m_reg = nullptr;
 	std::vector<entt::entity> m_roots;
@@ -301,7 +251,6 @@ struct skeleton_bench_fixture : test_util::scene_env
 		scn::init_animation_system(systems);
 		scn::init_timeline_system(systems);
 		scn::register_engine_components(catalog);
-		content.collection = load<scn::animation_collection_desc>(put("bench_skeleton.desc", clip_collection_json()));
 		content.timeline = put("bench_skeleton.anim.desc", clip_timeline_json());
 		// Held for the whole run: a timeline nobody holds would load again for each world.
 		timeline = require_loaded<scn::timeline_desc>(content.timeline);
@@ -325,63 +274,43 @@ BOOST_AUTO_TEST_CASE(SkeletonSystemsOnCopiesOfA64BoneModel, * tt::disabled())
 	const std::size_t copies = copies_to_make();
 	BOOST_REQUIRE(timeline.is_ready());
 
-	std::vector<double> controller_ms;
-	std::vector<double> timeline_ms;
-	controller_ms.reserve(measured_frames);
-	timeline_ms.reserve(measured_frames);
+	std::vector<double> frame_ms;
+	frame_ms.reserve(measured_frames);
 	{
-		skeleton_world by_controller(skeleton_path::controller, copies, content);
-		skeleton_world by_timeline(skeleton_path::timeline, copies, content);
+		skeleton_world world(copies, content);
 		for (int frame = 0; frame < warmup_frames + measured_frames; ++frame) {
-			// The two take turns in going first, so neither always finds the caches the other left.
-			const bool controller_first = frame % 2 == 0;
-			double controller = controller_first ? by_controller.frame_ms() : 0.0;
-			const double timeline_frame = by_timeline.frame_ms();
-			if (!controller_first) controller = by_controller.frame_ms();
+			const double spent = world.frame_ms();
 			if (frame == 0) {
-				// The same clip in the same pose: both did the whole work.
-				BOOST_TEST(same_pose(by_controller.last_pose(), by_timeline.last_pose()));
-				BOOST_TEST(std::ranges::any_of(by_timeline.last_pose(), [](const glm::mat4& m) { return m != glm::mat4(1.0f); }));
+				BOOST_TEST(std::ranges::any_of(world.last_pose(), [](const glm::mat4& m) { return m != glm::mat4(1.0f); }));
 			}
-			if (frame >= warmup_frames) {
-				controller_ms.push_back(controller);
-				timeline_ms.push_back(timeline_frame);
-			}
+			if (frame >= warmup_frames) frame_ms.push_back(spent);
 		}
 	}
 
-	std::vector<double> controller_first_ms;
-	std::vector<double> timeline_first_ms;
+	std::vector<double> first_frame_ms;
 	for (int round = 0; round < spawn_rounds; ++round) {
-		controller_first_ms.push_back(skeleton_world(skeleton_path::controller, copies, content).frame_ms());
-		timeline_first_ms.push_back(skeleton_world(skeleton_path::timeline, copies, content).frame_ms());
+		first_frame_ms.push_back(skeleton_world(copies, content).frame_ms());
 	}
 
-	const summary controller = summarize(controller_ms);
-	const summary by_timeline = summarize(timeline_ms);
-	const summary controller_first = summarize(controller_first_ms);
-	const summary timeline_first = summarize(timeline_first_ms);
+	const summary frame = summarize(frame_ms);
+	const summary first_frame = summarize(first_frame_ms);
 	egLOG_INFO("bench", "skeleton, {} copies of {} bones, {} frames after {} warm-up, {} spawns (ms)",
 		copies, bones_per_copy, measured_frames, warmup_frames, spawn_rounds);
 	egLOG_INFO("bench", "{:<26} {:>9} {:>9} {:>9} {:>9}", "", "mean", "p50", "p95", "max");
 	const auto log_row = [](std::string_view name, const summary& row) {
 		egLOG_INFO("bench", "{:<26} {:>9.4f} {:>9.4f} {:>9.4f} {:>9.4f}", name, row.mean, row.p50, row.p95, row.max);
 	};
-	log_row("controller, frame", controller);
-	log_row("timeline, frame", by_timeline);
-	log_row("controller, first frame", controller_first);
-	log_row("timeline, first frame", timeline_first);
+	log_row("frame", frame);
+	log_row("first frame", first_frame);
 
 #ifdef NDEBUG
 	constexpr std::string_view build_type = "optimized";
 #else
 	constexpr std::string_view build_type = "unoptimized";
 #endif
-	// `systems` and `frame_ms` are the controller's, under the names they had before the timeline was measured: the nights
-	// stay comparable.
 	const json::object report{
 		{ "bench", "anim_skeleton" },
-		{ "systems", json_of(systems_of(skeleton_path::controller)) },
+		{ "systems", json_of(k_systems) },
 		{ "build", build_type },
 		{ "copies", copies },
 		{ "bones_per_copy", bones_per_copy },
@@ -389,12 +318,8 @@ BOOST_AUTO_TEST_CASE(SkeletonSystemsOnCopiesOfA64BoneModel, * tt::disabled())
 		{ "warmup_frames", warmup_frames },
 		{ "frames", measured_frames },
 		{ "spawn_rounds", spawn_rounds },
-		{ "frame_ms", json_of(controller) },
-		{ "first_frame_ms", json_of(controller_first) },
-		{ "timeline", json::object{
-			{ "systems", json_of(systems_of(skeleton_path::timeline)) },
-			{ "frame_ms", json_of(by_timeline) },
-			{ "first_frame_ms", json_of(timeline_first) } } } };
+		{ "frame_ms", json_of(frame) },
+		{ "first_frame_ms", json_of(first_frame) } };
 
 	const std::string path_env = env_value("SNK_BENCH_JSON");
 	const std::string path = path_env.empty() ? "bench_anim_skeleton.json" : path_env;

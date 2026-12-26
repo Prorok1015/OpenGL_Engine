@@ -2,6 +2,7 @@
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/desc/desc_describe_ops.h>
 #include <snk/common/logger/engine_log.h>
+#include <entt/entity/registry.hpp>
 #include <cstddef>
 #include <string>
 #include <utility>

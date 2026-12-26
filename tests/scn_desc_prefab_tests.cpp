@@ -4,7 +4,6 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_mesh_node_desc.h>
 #include <snk/scene/scn_object_desc.h>
-#include <snk/scene/scn_animation_clip_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_bone_desc.h>
 #include <snk/scene/scn_skinning_desc.h>
@@ -89,35 +88,6 @@ BOOST_AUTO_TEST_CASE(MeshNodeDesc_MeshViewCorrect)
 	BOOST_TEST(mc.mesh.ind_end == 32u);
 }
 
-// ---- animation_clip_desc ----
-
-BOOST_AUTO_TEST_CASE(AnimationClipDesc_TypeConstant)
-{
-	BOOST_TEST(scn::animation_clip_desc::__type == "animation_clip_desc");
-}
-
-BOOST_AUTO_TEST_CASE(AnimationClipDesc_SerializeDeserialize)
-{
-	scn::animation_clip_desc desc;
-	desc.name = "Walk";
-	desc.duration = 30.f;
-	desc.ticks_per_second = 30.f;
-
-	scn::animation_node node;
-	node.pos_keys.push_back({ glm::vec3{0, 0, 0}, 0.f });
-	node.pos_keys.push_back({ glm::vec3{1, 0, 0}, 1.f });
-	node.rotate_keys.push_back({ glm::quat{1, 0, 0, 0}, 0.f });
-	node.scale_keys.push_back({ glm::vec3{1, 1, 1}, 0.f });
-	desc.channels["Bone_Hip"] = std::move(node);
-
-	json::object data;
-	desc.serialize(data);
-
-	BOOST_TEST(json::value_to<std::string>(data.at("name")) == "Walk");
-	BOOST_TEST(data.at("duration").to_number<double>() == 30.0);
-	BOOST_TEST(data.at("channels").as_object().contains("Bone_Hip"));
-}
-
 // ---- animation_collection_desc ----
 
 BOOST_AUTO_TEST_CASE(AnimationCollectionDesc_TypeConstant)
@@ -127,8 +97,6 @@ BOOST_AUTO_TEST_CASE(AnimationCollectionDesc_TypeConstant)
 
 BOOST_AUTO_TEST_CASE(AnimationClipsComponent_FindByName)
 {
-	// Can't easily test with res_handle without a full desc_system,
-	// so we test the find logic structurally
 	scn::animation_collection_component comp;
 	// Component with no clips
 	BOOST_TEST(comp.find("Walk") == nullptr);

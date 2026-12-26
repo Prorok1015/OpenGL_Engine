@@ -23,7 +23,7 @@ BOOST_FIXTURE_TEST_CASE(CopyToAcrossMismatchedHandwrittenTypesDoesNotCorrupt, te
 {
 	constexpr std::string_view types[] = {
 		"directional_light_desc", "camera_desc", "anchor_desc", "object_desc", "bone_desc",
-		"animation_controller_desc", "animated_node_desc", "skinning_desc",
+		"animation_collection_desc", "animated_node_desc", "skinning_desc",
 	};
 	for (const auto from : types) {
 		for (const auto to : types) {
@@ -38,15 +38,15 @@ BOOST_FIXTURE_TEST_CASE(CopyToAcrossMismatchedHandwrittenTypesDoesNotCorrupt, te
 
 BOOST_FIXTURE_TEST_CASE(CopyToAcrossMismatchedTypesLeavesUnrelatedFieldsAlone, test_util::scene_env)
 {
-	auto controller = std::dynamic_pointer_cast<scn::animation_controller_desc>(descs->create_instance("animation_controller_desc", res::tag{}));
+	auto camera = std::dynamic_pointer_cast<scn::camera_desc>(descs->create_instance("camera_desc", res::tag{}));
 	auto light = std::dynamic_pointer_cast<scn::directional_light_desc>(descs->create_instance("directional_light_desc", res::tag{}));
 	auto skinning = std::dynamic_pointer_cast<scn::skinning_desc>(descs->create_instance("skinning_desc", res::tag{}));
 	auto bone = std::dynamic_pointer_cast<scn::bone_desc>(descs->create_instance("bone_desc", res::tag{}));
-	BOOST_REQUIRE(controller && light && skinning && bone);
+	BOOST_REQUIRE(camera && light && skinning && bone);
 
-	controller->speed = 3.0f;
+	camera->fov = 3.0f;
 	const glm::vec4 before = light->diffuse;
-	controller->copy_to(*light);
+	camera->copy_to(*light);
 	BOOST_TEST((light->diffuse == before));
 
 	skinning->bone_count = 12;
