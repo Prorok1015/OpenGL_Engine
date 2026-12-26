@@ -1,14 +1,15 @@
 {
-    "__type": "string_table_desc",
-    "__version": 1,
-    "language": "en",
-    "strings": {
-        "language.cards": {
-            "one": "{count} card",
-            "other": "{count} cards"
+    "__type" : "string_table_desc",
+    "__version" : 1,
+    "language" : "en",
+    "strings" : {
+        "language.cards" : {
+            "one" : "{count} card",
+            "other" : "{count} cards"
         },
-        "language.next": "Another number",
-        "language.switch": "Русский",
-        "language.title": "Two languages"
-    }
+        "language.next" : "Another number",
+        "language.switch" : "Русский",
+        "language.title" : "Two languages"
+    },
+    "notes" : {}
 }
