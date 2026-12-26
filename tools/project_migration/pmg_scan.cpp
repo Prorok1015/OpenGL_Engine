@@ -285,7 +285,7 @@ namespace
 
 	// `materials`: the text of every outdated desc with a material_desc at version 1, kept until the asset index exists:
 	// whether the type step refuses its stages may depend on the ID of its parent (mark_material_stages). `models`: of every
-	// desc with a clip collection or an animation controller, for mark_anim_clips.
+	// desc with a clip collection, an animation controller or override records, for mark_anim_clips.
 	void scan_desc(prj::migration::scanned_file& file, const fs::path& project, const fs::path& path, const type_source& descs,
 		std::uintmax_t max_bytes, prj::migration::geometry_check_cache* checks, reference_texts& texts, reference_texts& materials,
 		reference_texts& models)
@@ -301,8 +301,9 @@ namespace
 			file.geometry_left = checks ? checks->problem(file.path, text, check) : check();
 			file.geometry_arrays = file.geometry_left.empty();
 		}
+		// A record names a component by its key, so a level may change a controller without the word.
 		if ((file.kind == file_class::current || file.kind == file_class::outdated) && (text.find("animation_collection_desc") != std::string::npos
-			|| text.find("animation_controller_desc") != std::string::npos)) {
+			|| text.find("animation_controller_desc") != std::string::npos || text.find("\"overrides\"") != std::string::npos)) {
 			models.emplace(file.path, text);
 		}
 		if (file.kind == file_class::outdated && holds_material_v1(file)) materials.emplace(file.path, text);
@@ -803,6 +804,10 @@ namespace
 			if (!read.error.empty() || !read.exists) throw std::runtime_error(read.error.empty() ? file + " is gone" : read.error);
 			return std::move(read.text);
 		});
+		std::set<std::string> migrates;
+		for (const prj::migration::scanned_file& file : result.files) {
+			if ((file.kind == file_class::current || file.kind == file_class::outdated) && assets.assets().contains(file.path)) migrates.insert(file.path);
+		}
 		for (prj::migration::scanned_file& file : result.files) {
 			if (file.kind != file_class::current && file.kind != file_class::outdated) continue;
 			const auto text = models.find(file.path);
@@ -810,9 +815,12 @@ namespace
 			boost::system::error_code error;
 			const json::value root = parse_desc_json(without_bom(text->second), error);
 			if (error || !root.is_object()) continue;
-			prj::migration::anim_clips_state clips = prj::migration::anim_clips_of(root.as_object(), finder);
-			file.inline_clips = clips.convertible;
-			file.clips_left = std::move(clips.left);
+			prj::migration::anim_clips_state clips = prj::migration::anim_clips_of(root.as_object(), file.path, finder,
+				[&migrates](const std::string& path) { return migrates.contains(path); });
+			const bool covered = !migrates.contains(file.path);
+			file.inline_clips = clips.convertible && !covered;
+			if (covered && clips.convertible) file.clips_left = "its animation is not migrated: a file of a higher content root covers it";
+			else file.clips_left = std::move(clips.left);
 		}
 	}
 

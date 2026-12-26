@@ -81,10 +81,12 @@ namespace prj::migration
 			return tag_of(value).string();
 		}
 
-		// The project has the file (a migration may change it); otherwise read() takes it from a read-only layer.
-		bool in_project(const res::tag& tag) const
+		// The file of the project a tag names (a migration may change it); none when read() takes it from a read-only layer.
+		std::optional<std::string> project_path(const res::tag& tag) const
 		{
-			return tag.protocol() == res::tag::default_protocol() && m_project.contains(key_of(tag.relative()));
+			if (tag.protocol() != res::tag::default_protocol()) return std::nullopt;
+			const auto found = m_project.find(key_of(tag.relative()));
+			return found == m_project.end() ? std::nullopt : std::optional{ found->second };
 		}
 
 		boost::json::object read(const res::tag& tag) const

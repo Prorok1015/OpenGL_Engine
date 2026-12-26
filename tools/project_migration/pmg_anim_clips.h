@@ -1,6 +1,7 @@
 #pragma once
 #include <snk/project_migration/pmg_project_steps.h>
 #include <boost/json/object.hpp>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -26,8 +27,10 @@ namespace prj::migration
 	};
 
 	// Reads both forms of animation_collection_desc: a clip as an element (version 1) or under "inline" (version 2).
-	// `finder`: a controller of an instance names a clip of the prefab it instantiates.
-	anim_clips_state anim_clips_of(const boost::json::object& root, const desc_finder& finder);
+	// Of the file at `path`. `finder`: an instance names a clip of the prefab it instantiates. `migrates`: whether the step works
+	// on a file of the project, so what the step will find there is known before it runs.
+	anim_clips_state anim_clips_of(const boost::json::object& root, const std::string& path, const desc_finder& finder,
+		const std::function<bool(const std::string&)>& migrates);
 
 	bool anim_clips_needed(const scan_result& scan);
 	void anim_clips_apply(project_step_context& context);
