@@ -77,6 +77,8 @@ namespace
 		// The controllers and the records of one.
 		std::vector<const json::value*> controllers;
 		std::vector<const json::value*> controller_records;
+		// The records that change a clip of a collection by its place in the list of version 1.
+		std::vector<const json::value*> clip_records;
 		bool names_controller = false;
 
 		void read(const json::value& value, const std::string& pointer, bool in_components, bool in_unit, int depth)
@@ -96,6 +98,7 @@ namespace
 				names_controller = true;
 				controller_records.push_back(&value);
 			}
+			if (text_in(*object, "component") == k_collection_type && changes_old_clips(*object)) clip_records.push_back(&value);
 			if (!in_unit && !in_components && (type == "prefab_desc" || type == "world_desc")) {
 				units.push_back({ pointer, object });
 				in_unit = true;
@@ -180,6 +183,11 @@ namespace
 	std::string record_left(std::string_view pointer, std::string_view why)
 	{
 		return std::format("the change of an animation controller at {} stays as it is and does nothing: {}. {}", pointer, why, k_advice);
+	}
+
+	std::string clip_record_left(std::string_view pointer)
+	{
+		return std::format("the change of a clip at {} stays as it is and does nothing: choose the clip again in the Inspector", pointer);
 	}
 
 	// The key of a component whose key a JSON pointer escapes.
@@ -351,6 +359,10 @@ void player_planner::work_out(entry& file)
 		work_out(below);
 		file.of_controllers = file.of_controllers || below.of_controllers;
 	}
+	// Whatever the record reaches, a controller or not: nothing brings it back.
+	for (const json::value* record : index.clip_records) {
+		if (file.migrates) file.plan.left.push_back(clip_record_left(index.places.at(record).pointer));
+	}
 	if (!file.of_controllers) {
 		file.same = true;
 		file.at = entry::state::done;
@@ -364,12 +376,14 @@ void player_planner::work_out(entry& file)
 		file.after.root = file.edited->if_object();
 	}
 	file.same = true;
+	const std::vector<std::string> said = file.plan.left;
 	for (const unit_place& place : index.units) {
 		unit_of_file unit{ index, place };
 		try {
 			work_out(file, unit);
 		} catch (const too_many_nodes& e) {
 			file.plan = {};
+			file.plan.left = said;
 			file.plan.left.push_back(std::format("its animation is not migrated: {}", e.what()));
 			file.edited = nullptr;
 			file.after.root = file.before.root;
@@ -499,7 +513,8 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 			const json::object& record = one.source->as_object();
 			const bool named_so = text_in(record, "component") == k_controller_type;
 			if (one.result == record_result::old_clips) {
-				left.emplace(at->order, std::format("the change of a clip at {} stays as it is and does nothing: choose the clip again in the Inspector", at->pointer));
+				// One that names the type is said for the whole file.
+				if (text_in(record, "component") != k_collection_type) left.emplace(at->order, clip_record_left(at->pointer));
 				continue;
 			}
 			if (one.result == record_result::no_component || one.result == record_result::no_node) {
