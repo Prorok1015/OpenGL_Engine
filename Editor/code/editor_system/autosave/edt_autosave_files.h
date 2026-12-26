@@ -121,8 +121,8 @@ namespace edt
 	std::string remove_autosave_files(const std::filesystem::path& cache_root, std::string_view file);
 	// The same, but nullopt and nothing done while another thread holds the record: the main thread does not wait.
 	std::optional<std::string> try_remove_autosave_files(const std::filesystem::path& cache_root, std::string_view file);
-	// The removal to run on another thread after whoever holds the record. It does nothing when a write of the record
-	// has started since this call.
+	// The removal to run on another thread after whoever holds the record. It does nothing once a write of the record
+	// that started after this call has committed.
 	std::function<std::string()> deferred_autosave_removal(const std::filesystem::path& cache_root, std::string_view file);
 	// Writes one small file (session.json) the same way. Empty on success, else why not; never throws. Any thread.
 	std::string write_autosave_file(const std::filesystem::path& cache_root, std::string_view file, std::string_view text);

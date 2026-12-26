@@ -304,8 +304,17 @@ void edt::autosave_component::discard(tracked& record)
 		record.remove_after = true;
 		return;
 	}
-	remove_files(record.root, record.disk_file);
 	record.on_disk = false;
+	// A document closed and opened again writes the same record, which is the newer one's by now.
+	if (!is_held(record.root, record.disk_file)) remove_files(record.root, record.disk_file);
+}
+
+bool edt::autosave_component::is_held(const fs::path& root, const std::string& file) const
+{
+	return std::ranges::any_of(m_tracked, [&](const auto& entry) {
+		const tracked& other = entry.second;
+		return other.on_disk && other.root == root && other.disk_file == file;
+	});
 }
 
 void edt::autosave_component::forget(document_id id)
@@ -469,13 +478,18 @@ void edt::autosave_component::end_session() noexcept
 	}
 }
 
-void edt::autosave_component::adopt(document_id id, std::uint64_t generation)
+void edt::autosave_component::adopt(document_id id, std::uint64_t generation, const std::string& adopted)
 {
 	document* doc = nullptr;
 	m_ports.documents.for_each([&doc, id](document& open) {
 		if (open.id() == id) doc = &open;
 	});
-	if (!doc || m_root.empty() || m_session_root != m_root) return;
+	if (m_root.empty() || m_session_root != m_root) return;
+	if (!doc) {
+		// Closed while its record was on the way: left there it would be offered again after a crash.
+		if (!is_held(m_root, adopted)) remove_files(m_root, adopted);
+		return;
+	}
 	tracked& record = m_tracked[id];
 	std::string file = autosave_file_of(m_session, doc->kind(), doc->source());
 	if (record.on_disk && !record.in_flight && record.disk_file != file) discard(record);
