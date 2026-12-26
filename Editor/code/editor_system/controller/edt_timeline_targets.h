@@ -1,0 +1,39 @@
+#pragma once
+#include "edt_timeline_edit.h"
+#include <snk/scene/scn_timeline_desc.h>
+#include <boost/json/value.hpp>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace edt
+{
+	struct editor_services;
+
+	// What "+ Track" offers (#1991, EPIC-83 US-83-E): the fields of a node and of the nodes under it that a timeline
+	// binds, by the rule of the bind itself (scn::check_timeline_field), each with the value the live world holds now.
+	struct timeline_target_field
+	{
+		std::string component;
+		std::string path;
+		std::string label;
+		scn::timeline_value_type type = scn::timeline_value_type::float_;
+		// What a first key of the track holds.
+		boost::json::value value;
+		// Why it cannot be added; empty: it can.
+		std::string refused;
+	};
+
+	struct timeline_target_node
+	{
+		// Node ids from the root down; empty: the root itself.
+		std::vector<std::string> target;
+		std::string name;
+		std::vector<timeline_target_field> fields;
+	};
+
+	// The node at `path` of the live world `world` and everything under it; a field `clip` has a track for already is
+	// refused. Empty: no such node.
+	std::vector<timeline_target_node> timeline_targets(const editor_services& services, const std::string& world,
+		const std::vector<std::uint64_t>& path, const scn::timeline_desc& clip);
+}

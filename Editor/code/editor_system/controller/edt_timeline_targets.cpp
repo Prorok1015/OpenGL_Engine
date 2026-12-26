@@ -1,0 +1,171 @@
+#include "edt_timeline_targets.h"
+#include <snk/desc/desc_float_text.h>
+#include <snk/desc/desc_json_ops.h>
+#include <snk/desc/desc_node_id.h>
+#include <snk/desc/desc_schema_ops.h>
+#include <snk/desc/desc_system.h>
+#include <snk/editor/edt_editor_services.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_material_params_override.h>
+#include <snk/scene/scn_model.h>
+#include <snk/scene/scn_timeline_fields.h>
+#include <boost/json.hpp>
+#include <entt/entt.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <optional>
+
+namespace json = boost::json;
+
+namespace
+{
+	constexpr int k_depth_of_structures = 4;
+
+	std::optional<scn::timeline_value_type> type_of(desc::field_kind kind)
+	{
+		using scn::timeline_value_type;
+		switch (kind) {
+		case desc::field_kind::f32: return timeline_value_type::float_;
+		case desc::field_kind::vec2: return timeline_value_type::vec2;
+		case desc::field_kind::vec3: return timeline_value_type::vec3;
+		case desc::field_kind::vec4: return timeline_value_type::vec4;
+		case desc::field_kind::color: return timeline_value_type::color;
+		case desc::field_kind::quat: return timeline_value_type::quat;
+		case desc::field_kind::boolean: return timeline_value_type::bool_;
+		case desc::field_kind::enumeration: return timeline_value_type::enum_;
+		case desc::field_kind::res_tag:
+		case desc::field_kind::desc_ref: return timeline_value_type::tag;
+		default: return std::nullopt;
+		}
+	}
+
+	json::array numbers(std::initializer_list<float> values)
+	{
+		json::array out;
+		for (const float value : values) out.push_back(desc::float_json_number(value));
+		return out;
+	}
+
+	void add_transform(const entt::registry& reg, entt::entity entity, std::vector<edt::timeline_target_field>& out)
+	{
+		const auto* local = reg.try_get<scn::local_transform>(entity);
+		if (!local) return;
+		const glm::mat4& m = local->local;
+		const glm::vec3 position{ m[3] };
+		const glm::vec3 scale{ glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])), glm::length(glm::vec3(m[2])) };
+		glm::quat rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+		if (scale.x > 0.0f && scale.y > 0.0f && scale.z > 0.0f) {
+			rotation = glm::quat_cast(glm::mat3(glm::vec3(m[0]) / scale.x, glm::vec3(m[1]) / scale.y, glm::vec3(m[2]) / scale.z));
+		}
+		using scn::timeline_value_type;
+		out.push_back({ "transform", "/position", "Position", timeline_value_type::vec3, numbers({ position.x, position.y, position.z }), {} });
+		out.push_back({ "transform", "/rotation", "Rotation", timeline_value_type::quat, numbers({ rotation.w, rotation.x, rotation.y, rotation.z }), {} });
+		out.push_back({ "transform", "/scale", "Scale", timeline_value_type::vec3, numbers({ scale.x, scale.y, scale.z }), {} });
+	}
+
+	void add_material(const entt::registry& reg, entt::entity entity, std::vector<edt::timeline_target_field>& out)
+	{
+		if (!reg.all_of<scn::material_desc_component>(entity)) return;
+		std::string refused;
+		if (const auto* layout = reg.ctx().find<scn::material_params_layout>(); layout && layout->state && !layout->state->phong) {
+			refused = "the world's materials are made by a module's material compiler";
+		}
+		const auto* own = reg.try_get<scn::material_params_override>(entity);
+		for (const char* name : { "albedo", "emissive", "shininess", "alpha_cutoff" }) {
+			const std::string path = std::string("/uniforms/") + name;
+			const std::optional<scn::material_param_slot> param = scn::material_param_of(path);
+			if (!param) continue;
+			// The object's own value when it has one; else a neutral one, the material's own is not read here.
+			glm::vec4 held = std::string_view(name) == "albedo" ? glm::vec4(1.0f) : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+			if (std::string_view(name) == "shininess") held = glm::vec4(32.0f);
+			if (std::string_view(name) == "alpha_cutoff") held = glm::vec4(0.0f);
+			if (own && (own->mask & (1u << param->slot))) held = own->values[param->slot];
+			json::value value = param->type == scn::timeline_value_type::color
+				? json::value(numbers({ held.r, held.g, held.b, held.a }))
+				: json::value(desc::float_json_number(held.x));
+			out.push_back({ "material", path, std::string("Material ") + name, param->type, std::move(value), refused });
+		}
+	}
+
+	struct component_walk
+	{
+		const scn::component_catalog& catalog;
+		const desc::desc_system& descs;
+		const std::string& component;
+		const json::object& values;
+		std::vector<edt::timeline_target_field>& out;
+
+		void fields(const desc::type_schema& schema, const std::string& prefix, const std::string& label, int depth)
+		{
+			for (const desc::field_schema& field : schema.fields) {
+				if (field.editor_hidden) continue;
+				const std::string pointer = prefix + field.key;
+				const std::string shown = label + (label.empty() ? "" : " / ") + field.name;
+				if (field.kind == desc::field_kind::structure && depth < k_depth_of_structures) {
+					if (const desc::type_schema* inner = descs.find_schema(field.ref_type)) fields(*inner, pointer, shown, depth + 1);
+					continue;
+				}
+				const std::optional<scn::timeline_value_type> type = type_of(field.kind);
+				if (!type) continue;
+				const scn::timeline_field checked = scn::check_timeline_field(&catalog, component, pointer, *type, true);
+				const json::value* held = desc::json_pointer_get(json::value(values), pointer);
+				json::value value = held ? *held : field.default_value;
+				std::string refused = checked.reason;
+				if (refused.empty() && (value.is_null() || (value.is_string() && value.get_string().empty()))) {
+					refused = "it has no value to start a track with";
+				}
+				out.push_back({ component, pointer, shown, *type, std::move(value), std::move(refused) });
+			}
+		}
+	};
+}
+
+std::vector<edt::timeline_target_node> edt::timeline_targets(const editor_services& services, const std::string& world,
+	const std::vector<std::uint64_t>& path, const scn::timeline_desc& clip)
+{
+	std::vector<timeline_target_node> out;
+	scn::context_set* level = services.level_set();
+	const auto contexts = services.ctx_manager.lock();
+	const desc::desc_system* descs = services.descs();
+	if (!level || !contexts || !descs || path.empty() || !level->has(world)) return out;
+	const entt::registry& reg = level->get(world).state();
+	const scn::component_catalog& catalog = contexts->game_layer()->catalog();
+
+	const auto view = reg.view<const scn::node_id_component>();
+	std::vector<std::pair<std::vector<std::uint64_t>, entt::entity>> nodes;
+	for (const entt::entity entity : view) {
+		const auto& id = view.get<const scn::node_id_component>(entity).path;
+		if (id.size() >= path.size() && std::equal(path.begin(), path.end(), id.begin())) {
+			nodes.emplace_back(std::vector<std::uint64_t>(id.begin(), id.end()), entity);
+		}
+	}
+	std::ranges::sort(nodes, {}, [](const auto& node) -> const std::vector<std::uint64_t>& { return node.first; });
+
+	for (const auto& [id, entity] : nodes) {
+		timeline_target_node node;
+		for (std::size_t i = path.size(); i < id.size(); ++i) node.target.push_back(desc::format_node_id(id[i]));
+		const auto* name = reg.try_get<scn::name_component>(entity);
+		node.name = name ? name->name : std::string{ "node" };
+		add_transform(reg, entity, node.fields);
+		add_material(reg, entity, node.fields);
+		catalog.for_each([&](const scn::component_entry& entry) {
+			if (!entry.schema || !entry.schema->schema || !entry.contains || !entry.write || !entry.contains(reg, entity)) return;
+			json::object values;
+			if (!entry.write(*entry.schema, reg, entity, values)) return;
+			component_walk{ catalog, *descs, entry.name, values, node.fields }.fields(*entry.schema->schema, {}, entry.name, 0);
+		});
+		for (timeline_target_field& field : node.fields) {
+			const bool taken = std::ranges::any_of(clip.tracks, [&](const scn::timeline_track& track) {
+				return track.target == node.target && track.component == field.component && track.path == field.path;
+			});
+			if (taken) field.refused = "the clip has a track for it already";
+		}
+		out.push_back(std::move(node));
+	}
+	return out;
+}

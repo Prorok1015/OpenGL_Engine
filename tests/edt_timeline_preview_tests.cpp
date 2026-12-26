@@ -10,6 +10,8 @@
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
 #include "edt_timeline_node_preview.h"
+#include "edt_timeline_targets.h"
+#include "edt_timeline_edit.h"
 #include "edt_world_controller.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/desc/desc_node_id.h>
@@ -1086,7 +1088,7 @@ BOOST_AUTO_TEST_CASE(TheWindow_PublishesAtMostSoOftenDuringADrag_AndSpaceToggles
 	edt::timeline_node_preview live(services, {});
 	edt::timeline_window_panel panel(document, services, edt::document_id{ 7 });
 	const auto bytes = [&document] { return bytes_of_text(json::serialize(document.own())); };
-	panel.set_preview_port({ &live, [] { return std::optional{ k_on_card }; }, bytes });
+	panel.set_preview_port({ &live, [] { return std::optional{ k_on_card }; }, bytes, {} });
 	const auto version = [this] {
 		std::string found;
 		for (const auto& [tag, held] : ram->files) {
@@ -1138,6 +1140,50 @@ BOOST_AUTO_TEST_CASE(TheWindow_PublishesAtMostSoOftenDuringADrag_AndSpaceToggles
 	BOOST_TEST(live.status_of(7).playing);
 	ImGui::GetIO().AddKeyEvent(ImGuiKey_Space, false);
 	draw(2);
+}
+
+// What "+ Track" offers is what a bind takes (#1991).
+BOOST_AUTO_TEST_CASE(EveryOfferedFieldOfANode_BindsAsATrack_AndATakenOneIsRefused)
+{
+	open_level();
+	scn::timeline_desc empty;
+	const auto nodes = edt::timeline_targets(services, "w0", { k_card }, empty);
+	BOOST_REQUIRE(nodes.size() == 1u);
+	BOOST_TEST(nodes[0].target.empty());
+	const auto field = [&](std::string_view component, std::string_view path) -> const edt::timeline_target_field* {
+		for (const auto& held : nodes[0].fields) {
+			if (held.component == component && held.path == path) return &held;
+		}
+		return nullptr;
+	};
+	BOOST_REQUIRE(field("transform", "/position") != nullptr);
+	BOOST_REQUIRE(field("transform", "/rotation") != nullptr);
+
+	json::object clip = json::parse(R"({"__type":"timeline_desc","duration":1.0,"tracks":[]})").as_object();
+	std::size_t offered = 0;
+	for (const auto& held : nodes[0].fields) {
+		if (!held.refused.empty()) continue;
+		const auto added = edt::timeline_edit::add_track(clip, { nodes[0].target, held.component, held.path }, held.type, 0.0f, held.value);
+		BOOST_REQUIRE_MESSAGE(added, held.component << held.path << ": " << added.error);
+		++offered;
+	}
+	BOOST_TEST(offered >= 3u);
+
+	edt::timeline_node_preview live(services, {});
+	BOOST_REQUIRE(live.start(1, k_on_card, bytes_of_text(json::serialize(clip)), 0.0f) == "");
+	frame(0.0f);
+	for (const scn::timeline_player_problem& problem : scn::timeline_player_problems(world())) {
+		BOOST_TEST_MESSAGE(problem.pointer << ": " << problem.reason);
+		BOOST_TEST(problem.warning);
+	}
+
+	scn::timeline_desc taken;
+	taken.tracks.push_back({});
+	taken.tracks.back().component = "transform";
+	taken.tracks.back().path = "/position";
+	const auto again = edt::timeline_targets(services, "w0", { k_card }, taken);
+	BOOST_REQUIRE(again.size() == 1u);
+	BOOST_TEST(!again[0].fields.front().refused.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -1,6 +1,7 @@
 #pragma once
 #include "edt_data_document_panel.h"
 #include "edt_timeline_node_preview.h"
+#include "edt_timeline_targets.h"
 #include "edt_timeline_settings.h"
 #include "edt_timeline_window_model.h"
 #include <boost/json/object.hpp>
@@ -47,8 +48,12 @@ namespace edt
 			std::function<std::optional<timeline_node_preview::target>()> selected;
 			// The clip as it is now, as a file holds it.
 			std::function<std::vector<std::byte>()> bytes;
+			// What "+ Track" offers: the previewed or selected node and what is under it; empty: there is no such node.
+			std::function<std::vector<timeline_target_node>(const scn::timeline_desc& clip)> targets;
 		};
 		void set_preview_port(preview_port port) { m_preview = std::move(port); }
+		// A track for `field` of `node` with its first key at the cursor, shown selected. False: refused (refusal()).
+		bool add_track(const timeline_target_node& node, const timeline_target_field& field);
 		// Why the last edit was refused; empty: it was not.
 		const std::string& refusal() const { return m_refusal; }
 		// Where the last frame drew them, in screen coordinates; nullopt: not drawn.
@@ -97,6 +102,7 @@ namespace edt
 		void draw_clip_header(bool read_only);
 		void draw_ruler(float names_width, float width);
 		void draw_preview_bar();
+		void draw_add_track(bool read_only);
 		// The live preview follows the document and the cursor.
 		void follow_preview();
 		void draw_rows(float names_width, bool read_only);
@@ -129,6 +135,7 @@ namespace edt
 		float m_ruler_y = 0.0f;
 		snap_port m_snap;
 		preview_port m_preview;
+		std::vector<timeline_target_node> m_targets;
 		std::uint64_t m_published_generation = 0;
 		double m_published_at = 0.0;
 		float m_shown_time = 0.0f;

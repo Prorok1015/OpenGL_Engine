@@ -404,19 +404,24 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	} else if (kind == data_window_kind::by_type && data.type() == k_timeline_type) {
 		auto timeline = std::make_shared<timeline_window_panel>(data, m_services, id, quiet);
 		timeline->set_snap_port({ m_timeline_snap, m_set_timeline_snap });
+		const auto node_of_clip = [this, &data]() -> std::optional<timeline_node_preview::target> {
+			const selection& selected = m_context.selection().current();
+			// Nothing of the level selected: the node that plays this clip.
+			if (selected.empty() || selected.document != m_context.documents().scene().id() || !selected.target.empty()) {
+				return m_timeline_preview->node_playing(data.source());
+			}
+			return timeline_node_preview::target{ selected.world, { selected.path.begin(), selected.path.end() } };
+		};
 		timeline->set_preview_port({ m_timeline_preview.get(),
-			[this, &data]() -> std::optional<timeline_node_preview::target> {
-				const selection& selected = m_context.selection().current();
-				// Nothing of the level selected: the node that plays this clip.
-				if (selected.empty() || selected.document != m_context.documents().scene().id() || !selected.target.empty()) {
-					return m_timeline_preview->node_playing(data.source());
-				}
-				return timeline_node_preview::target{ selected.world, { selected.path.begin(), selected.path.end() } };
-			},
+			node_of_clip,
 			[&data] {
 				const std::string text = boost::json::serialize(data.own());
 				const std::byte* first = reinterpret_cast<const std::byte*>(text.data());
 				return std::vector<std::byte>(first, first + text.size());
+			},
+			[this, node_of_clip](const scn::timeline_desc& clip) {
+				const std::optional<timeline_node_preview::target> node = node_of_clip();
+				return node ? timeline_targets(m_services, node->world, node->path, clip) : std::vector<timeline_target_node>{};
 			} });
 		panel = std::move(timeline);
 	} else if (kind == data_window_kind::by_type && has_window_of_its_own(data.type())) {

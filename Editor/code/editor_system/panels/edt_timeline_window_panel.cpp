@@ -122,6 +122,7 @@ void edt::timeline_window_panel::draw_body()
 	if (read_only && m_timeline.read_only_reason().empty()) ImGui::TextColored(colors().info, "%s", note.c_str());
 	draw_clip_header(read_only);
 	draw_preview_bar();
+	draw_add_track(read_only);
 	if (const std::optional<scn::timeline_problem>& problem = m_model.problem()) {
 		ImGui::TextColored(colors().error, "%s: %s", problem->pointer.c_str(), problem->reason.c_str());
 		if (problem->track < m_model.clip().tracks.size()) {
@@ -189,6 +190,63 @@ void edt::timeline_window_panel::draw_clip_header(bool read_only)
 		}
 		ImGui::EndCombo();
 	}
+}
+
+bool edt::timeline_window_panel::add_track(const timeline_target_node& node, const timeline_target_field& field)
+{
+	std::size_t made = 0;
+	const float at = m_model.cursor();
+	const bool added = apply([&](json::object& timeline) {
+		const timeline_edit::result result = timeline_edit::add_track(timeline, { node.target, field.component, field.path }, field.type, at, field.value);
+		made = result.index;
+		return result;
+	});
+	if (added) {
+		m_model.expand_group_of(made);
+		m_model.clear_selection();
+		m_model.select_track(made);
+	}
+	return added;
+}
+
+void edt::timeline_window_panel::draw_add_track(bool read_only)
+{
+	if (!m_preview.targets) return;
+	ImGui::BeginDisabled(read_only);
+	if (ImGui::Button("+ Track")) {
+		m_targets = m_preview.targets(m_model.clip());
+		ImGui::OpenPopup("##add_track");
+	}
+	ImGui::EndDisabled();
+	if (!ImGui::BeginPopup("##add_track")) return;
+	if (m_targets.empty()) ImGui::TextDisabled("Select the node of the level the clip animates.");
+	for (std::size_t n = 0; n < m_targets.size(); ++n) {
+		const timeline_target_node& node = m_targets[n];
+		ImGui::PushID(static_cast<int>(n));
+		if (ImGui::BeginMenu(node.name.c_str())) {
+			// The fields come grouped by component.
+			for (std::size_t first = 0; first < node.fields.size();) {
+				std::size_t end = first;
+				while (end < node.fields.size() && node.fields[end].component == node.fields[first].component) ++end;
+				if (ImGui::BeginMenu(node.fields[first].component.c_str())) {
+					for (std::size_t i = first; i < end; ++i) {
+						const timeline_target_field& field = node.fields[i];
+						ImGui::PushID(static_cast<int>(i));
+						if (ImGui::MenuItem(field.label.c_str(), nullptr, false, field.refused.empty())) add_track(node, field);
+						if (!field.refused.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+							ImGui::SetTooltip("%s", field.refused.c_str());
+						}
+						ImGui::PopID();
+					}
+					ImGui::EndMenu();
+				}
+				first = end;
+			}
+			ImGui::EndMenu();
+		}
+		ImGui::PopID();
+	}
+	ImGui::EndPopup();
 }
 
 void edt::timeline_window_panel::draw_preview_bar()
