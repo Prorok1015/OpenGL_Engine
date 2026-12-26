@@ -60,6 +60,7 @@ edt::json_change edt::json_change::between(const json::object& before, const jso
 	json_change out;
 	std::vector<token> path;
 	out.collect(path, before, after);
+	out.m_lengths = {};
 	return out;
 }
 
@@ -68,6 +69,7 @@ edt::json_change::step& edt::json_change::add_step(const std::vector<token>& pat
 	step& added = m_steps.emplace_back();
 	// Not a copy of the vector: GCC 15 with TSan takes its strings for uninitialized (#2010).
 	added.path.assign(path.begin(), path.end());
+	added.lengths = m_lengths;
 	return added;
 }
 
@@ -94,6 +96,28 @@ void edt::json_change::collect(std::vector<token>& path, const json::object& bef
 	}
 }
 
+void edt::json_change::add_stretches(const std::vector<token>& path, const json::array& was, const json::array& now)
+{
+	// A step costs its path: changes closer than this share one.
+	constexpr std::size_t k_join_within = 6;
+	for (std::size_t first = 0; first < was.size(); ++first) {
+		if (same(was[first], now[first])) continue;
+		std::size_t last = first;
+		for (std::size_t i = first + 1; i < was.size() && i - last <= k_join_within; ++i) {
+			if (!same(was[i], now[i])) last = i;
+		}
+		splice_step splice{ first, was.size(), now.size(), {}, {} };
+		splice.before.reserve(last + 1 - first);
+		splice.after.reserve(last + 1 - first);
+		for (std::size_t i = first; i <= last; ++i) {
+			splice.before.push_back(was[i]);
+			splice.after.push_back(now[i]);
+		}
+		add_step(path).change = std::move(splice);
+		first = last;
+	}
+}
+
 void edt::json_change::collect(std::vector<token>& path, const json::value& before, const json::value& after)
 {
 	if (before.is_object() && after.is_object()) {
@@ -103,28 +127,30 @@ void edt::json_change::collect(std::vector<token>& path, const json::value& befo
 	if (before.is_array() && after.is_array()) {
 		const json::array& was = before.get_array();
 		const json::array& now = after.get_array();
-		if (was.size() == now.size()) {
-			std::size_t changed = 0;
-			for (std::size_t i = 0; i < was.size(); ++i) changed += same(was[i], now[i]) ? 0 : 1;
-			// Mostly changed numbers or strings (a clip's times scaled): the whole array once is smaller than a step per element.
-			// Containers are walked: a clip whose every track moved a key would be stored whole, twice.
-			if (changed * 2 > was.size() && holds_no_containers(was) && holds_no_containers(now)) {
-				add_step(path).change = value_step{ before, after };
-				return;
-			}
+		// Containers of an array of one length are walked: a clip whose every track moved a key would be kept whole, twice.
+		if (was.size() == now.size() && !(holds_no_containers(was) && holds_no_containers(now))) {
 			for (std::size_t i = 0; i < was.size(); ++i) {
 				path.emplace_back(i);
+				m_lengths.push_back(was.size());
 				collect(path, was[i], now[i]);
+				m_lengths.pop_back();
 				path.pop_back();
 			}
 			return;
 		}
+		if (was.size() == now.size()) {
+			add_stretches(path, was, now);
+			return;
+		}
+		// Else what lies between the head and the tail both sides have.
 		const std::size_t shorter = std::min(was.size(), now.size());
 		std::size_t head = 0;
 		while (head < shorter && same(was[head], now[head])) ++head;
 		std::size_t tail = 0;
 		while (tail < shorter - head && same(was[was.size() - 1 - tail], now[now.size() - 1 - tail])) ++tail;
 		splice_step splice{ head, was.size(), now.size(), {}, {} };
+		splice.before.reserve(was.size() - tail - head);
+		splice.after.reserve(now.size() - tail - head);
 		for (std::size_t i = head; i < was.size() - tail; ++i) splice.before.push_back(was[i]);
 		for (std::size_t i = head; i < now.size() - tail; ++i) splice.after.push_back(now[i]);
 		add_step(path).change = std::move(splice);
@@ -252,7 +278,11 @@ bool edt::json_change::holds(const json::object& value, bool forward) const
 		if (!step.path.empty()) {
 			const std::string* first = std::get_if<std::string>(&step.path.front());
 			at = first ? value.if_contains(*first) : nullptr;
-			if (at) at = walk(*at, std::span(step.path).subspan(1));
+			auto length = step.lengths.begin();
+			for (std::size_t i = 1; at && i < step.path.size(); ++i) {
+				if (const json::array* items = at->if_array(); items && (length == step.lengths.end() || items->size() != *length++)) return false;
+				at = walk(*at, std::span(step.path).subspan(i, 1));
+			}
 			if (!at) return false;
 		}
 		if (const value_step* replaced = std::get_if<value_step>(&step.change)) {
