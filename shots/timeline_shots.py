@@ -81,8 +81,11 @@ def main():
                                           "clientInfo": {"name": "timeline_shots", "version": "1"}})
         session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         time.sleep(15)
-        click(*probed("search", "asset_browser_search"))
-        subprocess.run(["xdotool", "type", "--delay", "150", "shot"], check=True)
+        subprocess.run(["xdotool", "mousemove", "744", "960"], check=True)
+        time.sleep(0.5)
+        for _ in range(30):
+            subprocess.run(["xdotool", "click", "5"], check=True)
+            time.sleep(0.1)
         time.sleep(3)
         place = probed("shot")
         if not place:
