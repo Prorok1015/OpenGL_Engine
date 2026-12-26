@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <initializer_list>
 #include <type_traits>
 #include <boost/json/value.hpp>
 #include <boost/version.hpp>
@@ -329,8 +330,18 @@ namespace gs
 		{
 		};
 
+		// Over an array, not a fold: a fold of this many types is past the nesting limit of older clang (#2037).
 		template<class T, class... Types>
-		struct list_contains<T, scn::type_list<Types...>> : std::bool_constant<(std::is_same_v<T, Types> || ...)>
+		consteval bool is_one_of()
+		{
+			for (const bool matches : { std::is_same_v<T, Types>... }) {
+				if (matches) return true;
+			}
+			return false;
+		}
+
+		template<class T, class... Types>
+		struct list_contains<T, scn::type_list<Types...>> : std::bool_constant<is_one_of<T, Types...>()>
 		{
 		};
 

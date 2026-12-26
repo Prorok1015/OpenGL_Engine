@@ -63,7 +63,10 @@ namespace gs
 		{
 			static constexpr std::uint64_t mix(std::uint64_t hash) noexcept
 			{
-				((hash = layout_part<Types>::mix(hash)), ...);
+				// The elements of a braced list are evaluated in order. Not a fold: one over this many types is past the
+				// nesting limit of older clang (#2037).
+				const int in_order[] = { 0, (hash = layout_part<Types>::mix(hash), 0)... };
+				static_cast<void>(in_order);
 				return hash;
 			}
 		};
