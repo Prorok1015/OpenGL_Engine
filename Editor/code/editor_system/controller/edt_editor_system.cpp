@@ -1,4 +1,6 @@
 #include "edt_editor_system.h"
+#include "edt_timeline_commands.h"
+#include "edt_timeline_edit.h"
 #include "edt_instance_material.h"
 #include "edt_font_status.h"
 #include "edt_text_commands.h"
@@ -816,6 +818,33 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			m_registrations.push_back(std::move(command));
 		}
 	}
+	// #1993: timeline.* over the open .anim.desc documents.
+	{
+		timeline_command_ports timeline_ports{ .services = m_services, .layout = m_asset_open->desc_layout() };
+		timeline_ports.open = [this](const res::tag& source, std::string& why) -> data_document* {
+			document_manager& documents = m_context->documents();
+			document* open = documents.find_by_source(source);
+			if (!open) {
+				const open_outcome outcome = m_asset_open->open_for_agent(source);
+				why = outcome.why;
+				open = documents.find_by_source(source);
+			}
+			auto* data = dynamic_cast<data_document*>(open);
+			if (!data && why.empty()) why = "the file is not open as a data document";
+			return data;
+		};
+		timeline_ports.gesture_active = [this] { return person_is_editing(); };
+		timeline_ports.person_is_typing = [this](const data_document& clip) { return m_asset_open->data_documents().person_is_typing_in(clip.id()); };
+		timeline_ports.locked = [this] { return m_play && m_play->active(); };
+		timeline_ports.session_edit = [this](data_document& clip, const cmd::origin& from, const std::function<bool()>& edit) {
+			return m_agent ? m_agent->edit_document(clip, from, edit, &timeline_edit::problems_of) : edit();
+		};
+		timeline_ports.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr;
+		timeline_ports.events = &m_context->events();
+		for (auto& command : register_timeline_commands(m_context->actions().commands(), std::move(timeline_ports))) {
+			m_registrations.push_back(std::move(command));
+		}
+	}
 	// #746: parametric shapes (shape.create, shape.rebuild) as .poly.desc + .geom.desc files of res/.
 	mesh::shape_command_deps shape_deps{ m_res, desc_system, m_asset_open->desc_layout(), m_context->actions().commands(), &m_context->events() };
 	shape_deps.scene_blocker = [this]() -> std::string { return m_state.edits_locked() ? "the scene is playing: stop play first" : std::string{}; };
@@ -1039,6 +1068,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			m_prefab->close_dirty();
 			m_modeller->drop_dirty();
 			m_shader_editor->drop_dirty();
+		};
+		agent_ports.document_busy = [this](const data_document& document) {
+			return person_is_editing() || m_asset_open->data_documents().person_is_typing_in(document.id());
 		};
 		agent_ports.request_stop = [&data] { data.require<app::app_loop_service_interface>().request_stop(); };
 		// The guard is in place before the server can take a call.

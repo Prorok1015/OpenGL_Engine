@@ -2731,6 +2731,44 @@ BOOST_AUTO_TEST_CASE(NewMaterial_AVariantOfAnEngineMaterial_LandsInTheProjectLay
 	BOOST_TEST(material.get()->shader.get_tag().view() == "res://shaders/scene.shader.desc");
 }
 
+// A save between two edits of a person rewrites the reference an agent set as a path into {guid, path}: the agent's value
+// is still there in another form, so its rollback takes it out and leaves the person's edits.
+BOOST_AUTO_TEST_CASE(Rollback_AfterASaveThatRewroteTheAgentsReference_IsNoConflict)
+{
+	const res::asset_id id = *res::asset_id_from_text("3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f");
+	auto index = std::make_shared<ids_index>();
+	index->hold(id, "res://textures/a.png");
+	rs->set_asset_index(index);
+	const res::tag linked = put("linked.desc", R"({"__type":"test.linked","speed":2.0})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(linked).opened);
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const auto set_speed = [&document](double speed) {
+		BOOST_REQUIRE(document.edit([speed](json::value& shown) {
+			shown.as_object()["speed"] = speed;
+			return true;
+		}));
+		document.commit_pending();
+	};
+
+	const std::uint64_t group = document.begin_group("session", agent);
+	BOOST_REQUIRE(document.edit_as(agent, "Set texture", [](json::value& shown) {
+		shown.as_object()["texture"] = "res://textures/a.png";
+		return true;
+	}));
+	set_speed(3.0);
+	const edt::save_result saved = document.save();
+	set_speed(4.0);
+	const edt::rollback_result result = document.rollback_group(group);
+	rs->set_asset_index(nullptr);
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(result.rolled_back == 1u);
+	BOOST_TEST(!result.conflict_key.has_value());
+	BOOST_TEST(!document.own().contains("texture"));
+	BOOST_TEST(document.own().at("speed").to_number<double>() == 4.0);
+}
+
 // #773: a save writes a reference as {guid, path} when its target has an ID, and the document holds what the file does; the
 // next save keeps it.
 BOOST_AUTO_TEST_CASE(Save_WritesTheIdOfAReferencedFile)

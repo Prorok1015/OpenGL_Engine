@@ -1625,6 +1625,21 @@ jobs:
           grep -q "agent server: MCP over stdin/stdout" "$err"
           if grep -E '\[(error|critical)\]' "$err"; then echo "::error::errors in the headless MCP migration log"; exit 1; fi
 
+      # timeline.* over MCP (#1993): a clip made, edited, saved and previewed in a copy of tools/headless/card_glow. Under
+      # Xvfb: the pictures of the viewport show that the preview moved the node and put it back.
+      - name: MCP timeline
+        run: |
+          mkdir -p headless_out/mcp_timeline
+          err=headless_out/mcp_timeline/stderr.log
+          rc=0
+          LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1600x900x24 -noreset -nolisten tcp" \
+            timeout 240 python3 tools/headless_mcp_smoke.py --editor "$EDITOR_BIN" \
+            --stderr "$err" --timeline tools/headless/card_glow -- --config Editor/config/editor.cfg \
+            --set editor/startup_level levels/flip_cards.desc || rc=$?
+          tail -30 "$err" || true
+          if [ "$rc" -ne 0 ]; then echo "::error::the MCP timeline smoke failed (rc $rc, 124 = timed out)"; exit 1; fi
+          if grep -E '\[(error|critical)\]' "$err"; then echo "::error::errors in the headless MCP timeline log"; exit 1; fi
+
       - name: Smoke run (smoke_level)
         run: |
           tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot headless_out/smoke/final.png \

@@ -105,12 +105,28 @@ edt::timeline_window_panel::timeline_window_panel(data_document& document, edito
 void edt::timeline_window_panel::refresh_model(bool own_edit)
 {
 	if (m_read && m_read_generation == m_timeline.generation()) return;
+	// Data that does not parse stays with its event: found again by what it was.
+	std::optional<std::pair<float, std::string>> typed_for;
 	// An undo, a reload or an agent's edit: an index may name another key now.
-	if (m_read && !own_edit) m_model.forget_indices();
+	if (m_read && !own_edit) {
+		if (m_event_text && !m_event_text->data_error.empty() && m_event_text->event < m_model.clip().events.size()) {
+			const scn::timeline_marker& event = m_model.clip().events[m_event_text->event];
+			typed_for = std::pair{ event.time, event.name };
+		}
+		m_model.forget_indices();
+	}
 	m_read = true;
 	m_read_generation = m_timeline.generation();
 	const json::value shown = m_timeline.shown();
 	if (const json::object* timeline = shown.if_object()) m_model.refresh(*timeline);
+	if (!typed_for) return;
+	for (std::size_t i = 0; i < m_model.clip().events.size(); ++i) {
+		const scn::timeline_marker& event = m_model.clip().events[i];
+		if (event.time != typed_for->first || event.name != typed_for->second) continue;
+		m_model.select_event(i);
+		m_event_text->event = i;
+		break;
+	}
 }
 
 bool edt::timeline_window_panel::drag_is_stale() const

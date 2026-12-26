@@ -204,6 +204,21 @@ namespace edt
 		// `draw` edits a copy of what is shown; what it changed goes into `own` as the pointers that differ from the base.
 		// True when `own` changed.
 		bool edit(const std::function<bool(boost::json::value& shown)>& draw);
+		// An edit made by a command (#1993): one record of its own under `label` and `origin`, after whatever was pending.
+		bool edit_as(const cmd::origin& origin, std::string label, const std::function<bool(boost::json::value& shown)>& draw);
+		// The groups of the history (an agent's session, document_history): a rollback undoes the group's edits of the
+		// document, stopping before one that someone else's later edit is in the way of.
+		std::uint64_t begin_group(std::string label, const cmd::origin& origin);
+		void end_group(std::uint64_t group) { m_history.end_group(group); }
+		// The problems of a value of this document's type, one text each; a rollback stops before a step whose result
+		// would have more of one than the document has now.
+		using state_problems = std::function<std::vector<std::string>(const boost::json::object& value)>;
+		rollback_result rollback_group(std::uint64_t group, const state_problems& problems = {});
+		// Set while rollback_group runs; asked by the history's changes.
+		const state_problems* rollback_problems() const { return m_rollback_problems; }
+		std::uint64_t open_group(const cmd::origin& origin) const { return m_history.open_group(origin); }
+		// Moves when the file is read again: the history, and the groups in it, start over.
+		std::uint64_t loads() const { return m_loads; }
 		// The same with where each value comes from (S56-7): `draw` puts the origin in its schema_ui::context for the marks
 		// of the fields, and a reset or an unset the person asks for goes into the same edit (one record of the history). An edit
 		// still pending when a reset is asked for is recorded first, so the reset is a record of its own.
@@ -305,6 +320,8 @@ namespace edt
 		// code_version_of the bytes `own` was read from or last written as: a save refuses a file that is not this.
 		std::string m_version;
 		std::uint64_t m_generation = 0;
+		std::uint64_t m_loads = 0;
+		const state_problems* m_rollback_problems = nullptr;
 		bool m_open = false;
 		std::string m_read_only;
 		disk_state m_disk{ disk_serial::per_version };

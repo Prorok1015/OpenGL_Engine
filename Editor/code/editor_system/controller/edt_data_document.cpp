@@ -25,6 +25,7 @@
 #include <limits>
 #include <optional>
 #include <string_view>
+#include <span>
 #include <unordered_set>
 #include <vector>
 
@@ -208,16 +209,48 @@ namespace
 		// A rollback out of order: what this edit left must still be there.
 		std::optional<std::string> undo_conflict() const override
 		{
-			if (m_change.holds(history_state(), false)) return std::nullopt;
+			// A save between later records may have written what this one left in another form (a path into {guid, path}):
+			// their links are taken back first.
+			json::object state = m_document.history_state();
+			const std::span records{ m_document.history().records().data(), m_document.history().position() };
+			for (auto record = records.rbegin(); record != records.rend(); ++record) {
+				for (auto change = record->changes.rbegin(); change != record->changes.rend(); ++change) {
+					const auto* later = dynamic_cast<const data_change*>(change->get());
+					if (later && later->serial() > serial()) later->unlink(state);
+				}
+			}
+			unlink(state);
+			if (m_change.holds(state, false) && !breaks_the_document()) return std::nullopt;
 			return m_keys.empty() ? std::string{ "/" } : m_keys.front();
 		}
 
 	private:
+		// Someone's later edit may rest on what this one made (a key past the duration the clip had before).
+		bool breaks_the_document() const
+		{
+			const edt::data_document::state_problems* problems = m_document.rollback_problems();
+			if (!problems) return false;
+			json::object undone = history_state();
+			if (!m_change.apply(undone, false)) return false;
+			std::vector<std::string> before = (*problems)(m_document.history_state());
+			for (const std::string& problem : (*problems)(undone)) {
+				const auto known = std::ranges::find(before, problem);
+				if (known == before.end()) return true;
+				before.erase(known);
+			}
+			return false;
+		}
+
+		void unlink(json::object& state) const
+		{
+			if (m_link_after && m_link_after->holds(state, false)) m_link_after->apply(state, false);
+		}
+
 		// The history's state as this record left it.
 		json::object history_state() const
 		{
 			json::object state = m_document.history_state();
-			if (m_link_after && m_link_after->holds(state, false)) m_link_after->apply(state, false);
+			unlink(state);
 			return state;
 		}
 
@@ -425,6 +458,7 @@ void edt::data_document::apply(const res::tag& file, loaded&& state)
 	m_saved_own = m_own;
 	commit_to_own();
 	m_history.clear();
+	++m_loads;
 	m_history_state = m_own;
 	m_history_problem.clear();
 	m_history.mark_saved();
@@ -874,6 +908,42 @@ bool edt::data_document::edit(const std::function<bool(json::value&)>& draw)
 	}
 	++m_generation;
 	return true;
+}
+
+bool edt::data_document::edit_as(const cmd::origin& origin, std::string label, const std::function<bool(json::value&)>& draw)
+{
+	commit_pending();
+	if (!edit(draw)) return false;
+	record_change(m_committed_own, m_own, std::move(label), origin);
+	commit_to_own();
+	return true;
+}
+
+std::uint64_t edt::data_document::begin_group(std::string label, const cmd::origin& origin)
+{
+	commit_pending();
+	return m_history.begin_group(std::move(label), origin);
+}
+
+edt::rollback_result edt::data_document::rollback_group(std::uint64_t group, const state_problems& problems)
+{
+	commit_pending();
+	rollback_result result;
+	if (!m_open) return result;
+	m_rollback_problems = problems ? &problems : nullptr;
+	try {
+		m_history.rollback_group(group, result, {});
+		m_history_problem.clear();
+	} catch (const restore_refused&) {
+		m_history.clear();
+		m_history_state = m_own;
+		report_refused("rollback");
+		result.failed = true;
+	}
+	m_rollback_problems = nullptr;
+	commit_to_own();
+	if (result.rolled_back > 0) announce();
+	return result;
 }
 
 bool edt::data_document::edit_marked(const std::function<bool(json::value&, const schema_ui::field_origin&)>& draw)
