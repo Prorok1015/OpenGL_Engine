@@ -50,6 +50,8 @@ namespace edt
 		save_result overwrite() { return write(true); }
 		// A table changed on disk while there are unsaved edits: the person reloads or overwrites.
 		bool conflicted() const { return m_conflicted; }
+		// Empty, or why the last reading of the tables on its own failed; what is shown is from before.
+		const std::string& reload_error() const { return m_reload_error; }
 		// Once a frame: takes what changed on disk, when nothing is unsaved.
 		void tick();
 
@@ -82,6 +84,7 @@ namespace edt
 		bool typed_differs() const;
 		save_result write(bool over);
 		void changed();
+		void read_again();
 		void watch();
 		void unwatch();
 		bool differs_from_disk() const;
@@ -98,6 +101,7 @@ namespace edt
 		bool m_manifest_changed = false;
 		// The manifest changed under unsaved edits: the tables are read again once they are saved.
 		bool m_manifest_stale = false;
+		std::string m_reload_error;
 		bool m_conflicted = false;
 	};
 }

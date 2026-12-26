@@ -342,6 +342,38 @@ BOOST_FIXTURE_TEST_CASE(WhatIsTypedOutlivesAChangeOnDisk_AndAskingDoesNotRecordI
 	BOOST_CHECK(document.model().value("ru", "play", k_other) == "Theirs");
 }
 
+BOOST_FIXTURE_TEST_CASE(AnUndoUnderTheBannerKeepsItsRedo, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	BOOST_REQUIRE(document.set("ru", "play", k_other, "Mine").empty());
+	write_text(res_root / "locale" / "ui.en.strings.desc", table("en", R"({"play": "Start"})"));
+	rs->signal_changed(res::tag{ "res://locale/ui.en.strings.desc" });
+	pump();
+	document.tick();
+	BOOST_REQUIRE(document.conflicted());
+	BOOST_CHECK(document.undo());
+	document.tick();
+	BOOST_CHECK(document.redo());
+	BOOST_CHECK(document.model().value("ru", "play", k_other) == "Mine");
+}
+
+BOOST_FIXTURE_TEST_CASE(AFailedReadingIsNotTriedAgainEveryFrame, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	const res::tag manifest{ "res://locale/localization.desc" };
+	write_text(res_root / "locale" / "localization.desc", "{ broken");
+	rs->signal_changed(manifest);
+	pump();
+	document.tick();
+	BOOST_CHECK(!document.reload_error().empty());
+	const std::uint64_t seen = document.generation();
+	for (int frame = 0; frame < 5; ++frame) document.tick();
+	BOOST_CHECK_EQUAL(document.generation(), seen);
+	BOOST_CHECK(document.model().value("en", "play", k_other) == "Play");
+}
+
 BOOST_FIXTURE_TEST_CASE(AManifestChangedUnderEditsIsReadAfterTheSave, document_fixture)
 {
 	edt::strings_document document(ports());

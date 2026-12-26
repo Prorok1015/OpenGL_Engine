@@ -26,10 +26,12 @@ namespace
 	}
 
 	// A selectable with `text` over it: its label would end at a "##" of the string.
-	bool selectable_text(const char* id, const std::string& text)
+	bool selectable_text(const char* id, const std::string& text, bool* hovered = nullptr)
 	{
 		const ImVec2 at = ImGui::GetCursorScreenPos();
 		const bool clicked = ImGui::Selectable(id, false, ImGuiSelectableFlags_AllowOverlap);
+		// Of the whole cell, not of the text alone.
+		if (hovered) *hovered = ImGui::IsItemHovered();
 		ImGui::SetCursorScreenPos(at);
 		ImGui::TextUnformatted(text.c_str());
 		return clicked;
@@ -107,6 +109,9 @@ void edt::strings_panel::draw_toolbar(strings_document& document)
 	if (ImGui::InputTextWithHint("##search", "search keys and strings", &m_search)) m_stale = true;
 	ImGui::TextDisabled("The text in the scene changes after Save. Edits here are not autosaved.");
 
+	if (!document.reload_error().empty()) {
+		ImGui::TextColored(colors().error, "The string tables were not read again: %s", document.reload_error().c_str());
+	}
 	if (document.conflicted()) {
 		ImGui::TextColored(colors().warning, "A string table changed on disk.");
 		ImGui::SameLine();
@@ -207,9 +212,10 @@ void edt::strings_panel::draw_table(strings_document& document)
 			ImGui::TableNextRow();
 			ImGui::TableSetColumnIndex(0);
 			ImGui::AlignTextToFramePadding();
+			bool key_hovered = false;
 			if (shown.header) {
 				const bool open = m_open_keys.contains(shown.key);
-				if (selectable_text("##fold", std::format("{} {}", open ? "-" : "+", shown.key))) {
+				if (selectable_text("##fold", std::format("{} {}", open ? "-" : "+", shown.key), &key_hovered)) {
 					if (open) m_open_keys.erase(shown.key);
 					else m_open_keys.insert(shown.key);
 					m_stale = true;
@@ -219,7 +225,7 @@ void edt::strings_panel::draw_table(strings_document& document)
 			} else {
 				ImGui::TextUnformatted(shown.key.c_str());
 			}
-			if (ImGui::IsItemHovered()) {
+			if (shown.header ? key_hovered : ImGui::IsItemHovered()) {
 				if (const std::string note = document.model().note(shown.key); !note.empty()) ImGui::SetTooltip("%s", note.c_str());
 			}
 			for (std::size_t column = 0; column < languages.size(); ++column) {
@@ -276,8 +282,8 @@ void edt::strings_panel::draw_cell(strings_document& document, const row& shown,
 		const bool mismatched = model.mismatched(language, shown.key, shown.form);
 		if (mismatched) ImGui::PushStyleColor(ImGuiCol_Text, colors().warning);
 		else if (!text) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-		const bool clicked = selectable_text("##value", text ? one_line(*text) : std::string{ "-" });
-		const bool hovered = ImGui::IsItemHovered();
+		bool hovered = false;
+		const bool clicked = selectable_text("##value", text ? one_line(*text) : std::string{ "-" }, &hovered);
 		const ImVec2 cell_min = ImGui::GetItemRectMin();
 		if (clicked) {
 			const std::string key = shown.key;

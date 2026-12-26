@@ -37,6 +37,7 @@ std::string edt::strings_document::reload()
 	m_manifest_changed = false;
 	m_manifest_stale = false;
 	m_conflicted = false;
+	m_reload_error.clear();
 	changed();
 	return {};
 }
@@ -72,17 +73,26 @@ void edt::strings_document::tick()
 	const bool manifest = std::exchange(m_manifest_changed, false);
 	// A save of its own is told too: only what differs from what was read or written counts.
 	const bool differs = std::exchange(m_disk_changed, false) && differs_from_disk();
-	// Undone to clean under the banner: the files are read again.
-	if (!differs && !manifest && !(m_conflicted && !is_dirty())) return;
+	// A reading would take a redo away: with one, the banner's button decides.
+	const bool nothing_to_lose = !is_dirty() && m_model.redo_label().empty();
+	// Undone to clean under the banner: the files are read again, once; a failed reading waits for the next change on disk.
+	if (!differs && !manifest && !(m_conflicted && nothing_to_lose && m_reload_error.empty())) return;
 	// Before the field closes for the banner: what it holds is an edit that can be undone.
 	flush();
 	m_manifest_stale = m_manifest_stale || manifest;
-	if (!is_dirty()) {
-		if (const std::string why = reload(); !why.empty()) egLOG_WARN("editor", "the string tables were not read again: {}", why);
+	if (!is_dirty() && m_model.redo_label().empty()) {
+		read_again();
 		return;
 	}
+	m_reload_error.clear();
 	m_conflicted = true;
 	changed();
+}
+
+void edt::strings_document::read_again()
+{
+	m_reload_error = reload();
+	if (!m_reload_error.empty()) egLOG_WARN("editor", "the string tables were not read again: {}", m_reload_error);
 }
 
 void edt::strings_document::type(std::string_view language, const std::string& key, std::size_t form, const std::string& text)
@@ -203,8 +213,6 @@ edt::save_result edt::strings_document::write(bool over)
 	m_model.mark_saved(plan.files);
 	m_conflicted = false;
 	changed();
-	if (m_manifest_stale) {
-		if (const std::string why = reload(); !why.empty()) egLOG_WARN("editor", "the string tables were not read again: {}", why);
-	}
+	if (m_manifest_stale) read_again();
 	return save_result::ok();
 }
