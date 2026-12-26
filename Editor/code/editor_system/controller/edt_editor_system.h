@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include "edt_agent_camera.h"
+#include "edt_preview_language.h"
 #include "edt_editor_camera.h"
 #include "edt_scene_document.h"
 #include <snk/editor/edt_editor_services.h>
@@ -336,6 +337,8 @@ namespace edt {
 		connection m_play_stopped;
 		// Panels and menus in the editor_context registries; removed first, before the panels they point at.
 		std::string show_search_offer(const search_offers::offer& offer);
+		// Before m_registrations: its command holds it.
+		std::unique_ptr<preview_language> m_preview_language;
 		std::vector<registration> m_registrations;
 
 		// What the agents' search.query found, offered to the person as Show rows (#1512); read by m_agent_ui, so it is declared before it.

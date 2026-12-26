@@ -118,6 +118,8 @@ struct loc::localization::impl {
 	std::string next_language;
 	std::string setting_seen;
 	bool overridden = false;
+	std::string preview;
+	bool preview_suspended = false;
 	// What an override shows: nullopt the setting, "" the system's language.
 	std::optional<std::string> override_code;
 	// The keys already logged in the generation `reported_generation`, a bit a problem.
@@ -182,9 +184,17 @@ struct loc::localization::impl {
 
 	std::string chosen_language() const
 	{
-		const std::string& setting = overridden && override_code ? *override_code : *cfg_language;
 		std::vector<std::string> codes;
 		for (const language_info& info : languages) codes.push_back(info.code);
+		// A recording made under the pseudo-locale.
+		if (overridden && override_code == k_pseudo_language) return std::string{ k_pseudo_language };
+		if (!overridden && !preview.empty() && !preview_suspended) {
+			if (preview == k_pseudo_language) return preview;
+			if (auto match = match_language(preview, codes)) return std::move(*match);
+			egLOG_WARN("loc", "the preview language '{}' is not one of the project",
+				text_escape::escaped_text(preview, k_logged_text_bytes));
+		}
+		const std::string& setting = overridden && override_code ? *override_code : *cfg_language;
 		if (auto match = match_language(setting.empty() ? system_language : setting, codes)) return std::move(*match);
 		if (!setting.empty()) {
 			egLOG_WARN("loc", "{}: the project has no language '{}', the base one is shown", k_language_setting,
@@ -241,6 +251,22 @@ struct loc::localization::impl {
 		loading = true;
 	}
 
+	void add_pseudo_table()
+	{
+		string_table pseudo;
+		for (const requested_table& table : requested) {
+			if (table.handle.has_error() || table.language != manifest.get()->base) continue;
+			for (const auto& [key, entry] : table.handle.get()->strings.entries) {
+				string_entry changed = entry;
+				for (auto& form : changed.forms) {
+					if (form) form = pseudo_localize(*form);
+				}
+				pseudo.emplace(key, std::move(changed));
+			}
+		}
+		catalog.add(k_pseudo_language, std::move(pseudo));
+	}
+
 	void show_loaded_tables()
 	{
 		const bool waiting = std::ranges::any_of(requested, [](const requested_table& table) {
@@ -265,6 +291,7 @@ struct loc::localization::impl {
 		if (language != next_language) {
 			egLOG_INFO("loc", "the language shown is '{}'", text_escape::escaped_text(next_language, k_logged_text_bytes));
 		}
+		if (next_language == k_pseudo_language && !entry_of(k_pseudo_language)) add_pseudo_table();
 		language = next_language;
 		++generation;
 	}
@@ -334,6 +361,12 @@ bool loc::localization::set_language(std::string_view code)
 		m_impl->choose = true;
 		return true;
 	}
+	if (!m_impl->preview.empty() && !m_impl->preview_suspended) {
+		m_impl->preview_suspended = true;
+		m_impl->choose = true;
+		egLOG_INFO("loc", "the game chose '{}', the preview language is off until Stop",
+			text_escape::escaped_text(code, k_logged_text_bytes));
+	}
 	// The player's layer exists once the setting is open to the player; without it the choice lasts this run.
 	if (!cfg::set_layer_value(cfg::value_layer::user, k_language_setting, code)) {
 		cfg::set_variable(k_language_setting, code);
@@ -366,6 +399,29 @@ void loc::localization::end_override()
 	if (!m_impl->overridden) return;
 	m_impl->overridden = false;
 	m_impl->override_code.reset();
+	m_impl->choose = true;
+}
+
+void loc::localization::set_preview(std::string_view code)
+{
+	m_impl->preview = code;
+	m_impl->preview_suspended = false;
+	m_impl->choose = true;
+}
+
+const std::string& loc::localization::preview() const
+{
+	return m_impl->preview;
+}
+
+bool loc::localization::preview_suspended() const
+{
+	return m_impl->preview_suspended;
+}
+
+void loc::localization::resume_preview()
+{
+	if (!std::exchange(m_impl->preview_suspended, false)) return;
 	m_impl->choose = true;
 }
 

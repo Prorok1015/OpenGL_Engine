@@ -26,6 +26,7 @@ namespace edt
 {
 	class agent_camera;
 	class level_disk_banner;
+	class preview_language;
 
 	class viewport_panel : public panel_base
 	{
@@ -36,6 +37,8 @@ namespace edt
 		void set_registry_getter(std::function<entt::registry*()> getter);
 		// The agent's camera (#1513): the toolbar offers it as a view next to the person's. Not owned; null: no such view.
 		void set_agent_camera(agent_camera* camera) { m_agent_camera = camera; }
+		// The language the project is shown in, chosen in the toolbar while it has languages. Not owned; null: no list.
+		void set_preview_language(preview_language* preview) { m_preview = preview; }
 		// Reports the toolbar buttons (headless smoke, editor/ui_probe); null: nothing.
 		void set_ui_probe(std::shared_ptr<ui_probe> probe) { m_ui_probe = std::move(probe); }
 		void set_selected_entity(ecs::entity ent) { m_selection.set(ent); }
@@ -94,6 +97,7 @@ namespace edt
 		void draw_box_selection();
 		void run_click(entt::registry& reg, bool takes_input, bool usable, bool locked, const glm::mat4& cam_view, const glm::mat4& cam_proj);
 		void render_toolbar();
+		void render_language_preview();
 		void render_disk_banner();
 		void render_fps_overlay();
 		void render_orientation_gizmo(entt::registry& reg);
@@ -125,6 +129,7 @@ namespace edt
 		std::optional<glm::ivec2> m_suspended_size;
 		agent_camera* m_agent_camera = nullptr;
 		bool m_show_agent = false;
+		preview_language* m_preview = nullptr;
 		int            m_gizmo_op     = 0;            // 0=translate, 1=rotate, 2=scale
 		rotate_gizmo_state m_rotate;                  // gizmo rotate ring state
 		float m_fps = 0.f;

@@ -857,6 +857,13 @@ jobs:
             # A missing key, argument or count is only a warning of the category loc.
             if grep -E '\[warning\] \[loc' "headless_out/$run/editor.log"; then exit 1; fi
           done
+          # The pseudo-locale of the editor's preview, to see what a longer translation does to the layout.
+          run="sandbox_ui_language_qps"
+          tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
+            -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set editor/preview_language qps
+          grep -q "the language shown is 'qps'" "headless_out/$run/editor.log"
+          if errors "$run"; then exit 1; fi
+          if grep -E '\[warning\] \[loc' "headless_out/$run/editor.log"; then exit 1; fi
 
       # #567: the project and its module of the step before.
       - name: Input recorded in one editor, replayed in another

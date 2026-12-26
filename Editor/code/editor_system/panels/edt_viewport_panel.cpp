@@ -15,6 +15,8 @@
 #include "edt_guizmo.hpp"
 #include "edt_level_disk_banner.h"
 #include "edt_agent_camera.h"
+#include "../controller/edt_preview_language.h"
+#include <snk/scene/scn_localization.h>
 #include "edt_editor_camera.h"
 #include "edt_ui_probe_imgui.h"
 #include "edt_ui_metrics.h"
@@ -384,9 +386,40 @@ namespace edt
 			}
 		}
 
+		render_language_preview();
+
 		ImGui::SameLine();
 		ImGui::TextDisabled("| FPS: %.1f", m_fps);
 		ImGui::Separator();
+	}
+
+	void viewport_panel::render_language_preview()
+	{
+		loc::localization* localization = m_preview ? m_preview->service() : nullptr;
+		if (!localization || localization->languages().empty()) return;
+
+		ImGui::SameLine();
+		ImGui::TextDisabled("|");
+		ImGui::SameLine();
+		ImGui::SetNextItemWidth(em(130.f));
+		const std::string& chosen = m_preview->chosen();
+		const bool previewing = !chosen.empty() && !localization->preview_suspended();
+		const std::string shown = std::format("{}: {}", previewing ? "Preview" : "Language", localization->language());
+		if (ImGui::BeginCombo("##viewport_language", shown.c_str())) {
+			const auto offer = [&](const std::string& label, std::string_view code) {
+				if (ImGui::Selectable(label.c_str(), chosen == code)) m_preview->choose(code);
+			};
+			offer("As the project", "");
+			for (const loc::language_info& info : localization->languages()) {
+				offer(std::format("{}###{}", info.name, info.code), info.code);
+			}
+			offer("qps (pseudo-locale)", loc::k_pseudo_language);
+			ImGui::EndCombo();
+		}
+		probe_last_item(m_ui_probe.get(), "viewport_toolbar", "Language preview");
+		if (ImGui::IsItemHovered() && !chosen.empty() && !previewing) {
+			ImGui::SetTooltip("The game chose a language: the preview is off until Stop");
+		}
 	}
 
 	scn::skeleton_component* viewport_panel::find_skeleton_for_selected(entt::registry& reg)

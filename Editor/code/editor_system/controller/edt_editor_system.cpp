@@ -908,7 +908,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	create_play_session(data);
 	// A flagged level that is clean once Play stopped takes its file then (#1188).
 	m_play_stopped = m_context->events().play_state_changed.subscribe([this](play_state state, play_reason reason) {
-		if (state == play_state::stopped) m_level_ctrl.on_play_stopped(reason == play_reason::stopped_for_reload);
+		if (state != play_state::stopped) return;
+		m_level_ctrl.on_play_stopped(reason == play_reason::stopped_for_reload);
+		if (m_preview_language) m_preview_language->on_play_stopped();
 	});
 
 	m_build->install(m_registrations);
@@ -1114,6 +1116,13 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			if (m_autosave->cache_root().empty()) return "No project is open: autosave has nowhere to write.";
 			return {};
 		} });
+	m_preview_language = std::make_unique<preview_language>(preview_language::ports{ .resources = m_res,
+		.localization = [&data]() -> loc::localization* {
+			return data.has_value<loc::localization>() ? &data.require<loc::localization>() : nullptr;
+		},
+		.persisted = !headless });
+	m_registrations.push_back(register_preview_language_command(m_context->actions(), *m_preview_language));
+	m_panels->viewport()->set_preview_language(m_preview_language.get());
 	m_modeller_settings = load_modeller_settings(m_res);
 	if (m_modeller) m_modeller->set_settings_source([this] { return m_modeller_settings; });
 	m_theme_settings->settings_panel().set_modeller(modeller_settings_port{
@@ -1374,6 +1383,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		},
 		.has_language = [&data](const std::string& code) {
 			if (!data.has_value<loc::localization>()) return false;
+			if (code == loc::k_pseudo_language) return true;
 			const auto& languages = data.require<loc::localization>().languages();
 			return std::ranges::find(languages, code, &loc::language_info::code) != languages.end();
 		},
