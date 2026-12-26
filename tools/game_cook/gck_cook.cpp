@@ -135,6 +135,14 @@ namespace
 		return type && type->is_string() ? std::string{ view_of(type->get_string()) } : std::string{};
 	}
 
+	std::string referenced_path(const json::value& reference)
+	{
+		if (reference.is_string()) return std::string{ view_of(reference.get_string()) };
+		const json::object* object = reference.if_object();
+		const json::value* path = object ? object->if_contains("path") : nullptr;
+		return path && path->is_string() ? std::string{ view_of(path->get_string()) } : std::string{};
+	}
+
 	bool lies_in(const fs::path& folder, const fs::path& path)
 	{
 		if (folder.empty()) return false;
@@ -218,6 +226,8 @@ namespace
 			if (!project) return;
 			const auto stopped = [this] { return m_context.stop.stop_requested(); };
 			m_files.emplace(m_request.engine_resources, project->content_roots, stopped);
+			m_layers = project->content_roots;
+			m_layers.push_back(m_request.engine_resources);
 			check_cancelled();
 			if (refuse_outdated(*project)) return;
 
@@ -533,6 +543,7 @@ namespace
 			if (!type.empty()) m_nodes[index].type = type;
 
 			clean_overrides(index, path, document);
+			if (type == "shader_desc") withdraw_culling_of_a_put_over_stage(document);
 
 			for (const arf::raw_reference& reference : arf::collect_raw_references(document)) follow(index, reference);
 			for (const arf::raw_reference& other : arf::collect_other_strings(document)) check_other(index, other);
@@ -549,6 +560,47 @@ namespace
 			};
 			m_context.descs.write_references_with(document, ids);
 			m_nodes[index].content = bytes_of(json::serialize(document));
+		}
+
+		// The renderer drops "culling" for a res:// stage file put over another layer's (rnd_material_instance_cache.cpp).
+		// A game reads a pack, which has no layers to tell that by: the packed desc has to say it.
+		void withdraw_culling_of_a_put_over_stage(json::value& document) const
+		{
+			json::object* desc = document.if_object();
+			if (desc && (is_put_over(stage_of(*desc, "vertex")) || is_put_over(stage_of(*desc, "geometry")))) {
+				(*desc)["culling"] = "none";
+			}
+		}
+
+		// The stage file a shader desc is built with: its own, or else the one its __parent chain gives it.
+		std::string stage_of(const json::object& desc, std::string_view stage) const
+		{
+			constexpr int k_max_parents = 16;
+			json::object current = desc;
+			for (int depth = 0; depth < k_max_parents; ++depth) {
+				if (const json::value* own = current.if_contains(stage)) return referenced_path(*own);
+				const json::value* parent = current.if_contains("__parent");
+				if (!parent) break;
+				const auto found = m_files->find(res::pack_path_of(res::tag{ referenced_path(*parent) }));
+				const auto bytes = found ? read_file(m_files->files()[*found].file) : std::nullopt;
+				boost::system::error_code error;
+				json::value document = bytes ? json::parse(text_of(*bytes), error) : json::value{};
+				if (error || !document.is_object()) break;
+				current = std::move(document.get_object());
+			}
+			return {};
+		}
+
+		bool is_put_over(const std::string& stage) const
+		{
+			const res::tag tag{ stage };
+			if (!tag.is_valid() || tag.protocol() != res::tag::default_protocol()) return false;
+			const fs::path relative = fs_paths::path_from_utf8(tag.relative());
+			const auto holds = [&](const fs::path& layer) {
+				std::error_code error;
+				return fs::exists(layer / relative, error);
+			};
+			return std::ranges::count_if(m_layers, holds) > 1;
 		}
 
 		bool check_class(std::size_t index, const prj::migration::scanned_file& scanned)
@@ -842,6 +894,7 @@ namespace
 		gck::cook_report m_report;
 		json::object m_manifest;
 		std::optional<gck::source_files> m_files;
+		std::vector<fs::path> m_layers;
 		std::vector<node> m_nodes;
 		std::deque<std::size_t> m_queue;
 		std::map<std::size_t, std::size_t> m_node_of;

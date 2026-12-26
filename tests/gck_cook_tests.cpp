@@ -463,6 +463,37 @@ BOOST_AUTO_TEST_CASE(TheBinaryFileOfAGeometryIsCheckedAndPacked)
 	BOOST_TEST((only_error(missing).kind == gck::problem_kind::missing_reference));
 }
 
+// #2047: a pack has no layers, so the cook writes down that a replaced vertex stage takes the culling promise back.
+BOOST_AUTO_TEST_CASE(AShaderWhoseVertexStageTheProjectReplacesIsPackedWithoutCulling)
+{
+	engine_file("shaders/a.vert", "#version 450 core\nvoid main() {}\n");
+	engine_file("shaders/b.vert", "#version 450 core\nvoid main() {}\n");
+	engine_file("shaders/a.frag", "#version 450 core\nvoid main() {}\n");
+	const std::string frag = R"("fragment": "res://shaders/a.frag", "culling": "bounds")";
+	engine_file("shaders/replaced.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/a.vert", )" + frag));
+	engine_file("shaders/kept.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/b.vert", )" + frag));
+	asset("shaders/a.vert", "#version 450 core\nvoid main() {}\n");
+	asset("child.shader.desc", desc_text("shader_desc", R"("__parent": "res://shaders/replaced.shader.desc", "culling": "bounds")"));
+	level(R"("first": "res://shaders/replaced.shader.desc", "second": "res://shaders/kept.shader.desc", "third": "res://child.shader.desc")");
+
+	const gck::cook_report report = cook();
+
+	check_ok(report);
+	const auto pack = res::pack_file::open(output).file;
+	BOOST_REQUIRE(pack);
+	const auto culling_of = [&](std::string_view path) {
+		const res::pack_entry* entry = pack->find(res::tag{ path });
+		BOOST_REQUIRE(entry);
+		std::vector<std::byte> bytes;
+		BOOST_REQUIRE(pack->read(*entry, bytes).empty());
+		const boost::json::value desc = boost::json::parse(std::string_view{ reinterpret_cast<const char*>(bytes.data()), bytes.size() });
+		return std::string{ desc.as_object().at("culling").as_string() };
+	};
+	BOOST_TEST(culling_of("res://shaders/replaced.shader.desc") == "none");
+	BOOST_TEST(culling_of("res://child.shader.desc") == "none");
+	BOOST_TEST(culling_of("res://shaders/kept.shader.desc") == "bounds");
+}
+
 BOOST_AUTO_TEST_CASE(AFontBringsItsFileAndItsFallback)
 {
 	asset("fonts/a.ttf", "a");
