@@ -423,6 +423,57 @@ BOOST_AUTO_TEST_CASE(InstancesThatStartWithDifferentClips_KeepThem_InWhateverOrd
 	BOOST_TEST(again.scan.find("res/a_levels/robots.desc")->clips_left.find("'Jump'") != std::string::npos);
 }
 
+// The controller of the prefab names a clip that is gone and stays: a record that changes one field of a player would then
+// change nothing, so the instance gets a whole one.
+BOOST_AUTO_TEST_CASE(WhenThePrefabKeepsItsController_AnInstanceGetsAWholePlayer)
+{
+	write_text(at(k_prefab), controlled_prefab_json(clip_json("Idle") + "," + clip_json("Run"),
+		R"({ "default_animation": "Jump", "speed": 0.5, "loop": false })"));
+	const auto change = [](std::string_view path, std::string_view value) {
+		return std::format(R"({{"target":[],"component":"animation_controller_desc","path":"{}","value":{},"version":1}})", path, value);
+	};
+	constexpr std::string_view level = "res/levels/robots.desc";
+	write_text(at(level), world_of("res://models/robot.prefab.desc", {
+		starts_with_clip("Run") + R"(,{"target":[],"component":"transform","path":"/position","value":[1,2,3]},)" + change("/autoplay", "false"),
+		change("/speed", "2.0") }));
+	const pmg::migration_report report = migrate();
+	BOOST_TEST(any_note(report, "the instance changed at /children/0/overrides/0 has a whole timeline_player_desc of its own now"));
+
+	const json::value children = json::parse(read_text(at(level))).at("children");
+	const json::array& records = children.at(0).at("overrides").as_array();
+	BOOST_REQUIRE(records.size() == 2u); // the player, and the move that has nothing to do with it
+	BOOST_TEST(records[1].at("component").as_string() == "transform");
+	BOOST_TEST(records[0].at("component").as_string() == "timeline_player_desc");
+	BOOST_TEST(records[0].at("path").as_string().empty());
+	const json::value& player = records[0].at("value");
+	BOOST_TEST(player.at("__type").as_string() == "timeline_player_desc");
+	BOOST_TEST((player.at("clip") == clips_of()[1].at("timeline")));
+	BOOST_TEST(player.at("speed").to_number<double>() == 0.5);
+	BOOST_TEST(player.at("wrap").as_string() == "once");
+	BOOST_TEST(!player.at("playing").as_bool());
+
+	// This one chose no clip: there is none to give it.
+	BOOST_TEST(children.at(1).at("overrides").at(0).at("component").as_string() == "animation_controller_desc");
+	BOOST_TEST(any_note(report, "/children/1/overrides/0 stays as it is and does nothing: the controller of its prefab is not migrated, and its clip 'Jump' is not in the collection"));
+	BOOST_TEST(!planned(plan()));
+}
+
+BOOST_AUTO_TEST_CASE(WhenThePrefabsControllerMoves_AnInstanceKeepsItsShortRecords)
+{
+	write_text(at(k_prefab), controlled_prefab_json(clip_json("Idle") + "," + clip_json("Run"), R"({ "default_animation": "Idle", "speed": 0.5 })"));
+	for (const std::string_view level : { "res/a_levels/robots.desc", "res/z_levels/robots.desc" }) {
+		write_text(at(level), world_of("res://models/robot.prefab.desc", { starts_with_clip("Run")
+			+ R"(,{"target":[],"component":"animation_controller_desc","path":"/loop","value":false,"version":1})" }));
+	}
+	migrate();
+	for (const std::string_view level : { "res/a_levels/robots.desc", "res/z_levels/robots.desc" }) {
+		starts_with(record_of(level, 0), clips_of()[1].at("timeline"));
+		const json::value second = json::parse(read_text(at(level))).at("children").at(0).at("overrides").at(1);
+		BOOST_TEST(second.at("path").as_string() == "/wrap");
+		BOOST_TEST(second.at("value").as_string() == "once");
+	}
+}
+
 BOOST_AUTO_TEST_CASE(AnInstanceOfANestedOrADerivedPrefab_FindsTheClipsOfTheModel)
 {
 	write_text(at(k_prefab), controlled_prefab_json(clip_json("Idle") + "," + clip_json("Run"), "{}"));
