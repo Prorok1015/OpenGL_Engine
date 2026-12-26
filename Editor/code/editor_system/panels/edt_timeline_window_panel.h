@@ -1,9 +1,11 @@
 #pragma once
 #include "edt_data_document_panel.h"
+#include "edt_timeline_node_preview.h"
 #include "edt_timeline_settings.h"
 #include "edt_timeline_window_model.h"
 #include <boost/json/object.hpp>
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -37,6 +39,16 @@ namespace edt
 			std::function<std::string(float)> set;
 		};
 		void set_snap_port(snap_port port) { m_snap = std::move(port); }
+		// The live preview on a node (#1990): `selected` names the node Preview takes when it is switched on. Unset: the
+		// window has no preview.
+		struct preview_port
+		{
+			timeline_node_preview* preview = nullptr;
+			std::function<std::optional<timeline_node_preview::target>()> selected;
+			// The clip as it is now, as a file holds it.
+			std::function<std::vector<std::byte>()> bytes;
+		};
+		void set_preview_port(preview_port port) { m_preview = std::move(port); }
 		// Why the last edit was refused; empty: it was not.
 		const std::string& refusal() const { return m_refusal; }
 		// Where the last frame drew them, in screen coordinates; nullopt: not drawn.
@@ -84,6 +96,9 @@ namespace edt
 		std::string read_only_note() const;
 		void draw_clip_header(bool read_only);
 		void draw_ruler(float names_width, float width);
+		void draw_preview_bar();
+		// The live preview follows the document and the cursor.
+		void follow_preview();
 		void draw_rows(float names_width, bool read_only);
 		void handle_canvas(bool read_only);
 		void handle_keys(bool read_only);
@@ -113,6 +128,9 @@ namespace edt
 		float m_lanes_width = 0.0f;
 		float m_ruler_y = 0.0f;
 		snap_port m_snap;
+		preview_port m_preview;
+		std::uint64_t m_published_generation = 0;
+		float m_shown_time = 0.0f;
 		std::optional<key_drag> m_drag;
 		bool m_drag_cancelled = false;
 		std::optional<box_corner> m_box_from;

@@ -6,6 +6,7 @@
 #include "edt_scene_commands.h"
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
+#include "edt_timeline_node_preview.h"
 #include "edt_world_controller.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/desc/desc_node_id.h>
@@ -651,6 +652,131 @@ BOOST_AUTO_TEST_CASE(ATransformSetDuringAPreview_KeepsTheNewPosition_InTheWorldA
 	const auto& position = node->at("transform").at("position").as_array();
 	BOOST_TEST(position[0].to_number<double>() == 0.0);
 	BOOST_TEST(position[1].to_number<double>() == 5.0);
+}
+
+// The preview of a clip as a window holds it, unsaved (#1990).
+namespace {
+
+std::vector<std::byte> clip_bytes(double to_x, std::string_view extra_track = {})
+{
+	const std::string text = R"({"__type":"timeline_desc","duration":1.0,"wrap":"once","tracks":[
+		{"target":[],"component":"transform","path":"/position","type":"vec3","times":[0.0,1.0],"values":[0,0,0,)" + std::to_string(to_x)
+		+ ",0,0]}" + std::string(extra_track) + "]}";
+	const std::byte* first = reinterpret_cast<const std::byte*>(text.data());
+	return { first, first + text.size() };
+}
+
+std::size_t mirrors(const test_util::ram_resolver& ram)
+{
+	return static_cast<std::size_t>(std::ranges::count_if(ram.files, [](const auto& entry) {
+		return entry.first.view().starts_with(edt::k_timeline_mirror_prefix);
+	}));
+}
+
+const edt::timeline_node_preview::target k_on_card{ "w0", { k_card } };
+const edt::timeline_node_preview::target k_on_crate{ "w0", { k_crate } };
+
+}
+
+BOOST_AUTO_TEST_CASE(AnUnsavedClip_IsShownOnTheNode_AndEveryVersionReplacesIt)
+{
+	open_level();
+	const std::string before = saved();
+	edt::timeline_node_preview live(services, [this] { return state.edits_locked(); });
+
+	BOOST_TEST(live.start(1, k_on_card, clip_bytes(8.0), 0.5f) == "");
+	frame(0.0f);
+	BOOST_TEST(held_x(k_card) == 4.0f);
+	live.publish(1, clip_bytes(2.0));
+	frame(0.0f);
+	BOOST_TEST(held_x(k_card) == 1.0f);
+	live.seek(1, 1.0f);
+	frame(0.0f);
+	BOOST_TEST(held_x(k_card) == 2.0f);
+	BOOST_TEST(live.status_of(1).active);
+	live.publish(1, clip_bytes(2.0));
+	// The current version and the one before it.
+	BOOST_TEST(mirrors(*ram) == 2u);
+
+	live.stop(1);
+	BOOST_TEST(mirrors(*ram) == 0u);
+	frame(0.0f);
+	BOOST_TEST(!world().all_of<scn::animated_trs>(entity(k_card)));
+	BOOST_TEST((world().get<scn::timeline_player>(entity(k_card)).clip == res::tag::make("flip.anim.desc")));
+	BOOST_TEST(!state.is_dirty());
+	BOOST_TEST(save_again() == before);
+}
+
+BOOST_AUTO_TEST_CASE(AVersionThatDoesNotLoad_KeepsTheLastOne_AndSaysWhy)
+{
+	open_level();
+	edt::timeline_node_preview live(services, {});
+	BOOST_TEST(live.start(1, k_on_card, clip_bytes(8.0), 0.5f) == "");
+	frame(0.0f);
+	const std::string broken = "{ not a clip";
+	const std::byte* first = reinterpret_cast<const std::byte*>(broken.data());
+	live.publish(1, { first, first + broken.size() });
+	frame(0.0f);
+	BOOST_TEST(held_x(k_card) == 4.0f);
+	BOOST_TEST(live.status_of(1).active);
+	BOOST_TEST(!live.status_of(1).reason.empty());
+}
+
+BOOST_AUTO_TEST_CASE(ANodeWithoutAPlayer_HasOneOnlyWhileThePreviewLasts)
+{
+	open_level();
+	const auto player_of_crate = [this] { return world().all_of<scn::timeline_player>(entity(k_crate)); };
+	edt::timeline_node_preview live(services, [this] { return state.edits_locked(); });
+	const auto begin = [&] {
+		BOOST_REQUIRE(live.start(1, k_on_crate, clip_bytes(8.0), 0.5f) == "");
+		BOOST_REQUIRE(player_of_crate());
+		frame(0.0f);
+	};
+
+	begin();
+	live.stop(1);
+	BOOST_TEST(!player_of_crate());
+
+	begin();
+	live.end_all("Play started");
+	BOOST_TEST(!player_of_crate());
+
+	begin();
+	edt::end_timeline_previews(world());
+	live.tick();
+	BOOST_TEST(!player_of_crate());
+	BOOST_TEST(!live.status_of(1).active);
+
+	begin();
+	state.set_edits_locked(true);
+	live.tick();
+	BOOST_TEST(!player_of_crate());
+	BOOST_TEST(live.start(1, k_on_crate, clip_bytes(8.0), 0.0f) != "");
+	state.set_edits_locked(false);
+}
+
+BOOST_AUTO_TEST_CASE(ASecondWindowOnTheSameNode_TakesThePreview)
+{
+	open_level();
+	edt::timeline_node_preview live(services, {});
+	BOOST_TEST(live.start(1, k_on_card, clip_bytes(8.0), 0.5f) == "");
+	BOOST_TEST(live.start(2, k_on_card, clip_bytes(2.0), 0.5f) == "");
+	frame(0.0f);
+	BOOST_TEST(!live.status_of(1).active);
+	BOOST_TEST(!live.status_of(1).reason.empty());
+	BOOST_TEST(live.status_of(2).active);
+	BOOST_TEST(held_x(k_card) == 1.0f);
+}
+
+BOOST_AUTO_TEST_CASE(TracksTheNodeHasNothingFor_AreCounted_AndTheOthersPlay)
+{
+	open_level();
+	edt::timeline_node_preview live(services, {});
+	const char* missing = R"(,{"target":["00000000000000ff"],"component":"transform","path":"/position","type":"vec3","times":[0.0],"values":[1,1,1]})";
+	BOOST_TEST(live.start(1, k_on_card, clip_bytes(8.0, missing), 0.5f) == "");
+	frame(0.0f);
+	BOOST_TEST(held_x(k_card) == 4.0f);
+	BOOST_TEST(live.status_of(1).unbound == 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

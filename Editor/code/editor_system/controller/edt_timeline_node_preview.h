@@ -1,0 +1,89 @@
+#pragma once
+#include <snk/model_codec/res_tag.h>
+#include <snk/resource/resources/res_resource_handle.hpp>
+#include <snk/scene/scn_timeline_desc.h>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace edt
+{
+	struct editor_services;
+
+	// The mirrors of unsaved clips: never a file of the project, and no row of Problems names one.
+	inline constexpr std::string_view k_timeline_mirror_prefix = "memory://editor/timeline/";
+
+	// The preview of a clip as its window holds it, unsaved, on a node of the level (#1990, EPIC-83 US-83-E). The window's
+	// bytes go into a memory:// file with a new tag for every version: a player binds again only for another tag. Only the
+	// live world changes; a node without a player gets one for as long as the preview lasts. No ImGui.
+	class timeline_node_preview
+	{
+	public:
+		struct target
+		{
+			std::string world;
+			std::vector<std::uint64_t> path;
+
+			bool operator==(const target&) const = default;
+		};
+
+		struct status
+		{
+			bool active = false;
+			bool playing = false;
+			float time = 0.0f;
+			// Tracks of the clip the node has nothing for; the others play.
+			std::size_t unbound = 0;
+			// Why the preview ended by itself, or why the last version was not taken.
+			std::string reason;
+		};
+
+		// `locked`: Play runs, nothing is previewed.
+		timeline_node_preview(const editor_services& services, std::function<bool()> locked);
+		~timeline_node_preview();
+		timeline_node_preview(const timeline_node_preview&) = delete;
+		timeline_node_preview& operator=(const timeline_node_preview&) = delete;
+
+		// Previews `clip` (the file's bytes) on `node`, paused at `time`; the error, empty when it began. A preview of the
+		// same node by another owner ends.
+		std::string start(std::uint64_t owner, const target& node, const std::vector<std::byte>& clip, float time);
+		// Another version of the clip. A version that does not load keeps the last one and says why.
+		void publish(std::uint64_t owner, const std::vector<std::byte>& clip);
+		void seek(std::uint64_t owner, float time);
+		void set_playing(std::uint64_t owner, bool playing);
+		void stop(std::uint64_t owner);
+		// Before Play, a change of the game module: nothing of a preview stays in the live worlds or in memory://.
+		void end_all(std::string_view reason);
+		// Ends what was ended from outside (a level edit, the end of a once clip, the node gone).
+		void tick();
+		status status_of(std::uint64_t owner) const;
+
+	private:
+		struct preview
+		{
+			target node;
+			bool active = false;
+			bool temporary = false;
+			bool playing = false;
+			std::string reason;
+			res::tag clip;
+			res::tag previous;
+			::core::res::res_handle<scn::timeline_desc> held;
+		};
+
+		bool take_version(std::uint64_t owner, preview& into, const std::vector<std::byte>& clip);
+		void apply(preview& shown, float time);
+		void end(preview& shown, std::string_view reason);
+		void erase(const res::tag& tag) const;
+
+		const editor_services& m_services;
+		std::function<bool()> m_locked;
+		std::map<std::uint64_t, preview> m_previews;
+		std::uint64_t m_versions = 0;
+	};
+}

@@ -34,6 +34,7 @@ namespace edt
 	class editor_context;
 	namespace picker { class catalog; }
 	struct editor_services;
+	class timeline_node_preview;
 
 	// Which window a data document opens in (#1196): the one of its type (a material_desc has the material window, a
 	// texture_2d_desc the texture window, #1205), or the
@@ -183,6 +184,8 @@ namespace edt
 		// The game layer goes / came: the material and texture windows' preview stages (sets of its context manager) are dropped and made
 		// again, as the modeller's (modeller_component::park_for_layer_change).
 		void release_previews();
+		// Nothing of a timeline preview stays in the live worlds: Play starts, the game module changes.
+		void end_timeline_previews(std::string_view reason);
 		void rebuild_previews();
 
 	private:
@@ -260,6 +263,8 @@ namespace edt
 		std::function<document_id()> m_shown_prefab;
 		inp::input_router* m_input_router = nullptr;
 		std::function<bool()> m_edits_locked;
+		// Before the windows: a window stops its preview through it.
+		std::unique_ptr<timeline_node_preview> m_timeline_preview;
 		std::function<std::optional<std::string>(document_id)> m_instance_write_blocker;
 		std::function<std::optional<std::string>(document_id)> m_instance_revert;
 		link_namer m_link_namer;

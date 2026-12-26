@@ -63,6 +63,8 @@ void edt::timeline_window_panel::on_hidden()
 {
 	m_drag.reset();
 	m_box_from.reset();
+	// Behind another tab the preview goes on; a closed window ends it.
+	if (!is_open() && m_preview.preview) m_preview.preview->stop(id());
 	data_document_panel::on_hidden();
 }
 
@@ -115,6 +117,7 @@ void edt::timeline_window_panel::draw_body()
 	// The document's own reason is above the toolbar already.
 	if (read_only && m_timeline.read_only_reason().empty()) ImGui::TextColored(colors().info, "%s", note.c_str());
 	draw_clip_header(read_only);
+	draw_preview_bar();
 	if (const std::optional<scn::timeline_problem>& problem = m_model.problem()) {
 		ImGui::TextColored(colors().error, "%s: %s", problem->pointer.c_str(), problem->reason.c_str());
 		if (problem->track < m_model.clip().tracks.size()) {
@@ -144,6 +147,7 @@ void edt::timeline_window_panel::draw_body()
 	}
 	ImGui::EndChild();
 	handle_keys(read_only);
+	follow_preview();
 	if (side) ImGui::SameLine();
 	if (ImGui::BeginChild("##key", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders)) draw_key_panel(read_only);
 	ImGui::EndChild();
@@ -179,6 +183,55 @@ void edt::timeline_window_panel::draw_clip_header(bool read_only)
 			}
 		}
 		ImGui::EndCombo();
+	}
+}
+
+void edt::timeline_window_panel::draw_preview_bar()
+{
+	if (!m_preview.preview) return;
+	timeline_node_preview& preview = *m_preview.preview;
+	const timeline_node_preview::status shown = preview.status_of(id());
+	bool on = shown.active;
+	const std::optional<timeline_node_preview::target> selected = m_preview.selected ? m_preview.selected() : std::nullopt;
+	ImGui::BeginDisabled(!on && (!selected || !m_model.readable()));
+	if (ImGui::Checkbox("Preview on the selected node", &on)) {
+		if (!on) {
+			preview.stop(id());
+		} else if (selected && m_preview.bytes) {
+			const std::vector<std::byte> bytes = m_preview.bytes();
+			m_refusal = preview.start(id(), *selected, bytes, m_model.cursor());
+			m_published_generation = m_timeline.generation();
+			m_shown_time = m_model.cursor();
+		}
+	}
+	ImGui::EndDisabled();
+	if (shown.active) {
+		ImGui::SameLine();
+		if (ImGui::Button(shown.playing ? "Pause" : "Play")) preview.set_playing(id(), !shown.playing);
+		ImGui::SameLine();
+		if (ImGui::Button("To start")) m_model.set_cursor(0.0f);
+		if (shown.unbound > 0) ImGui::TextColored(colors().warning, "%zu track(s) find nothing on the node; the others play.", shown.unbound);
+	}
+	if (!shown.reason.empty()) ImGui::TextColored(colors().warning, "%s", shown.reason.c_str());
+}
+
+void edt::timeline_window_panel::follow_preview()
+{
+	if (!m_preview.preview) return;
+	timeline_node_preview& preview = *m_preview.preview;
+	const timeline_node_preview::status shown = preview.status_of(id());
+	if (!shown.active) return;
+	if (m_published_generation != m_timeline.generation() && m_preview.bytes) {
+		m_published_generation = m_timeline.generation();
+		preview.publish(id(), m_preview.bytes());
+	}
+	if (m_model.cursor() != m_shown_time) {
+		// The person moved the cursor: that moment is held.
+		preview.seek(id(), m_model.cursor());
+		m_shown_time = m_model.cursor();
+	} else if (shown.playing) {
+		m_model.set_cursor(shown.time);
+		m_shown_time = m_model.cursor();
 	}
 }
 
@@ -493,6 +546,10 @@ void edt::timeline_window_panel::handle_keys(bool read_only)
 	}
 	if (pressed(ImGuiKey_Home)) m_model.set_cursor(0.0f);
 	if (pressed(ImGuiKey_End)) m_model.set_cursor(m_model.length());
+	if (pressed(ImGuiKey_Space) && m_preview.preview) {
+		const timeline_node_preview::status shown = m_preview.preview->status_of(id());
+		if (shown.active) m_preview.preview->set_playing(id(), !shown.playing);
+	}
 	if (pressed(ImGuiKey_F) && !io.KeyCtrl) m_fit = true;
 	if (io.KeyCtrl && pressed(ImGuiKey_A)) m_model.select_all();
 }
