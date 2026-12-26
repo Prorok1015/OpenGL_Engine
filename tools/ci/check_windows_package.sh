@@ -79,7 +79,7 @@ for f in bin/editor.exe bin/editor.pdb bin/snk_model_decoder.exe bin/snk_model_d
 	bin/vcruntime140.dll bin/vcruntime140_1.dll bin/msvcp140.dll lib/snk/snk_engine.lib lib/snk/snk_engined.lib \
 	lib/snk/static/snk_font_rasterizer_freetype.lib lib/snk/static/snk_font_rasterizer_freetyped.lib \
 	lib/snk/static/freetype.lib lib/snk/static/freetyped.lib \
-	lib/snk/static/miniaudio.lib lib/snk/static/miniaudiod.lib \
+	lib/snk/static/miniaudio.lib lib/snk/static/miniaudiod.lib lib/snk/static/vorbis_decoder.lib lib/snk/static/vorbis_decoderd.lib \
 	lib/cmake/snake_sdk/snake_sdkConfig.cmake lib/cmake/snake_sdk/snake_sdk_sharedTargets.cmake \
 	lib/cmake/snake_sdk/snake_sdk_staticTargets.cmake lib/cmake/snake_sdk/snake_sdk_sharedTargets-release.cmake \
 	lib/cmake/snake_sdk/snake_sdk_sharedTargets-debug.cmake lib/cmake/snake_sdk/snake_sdk_staticTargets-release.cmake \

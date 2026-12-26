@@ -7,7 +7,8 @@ name: Nightly
 #
 # A schedule fires only from the workflow file on the default branch (main), and `uses: ./.github/workflows/...` is
 # read from the branch the run started on.
-# Every job checks out the SHA the plan picked itself.
+# Every job checks out the SHA the plan picked: the run's own commit, so that the workflow and the code are of one version even when
+# main moves on while the run waits for a runner (#2010). A `ref` given by hand may be of another version; the plan says so.
 # A red night (a failed plan included) opens an issue (labels bug, ci, P0) or comments on the open one; the next green
 # night closes it.
 
@@ -18,9 +19,9 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branch or SHA to check (default main)
+        description: Branch or SHA to check (empty - the commit this run starts on)
         type: string
-        default: main
+        default: ''
       force:
         description: Run even when the last green night was on the same SHA
         type: boolean
@@ -34,7 +35,7 @@ permissions:
   contents: read
 
 jobs:
-  # What to check: main's head (or the SHA given by hand). A night with no new commit since the last green night
+  # What to check: the commit the run started on (or the ref given by hand). A night with no new commit since the last green night
   # runs nothing.
   plan:
     name: Plan (nightly)
@@ -53,10 +54,29 @@ jobs:
         with:
           script: |
             const inputs = context.payload.inputs || {};
-            const ref = inputs.ref || 'main';
+            const ref = inputs.ref || context.ref.replace('refs/heads/', '');
             const force = String(inputs.force) === 'true';
-            const { data: commit } = await github.rest.repos.getCommit({ ...context.repo, ref });
-            const sha = commit.sha;
+            const sha = inputs.ref ? (await github.rest.repos.getCommit({ ...context.repo, ref })).data.sha : context.sha;
+            if (sha !== context.sha) {
+              const blob = async (path, at) => {
+                try {
+                  return (await github.rest.repos.getContent({ ...context.repo, path, ref: at })).data.sha;
+                } catch (e) {
+                  if (e.status === 404) return 'missing';
+                  throw e;
+                }
+              };
+              const other = [];
+              for (const path of ['.github/workflows/nightly.yml', '.github/workflows/windows-package.yml']) {
+                if (await blob(path, sha) !== await blob(path, context.sha)) other.push(path);
+              }
+              const text = other.length > 0
+                ? `The code is ${ref}@${sha}, the workflow is of ${context.sha}, and they do not match in ${other.join(' and ')}. `
+                  + 'A failure may come from that alone. Start the run from the branch it checks.'
+                : `The code is ${ref}@${sha}, the workflow is of ${context.sha}; the workflow files are the same in both.`;
+              if (other.length > 0) core.warning(text);
+              await core.summary.addHeading('Two versions in one run', 3).addRaw(text, true).write();
+            }
             core.setOutput('ref', ref);
             core.setOutput('sha', sha);
             // The run's own head_sha is the default branch's for a schedule: what a night checked is in the name of its

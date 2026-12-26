@@ -1,4 +1,5 @@
 #include <snk/engine/engine_module.h>
+#include <snk/audio/aud_sound_resource.h>
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/render/rnd_render_system.h>
@@ -27,6 +28,7 @@
 #include <snk/game/gs_input_bindings_file.h>
 #include <snk/game/gs_player_bindings.h>
 #include <snk/scene/level/scn_world_snapshot.h>
+#include <snk/scene/scn_localization.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
 #include <snk/gui/gui_system.h>
@@ -58,6 +60,8 @@ void engine::engine_module::register_services(ds::app_data_storage& data)
 	render::render_init(data);// engine
 	gui::gui_init(data);//engine
 	scn::scene_init(data);//engine
+	aud::register_sound_descs(data.require<desc::desc_system>());
+	aud::register_sound_support(data.require<res::resource_system>(), data.require<desc::desc_system>());
 	data.construct<gs::input_actions>(data.require<res::resource_system>()).set_desc_system(&data.require<desc::desc_system>());
 	data.construct<gs::player_bindings>(data.require<gs::input_actions>());
 	data.construct<gs::saves>(data.require<res::save_service>());
@@ -65,6 +69,9 @@ void engine::engine_module::register_services(ds::app_data_storage& data)
 	data.construct<gs::setting_delivery>();
 	data.construct<gs::game_settings_registry>();
 	data.construct<gs::package_assets>();
+	loc::open_language_setting();
+	data.construct<loc::localization>(data.require<res::resource_system>(), res::tag{ loc::k_manifest }, loc::system_language());
+	data.require<loc::localization>().set_save([&settings = data.require<gs::user_settings>()] { settings.save_if_changed(); });
 	// Game modules (layered()) get their layer from here (MODULE_LAYER.md).
 	data.construct<app::modules::module_layer_factory, gs::game_layer_factory>(data.require<scn::context_manager>(), &data.require<ds::task_system>());
 	auto& stages = data.require<app::frame_stage_registry>();
@@ -127,6 +134,7 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 
 	// A load still in flight would deserialize into a type that is gone (#653).
 	scn::stop_scene_loads(data);
+	data.destruct<loc::localization>();
 	m_scene_types.reset();
 	data.destruct<app::modules::module_layer_factory>();
 	data.destruct<gs::saves>();
@@ -141,6 +149,8 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 		data.require<rnd::render_system>().material_instances().release_instances();
 	}
 	scn::scene_term(data);
+	aud::unregister_sound_support(data.require<res::resource_system>());
+	aud::unregister_sound_descs(data.require<desc::desc_system>());
 	gui::gui_term(data);
 	render::render_term(data);
 	input::input_term(data);
