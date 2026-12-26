@@ -85,7 +85,18 @@ namespace
 		std::optional<std::size_t> clip{};
 		// It is decoded while it plays: long, or there was no room for it in memory.
 		bool as_stream = false;
+		// The room in memory when it got no stream. Changed since: it may fit into memory now.
+		std::optional<std::pair<std::size_t, std::uint64_t>> refused_at{};
 		std::shared_ptr<aud::pcm_stream> stream{};
+	};
+
+	struct known_stream
+	{
+		std::weak_ptr<aud::pcm_stream> stream;
+		std::uint64_t set = 0;
+		const aud::sound_bank::sound* from = nullptr;
+		// A voice has it; until then a request waits for it.
+		bool plays = false;
 	};
 
 	struct waiting_play
@@ -184,7 +195,7 @@ struct aud::audio_system::impl
 		output_mixer->stop(which.sound, which.ending || fading < k_max_voices ? fade_seconds : 0.f);
 		which.ending = true;
 		// Another may take its stream at once: it fades out from what lies ready.
-		std::erase_if(streams, [&](const std::weak_ptr<pcm_stream>& known) { return known.lock() == which.stream; });
+		std::erase_if(streams, [&](const known_stream& known) { return known.stream.lock() == which.stream; });
 	}
 
 	void end_voice(mixer_voice id, float fade_seconds)
@@ -231,7 +242,15 @@ struct aud::audio_system::impl
 	{
 		const auto same = [&](const voice& other) { return !other.ending && other.set == start.set && other.from == start.sound; };
 		voice*& pushed = plan.pushed;
-		if (std::ranges::count_if(voices, same) >= settings.max_instances) {
+		auto instances = std::ranges::count_if(voices, same);
+		// Other sources that are about to start count too, else they would take streams they have to give back.
+		if (!start.id) {
+			instances += std::ranges::count_if(streams, [&](const known_stream& known) {
+				const auto stream = known.stream.lock();
+				return stream && !known.plays && known.set == start.set && known.from == start.sound && stream != start.stream;
+			});
+		}
+		if (instances >= settings.max_instances) {
 			// A source never pushes another out: a level with more of them than voices would swap them every frame.
 			if (start.id) pushed = oldest([&](const voice& other) { return other.id && same(other); });
 			if (!pushed) return settings.loop ? start_outcome::no_instance : start_outcome::no_voice;
@@ -272,7 +291,7 @@ struct aud::audio_system::impl
 	// one starts, not before.
 	start_outcome open_stream(start_request& request, const clip_resource& clip, bool loop, const room_plan& plan)
 	{
-		std::erase_if(streams, [](const std::weak_ptr<pcm_stream>& known) { return known.expired(); });
+		std::erase_if(streams, [](const known_stream& known) { return known.stream.expired(); });
 		// A loop of a source leaves a place to each loop play() asked for.
 		const std::size_t used = streams.size() + (loop && !request.id ? streams_taken : 0);
 		if (used >= max_streams) {
@@ -284,7 +303,7 @@ struct aud::audio_system::impl
 			}
 		}
 		request.stream = std::make_shared<pcm_stream>(clip.file(), clip.info(), loop);
-		streams.push_back(request.stream);
+		streams.push_back({ .stream = request.stream, .set = request.set, .from = request.sound });
 		feeder.add(request.stream);
 		return start_outcome::wait;
 	}
@@ -321,6 +340,11 @@ struct aud::audio_system::impl
 		const std::shared_ptr<const clip_resource>& clip = loaded.clips()[*request.clip];
 		sound_bank::pcm_result decoded;
 		voice* cut_stream = nullptr;
+		const std::pair room{ bank.pcm_bytes(), memory_voices_ended };
+		if (!request.stream && request.refused_at && *request.refused_at != room) {
+			request.as_stream = false;
+			request.refused_at.reset();
+		}
 		if (!request.as_stream && !is_streamed(settings, *clip)) {
 			decoded = bank.pcm_of(clip);
 			if (decoded.status == sound_bank::pcm_state::decoding) return { .outcome = start_outcome::wait };
@@ -330,7 +354,9 @@ struct aud::audio_system::impl
 		if (!request.as_stream) {
 			// In memory.
 		} else if (!request.stream) {
-			return { .outcome = open_stream(request, *clip, settings.loop, plan) };
+			const start_outcome opened = open_stream(request, *clip, settings.loop, plan);
+			if (!request.stream) request.refused_at = room;
+			return { .outcome = opened };
 		} else if (!request.stream->ready()) {
 			return { .outcome = start_outcome::wait };
 		} else if (request.stream->failed()) {
@@ -354,6 +380,7 @@ struct aud::audio_system::impl
 		const voice_options options{ .group = settings.category, .volume = gain * request.params.volume, .pitch = pitch * request.params.pitch,
 			.loop = settings.loop, .fade_in_seconds = request.params.fade_in_seconds, .paused = made.held };
 		made.stream = std::move(request.stream);
+		for (known_stream& known : streams) known.plays = known.plays || (made.stream && known.stream.lock() == made.stream);
 		made.file = clip;
 		made.sound = made.stream ? output_mixer->start_stream(made.stream, options) : output_mixer->start(decoded.pcm, options);
 		if (made.sound == 0) return {};
@@ -499,9 +526,10 @@ struct aud::audio_system::impl
 	// Before the mixer: a decoded file is dropped only once no voice holds it. Destroyed after it.
 	sound_bank bank;
 	// The streams that play or are about to, without those of voices that end.
-	std::vector<std::weak_ptr<pcm_stream>> streams;
+	std::vector<known_stream> streams;
 	std::size_t max_streams = k_default_streams;
 	std::size_t streams_taken = 0;
+	std::uint64_t memory_voices_ended = 0;
 	std::unordered_set<res::tag> interrupted_said;
 	std::uint64_t interruptions = 0;
 	std::unique_ptr<mixer> output_mixer;
@@ -655,7 +683,11 @@ void aud::audio_system::end_frame(float seconds)
 		self.output->advance(*self.output_mixer, seconds);
 		self.output_mixer->collect();
 		self.say_troubles();
-		std::erase_if(self.voices, [&self](const voice& other) { return !self.output_mixer->has_voice(other.sound); });
+		std::erase_if(self.voices, [&self](const voice& other) {
+			const bool gone = !self.output_mixer->has_voice(other.sound);
+			if (gone && !other.stream) ++self.memory_voices_ended;
+			return gone;
+		});
 	}
 	if (self.sets.empty()) self.bank.clear();
 }

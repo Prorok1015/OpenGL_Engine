@@ -581,6 +581,39 @@ BOOST_AUTO_TEST_CASE(PastTheMostStreams_TheOldestShortOneEnds_ALoopDoesNot)
 	BOOST_TEST(logs.count("audio/max_streams") == 1u);
 }
 
+BOOST_AUTO_TEST_CASE(ALoopWithoutAStream_GoesIntoMemory_OnceThereIsRoom)
+{
+	entt::registry& w = world();
+	audio->set_max_streams(1);
+	audio->set_pcm_budget(100'000);
+	sound("told", "told", 0.01f, 3.f, R"("load":"stream","loop":true)");
+	sound("block", "block", 0.1f, 1.f);
+	sound("round", "round", 0.2f, 0.9f, R"("loop":true)");
+	aud::play(w, named("told"));
+	aud::play(w, named("block"));
+	settle();
+	source(w, named("round"));
+	BOOST_TEST(near(settle(), 0.11f));
+	BOOST_TEST(near(frames(60), 0.21f));
+	BOOST_TEST(audio->stats().streams == 1u);
+	BOOST_TEST(audio->stats().pcm_bytes == 86'400u);
+}
+
+BOOST_AUTO_TEST_CASE(SourcesPastTheirMostInstances_TakeNoStreamEvenForAFrame)
+{
+	entt::registry& w = world();
+	audio->set_max_streams(3);
+	sound("pair", "pair", 0.01f, 0.5f, R"("load":"stream","loop":true,"max_instances":2)");
+	sound("speech", "speech", 0.1f, 2.f, R"("load":"stream")");
+	aud::preload(w, named("pair"));
+	aud::preload(w, named("speech"));
+	settle();
+	// The views of the worlds go through the entities from the last to the first.
+	source(w, named("speech"));
+	for (int i = 0; i < 6; ++i) source(w, named("pair"));
+	BOOST_TEST(near(settle(), 0.12f));
+}
+
 BOOST_AUTO_TEST_CASE(SoundsThatStillLoad_KeepNoStreamFromOthers)
 {
 	entt::registry& w = world();
