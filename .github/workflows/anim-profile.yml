@@ -10,7 +10,7 @@ permissions:
 
 env:
   BASE_SHA: 990b770fe0ebadf84794337041ae37b9dc8b25f7
-  HEAD_SHA: a5132a0f8ed0741d8e23926698b0441ba982f266
+  HEAD_SHA: 6b0684e0f6aa7d171eaf5b015f078e8ee7aa1d17
 
 jobs:
   build:
