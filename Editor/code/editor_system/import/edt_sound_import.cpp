@@ -30,9 +30,9 @@ namespace
 		return "the file is neither a WAV nor an Ogg sound";
 	}
 
-	std::string file_problem(std::span<const std::byte> bytes, const std::function<bool()>& stopped, std::vector<std::string>* warnings)
+	std::string file_problem(const std::shared_ptr<const std::vector<std::byte>>& bytes, const std::function<bool()>& stopped, std::vector<std::string>* warnings)
 	{
-		const edt::sound_check found = edt::check_sound(std::make_shared<const std::vector<std::byte>>(bytes.begin(), bytes.end()), stopped);
+		const edt::sound_check found = edt::check_sound(bytes, stopped);
 		if (found.damaged && warnings) warnings->push_back("the file is damaged: it plays without the broken parts");
 		return found.error;
 	}

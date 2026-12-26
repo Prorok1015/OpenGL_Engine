@@ -39,14 +39,14 @@ std::int16_t aud::sample_from_float(float value)
 	return static_cast<std::int16_t>(std::lround(std::clamp(value * 32768.f, -32768.f, 32767.f)));
 }
 
-aud::sound_open_result aud::open_sound(file_bytes file, const sound_limits& limits)
+aud::sound_open_result aud::open_sound(file_bytes file, const sound_limits& limits, const std::function<bool()>& stopped)
 {
 	if (!file || file->empty()) return { nullptr, "the file is empty" };
 	if (file->size() > limits.max_file_bytes) {
 		return { nullptr, std::format("the file is {} bytes, a sound may have at most {}", file->size(), limits.max_file_bytes) };
 	}
 	if (starts_with(*file, "RIFF")) return open_wav(std::move(file), limits);
-	if (starts_with(*file, "OggS")) return open_vorbis(std::move(file), limits);
+	if (starts_with(*file, "OggS")) return open_vorbis(std::move(file), limits, stopped);
 	return { nullptr, "it is neither a WAV nor an OGG file; convert it to OGG (Vorbis)" };
 }
 

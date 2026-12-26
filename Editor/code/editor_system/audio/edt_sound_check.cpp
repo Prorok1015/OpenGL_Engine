@@ -6,7 +6,7 @@
 
 edt::sound_check edt::check_sound(aud::file_bytes file, const std::function<bool()>& stopped)
 {
-	const aud::sound_open_result opened = aud::open_sound(std::move(file));
+	const aud::sound_open_result opened = aud::open_sound(std::move(file), {}, stopped);
 	if (!opened.reader) return { .error = opened.error };
 	std::array<std::int16_t, 16'384> block{};
 	std::size_t frames = 0;

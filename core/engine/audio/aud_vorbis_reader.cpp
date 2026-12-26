@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <optional>
 #include <utility>
 
@@ -146,37 +147,15 @@ namespace
 		vorbis_reader& operator=(const vorbis_reader&) = delete;
 
 		// Why the file is refused; empty: ready to read.
-		std::string open(const aud::sound_limits& limits)
+		std::string open(const aud::sound_limits& limits, const std::function<bool()>& stopped)
 		{
-			ogg_packet packet;
-			if (!next_packet(packet) || vorbis_synthesis_idheader(&packet) != 1
-				|| vorbis_synthesis_headerin(&m_vorbis, &m_comment, &packet) != 0) {
-				return "it is an OGG file, but not Vorbis";
-			}
-			const auto channels = static_cast<std::uint64_t>(std::max(m_vorbis.channels, 0));
-			const auto sample_rate = static_cast<std::uint64_t>(std::max(m_vorbis.rate, 0l));
-			if (auto problem = aud::shape_problem(channels, sample_rate, limits)) return std::move(*problem);
-			m_info.channels = static_cast<std::uint32_t>(channels);
-			m_info.sample_rate = static_cast<std::uint32_t>(sample_rate);
-
-			if (!next_packet(packet)) return "its comment header is damaged";
-			if (std::string problem = comment_problem(bytes_of(packet), limits); !problem.empty()) return problem;
-			if (vorbis_synthesis_headerin(&m_vorbis, &m_comment, &packet) != 0) return "its comment header is damaged";
-			if (!next_packet(packet)) return "its setup header is damaged";
-			if (std::string problem = codebook_problem(bytes_of(packet), limits); !problem.empty()) return problem;
-			if (vorbis_synthesis_headerin(&m_vorbis, &m_comment, &packet) != 0) return "its setup header is damaged";
-			// Nobody reads them.
-			vorbis_comment_clear(&m_comment);
-
-			m_info.frames = count_frames();
-			if (auto problem = aud::length_problem(m_info.frames, m_info.sample_rate, limits)) return std::move(*problem);
-
-			if (vorbis_synthesis_init(&m_synthesis, &m_vorbis) != 0) return "its codebooks are damaged";
-			m_has_synthesis = true;
-			if (vorbis_block_init(&m_synthesis, &m_block) != 0) return "there is no memory to decode it";
-			m_has_block = true;
-			rewind();
-			return {};
+			m_max_resyncs = limits.max_resyncs;
+			m_stopped = stopped;
+			std::string problem = read_headers(limits);
+			m_stopped = nullptr;
+			if (m_given_up == give_up::too_damaged) return "it is too damaged";
+			if (m_given_up == give_up::stopped) return "its reading was stopped";
+			return problem;
 		}
 
 		const aud::sound_info& info() const override { return m_info; }
@@ -218,11 +197,47 @@ namespace
 	private:
 		static constexpr int k_header_packets = 3;
 
+		enum class give_up { no, too_damaged, stopped };
+
+		std::string read_headers(const aud::sound_limits& limits)
+		{
+			ogg_packet packet;
+			if (!next_packet(packet) || vorbis_synthesis_idheader(&packet) != 1
+				|| vorbis_synthesis_headerin(&m_vorbis, &m_comment, &packet) != 0) {
+				return "it is an OGG file, but not Vorbis";
+			}
+			const auto channels = static_cast<std::uint64_t>(std::max(m_vorbis.channels, 0));
+			const auto sample_rate = static_cast<std::uint64_t>(std::max(m_vorbis.rate, 0l));
+			if (auto problem = aud::shape_problem(channels, sample_rate, limits)) return std::move(*problem);
+			m_info.channels = static_cast<std::uint32_t>(channels);
+			m_info.sample_rate = static_cast<std::uint32_t>(sample_rate);
+
+			if (!next_packet(packet)) return "its comment header is damaged";
+			if (std::string problem = comment_problem(bytes_of(packet), limits); !problem.empty()) return problem;
+			if (vorbis_synthesis_headerin(&m_vorbis, &m_comment, &packet) != 0) return "its comment header is damaged";
+			if (!next_packet(packet)) return "its setup header is damaged";
+			if (std::string problem = codebook_problem(bytes_of(packet), limits); !problem.empty()) return problem;
+			if (vorbis_synthesis_headerin(&m_vorbis, &m_comment, &packet) != 0) return "its setup header is damaged";
+			// Nobody reads them.
+			vorbis_comment_clear(&m_comment);
+
+			m_info.frames = count_frames();
+			if (auto problem = aud::length_problem(m_info.frames, m_info.sample_rate, limits)) return std::move(*problem);
+
+			if (vorbis_synthesis_init(&m_synthesis, &m_vorbis) != 0) return "its codebooks are damaged";
+			m_has_synthesis = true;
+			if (vorbis_block_init(&m_synthesis, &m_block) != 0) return "there is no memory to decode it";
+			m_has_block = true;
+			rewind();
+			return {};
+		}
+
 		void start_over()
 		{
 			ogg_sync_reset(&m_pages);
 			if (m_has_stream) ogg_stream_reset(&m_stream);
 			m_file_at = 0;
+			m_resyncs = 0;
 			m_stream_ended = false;
 			ogg_packet header;
 			for (int i = 0; i < k_header_packets; ++i) next_packet(header);
@@ -294,11 +309,17 @@ namespace
 		// Gives the next page of the stream to it; false at the end of the file.
 		bool next_page()
 		{
-			while (true) {
+			while (m_given_up == give_up::no) {
+				if (m_stopped && m_stopped()) {
+					m_given_up = give_up::stopped;
+					break;
+				}
 				ogg_page page;
-				const int got = ogg_sync_pageout(&m_pages, &page);
+				// Not ogg_sync_pageout: it looks for the next page of a broken file without an end to it.
+				const long got = ogg_sync_pageseek(&m_pages, &page);
 				if (got < 0) {
 					m_damaged = true;
+					if (++m_resyncs > m_max_resyncs) m_given_up = give_up::too_damaged;
 					continue;
 				}
 				if (got == 0) {
@@ -314,6 +335,7 @@ namespace
 				m_stream_ended = ogg_page_eos(&page) != 0;
 				return true;
 			}
+			return false;
 		}
 
 		bool feed()
@@ -333,6 +355,11 @@ namespace
 		std::size_t m_file_at = 0;
 		aud::sound_info m_info;
 		std::uint64_t m_frames_read = 0;
+		std::uint32_t m_resyncs = 0;
+		std::uint32_t m_max_resyncs = 0;
+		give_up m_given_up = give_up::no;
+		// Only while open() runs.
+		std::function<bool()> m_stopped;
 		bool m_damaged = false;
 		bool m_stream_ended = false;
 
@@ -348,9 +375,9 @@ namespace
 	};
 }
 
-aud::sound_open_result aud::open_vorbis(file_bytes file, const sound_limits& limits)
+aud::sound_open_result aud::open_vorbis(file_bytes file, const sound_limits& limits, const std::function<bool()>& stopped)
 {
 	auto reader = std::make_unique<vorbis_reader>(std::move(file));
-	if (std::string error = reader->open(limits); !error.empty()) return { nullptr, std::move(error) };
+	if (std::string error = reader->open(limits, stopped); !error.empty()) return { nullptr, std::move(error) };
 	return { std::move(reader), {} };
 }

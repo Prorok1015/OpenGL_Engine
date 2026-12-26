@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -50,7 +51,7 @@ namespace edt
 		std::string (*head_problem)(std::span<const std::byte> head);
 		// Why the file would not load; empty: it does. `warnings` takes what is wrong but does not refuse it.
 		// `stopped`: the job was cancelled, whatever is answered then does not count.
-		std::string (*file_problem)(std::span<const std::byte> bytes, const std::function<bool()>& stopped, std::vector<std::string>* warnings);
+		std::string (*file_problem)(const std::shared_ptr<const std::vector<std::byte>>& bytes, const std::function<bool()>& stopped, std::vector<std::string>* warnings);
 		boost::json::object (*settings)();
 		// The desc written beside the file `guid`, with the caller's fields.
 		boost::json::object (*desc)(const res::tag& file, const res::asset_id& guid, const boost::json::object& fields);
