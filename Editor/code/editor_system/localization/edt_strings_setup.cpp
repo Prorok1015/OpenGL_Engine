@@ -6,6 +6,7 @@
 #include <snk/common/logger/engine_log.h>
 #include <snk/platform/plt_beneath.h>
 #include <snk/resource/res_asset_walk.h>
+#include <snk/resource/res_asset_meta.h>
 #include <snk/resource/res_pretty_json.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_localization.h>
@@ -17,6 +18,7 @@
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <span>
 #include <system_error>
 #include <vector>
 
@@ -161,6 +163,43 @@ namespace
 		return { {}, true };
 	}
 
+	// How the manifest names a table: {guid, path}, as a save writes a reference, else the next migration finds the
+	// project outdated. The table gets its .resource here when the asset database has not made one yet.
+	json::value table_reference(const edt::strings_setup_ports& ports, const res::tag& table)
+	{
+		const fs::path top_layer = ports.layout().top_layer();
+		const fs::path relative = fs_paths::path_from_utf8(table.relative());
+		fs::path meta = relative;
+		meta += res::asset_meta_suffix;
+		const auto reference = [&](const res::asset_id& id) -> json::value {
+			return json::object{ { "guid", res::to_text(id) }, { "path", table.string() } };
+		};
+		if (const res::asset_meta_file there = res::read_asset_meta_file(top_layer, meta); there.meta) return reference(there.meta->guid);
+		std::error_code ec;
+		// A table of a lower layer is not the project's to label.
+		if (!fs::is_regular_file(top_layer / relative, ec)) return json::value(table.string());
+
+		res::asset_meta made;
+		made.guid = res::generate_asset_id();
+		const std::string text = res::write_asset_meta(made);
+		platform::beneath::pinned_root root{ top_layer };
+		platform::beneath::write_request request;
+		request.folder = meta.parent_path();
+		request.leaf = meta.filename();
+		request.tmp_leaf = request.leaf;
+		request.tmp_leaf += ".tmp";
+		request.data = std::as_bytes(std::span<const char>(text.data(), text.size()));
+		request.replace = false;
+		request.tmp_path = top_layer / request.folder / request.tmp_leaf;
+		if (const std::string error = platform::beneath::write_beneath(root, request); !error.empty()) {
+			// The database may have written one meanwhile: that is the file's ID.
+			if (const res::asset_meta_file there = res::read_asset_meta_file(top_layer, meta); there.meta) return reference(there.meta->guid);
+			egLOG_WARN("editor", "the .resource of {} was not written: {}", table.string(), error);
+			return json::value(table.string());
+		}
+		return reference(made.guid);
+	}
+
 	std::string write_blocker(const edt::strings_setup_ports& ports)
 	{
 		const edt::desc_file_layout layout = ports.layout();
@@ -226,7 +265,7 @@ edt::strings_setup_result edt::create_localization(const strings_setup_ports& po
 	std::optional<made_table> guard;
 	if (table.made) guard.emplace(ports, tag);
 
-	const json::object entry{ { "code", language }, { "name", name }, { "tables", json::array{ tag.string() } } };
+	const json::object entry{ { "code", language }, { "name", name }, { "tables", json::array{ table_reference(ports, tag) } } };
 	const document_creation manifest = creator->create(k_folder, "localization_desc", "localization",
 		json::object{ { "base", language }, { "languages", json::array{ entry } } });
 	if (!manifest.ok()) return { manifest.error };
@@ -269,7 +308,7 @@ edt::strings_setup_result edt::add_language(const strings_setup_ports& ports, st
 	std::optional<made_table> guard;
 	if (table.made) guard.emplace(ports, tag);
 
-	languages->as_array().push_back(json::object{ { "code", language }, { "name", name }, { "tables", json::array{ tag.string() } } });
+	languages->as_array().push_back(json::object{ { "code", language }, { "name", name }, { "tables", json::array{ table_reference(ports, tag) } } });
 	if (read_desc_file(ports.resources, ports.descs, ports.layout(), manifest_tag).bytes != before.bytes) {
 		return { "res://locale/localization.desc changed on disk meanwhile: try again" };
 	}

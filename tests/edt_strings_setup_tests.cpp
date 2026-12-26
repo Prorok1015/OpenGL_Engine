@@ -5,6 +5,7 @@
 #include "controller/edt_document_creator.h"
 #include "localization/edt_strings_setup.h"
 
+#include <snk/resource/res_asset_meta.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 
@@ -111,6 +112,32 @@ BOOST_FIXTURE_TEST_CASE(AddingALanguage_MakesItsTable_AndKeepsWhatTheManifestHol
 	BOOST_CHECK_EQUAL(std::string(written.at("languages").as_array()[1].as_object().at("code").as_string()), "de");
 	BOOST_CHECK(fs::exists(german));
 	BOOST_CHECK(!edt::add_language(ports(), "DE", "Deutsch", false).ok());
+}
+
+// The migration step assets.refs writes {guid, path} where a reference is bare: what the window writes leaves it nothing.
+BOOST_FIXTURE_TEST_CASE(AfterAddLanguage_TheMigrationHasNoReferenceToWrite, setup_fixture)
+{
+	BOOST_REQUIRE_EQUAL(edt::create_localization(ports(), "en", "English", false).error, "");
+	BOOST_REQUIRE_EQUAL(edt::add_language(ports(), "de", "Deutsch", false).error, "");
+
+	const auto id_of = [&](const res::tag& tag) {
+		fs::path meta = res_root / fs::path(std::string(tag.relative()));
+		meta += res::asset_meta_suffix;
+		const std::string text = read_text(meta);
+		if (text.empty()) return std::optional<res::asset_id>{};
+		return res::asset_id_from_text(std::string_view(json::parse(text).as_object().at("__guid").as_string()));
+	};
+	json::value written = json::parse(read_text(manifest_file));
+	for (const json::value& language : written.at("languages").as_array()) {
+		const json::object& table = language.at("tables").as_array().at(0).as_object();
+		const res::tag path{ std::string(table.at("path").as_string()) };
+		const std::optional<res::asset_id> id = id_of(path);
+		BOOST_REQUIRE(id);
+		BOOST_CHECK_EQUAL(std::string(table.at("guid").as_string()), res::to_text(*id));
+	}
+	desc::reference_ids ids;
+	ids.id_of = id_of;
+	BOOST_CHECK_EQUAL(descs->write_references_with(written, ids).total(), 0u);
 }
 
 BOOST_FIXTURE_TEST_CASE(ATableThatIsThereAlready_IsConnectedOnlyWhenAsked_AndNeverChanged, setup_fixture)
