@@ -1,6 +1,7 @@
 #include "edt_asset_filter.h"
 #include "edt_asset_database.h"
 #include "edt_asset_kind_names.h"
+#include <snk/common/fs_paths.h>
 #include <snk/editor/edt_asset_kind_registry.h>
 #include <snk/platform/plt_beneath.h>
 #include <algorithm>
@@ -207,7 +208,7 @@ std::optional<std::string> edt::desc_type_cache::type_of(const std::filesystem::
 	if (!now) {
 		return std::string{};
 	}
-	const std::string key = (root / relative).generic_string();
+	const std::string key = fs_paths::generic_utf8_of(root / relative);
 	if (const auto found = m_entries.find(key); found != m_entries.end() && found->second.seen == *now) {
 		return found->second.type;
 	}

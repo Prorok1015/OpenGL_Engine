@@ -13,6 +13,7 @@
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
 #include <snk/audio/aud_audio_source.h>
+#include <snk/scene/scn_text_key.h>
 
 // The engine's runtime components in the base catalog (HOT_RELOAD_PLAY.md section 4.3). Each schema is described next
 // to its registration, from outside the component: no member, base or virtual function is added to it. The render and
@@ -57,6 +58,7 @@ namespace scn
 		max_lines, line_spacing, render_mode, pixel_snap))
 	BOOST_DESCRIBE_STRUCT(text_effects, (), (outline_width, outline_color, glow_radius, glow_color, shadow_offset, shadow_softness,
 		shadow_color))
+	BOOST_DESCRIBE_STRUCT(text_key, (), (key, args))
 }
 
 void scn::register_engine_components(component_catalog& catalog)
@@ -91,6 +93,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<ui_item>(catalog, "scn.ui_item");
 	add_engine_component<ui_style>(catalog, "scn.ui_style");
 	add_engine_component<aud::audio_source>(catalog, "aud.source");
+	add_engine_component<text_key>(catalog, "scn.text_key");
 
 	add_engine_derived<world_transform>(catalog, "scn.world_transform");
 	add_engine_derived<depth_level>(catalog, "scn.depth_level");
@@ -99,6 +102,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_derived<ui_rect>(catalog, "scn.ui_rect");
 	add_engine_derived<ui_clip_rect>(catalog, "scn.ui_clip_rect");
 	add_engine_derived<ui_state>(catalog, "scn.ui_state");
+	add_engine_derived<localized_text>(catalog, "scn.localized_text");
 
 	detail::register_render_components(catalog);
 	detail::register_animation_components(catalog);

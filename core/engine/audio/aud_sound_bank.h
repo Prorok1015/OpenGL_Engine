@@ -50,11 +50,15 @@ namespace aud
 		void say_damaged(const res::tag& file);
 		// Decoded whole, in memory.
 		static std::size_t pcm_bytes_of(const clip_resource& clip);
+		// Decoded while it plays, by its desc and its length.
+		static bool is_streamed(const sound_desc& settings, const clip_resource& clip);
 
 		// Starts the load the first time.
 		sound& get(const res::tag& tag);
 		// A failed sound says so once, until a change of its files loads it again.
 		state poll(sound& which);
+		// pcm_of() would not say `no_room` now.
+		bool fits(const std::shared_ptr<const clip_resource>& clip);
 		// Starts the decoding the first time. `no_room`: said once a file; it plays as a stream then.
 		pcm_result pcm_of(const std::shared_ptr<const clip_resource>& clip);
 		// Drops every sound and every decoded file no voice holds. No pointer to a sound may be kept.
@@ -77,6 +81,8 @@ namespace aud
 		// By a voice.
 		static bool held(const decoded& file) { return file.pcm.use_count() > 1; }
 		decoded_files::iterator drop(decoded_files::iterator file);
+		// Of files a voice holds or that are being decoded.
+		std::size_t bytes_in_use() const;
 		// Takes nothing out when the rest would not be enough.
 		bool make_room(std::size_t bytes);
 		void finish(decoded& file);

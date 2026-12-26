@@ -280,6 +280,16 @@ bool aud::mixer::has_voice(mixer_voice id) const
 	return m_impl->voices.contains(id);
 }
 
+bool aud::mixer::is_sounding() const
+{
+	return std::ranges::any_of(m_impl->voices, [](const auto& entry) { return !entry.second->paused; });
+}
+
+std::uint64_t aud::mixer::frames_mixed() const
+{
+	return ma_engine_get_time_in_pcm_frames(&m_impl->engine);
+}
+
 void aud::mixer::render(std::span<float> out)
 {
 	std::ranges::fill(out, 0.f);

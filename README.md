@@ -383,7 +383,7 @@ TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1 suppressions=../../.github
 | `ds_bit_frags_tests` | bitwise ops, has_flag, clear |
 | `ds_polymorphic_cast_tests` | raw/shared_ptr downcasting |
 | `transform_3d_tests` | TRS composition, decomposition |
-| `transform_system_tests` | hierarchy depth, world matrix propagation |
+| `scn_systems_tests` | the real depth, transform, animation and camera systems of a world |
 | `timer_tests` | monotonic clock precision |
 
 ---

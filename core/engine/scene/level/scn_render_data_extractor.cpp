@@ -43,10 +43,12 @@
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_light_direction.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_spatial.h>
+#include <snk/scene/scn_text_key.h>
 #include <snk/scene/scn_time.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -111,8 +113,32 @@ namespace {
         return true;
     }
 
+    // What a text shows: the string of its text_key, else its own text.
+    const std::string& shown_text(const entt::registry& reg, entt::entity entity, const scn::text_component& text)
+    {
+        const auto* localized = reg.try_get<scn::localized_text>(entity);
+        return localized ? localized->text : text.text;
+    }
+
+    // The keys of a world that nothing shows.
+    void report_hidden_keys(const entt::registry& reg, bool world_shows_keys, scn::detail::text_problem_rows& problems)
+    {
+        const auto keys = reg.view<scn::text_key>(entt::exclude<scn::hidden_component>);
+        entt::entity first_shown = entt::null;
+        for (const entt::entity entity : keys) {
+            if (!reg.all_of<scn::text_component>(entity)) {
+                problems.add({ .entity = entity, .key_without_text = true });
+            } else if (first_shown == entt::null || entt::to_entity(entity) < entt::to_entity(first_shown)) {
+                first_shown = entity;
+            }
+        }
+        if (!world_shows_keys && first_shown != entt::null) {
+            problems.add({ .entity = first_shown, .key_without_system = true });
+        }
+    }
+
     // A text whose font still loads waits for it. True when something is left out that comes later: a font, a glyph.
-    bool extract_world_text(entt::registry& reg, std::uint32_t world, rnd::text_services& services,
+    bool extract_world_text(entt::registry& reg, std::uint32_t world, bool world_shows_keys, rnd::text_services& services,
         rnd::text_frame& frame)
     {
         const auto texts = reg.view<scn::text_component>(entt::exclude<scn::hidden_component>);
@@ -122,7 +148,8 @@ namespace {
         scn::detail::text_problem_rows problems(reg);
         for (const entt::entity entity : texts) {
             const auto& text = texts.get<scn::text_component>(entity);
-            if (text.text.empty()) {
+            const std::string& shown = shown_text(reg, entity, text);
+            if (shown.empty()) {
                 continue;
             }
             const std::optional<text_placement> placement = placement_of(reg, entity, text);
@@ -131,6 +158,7 @@ namespace {
             }
             const res::tag font = text.font.is_valid() ? text.font : services.default_font();
             auto request = scn::detail::layout_request_of(scn::text_measure_request::of(text));
+            request.text = shown;
             request.box = placement->box;
             const auto layout = services.layout(font, request, ds::frame_allocator());
             problems.add(entity, *layout);
@@ -171,6 +199,7 @@ namespace {
             run.glyph_count = static_cast<std::uint32_t>(frame.glyphs.size()) - run.first_glyph;
             frame.runs.push_back(run);
         }
+        report_hidden_keys(reg, world_shows_keys, problems);
         problems.publish();
         const auto run_count = static_cast<std::uint32_t>(frame.runs.size()) - first_run;
         if (run_count != 0) {
@@ -569,9 +598,9 @@ namespace {
             if (!w.extract() || is_left_out(w)) return;
             ++worlds;
             effects += w.state().view<scn::text_effects>().size();
-            w.state().view<scn::text_component>().each([&](const scn::text_component& text) {
+            w.state().view<scn::text_component>().each([&](entt::entity entity, const scn::text_component& text) {
                 ++runs;
-                glyphs += text.text.size() + 3;
+                glyphs += shown_text(w.state(), entity, text).size() + 3;
             });
         });
         frame.worlds.reserve(worlds);
@@ -664,7 +693,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         bool text_waits = false;
         if (text_frame) {
             PROFILE_SCOPE("Extract.Text");
-            text_waits = extract_world_text(reg, w.get_id(), *m_text, *text_frame);
+            const auto& systems = w.systems();
+            const bool shows_keys = systems && std::ranges::find(*systems, scn::k_localize_text_system) != systems->end();
+            text_waits = extract_world_text(reg, w.get_id(), shows_keys, *m_text, *text_frame);
         }
 
         const std::size_t images = reg.view<scn::ui_image>().size();
@@ -674,7 +705,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         rnd::scene_lights_t world_lights;
         for (auto [l_ent, light] : reg.view<scn::directional_light>().each()) {
             rnd::scene_lights_t::directional_light_t dl;
-            dl.direction = light.direction;
+            const auto* node = reg.try_get<scn::world_transform>(l_ent);
+            dl.direction = node ? scn::light_direction_in_world(light.direction, node->world) : light.direction;
             dl.diffuse   = light.diffuse;
             dl.ambient   = light.ambient;
             dl.specular  = light.specular;

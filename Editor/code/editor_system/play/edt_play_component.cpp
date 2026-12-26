@@ -151,6 +151,7 @@ gs::recording_header edt::play_component::describe_run()
 	out.project = m_ports.project->data.name;
 	if (m_ports.level.level_tag.is_valid()) out.level = std::string{ m_ports.level.level_tag.view() };
 	out.level_hash = m_ports.level_hash();
+	if (m_ports.shown_language) out.language = m_ports.shown_language();
 	if (const std::string* world = m_ports.level.active_world_name()) out.camera_world = *world;
 	if (const core::project_module_host* host = m_ports.module_host()) {
 		for (const prj::module_ref& module : m_ports.project->data.modules) {
@@ -193,6 +194,8 @@ void edt::play_component::create_replay()
 			item.message = message;
 			m_ports.context.problems().set("replay", { std::move(item) });
 		},
+		.set_language = m_ports.replay_language,
+		.language_settled = m_ports.language_settled, .has_language = m_ports.has_language,
 		.project_root = m_ports.project->root };
 	m_replay = std::make_unique<play_replay>(std::move(to));
 	// Play takes a changed file at once (hot reload), and nothing of it is in the recording.

@@ -359,6 +359,7 @@ namespace
 		for (const auto& module : header.modules) modules.push_back(json::array{ json::string_view(module.name), json::string_view(module.hash) });
 		out["modules"] = std::move(modules);
 		if (!header.camera_world.empty()) out["camera_world"] = header.camera_world;
+		if (!header.language.empty()) out["language"] = header.language;
 		out["seed"] = header.seed;
 		out["check_every"] = header.check_every;
 		json::array documents;
@@ -446,6 +447,7 @@ namespace
 		out.level_hash = from.text("level_hash");
 		for (auto& [name, hash] : pairs_of(from, "modules")) out.modules.push_back({ std::move(name), std::move(hash) });
 		out.camera_world = from.text("camera_world");
+		out.language = from.text("language");
 		out.seed = from.whole("seed", 0);
 		out.check_every = static_cast<std::uint32_t>(from.whole("check_every", 0, std::numeric_limits<std::uint32_t>::max()));
 		for (auto& [tag, text] : pairs_of(from, "documents")) out.documents.push_back({ std::move(tag), std::move(text) });

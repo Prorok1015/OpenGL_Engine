@@ -3,6 +3,7 @@
 #include "test_scene_env.hpp"
 #include "edt_agent_policy.h"
 #include "edt_scene_document.h"
+#include <snk/common/fs_paths.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/desc/desc_json_schema.h>
 #include <snk/editor/edt_asset_kind_registry.h>
@@ -893,7 +894,8 @@ BOOST_AUTO_TEST_CASE(AssetQuery_SkipsLinksAndNamesThatAreNotUtf8)
 	const bool file_link = !ec;
 	fs::create_directory_symlink(disk.layers[0] / "models", disk.layers[1] / "models_link", ec);
 	const bool dir_link = !ec;
-	// A file name that is not UTF-8 would make the JSON of the answer invalid; not every file system takes one.
+	// A file name that is not UTF-8 would make the JSON of the answer invalid; not every file system takes one. Windows names
+	// are UTF-16: there the narrow name is read in the code page and makes an ordinary file, which is listed (#2023).
 	const std::string bad_name = "bad\xff.txt";
 	std::ofstream bad(disk.layers[1] / bad_name, std::ios::binary);
 	const bool bad_made = bad.good();
@@ -903,10 +905,14 @@ BOOST_AUTO_TEST_CASE(AssetQuery_SkipsLinksAndNamesThatAreNotUtf8)
 	BOOST_REQUIRE_MESSAGE(result.ok, result.error);
 
 	const auto tags = names_of_tags(result);
-	BOOST_TEST((tags == std::vector<std::string>{
-		"res://a.txt", "res://models/ship.glb", "res://prefabs/crate.prefab.desc", "res://z.txt" }));
+	std::vector<std::string> expected{ "res://a.txt", "res://models/ship.glb", "res://prefabs/crate.prefab.desc", "res://z.txt" };
+#ifdef _WIN32
+	if (bad_made) expected.insert(expected.begin() + 1, "res://" + fs_paths::utf8_of(fs::path(bad_name)));
+	BOOST_TEST((tags == expected));
+	BOOST_TEST(at(result, "/skipped_names").as_uint64() == 0u);
+#else
+	BOOST_TEST((tags == expected));
 	BOOST_TEST(at(result, "/skipped_names").as_uint64() == (bad_made ? 1u : 0u));
-#ifndef _WIN32
 	// Not vacuous on the Linux runner: the links and the odd name must have been made for the checks above to mean anything.
 	BOOST_REQUIRE(file_link);
 	BOOST_REQUIRE(dir_link);

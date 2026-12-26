@@ -6,7 +6,8 @@
 namespace fs_paths
 {
 	// path::string() and generic_string() throw on MSVC for a name outside the active code page; a name seen by a
-	// watcher or listed in the editor may be any Unicode. These give UTF-8 on every platform and never throw.
+	// watcher or listed in the editor may be any Unicode. These are UTF-8 on every platform. On MSVC path_from_utf8 throws
+	// for bytes that are no UTF-8.
 	inline std::string utf8_of(const std::filesystem::path& path)
 	{
 		const std::u8string text = path.u8string();

@@ -1,9 +1,16 @@
 #include "aud_sound_bank.h"
+#include <snk/audio/aud_pcm_stream.h>
 #include <snk/common/logger/engine_log.h>
 #include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <utility>
+
+namespace
+{
+	// `auto` keeps a sound in memory up to this, about 11 s of stereo at 48 kHz.
+	constexpr std::size_t k_longest_in_memory = std::size_t{ 2 } << 20;
+}
 
 aud::sound_bank::sound_bank(res::resource_system& resources, ds::task_system& tasks, std::size_t budget)
 	: m_resources(resources)
@@ -117,11 +124,35 @@ std::size_t aud::sound_bank::pcm_bytes_of(const clip_resource& clip)
 	return static_cast<std::size_t>(std::min<std::uint64_t>(bytes, std::numeric_limits<std::size_t>::max()));
 }
 
+bool aud::sound_bank::is_streamed(const sound_desc& settings, const clip_resource& clip)
+{
+	// Such a loop would be decoded over and over, and in memory it is smaller than the ring of a stream.
+	const double seconds = static_cast<double>(clip.info().frames) / clip.info().sample_rate;
+	if (settings.loop && seconds < pcm_stream::k_buffered_seconds) return false;
+	return settings.load == sound_load::stream || (settings.load == sound_load::automatic && pcm_bytes_of(clip) > k_longest_in_memory);
+}
+
 void aud::sound_bank::say_damaged(const res::tag& file)
 {
 	if (m_damaged_said.insert(file).second) {
 		egLOG_WARN("audio", "sound file '{}' is damaged: it plays without the broken parts", file.view());
 	}
+}
+
+std::size_t aud::sound_bank::bytes_in_use() const
+{
+	std::size_t bytes = 0;
+	for (const auto& [clip, file] : m_decoded) {
+		if (file.status == pcm_state::decoding || held(file)) bytes += file.bytes;
+	}
+	return bytes;
+}
+
+bool aud::sound_bank::fits(const std::shared_ptr<const clip_resource>& clip)
+{
+	if (m_decoded.contains(clip)) return true;
+	const std::size_t bytes = pcm_bytes_of(*clip);
+	return bytes <= m_budget && bytes_in_use() <= m_budget - bytes;
 }
 
 bool aud::sound_bank::make_room(std::size_t bytes)
@@ -130,11 +161,7 @@ bool aud::sound_bank::make_room(std::size_t bytes)
 	for (auto file = m_decoded.begin(); file != m_decoded.end();) {
 		file = file->first.expired() && !held(file->second) ? drop(file) : std::next(file);
 	}
-	std::size_t in_use = 0;
-	for (const auto& [clip, file] : m_decoded) {
-		if (file.status == pcm_state::decoding || held(file)) in_use += file.bytes;
-	}
-	if (bytes > m_budget || in_use > m_budget - bytes) return false;
+	if (bytes > m_budget || bytes_in_use() > m_budget - bytes) return false;
 	while (m_bytes > m_budget - bytes) {
 		auto oldest = m_decoded.end();
 		for (auto file = m_decoded.begin(); file != m_decoded.end(); ++file) {
