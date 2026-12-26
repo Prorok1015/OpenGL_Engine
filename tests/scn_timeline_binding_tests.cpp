@@ -31,6 +31,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 // Binding a timeline to the fields it animates (#1472 PR 2, EPIC-83 section 6): offsets of C++ members, the slot a track
@@ -78,6 +79,12 @@ namespace binding_test
 		float speed = 0.0f;
 	};
 
+	struct padded_late
+	{
+		float pad = 0.0f;
+		float speed = 0.0f;
+	};
+
 	struct mode_inner
 	{
 		float x = 0.0f;
@@ -96,6 +103,7 @@ namespace binding_test
 	BOOST_DESCRIBE_STRUCT(spin, (), (speed, rotation, on))
 	BOOST_DESCRIBE_STRUCT(badge, (), (icon, maybe))
 	BOOST_DESCRIBE_STRUCT(late, (), (speed))
+	BOOST_DESCRIBE_STRUCT(padded_late, (), (pad, speed))
 	BOOST_DESCRIBE_STRUCT(mode_inner, (), (x, projection))
 	BOOST_DESCRIBE_STRUCT(mode_holder, (), (pad, inner))
 
@@ -643,6 +651,152 @@ BOOST_AUTO_TEST_CASE(ANewDescAnotherGameLayerOrARemovedEntry_ResolveEveryTrackAg
 	BOOST_TEST(desc::resolve_field_calls_for_tests() == resolves + 1);
 }
 
+// What a clip resolves to is shared by its bindings in a world (#1474); where a binding writes and what it could not is its own.
+BOOST_AUTO_TEST_CASE(BindingsOfOneClip_ResolveItOnce_AndKeepTheirOwnNodesAndErrors)
+{
+	scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f, 1.0f });
+	speed.values = { 0.0f, 10.0f };
+	scn::timeline_track of_child = speed;
+	of_child.target = { desc::format_node_id(2) };
+	scn::timeline_track no_field = speed;
+	no_field.path = "/nope";
+	scn::timeline_track moved = track_of("transform", "/position", scn::timeline_value_type::vec3, { 0.0f, 1.0f });
+	moved.values = { 0.0f, 0.0f, 0.0f, 4.0f, 0.0f, 0.0f };
+	moved.target = of_child.target;
+	timeline->tracks = { speed, of_child, no_field, moved };
+
+	reg.emplace<spin>(root);
+	const entt::entity child = spawn_child(2);
+	reg.emplace<spin>(child);
+	reg.emplace<scn::local_transform>(child);
+	// Another skeleton: it has no node 2.
+	const entt::entity other_root = reg.create();
+	reg.emplace<scn::node_id_component>(other_root, scn::node_id_component{ { 7 } });
+	reg.emplace<spin>(other_root);
+	scn::timeline_bind_context other_ctx = context();
+	other_ctx.root = other_root;
+
+	auto whole = scn::bind_timeline(context());
+	const std::uint64_t resolves = desc::resolve_field_calls_for_tests();
+	auto part = scn::bind_timeline(other_ctx);
+	BOOST_TEST(desc::resolve_field_calls_for_tests() == resolves);
+	for (const auto& bound : { whole, part }) {
+		BOOST_REQUIRE_EQUAL(scn::bind_errors(*bound).size(), 1u);
+		BOOST_TEST(scn::bind_errors(*bound)[0].pointer == "/tracks/2/path");
+	}
+	BOOST_TEST(scn::live_tracks(*whole) == 3u);
+	BOOST_TEST(scn::live_tracks(*part) == 1u);
+	BOOST_TEST(scn::parked_tracks(*part) == 2u);
+
+	scn::apply_timeline(*whole, context(), 0.25f);
+	scn::apply_timeline(*part, other_ctx, 0.5f);
+	BOOST_TEST(reg.get<spin>(root).speed == 2.5f);
+	BOOST_TEST(reg.get<spin>(child).speed == 2.5f);
+	BOOST_TEST(reg.get<scn::animated_trs>(child).position.x == 1.0f);
+	BOOST_TEST(reg.get<spin>(other_root).speed == 5.0f);
+
+	// The binding that resolved the clip goes, the other one plays on.
+	whole.reset();
+	scn::apply_timeline(*part, other_ctx, 1.0f);
+	BOOST_TEST(reg.get<spin>(other_root).speed == 10.0f);
+	BOOST_TEST(reg.get<spin>(root).speed == 2.5f);
+}
+
+// The clip object tells what is shared, not its name or address, and nothing of it outlives its last binding.
+BOOST_AUTO_TEST_CASE(EachClipObject_ResolvesOnItsOwn_AndGoesWithItsLastBinding)
+{
+	reg.emplace<spin>(root);
+	const auto clip_of = [](float value) {
+		scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f });
+		speed.values = { value };
+		auto clip = std::make_shared<scn::timeline_desc>();
+		clip->duration = 1.0f;
+		clip->tracks = { speed };
+		return clip;
+	};
+	scn::timeline_bind_context first = context();
+	first.timeline = clip_of(1.0f);
+	scn::timeline_bind_context second = context();
+	auto switched = clip_of(0.0f);
+	switched->tracks[0].path = "/on";
+	switched->tracks[0].type = scn::timeline_value_type::bool_;
+	switched->tracks[0].values = { 1.0f };
+	second.timeline = switched;
+	auto a = scn::bind_timeline(first);
+	auto b = scn::bind_timeline(second);
+	scn::apply_timeline(*a, first, 0.0f);
+	scn::apply_timeline(*b, second, 0.0f);
+	BOOST_TEST(reg.get<spin>(root).speed == 1.0f);
+	BOOST_TEST(reg.get<spin>(root).on);
+
+	// More clips than the world remembers at once, each likely at the address of the one before.
+	for (int i = 0; i < 100; ++i) {
+		std::weak_ptr<scn::timeline_desc> gone;
+		{
+			scn::timeline_bind_context ctx = context();
+			const auto clip = clip_of(static_cast<float>(i) + 2.0f);
+			gone = clip;
+			ctx.timeline = clip;
+			auto bound = scn::bind_timeline(ctx);
+			scn::apply_timeline(*bound, ctx, 0.0f);
+			BOOST_TEST(reg.get<spin>(root).speed == static_cast<float>(i) + 2.0f);
+		}
+		BOOST_TEST(gone.expired());
+	}
+
+	const std::uint64_t resolves = desc::resolve_field_calls_for_tests();
+	auto again = scn::bind_timeline(first);
+	BOOST_TEST(desc::resolve_field_calls_for_tests() == resolves);
+	scn::apply_timeline(*again, first, 0.0f);
+	BOOST_TEST(reg.get<spin>(root).speed == 1.0f);
+}
+
+// Two bindings live at once: the one that rebinds first must not get back what the other still holds (#1474).
+BOOST_AUTO_TEST_CASE(TwoLiveBindings_AfterAComponentIsRegisteredAnew_ShareOneNewResolve)
+{
+	add_component<binding_test::late>(catalog, "test.swapped");
+	reg.emplace<binding_test::late>(root);
+	reg.emplace<binding_test::padded_late>(root);
+	scn::timeline_track speed = track_of("test.swapped", "/speed", scn::timeline_value_type::float_, { 0.0f, 1.0f });
+	speed.values = { 0.0f, 10.0f };
+	timeline->tracks = { speed };
+	auto a = scn::bind_timeline(context());
+	auto b = scn::bind_timeline(context());
+	scn::apply_timeline(*a, context(), 0.1f);
+	scn::apply_timeline(*b, context(), 0.2f);
+	BOOST_TEST(reg.get<binding_test::late>(root).speed == 2.0f);
+
+	BOOST_REQUIRE(catalog.remove("test.swapped"));
+	add_component<binding_test::padded_late>(catalog, "test.swapped");
+	const std::uint64_t resolves = desc::resolve_field_calls_for_tests();
+	const auto& now = reg.get<binding_test::padded_late>(root);
+	scn::apply_timeline(*a, context(), 0.5f);
+	BOOST_TEST(now.speed == 5.0f);
+	scn::apply_timeline(*b, context(), 1.0f);
+	BOOST_TEST(now.speed == 10.0f);
+	BOOST_TEST(now.pad == 0.0f);
+	BOOST_TEST(reg.get<binding_test::late>(root).speed == 2.0f);
+	BOOST_TEST(desc::resolve_field_calls_for_tests() == resolves + 1);
+}
+
+BOOST_AUTO_TEST_CASE(TwoLiveBindings_InAnotherGameLayer_ShareOneNewResolve)
+{
+	reg.emplace<spin>(root);
+	scn::timeline_track speed = track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f });
+	speed.values = { 2.0f };
+	timeline->tracks = { speed };
+	auto a = scn::bind_timeline(context());
+	auto b = scn::bind_timeline(context());
+	++generation;
+	const std::uint64_t resolves = desc::resolve_field_calls_for_tests();
+	scn::apply_timeline(*a, context(), 0.0f);
+	BOOST_TEST(desc::resolve_field_calls_for_tests() == resolves + 1);
+	scn::apply_timeline(*b, context(), 0.0f);
+	BOOST_TEST(desc::resolve_field_calls_for_tests() == resolves + 1);
+	BOOST_TEST(scn::live_tracks(*a) == 1u);
+	BOOST_TEST(scn::live_tracks(*b) == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(AComponentRegisteredAfterTheBind_IsFoundOnTheNextApply)
 {
 	scn::timeline_track speed = track_of("test.late", "/speed", scn::timeline_value_type::float_, { 0.0f });
@@ -767,6 +921,185 @@ BOOST_AUTO_TEST_CASE(TwoTracksWritingTheSameBytes_AreABindError_NamingBoth)
 	scn::apply_timeline(*bound, context(), 0.0f);
 	BOOST_TEST(reg.get<spin>(root).speed == 1.0f);
 	BOOST_TEST(reg.get<spin>(root).on);
+}
+
+BOOST_AUTO_TEST_CASE(OverlapsAmongSeveralNodes_AreNamedInTheOrderOfTheTracks_EachWithTheFirstOne)
+{
+	spawn_child(2);
+	scn::timeline_track own = track_of("transform", "/position", scn::timeline_value_type::vec3, { 0.0f });
+	own.values = { 1.0f, 2.0f, 3.0f };
+	scn::timeline_track other = own;
+	other.target = { desc::format_node_id(2) };
+	scn::timeline_track scale = own;
+	scale.path = "/scale";
+	timeline->tracks = { own, other, scale, own, other, own };
+	const auto bound = scn::bind_timeline(context());
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 3u);
+	const std::pair<std::string_view, std::string_view> expected[] = { { "/tracks/3/path", "/tracks/0/path" }, { "/tracks/4/path", "/tracks/1/path" },
+		{ "/tracks/5/path", "/tracks/0/path" } };
+	for (std::size_t i = 0; i < errors.size(); ++i) {
+		BOOST_TEST(errors[i].pointer == expected[i].first);
+		BOOST_TEST(errors[i].reason.find(expected[i].second) != std::string::npos, errors[i].reason);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TracksOfManyNodes_InAnyOrder_LookEachNodeUpOnce_AndWriteTheirOwn)
+{
+	constexpr std::uint64_t nodes = 200;
+	std::vector<entt::entity> spawned;
+	for (std::uint64_t id = 0; id < nodes; ++id) {
+		spawned.push_back(spawn_child(id + 10));
+		reg.emplace<spin>(spawned.back());
+	}
+	for (const bool numbers : { true, false }) {
+		for (std::uint64_t id = 0; id < nodes; ++id) {
+			scn::timeline_track track = numbers ? track_of("test.spin", "/speed", scn::timeline_value_type::float_, { 0.0f })
+				: track_of("test.spin", "/on", scn::timeline_value_type::bool_, { 0.0f });
+			track.values = { numbers ? static_cast<float>(id) : 1.0f };
+			track.target = { desc::format_node_id(id + 10) };
+			timeline->tracks.push_back(std::move(track));
+		}
+	}
+	const std::uint64_t lookups = scn::timeline_entity_lookups_for_tests();
+	const auto bound = scn::bind_timeline(context());
+	BOOST_TEST(scn::timeline_entity_lookups_for_tests() == lookups + nodes);
+	scn::apply_timeline(*bound, context(), 0.0f);
+	BOOST_TEST(scn::live_tracks(*bound) == 2 * nodes);
+	for (std::uint64_t id = 0; id < nodes; ++id) {
+		BOOST_TEST(reg.get<spin>(spawned[id]).speed == static_cast<float>(id));
+		BOOST_TEST(reg.get<spin>(spawned[id]).on);
+	}
+}
+
+// The transform tracks of a node are written in one pass, and one by one while a preview keeps what they overwrite (#1474):
+// the same bits either way, whatever happens to the node meanwhile.
+BOOST_AUTO_TEST_CASE(TransformTracks_InOnePassAndOneByOne_WriteTheSameBits)
+{
+	struct played_world
+	{
+		played_world(const scn::component_catalog& catalog, const std::shared_ptr<scn::timeline_desc>& timeline, bool one_by_one)
+		{
+			scn::node_index::get(reg);
+			ctx.registry = &reg;
+			ctx.timeline = timeline;
+			ctx.catalog = &catalog;
+			play_on(1);
+			bound = scn::bind_timeline(ctx);
+			BOOST_TEST(scn::bind_errors(*bound).empty());
+			scn::keep_originals(*bound, one_by_one);
+		}
+
+		entt::entity spawn(std::vector<std::uint64_t> path)
+		{
+			const entt::entity node = reg.create();
+			const float turn = 0.3f * static_cast<float>(path.back());
+			reg.emplace<scn::local_transform>(node, scn::local_transform{ glm::rotate(
+				glm::translate(glm::mat4(1.0f), glm::vec3(turn, 2.0f, -turn)), turn, glm::normalize(glm::vec3(1.0f, turn, 0.5f))) });
+			reg.emplace<scn::node_id_component>(node, scn::node_id_component{ std::move(path) });
+			return node;
+		}
+
+		// Another tree of the same nodes under a new root.
+		void play_on(std::uint64_t root_id)
+		{
+			tree = root_id;
+			ctx.root = spawn({ tree });
+			for (const std::uint64_t id : { 2, 3, 4, 5, 6 }) spawn({ tree, id });
+		}
+
+		entt::entity node(std::uint64_t id) { return scn::node_index::get(reg).find(std::vector<std::uint64_t>{ tree, id }); }
+
+		void frame(float t, float weight)
+		{
+			scn::apply_timeline(*bound, ctx, t, weight, true);
+			if (over) scn::apply_timeline(*over, ctx, 1.0f - t, weight, true);
+			ecs::event<scn::transform_updated> updated;
+			scn::finish_transforms(reg, updated);
+			moved = updated.list();
+		}
+
+		entt::registry reg;
+		std::uint64_t tree = 0;
+		scn::timeline_bind_context ctx;
+		std::shared_ptr<scn::bound_timeline> bound;
+		std::shared_ptr<scn::bound_timeline> over;
+		std::vector<entt::entity> moved;
+	};
+
+	const std::vector<float> times{ 0.0f, 0.25f, 0.5f, 1.0f };
+	const auto channel = [](std::uint64_t node, std::string_view path, std::vector<float> at) {
+		const bool rotation = path == "/rotation";
+		scn::timeline_track track = track_of("transform", std::string{ path }, rotation ? scn::timeline_value_type::quat : scn::timeline_value_type::vec3, std::move(at));
+		track.target = { desc::format_node_id(node) };
+		for (std::size_t key = 0; key < track.times.size(); ++key) {
+			const float phase = 1.7f * static_cast<float>(key) + 0.4f * static_cast<float>(node);
+			// Neither unit nor on one side: the sampler makes them so.
+			if (rotation) track.values.insert(track.values.end(), { 3.0f * std::cos(phase), std::sin(phase), 0.5f * std::sin(phase), 0.1f });
+			else track.values.insert(track.values.end(), { std::sin(phase), 1.5f + std::cos(phase), 0.7f + 0.1f * phase });
+		}
+		return track;
+	};
+	// All three on the same times; each on its own; one key and a step; two channels with another node's track in between;
+	// a scale through 0.
+	scn::timeline_track held = channel(4, "/rotation", times);
+	held.interp = { { scn::timeline_interp{ .kind = scn::timeline_interp_kind::step } }, true };
+	scn::timeline_track flat = channel(6, "/scale", { 0.0f, 1.0f });
+	flat.values = { 1.0f, 1.0f, 1.0f, -1.0f, 1.0f, 1.0f };
+	timeline->tracks = { channel(2, "/position", times), channel(2, "/rotation", times), channel(2, "/scale", times),
+		channel(3, "/scale", { 0.0f, 1.0f }), channel(3, "/position", { 0.1f, 0.2f, 0.9f }), channel(3, "/rotation", times),
+		channel(4, "/position", { 0.5f }), held,
+		channel(5, "/rotation", times), flat, channel(5, "/position", times) };
+
+	played_world in_one_pass(catalog, timeline, false);
+	played_world one_by_one(catalog, timeline, true);
+	const auto same_bits = [&] {
+		BOOST_TEST(in_one_pass.moved.size() == one_by_one.moved.size());
+		BOOST_TEST(scn::live_tracks(*in_one_pass.bound) == scn::live_tracks(*one_by_one.bound));
+		BOOST_TEST(scn::parked_tracks(*in_one_pass.bound) == scn::parked_tracks(*one_by_one.bound));
+		for (const std::uint64_t id : { 2, 3, 4, 5, 6 }) {
+			const auto* a = in_one_pass.reg.try_get<scn::local_transform>(in_one_pass.node(id));
+			const auto* b = one_by_one.reg.try_get<scn::local_transform>(one_by_one.node(id));
+			BOOST_REQUIRE((a != nullptr) == (b != nullptr));
+			if (a) BOOST_TEST(std::memcmp(&a->local, &b->local, sizeof(glm::mat4)) == 0, "node " << id);
+			const auto* held_a = in_one_pass.reg.try_get<scn::animated_trs>(in_one_pass.node(id));
+			const auto* held_b = one_by_one.reg.try_get<scn::animated_trs>(one_by_one.node(id));
+			BOOST_REQUIRE((held_a != nullptr) == (held_b != nullptr));
+			if (held_a) BOOST_TEST(std::memcmp(&held_a->held_rotation, &held_b->held_rotation, sizeof(glm::quat)) == 0, "node " << id);
+		}
+	};
+	const auto play = [&](float weight = 1.0f) {
+		// Forward, across the keys, back, and past both ends.
+		for (const float t : { 0.0f, 0.1f, 0.24f, 0.25f, 0.26f, 0.5f, 0.77f, 1.0f, 0.3f, 0.05f, 1.5f, -0.5f, 0.6f }) {
+			in_one_pass.frame(t, weight);
+			one_by_one.frame(t, weight);
+			BOOST_TEST_CONTEXT("t " << t << ", weight " << weight) { same_bits(); }
+		}
+	};
+
+	play();
+	play(0.35f);
+	play();
+	for (played_world* world : { &in_one_pass, &one_by_one }) world->reg.destroy(world->node(2));
+	play();
+	for (played_world* world : { &in_one_pass, &one_by_one }) world->spawn({ 1, 2 });
+	play();
+	for (played_world* world : { &in_one_pass, &one_by_one }) world->reg.remove<scn::local_transform>(world->node(3));
+	play();
+	for (played_world* world : { &in_one_pass, &one_by_one }) world->reg.emplace<scn::local_transform>(world->node(3));
+	play();
+	for (played_world* world : { &in_one_pass, &one_by_one }) world->reg.remove<scn::animated_trs>(world->node(4));
+	play();
+	for (played_world* world : { &in_one_pass, &one_by_one }) world->play_on(7);
+	play();
+	// A second binding of the clip writes the same nodes after the first.
+	for (played_world* world : { &in_one_pass, &one_by_one }) {
+		world->over = scn::bind_timeline(world->ctx);
+		scn::keep_originals(*world->over, world == &one_by_one);
+	}
+	play();
+	play(0.35f);
+	play();
 }
 
 BOOST_AUTO_TEST_CASE(AnEnumEditedDuringAPreview_ToTheValueOfAnEarlierWrite_IsKept)
@@ -1099,6 +1432,37 @@ BOOST_AUTO_TEST_CASE(AWorldWhoseMaterialsAModulesCompilerMakes_RefusesMaterialTr
 	scn::apply_timeline(*bound, context(), 0.0f);
 	BOOST_TEST(scn::bind_errors(*bound).empty());
 	BOOST_TEST(reg.get<scn::material_params_override>(root).mask == (1u << 1));
+}
+
+BOOST_AUTO_TEST_CASE(TwoLiveBindings_UnderAnotherMaterialCompiler_BothBindAgain)
+{
+	reg.emplace<scn::material_desc_component>(root);
+	rnd::material_params_state compiler;
+	compiler.phong = false;
+	reg.ctx().insert_or_assign(scn::material_params_layout{ &compiler });
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	timeline->tracks = { emissive };
+	auto a = scn::bind_timeline(context());
+	auto b = scn::bind_timeline(context());
+	BOOST_TEST(scn::bind_errors(*a).size() == 1u);
+	BOOST_TEST(scn::bind_errors(*b).size() == 1u);
+
+	compiler.phong = true;
+	++compiler.generation;
+	for (const auto& bound : { a, b }) {
+		scn::apply_timeline(*bound, context(), 0.0f);
+		BOOST_TEST(scn::bind_errors(*bound).empty());
+		BOOST_TEST(scn::live_tracks(*bound) == 1u);
+	}
+
+	compiler.phong = false;
+	++compiler.generation;
+	for (const auto& bound : { a, b }) {
+		scn::apply_timeline(*bound, context(), 0.0f);
+		BOOST_TEST(scn::bind_errors(*bound).size() == 1u);
+		BOOST_TEST(scn::live_tracks(*bound) == 0u);
+	}
 }
 
 BOOST_AUTO_TEST_CASE(TwoMaterialTracksOfOneParameter_AreABindError)

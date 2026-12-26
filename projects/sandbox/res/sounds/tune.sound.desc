@@ -2,7 +2,10 @@
     "__type" : "sound_desc",
     "__version" : 1,
     "clips" : [
-        "res://sounds/tune.ogg"
+        {
+            "guid" : "48641766-e8e9-4a61-827f-a640fc3db7db",
+            "path" : "res://sounds/tune.ogg"
+        }
     ],
     "category" : "music",
     "loop" : true,

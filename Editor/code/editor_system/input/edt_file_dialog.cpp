@@ -1,4 +1,5 @@
 #include "edt_file_dialog.h"
+#include <snk/common/fs_paths.h>
 #include <snk/gui/gui_theme.h>
 #include <snk/gui/gui_ui_font.h>
 #include "edt_ui_colors.h"
@@ -93,7 +94,7 @@ bool edt::file_dialog::show(const char* title, bool* p_open, const gui::theme_se
         // Current path with background
         ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::GetStyle().Colors[ImGuiCol_MenuBarBg]);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, em(4.f));
-        std::string path_str = current_path.string();
+        std::string path_str = fs_paths::utf8_of(current_path);
         // Reserve space for filter
         float filter_width = em(200.0f);
         float path_width = ImGui::GetContentRegionAvail().x - filter_width - ImGui::GetStyle().ItemSpacing.x;
@@ -121,7 +122,7 @@ bool edt::file_dialog::show(const char* title, bool* p_open, const gui::theme_se
             // Directories first
             for (const auto& entry : std::filesystem::directory_iterator(current_path)) {
                 if (entry.is_directory()) {
-                    std::string filename = entry.path().filename().string();
+                    std::string filename = fs_paths::utf8_of(entry.path().filename());
                     
                     // Apply filter
                     std::string lower_filename = filename;
@@ -148,11 +149,11 @@ bool edt::file_dialog::show(const char* title, bool* p_open, const gui::theme_se
             // Then files
             for (const auto& entry : std::filesystem::directory_iterator(current_path)) {
                 if (entry.is_regular_file()) {
-                    std::string filename = entry.path().filename().string();
+                    std::string filename = fs_paths::utf8_of(entry.path().filename());
                     
                     // Check file extension if filters are set
                     if (!extension_filters.empty()) {
-                        std::string file_ext = entry.path().extension().string();
+                        std::string file_ext = fs_paths::utf8_of(entry.path().extension());
                         std::transform(file_ext.begin(), file_ext.end(), file_ext.begin(), ::tolower);
                         
                         // Skip files if extension doesn't match any filter
@@ -191,7 +192,7 @@ bool edt::file_dialog::show(const char* title, bool* p_open, const gui::theme_se
         ImGui::PushStyleColor(ImGuiCol_FrameBg, ImGui::GetStyle().Colors[ImGuiCol_MenuBarBg]);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, em(ImVec2(8.f, 6.f)));
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, em(4.f));
-		std::string selected_path_str = selected_path.string();
+		std::string selected_path_str = fs_paths::utf8_of(selected_path);
         ImGui::InputText("##selected", &selected_path_str, ImGuiInputTextFlags_ReadOnly);
         ImGui::PopStyleVar(2);
         ImGui::PopStyleColor();
