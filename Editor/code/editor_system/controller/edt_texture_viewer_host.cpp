@@ -27,9 +27,9 @@ namespace
 
 edt::picture_texture edt::picture_texture_of(const res::tag& picture)
 {
-	const std::filesystem::path relative(std::string(picture.relative()));
+	const std::filesystem::path relative = fs_paths::path_from_utf8(picture.relative());
 	picture_texture out;
-	out.folder = relative.parent_path().generic_string();
+	out.folder = fs_paths::generic_utf8_of(relative.parent_path());
 	// The whole suffix: the creator replaces it by the type's own, whatever the asset kinds say.
 	out.name = fs_paths::utf8_of(relative.stem()) + std::string(k_texture_suffix);
 	out.fields = json::object{ { "__parent", k_base_texture }, { "data", std::string(picture.view()) } };
@@ -119,7 +119,7 @@ bool edt::texture_viewer_host::picture_in_top_layer(const res::tag& picture) con
 	const desc_file_layout layout = m_ports.layout ? m_ports.layout() : desc_file_layout{};
 	if (!layout.top_layer || picture.protocol() != res::tag::default_protocol()) return false;
 	std::error_code ec;
-	return std::filesystem::is_regular_file(layout.top_layer() / std::filesystem::path(std::string(picture.relative())), ec);
+	return std::filesystem::is_regular_file(layout.top_layer() / fs_paths::path_from_utf8(picture.relative()), ec);
 }
 
 void edt::texture_viewer_host::open_picture(const res::tag& picture)
