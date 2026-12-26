@@ -963,6 +963,7 @@ BOOST_AUTO_TEST_CASE(TheHeader_ComesBackWhole_AndNamesWhatIsOtherHere)
 	std::string old_text;
 	gs::recording_writer old_writer(into(old_text));
 	BOOST_TEST(old_writer.begin(without_language) == "");
+	BOOST_TEST(old_writer.add({ .dt = 0.1f, .actions = bindings() }) == "");
 	BOOST_TEST(old_writer.end("done") == "");
 	BOOST_TEST(old_text.find("\"language\"") == std::string::npos);
 	BOOST_TEST(read(old_text)->header().language.empty());
