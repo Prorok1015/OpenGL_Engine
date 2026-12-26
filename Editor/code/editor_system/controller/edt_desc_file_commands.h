@@ -81,7 +81,7 @@ namespace edt
 
 	// A desc file read the way desc.read does, with what desc.write asks before it replaces one: `tag` must be a res://
 	// file named as check_agent_level_path wants (inside the project, *.desc, no link on the way), at most
-	// k_desc_file_limit bytes (checked before the read), read fresh through the resolver. `error` is empty when the bytes
+	// document_size_limit bytes (checked before the read), read fresh through the resolver. `error` is empty when the bytes
 	// are there. `top_layer`: the file is in the project's own res/ (a lower layer, the engine or a package, is not
 	// the project's to write); `in_open_level`: it is the open level's file or one of its worlds (the level document owns it).
 	struct desc_file_read
@@ -108,6 +108,10 @@ namespace edt
 
 	// What desc.read gives and desc.write takes back is edt::code_version_of(bytes); one call moves at most this many bytes.
 	inline constexpr std::size_t k_desc_file_limit = 1024 * 1024;
+
+	// The most a data document opens and saves. A timeline takes what its loader takes (the model import writes clips far
+	// past k_desc_file_limit); every other desc keeps the limit of desc.*.
+	std::size_t document_size_limit(std::string_view name);
 
 	// Whose {guid, path} references are checked. An agent's guid needs a path and, when the asset index holds it, must name
 	// the file of that path, also in an object no schema reads (#954). A person's save needs only the form: the writer

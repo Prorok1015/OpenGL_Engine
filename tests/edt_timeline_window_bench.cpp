@@ -20,12 +20,13 @@
 #include <string>
 #include <vector>
 
-// The timeline window on a clip of a whole skeleton (#1994): 65 bones of three tracks, 300 keys each. CPU time of an ImGui
-// frame of the window and of an edit of it. Disabled by default, like AnimSkeletonBench:
+// The timeline window on skeletal clips (#1994): the shape of the clip of projects/sandbox's robot, one of about 1 MiB
+// and 65 bones of 300 keys. CPU time of an ImGui frame of the window and of an edit of it, one case a size; `Open` comes
+// first and opens all of them, so a clip the window refuses fails the run at once. Disabled by default, like AnimSkeletonBench:
 //
 //   unit_tests --run_test=TimelineWindowBench
 //
-// The report goes to the log (category "bench") and to the JSON file named by SNK_BENCH_JSON (default:
+// The report goes to the log (category "bench") and, one line a size, to the file named by SNK_BENCH_JSON (default:
 // bench_timeline_window.json in the working directory). No thresholds.
 namespace {
 
@@ -33,12 +34,19 @@ namespace tt = boost::unit_test;
 namespace fs = std::filesystem;
 namespace json = boost::json;
 
-constexpr int bones = 65;
-constexpr int keys_per_track = 300;
+struct clip_size
+{
+	const char* name;
+	int bones;
+	int keys;
+};
+constexpr clip_size imported_robot{ "imported_robot", 10, 8 };
+constexpr clip_size one_mebibyte{ "one_mebibyte", 65, 155 };
+constexpr clip_size whole_skeleton{ "whole_skeleton", 65, 300 };
 constexpr float key_step = 1.0f / 30.0f;
 constexpr int measured_frames = 120;
 
-std::string bone_clip()
+std::string bone_clip(const clip_size& size)
 {
 	json::array tracks;
 	const struct { const char* path; const char* type; std::vector<double> value; } channels[]{
@@ -46,11 +54,11 @@ std::string bone_clip()
 		{ "/rotation", "quat", { 1.0, 0.0, 0.0, 0.0 } },
 		{ "/scale", "vec3", { 1.0, 1.0, 1.0 } },
 	};
-	for (int bone = 0; bone < bones; ++bone) {
+	for (int bone = 0; bone < size.bones; ++bone) {
 		for (const auto& channel : channels) {
 			json::array times;
 			json::array values;
-			for (int key = 0; key < keys_per_track; ++key) {
+			for (int key = 0; key < size.keys; ++key) {
 				times.emplace_back(static_cast<double>(static_cast<float>(key) * key_step));
 				for (const double component : channel.value) values.emplace_back(component);
 			}
@@ -61,7 +69,7 @@ std::string bone_clip()
 		}
 	}
 	return json::serialize(json::object{ { "__type", "timeline_desc" },
-		{ "duration", static_cast<double>(keys_per_track) * key_step }, { "tracks", std::move(tracks) } });
+		{ "duration", static_cast<double>(size.keys) * key_step }, { "tracks", std::move(tracks) } });
 }
 
 struct bench_fixture : test_util::scene_env
@@ -74,9 +82,6 @@ struct bench_fixture : test_util::scene_env
 			res::mount_access::read_write, res::write_policy::allow_all());
 		services.base_descs = descs.get();
 		services.base_resources = rs.get();
-		const std::string content = bone_clip();
-		bytes = content.size();
-		std::ofstream(res_root / "clip.anim.desc", std::ios::binary) << content;
 		context = ImGui::CreateContext();
 		ImGuiIO& io = ImGui::GetIO();
 		io.IniFilename = nullptr;
@@ -99,6 +104,19 @@ struct bench_fixture : test_util::scene_env
 		out.layers = [this] { return std::vector<fs::path>{ res_root }; };
 		out.open_level_files = [] { return std::vector<std::string>{}; };
 		return out;
+	}
+
+	void write_clip(const clip_size& size)
+	{
+		const std::string content = bone_clip(size);
+		bytes = content.size();
+		std::ofstream(res_root / "clip.anim.desc", std::ios::binary) << content;
+	}
+
+	void open_clip()
+	{
+		const edt::open_result opened = document.open(res::tag{ "res://clip.anim.desc" });
+		BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
 	}
 
 	double frame()
@@ -135,83 +153,114 @@ struct bench_fixture : test_util::scene_env
 
 }
 
-BOOST_AUTO_TEST_SUITE(TimelineWindowBench, *tt::disabled())
-
-BOOST_FIXTURE_TEST_CASE(AClipOfAWholeSkeleton, bench_fixture)
+static void measure_clip(bench_fixture& bench, const clip_size& size)
 {
-	json::object report{ { "tracks", bones * 3 }, { "keys", bones * 3 * keys_per_track }, { "file_bytes", bytes } };
+	bench.write_clip(size);
+	edt::data_document& document = bench.document;
+	edt::timeline_window_panel& panel = bench.panel;
+	const int bones = size.bones;
+	const int keys_per_track = size.keys;
+	json::object report{ { "clip", size.name }, { "tracks", bones * 3 }, { "keys", bones * 3 * keys_per_track },
+		{ "file_bytes", bench.bytes } };
 	const auto timed = [](const auto& work) {
 		const auto start = std::chrono::steady_clock::now();
 		work();
 		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 	};
-	report["open_ms"] = timed([this] {
-		const edt::open_result opened = document.open(res::tag{ "res://clip.anim.desc" });
-		BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
-		frame();
+	report["open_ms"] = timed([&] {
+		bench.open_clip();
+		bench.frame();
 	});
 	ImGui::SetWindowPos(panel.get_title().c_str(), ImVec2(0.f, 0.f));
 	ImGui::SetWindowSize(panel.get_title().c_str(), ImVec2(1600.f, 900.f));
-	frames(5);
-	report["collapsed_whole_clip"] = measure();
+	bench.frames(5);
+	report["collapsed_whole_clip"] = bench.measure();
 
 	for (int bone = 0; bone < bones; ++bone) panel.model().expand_group_of(static_cast<std::size_t>(bone) * 3);
-	frames(5);
-	report["expanded_top"] = measure();
+	bench.frames(5);
+	report["expanded_top"] = bench.measure();
 
 	ImGuiIO& io = ImGui::GetIO();
 	const auto over = panel.lane_position(2, 0.5f);
 	BOOST_REQUIRE(over.has_value());
 	io.AddMousePosEvent(over->x, over->y);
-	frames(2);
+	bench.frames(2);
 	for (int i = 0; i < 40; ++i) {
 		io.AddMouseWheelEvent(0.f, -5.f);
-		frame();
+		bench.frame();
 	}
-	report["expanded_scrolled"] = measure();
+	report["expanded_scrolled"] = bench.measure();
 	for (int i = 0; i < 80; ++i) {
 		io.AddMouseWheelEvent(0.f, 5.f);
-		frame();
+		bench.frame();
 	}
 
 	// Zoomed until a key is some pixels from the next, so a drag without snapping can move.
 	panel.model().zoom(8.0f, 0.0f);
-	frames(3);
+	bench.frames(3);
 	constexpr std::size_t dragged = 10;
 	for (std::size_t track = 0; track < static_cast<std::size_t>(bones) * 3; ++track) panel.model().toggle({ track, dragged });
-	frames(3);
+	bench.frames(3);
 	const auto at = panel.key_position({ 0, dragged });
 	BOOST_REQUIRE(at.has_value());
 	io.AddKeyEvent(ImGuiMod_Shift, true);
 	io.AddMousePosEvent(at->x, at->y);
-	frames(2);
+	bench.frames(2);
 	io.AddMouseButtonEvent(0, true);
-	frames(2);
+	bench.frames(2);
 	const float quarter_gap = panel.model().x_of(key_step) - panel.model().x_of(0.0f);
 	io.AddMousePosEvent(at->x + quarter_gap * 0.5f, at->y);
-	frames(2);
-	report["dragging_a_key_of_every_track"] = measure();
+	bench.frames(2);
+	report["dragging_a_key_of_every_track"] = bench.measure();
 
 	const std::uint64_t before = document.generation();
 	io.AddMouseButtonEvent(0, false);
 	double release = 0.0;
-	for (int i = 0; i < 3; ++i) release = std::max(release, frame());
+	for (int i = 0; i < 3; ++i) release = std::max(release, bench.frame());
 	io.AddKeyEvent(ImGuiMod_Shift, false);
-	frames(2);
+	bench.frames(2);
 	report["release_worst_frame_ms"] = release;
 	report["release_wrote"] = document.generation() != before;
-	report["expanded_after_edit"] = measure();
-	report["is_dirty_ms"] = timed([this] { BOOST_TEST(document.is_dirty()); });
-	report["undo_and_frame_ms"] = timed([this] {
+	report["expanded_after_edit"] = bench.measure();
+	report["is_dirty_ms"] = timed([&] { BOOST_TEST(document.is_dirty()); });
+	report["undo_and_frame_ms"] = timed([&] {
 		BOOST_REQUIRE(document.undo());
-		frame();
+		bench.frame();
 	});
 
 	const std::string text = json::serialize(report);
 	egLOG_INFO("bench", "timeline window: {}", text);
 	BOOST_TEST_MESSAGE("timeline window: " << text);
 	const char* path = std::getenv("SNK_BENCH_JSON");
-	std::ofstream(path ? path : "bench_timeline_window.json", std::ios::binary) << text;
+	std::ofstream(path ? path : "bench_timeline_window.json", std::ios::binary | std::ios::app) << text << '\n';
+}
+
+BOOST_AUTO_TEST_SUITE(TimelineWindowBench, *tt::disabled())
+
+BOOST_AUTO_TEST_CASE(Open)
+{
+	for (const clip_size& size : { imported_robot, one_mebibyte, whole_skeleton }) {
+		BOOST_TEST_CONTEXT(size.name) {
+			bench_fixture clips;
+			clips.write_clip(size);
+			clips.open_clip();
+		}
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(AnImportedClip, bench_fixture)
+{
+	measure_clip(*this, imported_robot);
+}
+
+BOOST_FIXTURE_TEST_CASE(AClipOfAboutOneMebibyte, bench_fixture)
+{
+	measure_clip(*this, one_mebibyte);
+}
+
+BOOST_FIXTURE_TEST_CASE(AClipOfAWholeSkeleton, bench_fixture)
+{
+	measure_clip(*this, whole_skeleton);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

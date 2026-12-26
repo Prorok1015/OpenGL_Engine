@@ -32,6 +32,7 @@
 namespace ds { class frame_metrics; }
 namespace rnd { class shader_object_params; }
 namespace gs { class module_images; }
+namespace aud { class command_queue; }
 
 namespace scn
 {
@@ -180,6 +181,9 @@ namespace scn
 		// The counters of a set restored from a snapshot (the mode is set first): the frames run and, in Step, the
 		// frames of the step still to run.
 		void restore_run_state(uint64_t frames_run, uint32_t pending_steps);
+		// Once, with the worlds of the snapshot in place. `last_sound`: sounds().last_voice() of the set it was taken of. The
+		// audio_source components there without a loop count as played.
+		void restore_run_state(uint64_t frames_run, uint32_t pending_steps, uint64_t last_sound);
 
 		// At 60 fps a frame of scale s needs about s fixed steps, and fixed_stepper runs at most 8 a frame (its
 		// default max_steps): beyond 8 simulated time would be dropped, so the scale is capped there.
@@ -300,6 +304,9 @@ namespace scn
 		detail::level_switch_slot& level_switch() { return *m_level_switch; }
 		const detail::level_switch_slot& level_switch() const { return *m_level_switch; }
 
+		// What the worlds of the set asked of the sound (aud::play, #1972); the frame stage "audio" takes it. The engine's own.
+		aud::command_queue& sounds() const;
+
 		// Embedded worlds (#1630, UI_SURFACES 4.1). An embedded_world on an entity of one of the set's worlds asks for a world
 		// of the set; it is made (or dropped, when the entity goes) at the start of the set's next update(), never while the
 		// contexts are walked. A world asked for again under the same name and fields in the frame it was dropped keeps
@@ -324,6 +331,8 @@ namespace scn
 		void rebuild_context_plan(uint32_t id, ecs::system_factory& sf);
 		// Takes the phase order from sf and re-resolves every context's phases against it.
 		void refresh_plan_slots(const ecs::system_factory& sf);
+		// Every world finds the set's sound commands in its ctx (aud::sound_port).
+		void attach_sounds(world_context& context);
 		// All phases of one context back to back; fixed_update plays the context's own fixed steps.
 		void update_context(uint32_t id, world_context& context, ecs::run_mode mode);
 		void run_context_phase(uint32_t id, world_context& context, size_t order_index, ecs::run_mode mode);
@@ -389,5 +398,6 @@ namespace scn
 		float m_system_ui_scale = 1.f;
 		std::optional<std::chrono::duration<float>> m_next_dt;
 		std::uint64_t m_serial = 0;
+		std::unique_ptr<aud::command_queue> m_sounds;
 	};
 }

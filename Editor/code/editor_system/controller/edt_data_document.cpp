@@ -1297,8 +1297,9 @@ edt::save_result edt::data_document::write_checked(bool over)
 		return save_result::failure(form.error);
 	}
 	const std::vector<std::byte>& bytes = form.bytes;
-	if (bytes.size() > k_desc_file_limit) {
-		return save_result::failure(std::format("{} would be {} bytes: a data document holds at most {}", where(m_source), bytes.size(), k_desc_file_limit));
+	const std::size_t limit = document_size_limit(m_source.view());
+	if (bytes.size() > limit) {
+		return save_result::failure(std::format("{} would be {} bytes: a data document holds at most {}", where(m_source), bytes.size(), limit));
 	}
 	if (!writer->store_sync(m_source, bytes)) {
 		return save_result::failure(std::format("{} could not be written", where(m_source)));

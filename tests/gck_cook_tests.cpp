@@ -2,6 +2,7 @@
 #include "test_folder_link.hpp"
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
+#include <snk/audio/aud_sound_resource.h>
 #include <snk/common/fs_paths.h>
 #include <snk/desc/desc_schema.h>
 #include <snk/game_cook/gck_command.h>
@@ -62,6 +63,7 @@ struct cook_fixture : test_util::scene_env
 	{
 		engine::render::register_render_descs(*descs);
 		engine::gui::register_gui_descs(*descs);
+		aud::register_sound_descs(*descs);
 		manifest("");
 		engine_file("shaders/base.vert", "#version 450 core\nvoid main() {}\n");
 		level(R"("custom": "res://textures/a.png")");
@@ -479,6 +481,25 @@ BOOST_AUTO_TEST_CASE(AFontBringsItsFileAndItsFallback)
 	const json::value font = json::parse(std::string{ reinterpret_cast<const char*>(bytes.data()), bytes.size() });
 	BOOST_TEST(std::string_view(font.at_pointer("/source/guid").as_string()) == id_of("project/res/fonts/a.ttf"));
 	BOOST_TEST((font.at_pointer("/source/path") == "res://fonts/a.ttf"));
+}
+
+BOOST_AUTO_TEST_CASE(ASoundBringsItsFiles_AsTheyAre)
+{
+	asset("sounds/a.ogg", "first file");
+	asset("sounds/b.wav", "second file");
+	asset("sounds/unused.ogg", "nobody names it");
+	scene_leads_to("sounds/step.sound.desc", "sound_desc", R"("clips": ["res://sounds/a.ogg", "res://sounds/b.wav"], "volume": 0.5)");
+	const gck::cook_report report = cook();
+	check_ok(report);
+	BOOST_TEST(packed(report, "res://sounds/b.wav"));
+	BOOST_TEST(!packed(report, "res://sounds/unused.ogg"));
+	const auto pack = res::pack_file::open(output).file;
+	BOOST_REQUIRE(pack);
+	const auto* file = pack->find(res::tag{ "res://sounds/a.ogg" });
+	BOOST_REQUIRE(file);
+	std::vector<std::byte> bytes;
+	BOOST_REQUIRE(pack->read(*file, bytes).empty());
+	BOOST_TEST((std::string{ reinterpret_cast<const char*>(bytes.data()), bytes.size() } == "first file"));
 }
 
 BOOST_AUTO_TEST_CASE(AFieldThatTakesAReferenceTakesNothingElse)

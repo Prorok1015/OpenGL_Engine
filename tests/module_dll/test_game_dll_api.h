@@ -147,6 +147,9 @@ namespace dll_game {
 	// Asks for a pause of Play with scn::request_pause (#565), every frame it runs.
 	inline constexpr std::string_view pause_system_name = "dll::pause";
 	inline constexpr std::string_view pause_reason = "the module asked";
+	// Plays sound_tag with aud::play (#1972), stops it at once and keeps the number of the voice in a dll_component.
+	inline constexpr std::string_view sound_system_name = "dll::sound";
+	inline constexpr std::string_view sound_tag = "memory://t/dll.sound.desc";
 	inline constexpr std::string_view menu_tag = "memory://t/dll_menu.desc";
 	inline constexpr std::string_view round_tag = "memory://t/dll_round.desc";
 	inline constexpr std::string_view result_tag = "memory://t/dll_result.desc";
