@@ -1,16 +1,17 @@
 {
-    "__type": "string_table_desc",
-    "__version": 1,
-    "language": "ru",
-    "strings": {
-        "language.cards": {
-            "one": "{count} карта",
-            "few": "{count} карты",
-            "many": "{count} карт",
-            "other": "{count} карты"
+    "__type" : "string_table_desc",
+    "__version" : 1,
+    "language" : "ru",
+    "strings" : {
+        "language.cards" : {
+            "one" : "{count} карта",
+            "few" : "{count} карты",
+            "many" : "{count} карт",
+            "other" : "{count} карты"
         },
-        "language.next": "Другое число",
-        "language.switch": "English",
-        "language.title": "Два языка"
-    }
+        "language.next" : "Другое число",
+        "language.switch" : "English",
+        "language.title" : "Два языка"
+    },
+    "notes" : {}
 }
