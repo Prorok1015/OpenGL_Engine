@@ -55,7 +55,7 @@ namespace aud
 		// a pitch or a volume that is no positive number (a volume may be 0).
 		mixer_voice start(std::shared_ptr<const pcm_buffer> sound, const voice_options& options = {});
 		// The voice fades out and ends; the fade goes on only while render() is called. Without a fade, and when it is paused, it ends
-		// at once. A voice that is gone: nothing.
+		// at once. Again with a shorter fade: that one counts, from the level it has. A voice that is gone: nothing.
 		void stop(mixer_voice voice, float fade_seconds = 0.f);
 		// Holds the voice where it is, a fade in with it. A voice that fades out is not held: it ends.
 		void set_paused(mixer_voice voice, bool paused);

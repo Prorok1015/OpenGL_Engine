@@ -12,6 +12,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace aud
 {
@@ -44,7 +45,12 @@ namespace aud
 		sound_bank(const sound_bank&) = delete;
 		sound_bank& operator=(const sound_bank&) = delete;
 
-		void set_budget(std::size_t bytes) { m_budget = bytes; }
+		void set_budget(std::size_t bytes)
+		{
+			if (std::exchange(m_budget, bytes) != bytes) ++m_room_changes;
+		}
+		// A voice let go of its file: one that found no room may find it now.
+		void voice_gone() { ++m_room_changes; }
 
 		// Starts the load the first time.
 		sound& get(const res::tag& tag);
@@ -71,7 +77,10 @@ namespace aud
 
 		// By a voice.
 		static bool held(const decoded& file) { return file.pcm.use_count() > 1; }
+		void add_bytes(std::size_t bytes);
+		void remove_bytes(std::size_t bytes);
 		decoded_files::iterator drop(decoded_files::iterator file);
+		// Takes nothing out when the rest would not be enough.
 		bool make_room(std::size_t bytes);
 		void finish(decoded& file);
 
@@ -82,8 +91,11 @@ namespace aud
 		std::uint64_t m_uses = 0;
 		std::unordered_map<res::tag, std::unique_ptr<sound>> m_sounds;
 		decoded_files m_decoded;
+		// The files that found no room, and m_room_changes then: they are not tried again before it grows.
+		std::map<std::weak_ptr<const clip_resource>, std::uint64_t, std::owner_less<>> m_no_room;
+		std::uint64_t m_room_changes = 0;
 		std::unordered_set<res::tag> m_damaged_said;
-		bool m_budget_said = false;
+		std::unordered_set<res::tag> m_no_room_said;
 		ds::lifetime m_lifetime{ ds::lifetime_option::cancel_on_destroy };
 	};
 }

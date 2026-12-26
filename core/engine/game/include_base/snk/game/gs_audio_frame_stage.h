@@ -13,12 +13,14 @@ namespace gs
 	class SNK_API audio_frame
 	{
 	public:
-		void run(scn::context_manager& contexts, aud::audio_system& audio, float seconds);
+		// Null `audio`: what the worlds asked for is dropped.
+		void run(scn::context_manager& contexts, aud::audio_system* audio, float seconds);
 
 	private:
 		std::vector<aud::world_sound_state> m_worlds;
+		std::vector<aud::sound_command> m_dropped;
 	};
 
-	// The stage "audio", right after `update`. A storage without an aud::audio_system: it does nothing.
+	// The stage "audio", right after `update`. A storage without an aud::audio_system: every command is dropped.
 	SNK_API void register_audio_frame_stage(app::frame_stage_registry& registry);
 }

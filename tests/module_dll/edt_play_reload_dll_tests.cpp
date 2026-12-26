@@ -11,6 +11,7 @@
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
 #include "edt_world_controller.h"
+#include <snk/audio/aud_command_queue.h>
 #include <snk/core/core_project_modules.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
@@ -38,6 +39,7 @@
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <format>
@@ -600,6 +602,31 @@ BOOST_AUTO_TEST_CASE(a_despawn_queued_before_a_reload_in_play_is_carried_out_bef
 }
 
 // The new build fails to register: the previous copy is loaded again and Play goes on in it.
+// #1972: the worlds keep the numbers aud::play gave them across a reload, so the new set goes on counting: an old number stops
+// nothing of the new run.
+BOOST_AUTO_TEST_CASE(the_numbers_of_sounds_go_on_across_a_reload_in_play)
+{
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level(R"json({"__type":"level_desc","name":"lv","worlds":[{"__type":"world_desc","name":"w0","systems":["dll::sound"]}]})json");
+	BOOST_REQUIRE(play.start());
+	run_frame();
+	run_frame();
+	BOOST_TEST(contexts().find_set(edt::k_play_set)->sounds().last_voice() == 2u);
+
+	project.rebuild(g_v2_path);
+	const core::reload_report report = reload_play();
+	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
+	scn::context_set* set = contexts().find_set(edt::k_play_set);
+	BOOST_REQUIRE(set);
+	BOOST_TEST(set->sounds().last_voice() == 2u);
+	run_frame();
+	std::vector<int> numbers;
+	for (auto&& [e, component] : play_world()->state().view<dll_game::dll_component>().each()) numbers.push_back(component.value);
+	std::ranges::sort(numbers);
+	BOOST_TEST(numbers == (std::vector<int>{ 1, 2, 3 }), boost::test_tools::per_element());
+}
+
 BOOST_AUTO_TEST_CASE(play_keeps_its_world_when_the_reload_rolls_back_to_the_previous_build)
 {
 	project.build(g_module_path);

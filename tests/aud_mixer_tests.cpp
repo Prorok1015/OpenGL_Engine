@@ -235,6 +235,32 @@ BOOST_AUTO_TEST_CASE(StopWithAFade_GoesDownAndEnds)
 	BOOST_TEST(ears.loudest() == 0.f);
 }
 
+BOOST_AUTO_TEST_CASE(AShorterStop_CutsALongFadeShort_ALongerOneDoesNotStretchIt)
+{
+	listener ears;
+	const aud::mixer_voice voice = ears.mixer.start(constant(0.5f, 4800), looped());
+	ears.left_after(960);
+	ears.mixer.stop(voice, 10.f);
+	BOOST_TEST(ears.left_after(480) > 0.45f);
+	ears.mixer.stop(voice, 0.02f);
+	ears.mixer.stop(voice, 10.f);
+	const float cut = ears.left_after(480);
+	BOOST_TEST(cut > 0.f);
+	BOOST_TEST(cut < 0.4f);
+	BOOST_TEST(ears.frames_until_ended(voice, 9600) <= 960u);
+}
+
+BOOST_AUTO_TEST_CASE(AVoicesVolume_ChangesWhileItPlays)
+{
+	listener ears;
+	const aud::mixer_voice voice = ears.mixer.start(constant(0.5f, 4800), looped());
+	ears.left_after(960);
+	ears.mixer.set_volume(voice, 0.5f);
+	BOOST_TEST(std::abs(ears.left_after(1920) - 0.25f) < k_tolerance);
+	ears.mixer.set_volume(voice, -1.f);
+	BOOST_TEST(std::abs(ears.left_after(960) - 0.25f) < k_tolerance);
+}
+
 BOOST_AUTO_TEST_CASE(StopWithoutAFade_EndsAtOnce_AndAVoiceThatIsGoneIsNoError)
 {
 	listener ears;

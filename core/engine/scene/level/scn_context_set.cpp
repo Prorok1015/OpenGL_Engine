@@ -166,6 +166,12 @@ void scn::context_set::restore_run_state(uint64_t frames_run, uint32_t pending_s
 	m_pending_steps = m_mode == ecs::run_mode::step ? pending_steps : 0;
 }
 
+void scn::context_set::restore_run_state(uint64_t frames_run, uint32_t pending_steps, uint64_t last_sound)
+{
+	restore_run_state(frames_run, pending_steps);
+	m_sounds->restore(last_sound);
+}
+
 void scn::context_set::step(uint32_t frames)
 {
 	if (!ENGINE_VERIFY(frames >= 1, "set '{}': step of 0 frames, running one", m_name)) {
@@ -464,10 +470,11 @@ void scn::context_set::clear()
 		}
 	}
 
-	m_sounds->drop_worlds();
 	// The embedded worlds go with the others, now: nothing is left asked for.
 	m_embedded->closing = true;
 	m_contexts.clear();
+	// After the worlds: what their observers asked for on the way out goes too.
+	m_sounds->drop_worlds();
 	m_context_ids.clear();
 	m_channel.clear();
 	m_embedded->closing = false;

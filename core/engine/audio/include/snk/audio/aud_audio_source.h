@@ -27,6 +27,8 @@ namespace aud
 {
 	// A sound that goes with an entity (EPIC-75 section 7, #1972): it plays in Play while the entity lives and `playing` is on.
 	// Another `sound` ends the old one and starts the new. A sound without a loop plays once; `playing` stays on after it.
+	// It is read once a frame, after the update: `playing` off and on again within one frame changes nothing. To start a sound
+	// anew, leave `playing` off for a frame, or call aud::play.
 	struct audio_source
 	{
 		res::tag sound;

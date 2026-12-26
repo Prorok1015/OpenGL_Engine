@@ -79,6 +79,8 @@ namespace aud
 	{
 	public:
 		static constexpr std::size_t k_max_voices = 64;
+		// Of all sets. A loop never gives way, so the rest is kept for short sounds; one more loop waits.
+		static constexpr std::size_t k_max_loops = 48;
 		static constexpr float k_cut_fade_seconds = 0.01f;
 		// A sound without a loop that could not start for longer than this is dropped.
 		static constexpr float k_latest_start_seconds = 0.25f;

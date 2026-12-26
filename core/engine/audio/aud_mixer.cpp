@@ -35,6 +35,7 @@ namespace
 		ma_sound sound{};
 		bool initialized = false;
 		bool stopping = false;
+		ma_uint64 stop_fade = 0;
 		bool paused = false;
 	};
 
@@ -162,9 +163,11 @@ aud::mixer_voice aud::mixer::start(std::shared_ptr<const pcm_buffer> sound, cons
 void aud::mixer::stop(mixer_voice id, float fade_seconds)
 {
 	voice_state* voice = m_impl->find(id);
-	if (!voice || voice->stopping) return;
-	voice->stopping = true;
+	if (!voice) return;
 	const ma_uint64 fade = m_impl->frames_of(fade_seconds);
+	if (voice->stopping && fade >= voice->stop_fade) return;
+	voice->stopping = true;
+	voice->stop_fade = fade;
 	if (voice->paused || fade == 0) {
 		ma_sound_stop(&voice->sound);
 	} else {

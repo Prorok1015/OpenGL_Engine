@@ -10,11 +10,13 @@
 // A sound belongs to the set of worlds `world` is in: it ends when the set goes or its level is replaced, and stands while the
 // set is paused. Each call only queues a command, carried out after the frame's update. Nothing here tells whether a sound
 // plays or has ended: that depends on the device and on loading, and a recorded game must replay without either.
-// The calls return false (play: an empty id) where nothing sounds: in Edit, in a preview, for a world of no set, and past the
-// limit of commands in one frame. The log says so once.
+// The calls return false (play: an empty id) where nothing sounds: in Edit, in a preview and for a world of no set. A set takes 256
+// play() and preload() calls and 1024 stop() calls a frame; more are dropped, and the result does not show it. The log says each
+// of these once.
 namespace aud
 {
-	// A sound play() started, within its set of worlds. Empty: none.
+	// A sound play() started, within its set of worlds. Empty: none. The editor keeps the numbers across a reload of the module in
+	// Play. Do not write one into a saved game: the next run counts from 1 again, and the number names another sound.
 	struct voice_id
 	{
 		std::uint64_t value = 0;
@@ -35,7 +37,7 @@ namespace aud
 
 	// `sound`: a `*.sound.desc`. A sound still loading starts once it is loaded; a short one more than 250 ms late does not start.
 	SNK_API voice_id play(const entt::registry& world, const res::tag& sound, const play_params& params = {});
-	// Also a sound that has not started yet. True for one that has ended already.
+	// Also a sound that has not started yet. True for one that has ended already. A pause of the game cuts the fade short.
 	SNK_API bool stop(const entt::registry& world, voice_id voice, float fade_seconds = 0.f);
 	// Loads and decodes the sound, so that a later play() starts at once.
 	SNK_API bool preload(const entt::registry& world, const res::tag& sound);
