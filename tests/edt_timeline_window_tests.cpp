@@ -2,6 +2,7 @@
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
+#include "edt_timeline_edit.h"
 #include "edt_timeline_window_panel.h"
 #include "autosave/edt_autosave_restore.h"
 #include <snk/editor/edt_editor_services.h>
@@ -14,6 +15,8 @@
 #include <imgui.h>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -183,6 +186,45 @@ BOOST_FIXTURE_TEST_CASE(DraggingAKey_MovesItOnTheSnapStep_AsOneRecord, window_fi
 	BOOST_TEST(document.history().size() == 1u);
 	BOOST_REQUIRE(document.undo());
 	BOOST_TEST(json::serialize(document.own()) == opened);
+}
+
+// A drag writes its list past edit_component (#1994): the file saved must be the one edit_component would have made.
+BOOST_FIXTURE_TEST_CASE(SetOwnList_SavesTheSameBytesAsAnEditOfTheShownClip, clip_fixture)
+{
+	write("other.anim.desc", k_clip);
+	edt::data_document composed = make();
+	edt::data_document direct = make();
+	open(composed);
+	BOOST_REQUIRE(direct.open(res::tag{ "res://other.anim.desc" }).opened);
+	std::mt19937 random{ 1994 };
+	for (int step = 0; step < 200; ++step) {
+		const std::vector<edt::timeline_edit::key_ref> keys{ { 0, random() % 3 }, { 1, 0 } };
+		// Zero and far past the ends come up often: a drag that ends where it began, and one that is stopped.
+		const float shift = random() % 4 == 0 ? 0.0f : static_cast<float>(static_cast<int>(random() % 121) - 60) / 30.0f;
+		const auto moved_from = [&](const edt::data_document& document) {
+			json::object timeline = document.shown().as_object();
+			BOOST_REQUIRE(edt::timeline_edit::move_keys(timeline, keys, shift));
+			return timeline;
+		};
+		const json::object old_way = moved_from(composed);
+		const bool old_changed = composed.edit([&](json::value& shown) {
+			shown.as_object()["tracks"] = old_way.at("tracks");
+			return true;
+		});
+		const bool new_changed = direct.set_own_list("tracks", moved_from(direct).at("tracks").as_array());
+		BOOST_TEST_REQUIRE(new_changed == old_changed, "step " << step);
+		BOOST_TEST_REQUIRE(json::serialize(direct.own()) == json::serialize(composed.own()), "step " << step);
+		BOOST_TEST_REQUIRE(direct.is_dirty() == composed.is_dirty(), "step " << step);
+		if (step % 20 == 19) {
+			BOOST_REQUIRE(composed.save().saved);
+			BOOST_REQUIRE(direct.save().saved);
+			std::ifstream a(res_root / "clip.anim.desc", std::ios::binary);
+			std::ifstream b(res_root / "other.anim.desc", std::ios::binary);
+			const std::string first{ std::istreambuf_iterator<char>(a), std::istreambuf_iterator<char>() };
+			const std::string second{ std::istreambuf_iterator<char>(b), std::istreambuf_iterator<char>() };
+			BOOST_TEST_REQUIRE(first == second, "step " << step);
+		}
+	}
 }
 
 BOOST_FIXTURE_TEST_CASE(EscapeDuringADrag_PutsTheKeysBack_WithoutARecord, window_fixture)

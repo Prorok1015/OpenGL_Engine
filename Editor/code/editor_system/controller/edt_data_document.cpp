@@ -9,6 +9,7 @@
 #include "edt_version_notice.h"
 #include <snk/desc/desc_json_ops.h>
 #include <snk/desc/desc_json_same.h>
+#include <snk/desc/desc_schema_ops.h>
 #include <snk/desc/desc_system.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_editor_events.h>
@@ -923,14 +924,14 @@ bool edt::data_document::edit(const std::function<bool(json::value&)>& draw)
 
 bool edt::data_document::set_own_list(std::string_view key, json::array value)
 {
-	if (!m_open || m_embedded || !m_read_only.empty() || m_own.contains("__parent")) {
+	if (!m_open || m_embedded || !m_read_only.empty() || m_own.contains("__parent") || value.empty()) {
 		return false;
 	}
-	if (const json::value* held = m_own.if_contains(key); held && held->is_array()
-		&& std::ranges::equal(held->get_array(), value, [](const json::value& a, const json::value& b) { return desc::same_json(a, b); })) {
+	json::value wanted(std::move(value));
+	if (const json::value* held = m_own.if_contains(key); held && desc::json_equal(*held, wanted, desc::float_relative_tolerance)) {
 		return false;
 	}
-	m_own[key] = std::move(value);
+	m_own[key] = std::move(wanted);
 	++m_generation;
 	return true;
 }

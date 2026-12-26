@@ -217,6 +217,26 @@ static json::object drag_parts(bench_fixture& bench, const clip_size& size)
 	parts["set_own_list_ms"] = median_ms([&](int run) {
 		BOOST_REQUIRE(document.set_own_list("tracks", (run % 2 == 0 ? before : other).at("tracks").as_array()));
 	});
+	// One move of a drag as it was (through edit_component) and as it is, side by side: runners differ by a quarter.
+	const auto step = [&](const auto& write_and_read) {
+		return median_ms([&](int run) {
+			json::object timeline = before;
+			BOOST_REQUIRE(edt::timeline_edit::move_keys(timeline, keys, run % 2 == 0 ? key_step * 0.25f : key_step * 0.125f));
+			write_and_read(timeline);
+		});
+	};
+	edt::timeline_window_model stepped;
+	parts["step_through_edit_ms"] = step([&](json::object& timeline) {
+		BOOST_REQUIRE(document.edit([&](json::value& value) {
+			value.as_object()["tracks"] = timeline.at("tracks");
+			return true;
+		}));
+		stepped.refresh(document.shown().as_object());
+	});
+	parts["step_direct_ms"] = step([&](json::object& timeline) {
+		BOOST_REQUIRE(document.set_own_list("tracks", std::move(timeline.at("tracks").as_array())));
+		stepped.refresh(document.own());
+	});
 	json::value shown;
 	parts["document_shown_ms"] = median_ms([&](int) { shown = nullptr; }, [&](int) { shown = document.shown(); });
 	edt::timeline_window_model model;
