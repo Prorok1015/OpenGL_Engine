@@ -653,6 +653,27 @@ BOOST_AUTO_TEST_CASE(WhatIsDirtyAndPending_IsAnsweredAnew_AfterEveryPathThatChan
 	state(true, true);
 }
 
+BOOST_AUTO_TEST_CASE(SetOwnList_WritesTheListAsOneStepOfUndo_AndNotIntoAFileWithAParent)
+{
+	const res::tag file = put("config.desc", R"({"__type":"test.config","speed":2.0,"goals":[1]})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	BOOST_TEST(!document.set_own_list("goals", json::array{ 1 }));
+	BOOST_TEST(!document.is_dirty());
+	BOOST_TEST(document.set_own_list("goals", json::array{ 3, 4 }));
+	BOOST_TEST(document.is_dirty());
+	document.commit_pending();
+	BOOST_TEST(json::serialize(document.shown().at("goals")) == "[3,4]");
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(!document.is_dirty());
+
+	put("parent.desc", k_parent);
+	edt::data_document inheriting = make();
+	BOOST_REQUIRE(inheriting.open(put("child.desc", k_child)).opened);
+	BOOST_TEST(!inheriting.set_own_list("goals", json::array{ 3 }));
+	BOOST_TEST(!inheriting.is_dirty());
+}
+
 BOOST_AUTO_TEST_CASE(RestoreOwn_RefusesASnapshotOfAnotherTypeOrParent)
 {
 	put("parent.desc", k_parent);

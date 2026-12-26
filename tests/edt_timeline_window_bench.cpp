@@ -214,6 +214,9 @@ static json::object drag_parts(bench_fixture& bench, const clip_size& size)
 			return true;
 		}));
 	});
+	parts["set_own_list_ms"] = median_ms([&](int run) {
+		BOOST_REQUIRE(document.set_own_list("tracks", (run % 2 == 0 ? before : other).at("tracks").as_array()));
+	});
 	json::value shown;
 	parts["document_shown_ms"] = median_ms([&](int) { shown = nullptr; }, [&](int) { shown = document.shown(); });
 	edt::timeline_window_model model;

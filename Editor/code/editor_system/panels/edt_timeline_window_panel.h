@@ -162,7 +162,7 @@ namespace edt
 		template<typename Operation>
 		bool apply(Operation&& operation);
 		// Takes one list ("tracks" or "events") of `timeline` into the document.
-		bool put_list(const boost::json::object& timeline, std::string_view list);
+		bool put_list(boost::json::object timeline, std::string_view list);
 		void handle_events_lane(bool read_only, point mouse);
 		void draw_event_panel(bool read_only);
 		void draw_interp();
@@ -206,6 +206,8 @@ namespace edt
 		std::optional<std::size_t> m_reveal_track;
 		std::uint64_t m_published_generation = 0;
 		double m_published_at = 0.0;
+		// What the last published version took, seconds.
+		double m_publish_cost = 0.0;
 		float m_shown_time = 0.0f;
 		std::optional<key_drag> m_drag;
 		std::shared_ptr<timeline_clipboard> m_clipboard = std::make_shared<timeline_clipboard>();
