@@ -575,6 +575,7 @@ namespace
 			return state;
 		}
 		state.format_version = parsed.data->format_version;
+		state.prefab_nesting = parsed.prefab_limits.nesting_depth;
 		state.engine_version = prj::to_string(parsed.data->engine);
 		state.engine = prj::compare_engine_versions(parsed.data->engine, prj::current_engine_version());
 		if (*state.engine == prj::version_match::project_newer) {
@@ -1002,7 +1003,6 @@ prj::migration::scan_result prj::migration::scan_project(const fs::path& root, c
 	const fs::path project = normalized(root);
 	result.manifest = scan_manifest(project, manifest);
 	if (!manifest) return result;
-	result.manifest.prefab_nesting = manifest->prefab_limits.nesting_depth;
 
 	reference_texts texts;
 	reference_texts materials;
