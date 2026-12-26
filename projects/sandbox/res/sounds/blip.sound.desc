@@ -1,6 +1,11 @@
 {
     "__type" : "sound_desc",
     "__version" : 1,
-    "clips" : ["res://sounds/blip.wav"],
+    "clips" : [
+        {
+            "guid" : "891c817e-7b52-465b-b0cc-7840452f3a5c",
+            "path" : "res://sounds/blip.wav"
+        }
+    ],
     "loop" : true
 }

@@ -42,7 +42,10 @@
                         "audio_source" : {
                             "__type" : "audio_source_desc",
                             "__version" : 1,
-                            "sound" : "res://sounds/tune.sound.desc",
+                            "sound" : {
+                                "guid" : "5761a085-b7c5-4430-8062-1d94c59d7c51",
+                                "path" : "res://sounds/tune.sound.desc"
+                            },
                             "playing" : true
                         }
                     }
@@ -54,7 +57,10 @@
                         "audio_source" : {
                             "__type" : "audio_source_desc",
                             "__version" : 1,
-                            "sound" : "res://sounds/blip.sound.desc",
+                            "sound" : {
+                                "guid" : "cb49872c-30df-4f2c-b5a5-557f24e620a1",
+                                "path" : "res://sounds/blip.sound.desc"
+                            },
                             "playing" : true
                         }
                     }
