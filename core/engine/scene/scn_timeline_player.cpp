@@ -1,4 +1,6 @@
 #include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_animation.h>
+#include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
@@ -795,7 +797,7 @@ namespace
 
 	void timeline_system(entt::registry& reg, const scn::delta_time& dt, const scn::unscaled_delta_time& unscaled,
 		const scn::world_run_mode& mode, ecs::event_writer<scn::timeline_event>& events,
-		ecs::event_writer<scn::timeline_finished>& finished)
+		ecs::event_writer<scn::timeline_finished>& finished, ecs::event_writer<scn::animation_finished>& animations)
 	{
 		scn::timeline_frame frame;
 		frame.dt = dt.dt;
@@ -808,6 +810,18 @@ namespace
 		if (events.bound()) {
 			for (auto& event : out.events) {
 				events.emit(std::move(event));
+			}
+		}
+		if (animations.bound()) {
+			for (const auto& event : out.finished) {
+				const auto* model = reg.try_get<scn::animation_collection_component>(event.entity);
+				if (!model) {
+					continue;
+				}
+				const auto clip = std::ranges::find_if(model->clips, [&](const scn::animation_clip_ref& one) { return one.timeline.get_tag() == event.clip; });
+				if (clip != model->clips.end()) {
+					animations.emit({ event.entity, clip->name });
+				}
 			}
 		}
 		if (finished.bound()) {

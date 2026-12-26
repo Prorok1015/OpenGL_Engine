@@ -1,7 +1,6 @@
 #include <snk/scene/scn_animation.h>
-#include <snk/scene/scn_animation_clip_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
-#include <snk/scene/scn_model.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <snk/common/logger/engine_log.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
@@ -20,18 +19,11 @@ std::string scn::animation_finished_json(const animation_finished& event)
 	return boost::json::serialize(out);
 }
 
-void scn::select_animation_clip(animation_controller_component& controller, const animation_clip_desc& clip)
-{
-	controller.current_animation = clip.name;
-	controller.duration = clip.duration;
-	controller.ticks_per_second = clip.ticks_per_second;
-}
-
 bool scn::play_animation(entt::registry& reg, entt::entity entity, std::string_view clip_name, bool loop, float speed)
 {
-	auto* controller = reg.valid(entity) ? reg.try_get<animation_controller_component>(entity) : nullptr;
-	if (!controller) {
-		egLOG_WARN("animation", "play_animation '{}': no animation controller on entity {}; pass the model root that holds it",
+	const auto* collection = reg.valid(entity) ? reg.try_get<animation_collection_component>(entity) : nullptr;
+	if (!collection) {
+		egLOG_WARN("animation", "play_animation '{}': no animation collection on entity {}; pass the model root that holds it",
 			clip_name, entt::to_integral(entity));
 		return false;
 	}
@@ -40,21 +32,20 @@ bool scn::play_animation(entt::registry& reg, entt::entity entity, std::string_v
 			entt::to_integral(entity), speed);
 		return false;
 	}
-	// The clip that plays goes on without a lookup: a call every frame never waits on a clip's resource handle.
-	const bool continues = controller->playing && controller->current_animation == clip_name;
-	if (!continues) {
-		const auto* collection = reg.try_get<animation_collection_component>(entity);
-		const animation_clip_desc* clip = collection ? collection->find(std::string{ clip_name }) : nullptr;
-		if (!clip) {
-			egLOG_WARN("animation", "play_animation: no clip '{}' in the animation collection of entity {}", clip_name,
-				entt::to_integral(entity));
-			return false;
-		}
-		select_animation_clip(*controller, *clip);
-		controller->current_time = 0.0f;
+	const animation_clip_ref* clip = collection->find(clip_name);
+	if (!clip) {
+		egLOG_WARN("animation", "play_animation: no clip '{}' in the animation collection of entity {}", clip_name,
+			entt::to_integral(entity));
+		return false;
 	}
-	controller->loop = loop;
-	controller->speed = speed;
-	controller->playing = true;
+	if (!clip->timeline.get_tag().is_valid()) {
+		egLOG_WARN("animation", "play_animation: clip '{}' of entity {} has no .anim.desc: import the model again or migrate the project",
+			clip_name, entt::to_integral(entity));
+		return false;
+	}
+	if (!play_timeline(reg, entity, clip->timeline.get_tag(), speed)) {
+		return false;
+	}
+	reg.get<timeline_player>(entity).wrap = loop ? timeline_player_wrap::loop : timeline_player_wrap::once;
 	return true;
 }

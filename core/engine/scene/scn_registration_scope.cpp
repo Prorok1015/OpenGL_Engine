@@ -10,9 +10,7 @@
 #include <snk/scene/level/scn_world_desc.h>
 #include <snk/scene/scn_anchor_desc.h>
 #include <snk/scene/scn_animated_node_desc.h>
-#include <snk/scene/scn_animation_clip_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
-#include <snk/scene/scn_animation_controller_desc.h>
 #include <snk/scene/scn_bone_desc.h>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_clip_timeline.h>
@@ -193,9 +191,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<bone_desc>(bone_desc::__type);
 	scope.desc<skinning_desc>(skinning_desc::__type);
 	scope.desc<skin_weights_desc>(skin_weights_desc::__type);
-	scope.desc<animation_controller_desc>(animation_controller_desc::__type);
 	scope.desc<animated_node_desc>(animated_node_desc::__type);
-	scope.desc<animation_clip_desc>(animation_clip_desc::__type);
 	scope.desc<animation_collection_desc>(animation_collection_desc::__type);
 	scope.desc<input_actions_desc>(input_actions_desc::__type);
 	scope.schema(desc::schema_generator<loc::localization_language>::make("localization_language", 1, desc::schema_kind::structure));
@@ -288,7 +284,6 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<object_desc>(scope, object_desc::__type, assemble_object);
 	simple_spawner<bone_desc>(scope, bone_desc::__type, assemble_bone);
 	simple_spawner<skinning_desc>(scope, skinning_desc::__type, assemble_skinning);
-	simple_spawner<animation_controller_desc>(scope, animation_controller_desc::__type, assemble_animation_controller);
 	simple_spawner<animated_node_desc>(scope, animated_node_desc::__type, assemble_animated_node);
 	simple_spawner<animation_collection_desc>(scope, animation_collection_desc::__type, assemble_animation_collection);
 	scope.spawner(timeline_player_desc::__type,

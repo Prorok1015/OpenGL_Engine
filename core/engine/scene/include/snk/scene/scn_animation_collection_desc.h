@@ -1,27 +1,32 @@
 #pragma once
 #include <snk/desc/desc_base.hpp>
-#include <snk/scene/scn_animation_clip_desc.h>
 #include <snk/scene/scn_ecs_assembler.h>
+#include <snk/scene/scn_timeline_desc.h>
 #include <snk/resource/resources/res_resource_handle.hpp>
+#include <boost/json/value.hpp>
 
+#include <string>
+#include <string_view>
 #include <vector>
 #include <snk/common/snk_api.h>
 
 namespace scn {
 
-	struct animation_collection_component {
-		std::vector<res::res_handle<animation_clip_desc>> clips;
+	// A clip of a model by the name it has there. The handle keeps the timeline loaded, so a change of clip does not wait
+	// for a file. Without a valid tag nothing plays the clip: it has no .anim.desc (the import or the migration told why).
+	struct animation_clip_ref {
+		std::string name;
+		res::res_handle<timeline_desc> timeline;
+	};
 
-		const animation_clip_desc* find(const std::string& anim_name) const
+	// On the root of a model, beside the timeline_player that plays the clips.
+	struct animation_collection_component {
+		std::vector<animation_clip_ref> clips;
+
+		const animation_clip_ref* find(std::string_view clip_name) const
 		{
-			for (auto& handle : clips) {
-				handle.wait(); // loaded in the background; a clip that is still pending could be the one asked for
-				if (handle.is_ready()) {
-					auto& clip = *handle.get_sync();
-					if (clip.name == anim_name) {
-						return &clip;
-					}
-				}
+			for (const animation_clip_ref& clip : clips) {
+				if (clip.name == clip_name) return &clip;
 			}
 			return nullptr;
 		}
@@ -48,9 +53,16 @@ namespace scn {
 		virtual void deserialize(desc::desc_system& desc_system, const json::object&) override;
 		virtual void serialize(json::object&) const override;
 
-		std::vector<res::res_handle<animation_clip_desc>> clips;
+		struct entry {
+			animation_clip_ref clip;
+			// The clip as version 1 held it, until the project step engine.anim_clips gives it a file. Kept so a save loses
+			// nothing; nothing plays it.
+			boost::json::value inline_clip;
+		};
+		std::vector<entry> clips;
 	};
 
+	// A model with clips plays the first of them in a loop, unless its node has a timeline_player of its own.
 	SNK_API void assemble_animation_collection(entt::registry& reg, entt::entity e,
 	                                   const animation_collection_desc& desc, std::string_view name);
 

@@ -1,56 +1,75 @@
 #include <snk/scene/scn_animation_collection_desc.h>
-#include <snk/scene/scn_model.h>
+#include <snk/scene/scn_timeline_player.h>
+#include <snk/desc/desc_describe_ops.h>
+#include <snk/common/logger/engine_log.h>
 #include <cstddef>
 #include <string>
+#include <utility>
 
 void scn::animation_collection_desc::deserialize(desc::desc_system& desc_system, const json::object& data)
 {
-	if (auto const* p = data.if_contains("clips")) {
-		auto const& arr = p->get_array();
-		clips.reserve(arr.size());
-		std::size_t index = 0;
-		for (auto const& item : arr) {
-			clips.push_back(desc_system.get_field_desc<animation_clip_desc>(*this, item, "/clips/" + std::to_string(index++)));
+	const json::value* list = data.if_contains("clips");
+	if (!list) {
+		return;
+	}
+	const json::array& items = list->get_array();
+	clips.reserve(items.size());
+	for (std::size_t index = 0; index < items.size(); ++index) {
+		const json::object* item = items[index].if_object();
+		if (!item) {
+			continue;
 		}
+		entry read;
+		if (const json::value* clip_name = item->if_contains("name"); clip_name && clip_name->is_string()) {
+			read.clip.name = std::string{ clip_name->as_string() };
+		}
+		if (const json::value* timeline = item->if_contains("timeline")) {
+			read.clip.timeline = desc_system.get_field_desc<timeline_desc>(*this, *timeline, "/clips/" + std::to_string(index) + "/timeline");
+		}
+		if (const json::value* kept = item->if_contains("inline")) {
+			read.inline_clip = *kept;
+		}
+		clips.push_back(std::move(read));
 	}
 }
 
 void scn::animation_collection_desc::serialize(json::object& data) const
 {
-	json::array arr;
-	for (auto const& handle : clips) {
-		handle.wait();
-		if (handle.is_ready()) {
-			json::object clip_obj;
-			clip_obj["__type"] = "animation_clip_desc";
-			handle.get_sync()->serialize(clip_obj);
-			arr.push_back(std::move(clip_obj));
+	json::array out;
+	for (const entry& item : clips) {
+		json::object written{ { "name", item.clip.name } };
+		if (item.clip.timeline.get_tag().is_valid()) {
+			written["timeline"] = desc::desc_ref_traits<res::res_handle<timeline_desc>>::to_json(item.clip.timeline);
 		}
+		if (!item.inline_clip.is_null()) {
+			written["inline"] = item.inline_clip;
+		}
+		out.push_back(std::move(written));
 	}
-	data["clips"] = std::move(arr);
+	data["clips"] = std::move(out);
 }
 
 void scn::assemble_animation_collection(entt::registry& reg, entt::entity e,
                                         const animation_collection_desc& desc, std::string_view name)
 {
-	scn::animation_collection_component comp;
-	comp.clips = desc.clips;
-	reg.emplace_or_replace<scn::animation_collection_component>(e, std::move(comp));
-
-	// Auto-create animation_controller if not already present and we have clips
-	if (!reg.all_of<scn::animation_controller_component>(e) && !desc.clips.empty()) {
-		const auto first_clip_ptr = desc.clips[0].get_sync();
-		if (!ENGINE_VERIFY(first_clip_ptr, "animation_collection '{}': first clip failed to load, skipping auto controller", name)) {
-			return;
-		}
-		auto& first_clip = *first_clip_ptr;
-		scn::animation_controller_component ctrl;
-		ctrl.current_animation = first_clip.name;
-		ctrl.duration = first_clip.duration;
-		ctrl.ticks_per_second = first_clip.ticks_per_second;
-		ctrl.playing = true;
-		ctrl.loop = true;
-		reg.emplace<scn::animation_controller_component>(e, std::move(ctrl));
+	animation_collection_component collection;
+	collection.clips.reserve(desc.clips.size());
+	for (const animation_collection_desc::entry& item : desc.clips) {
+		collection.clips.push_back(item.clip);
 	}
 
+	// The components of a node come in no given order: an own timeline_player_desc that comes later replaces this one.
+	if (!collection.clips.empty() && !reg.all_of<timeline_player>(e)) {
+		const animation_clip_ref& first = collection.clips.front();
+		if (first.timeline.get_tag().is_valid()) {
+			timeline_player player;
+			player.clip = first.timeline.get_tag();
+			player.playing = true;
+			player.wrap = timeline_player_wrap::loop;
+			reg.emplace<timeline_player>(e, std::move(player));
+		} else {
+			egLOG_WARN("animation", "'{}': its first clip '{}' has no .anim.desc, the model stands still", name, first.name);
+		}
+	}
+	reg.emplace_or_replace<animation_collection_component>(e, std::move(collection));
 }

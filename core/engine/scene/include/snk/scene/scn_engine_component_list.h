@@ -40,7 +40,7 @@ namespace scn
 		world_transform, depth_level, screen_anchor_result, bone_matrices_component,
 		mesh_component, geometry_component, material_desc_component, skeleton_component, skinning_component,
 		bone_component, sky_component, camera_component,
-		animation_controller_component, animation_collection_component, animated_node_component, prefab_instance,
+		animation_collection_component, animated_node_component, prefab_instance,
 		component_tracker, animated_trs, timeline_player, material_params_override, embedded_world,
 		ui_root, ui_anchor, ui_capture, ui_rect, text_component, camera_pipeline,
 		ui_clip, ui_clip_rect, ui_image, hidden_component, ui_grid, ui_scroll, ui_item, world_display,
