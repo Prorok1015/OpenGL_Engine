@@ -11,6 +11,7 @@
 #include "edt_prefab_variant_creator.h"
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/editor/edt_editor_context.h>
@@ -142,7 +143,7 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 	});
 	m_ports.browser.set_document_creator(m_creator, [this](const res::tag& tag) { open(tag, false); });
 	m_ports.browser.set_on_file_double_clicked([this](const std::filesystem::path& res_rel) {
-		open(res::tag::make(res_rel.generic_string()), false);
+		open(res::tag::make(fs_paths::generic_utf8_of(res_rel)), false);
 	});
 	// A material opens in the material window (#1196); this is the way to its generic data window.
 	m_ports.browser.set_open_as_data([this](const res::tag& tag) { return m_data_documents->has_own_window(tag); },
@@ -511,7 +512,7 @@ edt::desc_file_layout edt::asset_open_component::desc_layout() const
 void edt::asset_open_component::add_to_scene(const res::tag& tag)
 {
 	if (m_ports.refused_during_play("Stop Play to add an asset to the scene.")) return;
-	const std::string stem = std::filesystem::path(std::string(tag.relative())).stem().string();
+	const std::string stem = fs_paths::utf8_of(fs_paths::path_from_utf8(tag.relative()).stem());
 	start_pending(tag, m_ports.scene.make_unique_key(stem.empty() ? "Asset" : stem), "edt/drop_loading");
 }
 

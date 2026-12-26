@@ -1,3 +1,4 @@
+#include "edt_timeline_node_preview.h"
 #include "edt_problems_component.h"
 #include "edt_code_location.h"
 #include "edt_game_package_component.h"
@@ -232,6 +233,8 @@ void edt::problems_component::follow_timelines()
 		manager->for_each_set([&items](scn::context_set& set) {
 			set.for_each([&items](scn::world_context& world) {
 				std::vector<scn::timeline_player_problem> found = scn::timeline_player_problems(world.state());
+				// A preview's mirror of an unsaved clip is no file anyone can open; its window says what is wrong with it.
+				std::erase_if(found, [](const scn::timeline_player_problem& problem) { return problem.clip.view().starts_with(k_timeline_mirror_prefix); });
 				items.insert(items.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
 			});
 		});

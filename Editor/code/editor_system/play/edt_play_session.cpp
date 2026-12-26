@@ -120,6 +120,7 @@ bool edt::play_session::start(play_reason reason)
 		return false;
 	}
 	scn::context_set& level = contexts->level_set();
+	if (m_options.before_start) m_options.before_start();
 
 	// What Stop brings back.
 	const std::string* active_name = m_document.active_world_name();
