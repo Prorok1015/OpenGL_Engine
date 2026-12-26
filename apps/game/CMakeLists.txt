@@ -11,4 +11,5 @@ endif()
 add_subdirectory(host)
 
 add_executable(${PROJECT_NAME} main.cpp)
+snk_utf8_code_page(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PRIVATE snk::game_host PRIVATE snk::sanitizers)

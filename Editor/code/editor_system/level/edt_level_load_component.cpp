@@ -6,6 +6,7 @@
 #include "edt_level_controller.h"
 #include "edt_scene_document.h"
 #include <snk/common/engine_assert.h>
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/editor/edt_editor_context.h>
@@ -98,7 +99,7 @@ bool edt::level_load_component::begin(const res::tag& original_tag, std::optiona
 	m_ports.stop_play();
 	m_ports.level_ctrl.unwatch_level();
 
-	std::string stem = original_tag.is_valid() ? std::filesystem::path(std::string(original_tag.relative())).stem().string() : std::string{};
+	std::string stem = original_tag.is_valid() ? fs_paths::utf8_of(fs_paths::path_from_utf8(original_tag.relative()).stem()) : std::string{};
 	if (stem.empty()) stem = "untitled";
 	// A load that was never finished (begin called again): its copy goes.
 	if (m_loading) abandon();
