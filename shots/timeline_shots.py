@@ -69,6 +69,18 @@ def double_click(x, y):
     subprocess.run(["xdotool", "click", "--repeat", "2", "--delay", "150", "1"], check=True)
 
 
+def drag(x1, y1, x2, y2):
+    subprocess.run(["xdotool", "mousemove", str(x1), str(y1)], check=True)
+    time.sleep(0.5)
+    subprocess.run(["xdotool", "mousedown", "1"], check=True)
+    time.sleep(0.3)
+    for step in range(1, 6):
+        subprocess.run(["xdotool", "mousemove", str(x1 + (x2 - x1) * step // 5), str(y1 + (y2 - y1) * step // 5)], check=True)
+        time.sleep(0.2)
+    subprocess.run(["xdotool", "mouseup", "1"], check=True)
+    time.sleep(1.0)
+
+
 def main():
     shutil.rmtree(OUT, ignore_errors=True)
     os.makedirs(SCRATCH)
@@ -99,6 +111,10 @@ def main():
         time.sleep(3)
         shot("0_open")
         for number, place in enumerate(os.environ.get("CLICKS", "").split(), 1):
+            if place.startswith("d"):
+                drag(*map(int, place[1:].split(",")))
+                shot(f"{number}_after_click")
+                continue
             button = "3" if place.startswith("r") else "1"
             click(*map(int, place.lstrip("r").split(",")), button=button)
             shot(f"{number}_after_click")
