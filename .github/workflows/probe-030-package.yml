@@ -1,0 +1,10 @@
+name: Probe 0.3.0 package
+# Temporary (#2023, #2030): not for merging.
+on:
+  push:
+    branches: [probe/030-package]
+permissions:
+  contents: read
+jobs:
+  package:
+    uses: ./.github/workflows/windows-package.yml
