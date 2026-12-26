@@ -250,6 +250,7 @@ BOOST_FIXTURE_TEST_CASE(WhatIsTypedInACellIsOfTheDocument_UntilEscTakesItBack, d
 	driver.type("Play it");
 	BOOST_CHECK(document.is_dirty());
 	BOOST_CHECK(document.has_unsaved(res::tag{ "res://locale/ui.ru.strings.desc" }));
+	BOOST_CHECK(document.flush().empty());
 	BOOST_CHECK(document.model().value("ru", "play", k_other) == "Play it");
 	BOOST_CHECK(document.undo());
 	BOOST_CHECK(!document.is_dirty());
@@ -338,7 +339,9 @@ BOOST_FIXTURE_TEST_CASE(WhatIsTypedOutlivesAChangeOnDisk_AndAskingDoesNotRecordI
 	rs->signal_changed(russian_tag);
 	pump();
 	document.tick();
-	BOOST_CHECK(!document.conflicted());
+	// The redo keeps the banner: the person's Reload reads the file.
+	BOOST_CHECK(document.conflicted());
+	BOOST_REQUIRE(document.reload().empty());
 	BOOST_CHECK(document.model().value("ru", "play", k_other) == "Theirs");
 }
 
