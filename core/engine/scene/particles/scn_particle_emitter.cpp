@@ -1,0 +1,205 @@
+#include <snk/scene/scn_particle_emitter.h>
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+namespace
+{
+	using namespace scn::particles;
+
+	float between(pcg32& random, const value_range& range)
+	{
+		return range.from + (range.to - range.from) * random.unit();
+	}
+
+	float signed_unit(pcg32& random) { return random.unit() * 2.f - 1.f; }
+
+	// By rejection: no sine or cosine, whose last bit is the library's own.
+	glm::vec3 in_ball(pcg32& random)
+	{
+		for (;;) {
+			const glm::vec3 at{ signed_unit(random), signed_unit(random), signed_unit(random) };
+			if (glm::dot(at, at) <= 1.f) return at;
+		}
+	}
+
+	glm::vec3 direction(pcg32& random)
+	{
+		for (;;) {
+			const glm::vec3 at = in_ball(random);
+			const float length = glm::length(at);
+			if (length > 1.0e-3f) return at / length;
+		}
+	}
+
+	// The turn of `place` without its scale: a speed is the same under a scaled node.
+	glm::vec3 turned(const glm::mat4& place, const glm::vec3& vector)
+	{
+		glm::mat3 turn{ place };
+		for (int axis = 0; axis < 3; ++axis) {
+			const float length = glm::length(turn[axis]);
+			if (!(length > 0.f)) return vector;
+			turn[axis] /= length;
+		}
+		return turn * vector;
+	}
+
+	const look& look_of(const emitter_params& params, const particle& each)
+	{
+		return each.child != 0 ? params.on_death.appearance : params.appearance;
+	}
+
+	float life_of(const particle& each)
+	{
+		return each.lifetime > 0.f ? std::clamp(each.age / each.lifetime, 0.f, 1.f) : 1.f;
+	}
+
+	// The serials of children go on from the parents', so every particle has numbers of its own.
+	pcg32 random_of(const emitter_params& params, std::uint32_t serial) { return pcg32{ params.seed, serial }; }
+}
+
+float scn::particles::size_of(const emitter_params& params, const particle& each)
+{
+	const look& of = look_of(params, each);
+	return glm::mix(of.size_start, of.size_end, life_of(each));
+}
+
+glm::vec4 scn::particles::color_of(const emitter_params& params, const particle& each)
+{
+	const look& of = look_of(params, each);
+	return glm::mix(of.color_start, of.color_end, life_of(each));
+}
+
+void scn::particles::emitter::restart()
+{
+	m_particles.clear();
+	m_deaths.clear();
+	m_time = 0.f;
+	m_owed = 0.f;
+	m_serial = 0;
+	m_refused = 0;
+	m_burst_due = true;
+	m_prewarmed = false;
+}
+
+bool scn::particles::emitter::finished(const emitter_params& params) const noexcept
+{
+	return m_particles.empty() && !params.loop && m_time >= params.duration;
+}
+
+void scn::particles::emitter::advance(const emitter_params& params, float seconds, const glm::mat4& place, std::size_t& budget,
+	bool emitting)
+{
+	m_limit = (std::min)(params.max_particles, k_max_per_emitter);
+	m_particles.reserve(m_limit);
+	m_deaths.reserve(m_limit);
+	if (!std::exchange(m_prewarmed, true) && emitting) {
+		for (float left = std::clamp(params.prewarm, 0.f, k_longest_prewarm); left > 0.f; left -= k_longest_step) {
+			step(params, (std::min)(left, k_longest_step), place, budget, true);
+		}
+	}
+	if (!(seconds > 0.f) || !std::isfinite(seconds)) return;
+	const int steps = static_cast<int>(std::ceil((std::min)(seconds, 1.f) / k_longest_step));
+	for (int i = 0; i < steps; ++i) {
+		step(params, (std::min)(seconds, 1.f) / static_cast<float>(steps), place, budget, emitting);
+	}
+}
+
+void scn::particles::emitter::step(const emitter_params& params, float seconds, const glm::mat4& place, std::size_t& budget,
+	bool emitting)
+{
+	m_deaths.clear();
+	for (std::size_t i = 0; i < m_particles.size();) {
+		particle& each = m_particles[i];
+		each.age += seconds;
+		if (each.age >= each.lifetime) {
+			if (each.child == 0 && params.on_death.count > 0) m_deaths.push_back(each.position);
+			each = m_particles.back();
+			m_particles.pop_back();
+			continue;
+		}
+		each.velocity = (each.velocity + params.gravity * seconds) / (1.f + (std::max)(params.drag, 0.f) * seconds);
+		each.position += each.velocity * seconds;
+		++i;
+	}
+	for (const glm::vec3& where : m_deaths) spawn_children(params, where, budget);
+
+	if (!emitting || (!params.loop && m_time >= params.duration)) return;
+	if (std::exchange(m_burst_due, false)) {
+		for (std::uint32_t i = 0; i < (std::min)(params.burst, k_max_per_emitter); ++i) spawn(params, place, budget);
+	}
+	m_owed += (std::max)(params.rate, 0.f) * seconds;
+	// A rate far past the limit is not counted birth by birth.
+	m_owed = (std::min)(m_owed, static_cast<float>(k_max_per_emitter));
+	for (; m_owed >= 1.f; m_owed -= 1.f) spawn(params, place, budget);
+	m_time += seconds;
+	if (params.loop && params.duration > 0.f && m_time >= params.duration) {
+		m_time = std::fmod(m_time, params.duration);
+		m_burst_due = true;
+	}
+}
+
+bool scn::particles::emitter::take(std::size_t& budget)
+{
+	if (budget == 0 || m_particles.size() >= m_limit) {
+		++m_refused;
+		return false;
+	}
+	--budget;
+	return true;
+}
+
+void scn::particles::emitter::spawn(const emitter_params& params, const glm::mat4& place, std::size_t& budget)
+{
+	const std::uint32_t serial = m_serial++;
+	if (!take(budget)) return;
+	pcg32 random = random_of(params, serial);
+
+	glm::vec3 from{ 0.f };
+	glm::vec3 along{ 0.f, 1.f, 0.f };
+	switch (params.shape) {
+	case emitter_shape::point:
+		along = direction(random);
+		break;
+	case emitter_shape::sphere: {
+		const glm::vec3 at = in_ball(random);
+		from = at * params.extent.x;
+		along = glm::length(at) > 1.0e-3f ? glm::normalize(at) : along;
+		break;
+	}
+	case emitter_shape::cone: {
+		glm::vec2 disk{ 2.f };
+		while (glm::dot(disk, disk) > 1.f) disk = { signed_unit(random), signed_unit(random) };
+		const float spread = std::tan(glm::radians(std::clamp(params.cone_angle, 0.f, 89.f)));
+		along = glm::normalize(glm::vec3{ disk.x * spread, 1.f, disk.y * spread });
+		break;
+	}
+	case emitter_shape::box:
+		from = glm::vec3{ signed_unit(random), signed_unit(random), signed_unit(random) } * params.extent;
+		break;
+	}
+
+	particle born;
+	born.position = glm::vec3{ place * glm::vec4{ from, 1.f } };
+	born.velocity = turned(place, along) * between(random, params.speed);
+	born.lifetime = between(random, params.lifetime);
+	born.serial = serial;
+	m_particles.push_back(born);
+}
+
+void scn::particles::emitter::spawn_children(const emitter_params& params, const glm::vec3& where, std::size_t& budget)
+{
+	for (std::uint32_t i = 0; i < (std::min)(params.on_death.count, k_max_per_emitter); ++i) {
+		const std::uint32_t serial = m_serial++;
+		if (!take(budget)) continue;
+		pcg32 random = random_of(params, serial);
+		particle born;
+		born.position = where;
+		born.velocity = direction(random) * between(random, params.on_death.speed);
+		born.lifetime = between(random, params.on_death.lifetime);
+		born.serial = serial;
+		born.child = 1;
+		m_particles.push_back(born);
+	}
+}
