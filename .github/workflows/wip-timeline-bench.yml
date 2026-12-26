@@ -1,0 +1,62 @@
+name: WIP timeline window benchmark
+
+# Branch wip/1994-bench only, never merged: the numbers of TimelineWindowBench in Release and Debug (#1994).
+on:
+  push:
+    branches: [wip/1994-bench]
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    name: Timeline window benchmark (Linux, Release and Debug)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      BENCH_DIR: ${{ github.workspace }}/bench_out
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-release
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Release
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_DIR"
+          cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}/release"
+          cmake --build build/ci-linux-gcc-release --target unit_tests --parallel
+          cd build/ci-linux-gcc-release
+          SNK_BENCH_JSON="$BENCH_DIR/bench_release.json" ./unit_tests --run_test=TimelineWindowBench \
+            --log_level=message 2>&1 | tee "$BENCH_DIR/release.log"
+
+      - name: Debug
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_DIR"
+          cmake --preset ci-linux-clang-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}/debug"
+          cmake --build build/ci-linux-clang-debug --target unit_tests --parallel
+          cd build/ci-linux-clang-debug
+          SNK_BENCH_JSON="$BENCH_DIR/bench_debug.json" ./unit_tests --run_test=TimelineWindowBench \
+            --log_level=message 2>&1 | tee "$BENCH_DIR/debug.log"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: timeline-bench
+          path: bench_out
