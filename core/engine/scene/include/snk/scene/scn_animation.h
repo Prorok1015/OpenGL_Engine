@@ -25,7 +25,8 @@ namespace scn
 	// calls play_timeline). `entity` is the one holding the collection (the model root), never one of its nodes. Main thread
 	// only.
 	// - Another clip, or this clip once it stopped (a clip without loop that reached its end), starts from 0.
-	// - This clip while it plays keeps its time and takes the new `loop` and `speed`, so a game may call it every frame.
+	// - This clip while it plays keeps its time and takes the new `loop` and `speed`, so a game may call it every frame. A
+	//   loop that is told to play once goes on to the end of the round it is in.
 	// - `loop` sets the player's `wrap`: loop or once.
 	// - `speed` 0 holds the pose.
 	// It writes timeline_player and adds one when there is none: a system calling it needs the registry.

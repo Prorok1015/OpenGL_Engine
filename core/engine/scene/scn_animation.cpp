@@ -1,5 +1,6 @@
 #include <snk/scene/scn_animation.h>
 #include <snk/scene/scn_animation_collection_desc.h>
+#include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/common/logger/engine_log.h>
 #include <boost/json.hpp>
@@ -46,6 +47,11 @@ bool scn::play_animation(entt::registry& reg, entt::entity entity, std::string_v
 	if (!play_timeline(reg, entity, clip->timeline.get_tag(), speed)) {
 		return false;
 	}
-	reg.get<timeline_player>(entity).wrap = loop ? timeline_player_wrap::loop : timeline_player_wrap::once;
+	timeline_player& player = reg.get<timeline_player>(entity);
+	if (!loop && clip->timeline.is_ready()) {
+		// The time played counts every round: as it is, the last round of a loop would be over at once.
+		player.time = timeline_local_time(wrap_of(player.wrap, clip->timeline->wrap), clip->timeline->duration, player.time);
+	}
+	player.wrap = loop ? timeline_player_wrap::loop : timeline_player_wrap::once;
 	return true;
 }

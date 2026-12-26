@@ -89,6 +89,23 @@ BOOST_AUTO_TEST_CASE(TheClipThatPlaysKeepsItsTimeAndTakesTheNewLoopAndSpeed)
 	BOOST_TEST(player().playing);
 }
 
+// The time played of a loop counts its rounds: played once from there, the clip still ends at the end of this round.
+BOOST_AUTO_TEST_CASE(ALoopToldToPlayOnce_FinishesTheRoundItIsIn)
+{
+	BOOST_REQUIRE(scn::play_animation(*reg, model, "walk"));
+	for (int i = 0; i < 8; ++i) frame(0.15f); // 1.2 s of a 0.5 s clip
+	const double played = player().time;
+	BOOST_REQUIRE(played > 1.0);
+
+	BOOST_REQUIRE(scn::play_animation(*reg, model, "walk", false));
+	BOOST_TEST(player().time == played - 1.0, boost::test_tools::tolerance(1e-4));
+	frame(0.1f);
+	BOOST_TEST(player().playing);
+	for (int i = 0; i < 4; ++i) frame(0.15f);
+	BOOST_TEST(!player().playing);
+	BOOST_TEST(player().time == 0.5, boost::test_tools::tolerance(1e-5));
+}
+
 BOOST_AUTO_TEST_CASE(AClipWithoutLoopStopsAtItsEndAndTheNextCallPlaysItAgain)
 {
 	BOOST_REQUIRE(scn::play_animation(*reg, model, "jump", false));
