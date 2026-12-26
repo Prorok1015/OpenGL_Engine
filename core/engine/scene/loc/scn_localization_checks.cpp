@@ -90,6 +90,40 @@ namespace
 		}
 		return "";
 	}
+
+	struct key_walk
+	{
+		const scn::ecs_assembler& assembler;
+		std::vector<std::string>& keys;
+		std::vector<res::tag>& instantiated;
+		// The files being expanded: prefabs that instantiate one another would otherwise branch at every level.
+		std::vector<res::tag> open;
+
+		void visit(const scn::prefab_desc::prefab_node& written, const res::tag& of_file, int depth)
+		{
+			if (depth > k_max_depth) return;
+			scn::prefab_desc::prefab_node expanded;
+			res::tag source;
+			const bool instance = scn::expand_instance(assembler, written, expanded, source, of_file);
+			const scn::prefab_desc::prefab_node& spawned = instance ? expanded : written;
+			if (!source.string().empty()) instantiated.push_back(source);
+			for (const auto& [name, component] : spawned.components) {
+				if (component.type_name != scn::text_key_desc::__type) continue;
+				component.parent_desc.wait();
+				const boost::json::object composed = scn::compose_component_json(component, component.parent_desc.get().get());
+				const boost::json::value* key = composed.if_contains("key");
+				if (key && key->is_string() && !key->get_string().empty()) keys.emplace_back(key->get_string().c_str());
+			}
+			const bool enters = !source.string().empty();
+			if (enters) {
+				if (std::ranges::any_of(open, [&source](const res::tag& tag) { return tag.string() == source.string(); })) return;
+				open.push_back(source);
+			}
+			const res::tag inside = enters ? source : of_file;
+			for (const auto& child : spawned.children) visit(child, inside, depth + 1);
+			if (enters) open.pop_back();
+		}
+	};
 }
 
 std::vector<loc::finding> loc::check_tables(std::string_view base, std::span<const checked_table> tables)
@@ -159,32 +193,8 @@ std::vector<loc::finding> loc::check_keys(std::span<const named_key> keys, std::
 void loc::collect_text_keys(const scn::ecs_assembler& assembler, const scn::prefab_desc::prefab_node& node, const res::tag& file,
 	std::vector<std::string>& keys, std::vector<res::tag>& instantiated)
 {
-	// The files being expanded: prefabs that instantiate one another would otherwise branch at every level.
-	std::vector<res::tag> open{ file };
-	const auto walk = [&](const auto& self, const scn::prefab_desc::prefab_node& written, const res::tag& of_file, int depth) -> void {
-		if (depth > k_max_depth) return;
-		scn::prefab_desc::prefab_node expanded;
-		res::tag source;
-		const bool instance = scn::expand_instance(assembler, written, expanded, source, of_file);
-		const scn::prefab_desc::prefab_node& spawned = instance ? expanded : written;
-		if (!source.string().empty()) instantiated.push_back(source);
-		for (const auto& [name, component] : spawned.components) {
-			if (component.type_name != scn::text_key_desc::__type) continue;
-			component.parent_desc.wait();
-			const boost::json::object composed = scn::compose_component_json(component, component.parent_desc.get().get());
-			const boost::json::value* key = composed.if_contains("key");
-			if (key && key->is_string() && !key->get_string().empty()) keys.emplace_back(key->get_string().c_str());
-		}
-		const bool enters = !source.string().empty();
-		if (enters) {
-			if (std::ranges::any_of(open, [&source](const res::tag& tag) { return tag.string() == source.string(); })) return;
-			open.push_back(source);
-		}
-		const res::tag inside = enters ? source : of_file;
-		for (const auto& child : spawned.children) self(self, child, inside, depth + 1);
-		if (enters) open.pop_back();
-	};
-	walk(walk, node, file, 0);
+	key_walk walk{ assembler, keys, instantiated, { file } };
+	walk.visit(node, file, 0);
 }
 
 std::string loc::describe(const finding& found, std::size_t max_keys)
