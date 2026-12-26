@@ -33,6 +33,17 @@ namespace loc
 	// Lets the player's settings keep `engine/language`. While the engine starts, before a game module is loaded.
 	SNK_API void open_language_setting();
 
+	// A language code of a project is at most this long (BCP-47 with a script and a region: "zh-Hant-TW").
+	inline constexpr std::size_t k_max_language_code = 15;
+
+	// The bus event of every world, once a frame after the strings changed: another language, or a table read again.
+	struct strings_changed
+	{
+		// The language shown, ended by a zero; empty when the project has none any more.
+		char language[k_max_language_code + 1];
+		bool language_changed;
+	};
+
 	struct language_info
 	{
 		std::string code;
@@ -62,6 +73,8 @@ namespace loc
 		// The player's choice, saved at once and shown by the next update(); "" is the system's language. False, and
 		// nothing set, for a language the project does not have.
 		bool set_language(std::string_view code);
+		// True, with `out` filled, once after each change of what format() answers. The engine posts it as strings_changed.
+		bool take_change(strings_changed& out);
 		// The language of a replayed recording, shown instead of the setting until end_override(); an empty code (an old
 		// recording) shows the setting. Meanwhile set_language changes what is shown and leaves the player's settings.
 		void override_language(std::string_view code);

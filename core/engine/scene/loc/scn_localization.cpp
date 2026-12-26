@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <format>
 #include <map>
 #include <utility>
 
@@ -114,9 +115,24 @@ struct loc::localization::impl {
 	bool reported_full = false;
 	std::uint64_t reported_generation = 0;
 	std::uint64_t generation = 0;
+	// What take_change() has told.
+	std::uint64_t told_generation = 0;
+	std::string told_language;
 	bool manifest_changed = true;
 	bool choose = false;
 	bool loading = false;
+
+	// Empty, or why the manifest cannot be used.
+	std::string manifest_problem() const
+	{
+		const localization_desc& desc = *manifest.get();
+		if (desc.base.empty()) return "it names no base language";
+		const auto too_long = [](std::string_view code) { return code.size() > k_max_language_code; };
+		if (too_long(desc.base) || std::ranges::any_of(desc.languages, too_long, &localization_language::code)) {
+			return std::format("a language code is longer than {} characters", k_max_language_code);
+		}
+		return {};
+	}
 
 	const localization_language* entry_of(std::string_view code) const
 	{
@@ -270,8 +286,8 @@ void loc::localization::update()
 		return;
 	}
 	if (!state.manifest.is_ready()) return;
-	if (state.manifest.get()->base.empty()) {
-		egLOG_ERROR("loc", "{} names no base language", state.manifest_tag.string());
+	if (const std::string problem = state.manifest_problem(); !problem.empty()) {
+		egLOG_ERROR("loc", "{}: {}", state.manifest_tag.string(), problem);
 		state.manifest = {};
 		state.show_nothing();
 		return;
@@ -310,6 +326,18 @@ bool loc::localization::set_language(std::string_view code)
 		cfg::set_variable(k_language_setting, code);
 	}
 	if (m_impl->save) m_impl->save();
+	return true;
+}
+
+bool loc::localization::take_change(strings_changed& out)
+{
+	impl& state = *m_impl;
+	if (state.told_generation == state.generation) return false;
+	state.told_generation = state.generation;
+	out = {};
+	state.language.copy(out.language, k_max_language_code);
+	out.language_changed = state.told_language != state.language;
+	state.told_language = state.language;
 	return true;
 }
 

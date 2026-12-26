@@ -838,6 +838,14 @@ jobs:
           grep -q "module 'sandbox_ui_scene' loaded" headless_out/sandbox_with_module/editor.log
           level_loaded sandbox_with_module
           if errors sandbox_with_module; then exit 1; fi
+          # EPIC-76: the level of two languages, in each; the system's language of the runner decides nothing.
+          for language in en ru; do
+            run="sandbox_ui_language_$language"
+            tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
+              -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set engine/language "$language"
+            grep -q "level loaded: .*ui_language.desc" "headless_out/$run/editor.log"
+            if errors "$run"; then exit 1; fi
+          done
 
       # #567: the project and its module of the step before.
       - name: Input recorded in one editor, replayed in another
