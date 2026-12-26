@@ -1464,8 +1464,6 @@ BOOST_AUTO_TEST_CASE(TheInspectorsAnimateItem_AddsTheTrack_UnlessTheClipIsReadOn
 	}
 }
 
-// A preview shows the unsaved clip from memory:// only: nothing of the project is written, so no mirror can be in the
-// usage index, a package or the recent files.
 // A costly version is published less often during a drag (#1994); what the key was let go at arrives all the same.
 BOOST_AUTO_TEST_CASE(ADragOfAClipThatIsCostlyToPublish_PublishesWhereTheKeyWasLetGo)
 {
@@ -1517,6 +1515,8 @@ BOOST_AUTO_TEST_CASE(ADragOfAClipThatIsCostlyToPublish_PublishesWhereTheKeyWasLe
 	BOOST_TEST(published == json::serialize(document.own()));
 }
 
+// A preview shows the unsaved clip from memory:// only: nothing of the project is written, so no mirror can be in the
+// usage index, a package or the recent files.
 BOOST_AUTO_TEST_CASE(PreviewingAnEditedClip_WritesNoFileOfTheProject_AndClosingTheWindowFreesItsMirrors)
 {
 	open_level();
