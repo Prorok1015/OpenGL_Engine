@@ -173,6 +173,25 @@ BOOST_AUTO_TEST_CASE(TheSecondHalfOfAList_IsOneStretch)
 	BOOST_TEST((json::serialize(value) == json::serialize(before)));
 }
 
+// Changes at both ends of a list (a loop closed: its first and last key) keep the ends, not what lies between.
+BOOST_AUTO_TEST_CASE(ChangesAtBothEndsOfAList_DoNotKeepWhatLiesBetween)
+{
+	json::array times;
+	for (int i = 0; i < 1000; ++i) times.emplace_back(i * 1.0);
+	const json::object before{ { "times", times } };
+	json::object after = before;
+	for (const std::size_t i : { 0u, 1u, 4u, 999u }) after.at("times").as_array()[i] = static_cast<double>(i) + 0.5;
+	const edt::json_change change = edt::json_change::between(before, after);
+	// The first three changes are one stretch of five values, the last one is its own: of both sides.
+	BOOST_TEST(change.held_values() == 12u);
+	json::object value = after;
+	BOOST_REQUIRE(change.holds(value, false));
+	BOOST_REQUIRE(change.apply(value, false));
+	BOOST_TEST((json::serialize(value) == json::serialize(before)));
+	BOOST_REQUIRE(change.apply(value, true));
+	BOOST_TEST((json::serialize(value) == json::serialize(after)));
+}
+
 BOOST_AUTO_TEST_CASE(AGuidAddedBySave_StaysThroughUndo)
 {
 	const json::object before{ { "a", 1 }, { "b", 2 } };

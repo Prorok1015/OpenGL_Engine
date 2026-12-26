@@ -44,7 +44,8 @@ namespace edt
 			std::vector<std::string> after;
 			std::vector<member> members;
 		};
-		// An array that changed its length: the elements between the unchanged head and tail.
+		// A stretch of an array: what lies between the unchanged head and tail, or one of the changed stretches of an array
+		// that kept its length.
 		struct splice_step
 		{
 			std::size_t start = 0;
@@ -67,6 +68,8 @@ namespace edt
 		};
 
 		step& add_step(const std::vector<token>& path);
+		// The changed stretches of an array of numbers or strings that kept its length, a splice each.
+		void add_stretches(const std::vector<token>& path, const boost::json::array& was, const boost::json::array& now);
 		void collect(std::vector<token>& path, const boost::json::value& before, const boost::json::value& after);
 		void collect(std::vector<token>& path, const boost::json::object& before, const boost::json::object& after);
 

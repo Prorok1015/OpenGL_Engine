@@ -96,6 +96,28 @@ void edt::json_change::collect(std::vector<token>& path, const json::object& bef
 	}
 }
 
+void edt::json_change::add_stretches(const std::vector<token>& path, const json::array& was, const json::array& now)
+{
+	// A step costs its path: changes closer than this share one.
+	constexpr std::size_t k_join_within = 6;
+	for (std::size_t first = 0; first < was.size(); ++first) {
+		if (same(was[first], now[first])) continue;
+		std::size_t last = first;
+		for (std::size_t i = first + 1; i < was.size() && i - last <= k_join_within; ++i) {
+			if (!same(was[i], now[i])) last = i;
+		}
+		splice_step splice{ first, was.size(), now.size(), {}, {} };
+		splice.before.reserve(last + 1 - first);
+		splice.after.reserve(last + 1 - first);
+		for (std::size_t i = first; i <= last; ++i) {
+			splice.before.push_back(was[i]);
+			splice.after.push_back(now[i]);
+		}
+		add_step(path).change = std::move(splice);
+		first = last;
+	}
+}
+
 void edt::json_change::collect(std::vector<token>& path, const json::value& before, const json::value& after)
 {
 	if (before.is_object() && after.is_object()) {
@@ -116,16 +138,22 @@ void edt::json_change::collect(std::vector<token>& path, const json::value& befo
 			}
 			return;
 		}
-		// Else the changed stretch, between the head and the tail both sides have.
+		if (was.size() == now.size()) {
+			add_stretches(path, was, now);
+			return;
+		}
+		// Else what lies between the head and the tail both sides have.
 		const std::size_t shorter = std::min(was.size(), now.size());
 		std::size_t head = 0;
 		while (head < shorter && same(was[head], now[head])) ++head;
 		std::size_t tail = 0;
 		while (tail < shorter - head && same(was[was.size() - 1 - tail], now[now.size() - 1 - tail])) ++tail;
 		splice_step splice{ head, was.size(), now.size(), {}, {} };
+		splice.before.reserve(was.size() - tail - head);
+		splice.after.reserve(now.size() - tail - head);
 		for (std::size_t i = head; i < was.size() - tail; ++i) splice.before.push_back(was[i]);
 		for (std::size_t i = head; i < now.size() - tail; ++i) splice.after.push_back(now[i]);
-		if (!splice.before.empty() || !splice.after.empty()) add_step(path).change = std::move(splice);
+		add_step(path).change = std::move(splice);
 		return;
 	}
 	if (!same(before, after)) add_step(path).change = value_step{ before, after };
