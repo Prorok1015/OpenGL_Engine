@@ -486,7 +486,7 @@ bool scn::restore_world(world_context& world, const json::object& given, const c
 	rebuild_derived(reg);
 	for (const auto& [name, count] : report.unknown) {
 		if (name == "scn.animation_controller") {
-			egLOG_WARN("scene", "world '{}': the snapshot holds {} animation controller(s) of an engine before 0.4: these models stand still until the game calls scn::play_animation or scn::play_timeline on them (release notes 0.4.0, #1474)",
+			egLOG_WARN("scene", "world '{}': the snapshot holds {} animation controller(s) of an engine before 0.4: these models stand still until the game calls scn::play_timeline with the tag of a .anim.desc on them; their old clips are gone, so scn::play_animation finds none (release notes 0.4.0, #1474)",
 				world.get_name(), count);
 			continue;
 		}
