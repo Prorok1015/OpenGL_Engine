@@ -17,6 +17,8 @@ namespace
 	{
 		text_key_fixture()
 		{
+			// Opened first, so that nothing a test sets is left in a layer that opening it later would apply.
+			loc::open_language_setting();
 			put_table("ui.en.strings.desc", "en", R"({ "cards": { "one": "{count} card", "other": "{count} cards" } })");
 			put_table("ui.ru.strings.desc", "ru", R"({ "cards": { "one": "{count} карта", "few": "{count} карты", "many": "{count} карт", "other": "{count} карты" } })");
 			const res::tag manifest = put("localization.desc", R"({ "__type": "localization_desc", "base": "en", "languages": [
@@ -33,6 +35,7 @@ namespace
 		{
 			cfg::clear_layer_value(cfg::value_layer::user, loc::k_language_setting);
 			cfg::set_variable(loc::k_language_setting, "");
+			cfg::clear_layer_value(cfg::value_layer::cli, loc::k_language_setting);
 		}
 
 		void put_table(std::string_view name, std::string_view language, std::string_view strings)

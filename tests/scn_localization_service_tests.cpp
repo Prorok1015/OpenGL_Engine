@@ -8,10 +8,17 @@ namespace
 {
 	struct localization_fixture : test_util::scene_env
 	{
+		// Opened first, so that nothing a test sets is left in a layer that opening it later would apply.
+		localization_fixture()
+		{
+			loc::open_language_setting();
+		}
+
 		~localization_fixture()
 		{
 			cfg::clear_layer_value(cfg::value_layer::user, loc::k_language_setting);
 			cfg::set_variable(loc::k_language_setting, "");
+			cfg::clear_layer_value(cfg::value_layer::cli, loc::k_language_setting);
 		}
 
 		void put_table(std::string_view name, std::string_view language, std::string_view strings)
@@ -91,6 +98,7 @@ BOOST_FIXTURE_TEST_CASE(TheSystemLanguageIsShown_AndALanguageThatWasSetTakesItsP
 
 BOOST_FIXTURE_TEST_CASE(ALanguageTheProjectDoesNotHave_ShowsTheBase, localization_fixture)
 {
+	BOOST_REQUIRE_EQUAL(cfg::find_variable(std::string{ loc::k_language_setting })->text(), "");
 	loc::localization service(*rs, put_project(), "fr-FR");
 	settle(service);
 	BOOST_CHECK_EQUAL(service.language(), "en");
@@ -119,6 +127,33 @@ BOOST_FIXTURE_TEST_CASE(AChangedTableIsReadAgain, localization_fixture)
 	settle(service);
 	BOOST_CHECK_EQUAL(text_of(service, "play"), "Start");
 	BOOST_CHECK_GT(service.generation(), shown);
+}
+
+BOOST_FIXTURE_TEST_CASE(ATableThatDidNotLoadLeavesTheOthersShown_AndAppearsOnceItIsFixed, localization_fixture)
+{
+	const res::tag manifest = put_project();
+	put("ui.ru.strings.desc", "{ broken");
+	loc::localization service(*rs, manifest, "ru");
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "ru");
+	BOOST_CHECK_EQUAL(text_of(service, "play"), "Play");
+
+	put_table("ui.ru.strings.desc", "ru", R"({ "play": "Играть" })");
+	rs->signal_changed(tag_of("ui.ru.strings.desc"));
+	settle(service);
+	BOOST_CHECK_EQUAL(text_of(service, "play"), "Играть");
+}
+
+BOOST_FIXTURE_TEST_CASE(AManifestMadeWhileTheServiceRunsIsTakenWithoutARestart, localization_fixture)
+{
+	loc::localization service(*rs, tag_of("localization.desc"), "ru");
+	settle(service);
+	BOOST_REQUIRE(service.languages().empty());
+
+	rs->signal_changed(put_project());
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "ru");
+	BOOST_CHECK_EQUAL(text_of(service, "play"), "Играть");
 }
 
 BOOST_FIXTURE_TEST_CASE(AProjectWithoutAManifestHasNoLanguage, localization_fixture)
