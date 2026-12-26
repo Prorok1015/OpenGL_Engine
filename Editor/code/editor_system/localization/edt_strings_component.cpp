@@ -2,10 +2,12 @@
 #include "edt_strings_document.h"
 #include "edt_strings_exchange_commands.h"
 #include "edt_strings_panel.h"
+#include "edt_strings_setup.h"
 #include "../controller/edt_desc_file_commands.h"
 
 #include <snk/common/hash/sha256.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/config/cfg_variables.h>
 #include <snk/editor/edt_action_registry.h>
 #include <snk/editor/edt_asset_kind_registry.h>
 #include <snk/editor/edt_dialog_service.h>
@@ -20,6 +22,9 @@
 namespace
 {
 	constexpr std::size_t k_shown_left_out = 15;
+
+	// For a screenshot of the window, as editor/show_game_view.
+	CFG_VAR_DEF_BOOL(cfg_show_strings, "editor/show_strings", false);
 }
 
 edt::strings_component::strings_component(ports from)
@@ -38,7 +43,12 @@ edt::strings_component::strings_component(ports from)
 		.close = [this] { request_close(); },
 		.show_manifest = [this] {
 			if (strings_document* open_document = document()) m_ports.show_manifest(open_document->source());
-		} });
+		},
+		.missing = [this] { return !has_localization(m_ports.resources); },
+		.create = [this](const std::string& code, const std::string& name, bool connect) { return create(code, name, connect); },
+		.add_language = [this](const std::string& code, const std::string& name, bool connect) { return add(code, name, connect); },
+		.export_csv = [this] { m_ports.context.actions().invoke("localization.export_menu", boost::json::object{}); },
+		.import_csv = [this] { m_ports.context.actions().invoke("localization.import_menu", boost::json::object{}); } });
 }
 
 edt::strings_component::~strings_component() = default;
@@ -68,6 +78,10 @@ std::string edt::strings_component::open()
 		show();
 		return {};
 	}
+	if (!has_localization(m_ports.resources)) {
+		m_panel->set_open(true);
+		return {};
+	}
 	auto made = std::make_unique<strings_document>(strings_document::ports{ .resources = m_ports.resources, .descs = m_ports.descs,
 		.layout = m_ports.layout, .edited_elsewhere = m_ports.edited_elsewhere });
 	if (std::string why = made->reload(); !why.empty()) {
@@ -77,6 +91,28 @@ std::string edt::strings_component::open()
 	m_shown = m_ports.context.documents().adopt(std::move(made)).id();
 	show();
 	return {};
+}
+
+edt::strings_setup_ports edt::strings_component::setup_ports() const
+{
+	return { .resources = m_ports.resources, .descs = m_ports.descs, .layout = m_ports.layout, .creator = m_ports.creator,
+		.edited_elsewhere = m_ports.edited_elsewhere };
+}
+
+edt::strings_setup_result edt::strings_component::create(const std::string& code, const std::string& name, bool connect)
+{
+	strings_setup_result result = create_localization(setup_ports(), code, name, connect);
+	if (result.ok()) result.error = open();
+	return result;
+}
+
+edt::strings_setup_result edt::strings_component::add(const std::string& code, const std::string& name, bool connect)
+{
+	strings_document* open_document = document();
+	if (!open_document || open_document->is_dirty()) return { "save the strings first" };
+	strings_setup_result result = add_language(setup_ports(), code, name, connect);
+	if (result.ok()) result.error = open_document->reload();
+	return result;
 }
 
 std::string edt::strings_component::write_left_out(const std::vector<std::string>& left_out) const
@@ -98,6 +134,7 @@ std::string edt::strings_component::write_left_out(const std::vector<std::string
 edt::strings_component::restore_result edt::strings_component::restore(std::span<const std::byte> bytes)
 {
 	if (std::string why = open(); !why.empty()) return { std::move(why) };
+	if (!document()) return { "the project has no localization" };
 	strings_document& open_document = *document();
 	strings_document::restored done = open_document.restore(bytes);
 	std::string listed;
@@ -127,6 +164,7 @@ void edt::strings_component::show()
 
 void edt::strings_component::tick()
 {
+	if (*cfg_show_strings && !std::exchange(m_shown_at_start, true)) open();
 	if (strings_document* open_document = document()) open_document->tick();
 }
 

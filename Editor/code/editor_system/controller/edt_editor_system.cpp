@@ -847,7 +847,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.project_root = [&data] {
 			return data.has_value<prj::project_context>() ? data.require<prj::project_context>().root : std::filesystem::path{};
-		} });
+		},
+		.creator = [this]() -> const document_creator* { return m_asset_open->document_names().get(); } });
 	m_strings->install(m_registrations);
 	// #746: parametric shapes (shape.create, shape.rebuild) as .poly.desc + .geom.desc files of res/.
 	mesh::shape_command_deps shape_deps{ m_res, desc_system, m_asset_open->desc_layout(), m_context->actions().commands(), &m_context->events() };

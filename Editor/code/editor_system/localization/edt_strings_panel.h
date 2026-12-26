@@ -1,4 +1,6 @@
 #pragma once
+#include "edt_strings_setup.h"
+
 #include <snk/editor/edt_panel_base.h>
 
 #include <cstddef>
@@ -27,6 +29,12 @@ namespace edt
 			std::function<void()> reload;
 			std::function<void()> close;
 			std::function<void()> show_manifest;
+			// The project has no manifest at all: the window offers to make one.
+			std::function<bool()> missing = {};
+			std::function<strings_setup_result(const std::string& code, const std::string& name, bool connect)> create = {};
+			std::function<strings_setup_result(const std::string& code, const std::string& name, bool connect)> add_language = {};
+			std::function<void()> export_csv = {};
+			std::function<void()> import_csv = {};
 			// Where a cell was drawn, by "key/language/form", for a test that clicks it; null: nobody asks.
 			std::function<void(const std::string& cell, float x, float y)> on_cell = {};
 		};
@@ -62,6 +70,11 @@ namespace edt
 
 		void draw_toolbar(strings_document& document);
 		void draw_add_key(strings_document& document);
+		void draw_add_language(strings_document& document);
+		void draw_setup();
+		using setup_step = std::function<strings_setup_result(const std::string& code, const std::string& name, bool connect)>;
+		// The button of a step and, when a table of the language is there already, the question to connect it. True: done.
+		bool draw_setup_button(const char* label, const setup_step& step);
 		void draw_table(strings_document& document);
 		void draw_cell(strings_document& document, const row& shown, const std::string& language);
 		void rebuild(const strings_document& document);
@@ -86,5 +99,12 @@ namespace edt
 		std::size_t m_new_table = 0;
 		bool m_new_plural = false;
 		std::string m_new_problem;
+
+		std::string m_language_code;
+		std::string m_language_name;
+		std::string m_language_problem;
+		// The table the last step found there already; empty: nothing is asked.
+		std::string m_connect;
+		std::string m_notice;
 	};
 }

@@ -18,8 +18,11 @@ namespace res { class resource_system; }
 
 namespace edt
 {
+	class document_creator;
 	class editor_context;
 	struct desc_file_layout;
+	struct strings_setup_ports;
+	struct strings_setup_result;
 	class strings_document;
 	class strings_panel;
 
@@ -39,6 +42,8 @@ namespace edt
 			std::function<void(const res::tag&)> show_manifest;
 			// Where the texts of an autosave that did not go back are written.
 			std::function<std::filesystem::path()> project_root;
+			// Makes the files of a new language. Null: the window cannot add one.
+			std::function<const document_creator*()> creator = {};
 		};
 
 		explicit strings_component(ports from);
@@ -80,6 +85,9 @@ namespace edt
 		// A new file beside the project with every text in full; empty when it cannot be written.
 		std::string write_left_out(const std::vector<std::string>& left_out) const;
 		void close_now();
+		strings_setup_ports setup_ports() const;
+		strings_setup_result create(const std::string& code, const std::string& name, bool connect);
+		strings_setup_result add(const std::string& code, const std::string& name, bool connect);
 		void reload();
 		void report(const std::string& why) const;
 
@@ -87,6 +95,7 @@ namespace edt
 		std::shared_ptr<strings_panel> m_panel;
 		std::shared_ptr<int> m_alive = std::make_shared<int>();
 		document_id m_shown = document_id{};
+		bool m_shown_at_start = false;
 		std::vector<connection> m_connections;
 	};
 }

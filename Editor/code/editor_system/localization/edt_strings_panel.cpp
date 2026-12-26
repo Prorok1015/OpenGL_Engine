@@ -70,6 +70,10 @@ void edt::strings_panel::on_render()
 {
 	strings_document* document = m_ports.document();
 	if (!document) {
+		if (m_ports.missing && m_ports.missing()) {
+			draw_setup();
+			return;
+		}
 		if (ImGui::Button("Open the string tables")) m_problem = m_ports.open();
 		if (!m_problem.empty()) ImGui::TextWrapped("%s", m_problem.c_str());
 		return;
@@ -101,13 +105,26 @@ void edt::strings_panel::draw_toolbar(strings_document& document)
 	}
 	draw_add_key(document);
 	ImGui::SameLine();
-	if (ImGui::Button("Manifest")) m_ports.show_manifest();
+	if (ImGui::Button("Add Language...")) {
+		m_language_code.clear();
+		m_language_name.clear();
+		m_language_problem.clear();
+		m_connect.clear();
+		ImGui::OpenPopup("add_string_language");
+	}
+	draw_add_language(document);
 	ImGui::SameLine();
+	if (ImGui::Button("Languages...")) m_ports.show_manifest();
+	ImGui::SameLine();
+	if (ImGui::Button("Export CSV...") && m_ports.export_csv) m_ports.export_csv();
+	ImGui::SameLine();
+	if (ImGui::Button("Import CSV...") && m_ports.import_csv) m_ports.import_csv();
 	if (ImGui::Checkbox("Missing only", &m_missing_only)) m_stale = true;
 	ImGui::SameLine();
 	ImGui::SetNextItemWidth(edt::em(220.0f));
 	if (ImGui::InputTextWithHint("##search", "search keys and strings", &m_search)) m_stale = true;
 	ImGui::TextDisabled("The text in the scene changes after Save.");
+	if (!m_notice.empty()) ImGui::TextColored(colors().info, "%s", m_notice.c_str());
 
 	if (!document.reload_error().empty()) {
 		ImGui::TextColored(colors().error, "The string tables were not read again: %s", document.reload_error().c_str());
@@ -153,6 +170,62 @@ void edt::strings_panel::draw_add_key(strings_document& document)
 	}
 	ImGui::EndDisabled();
 	if (!m_new_problem.empty()) ImGui::TextColored(colors().error, "%s", m_new_problem.c_str());
+	ImGui::EndPopup();
+}
+
+bool edt::strings_panel::draw_setup_button(const char* label, const setup_step& step)
+{
+	bool connect = false;
+	ImGui::BeginDisabled(m_language_code.empty() || m_language_name.empty());
+	bool pressed = ImGui::Button(label);
+	ImGui::EndDisabled();
+	if (!m_connect.empty()) {
+		ImGui::TextColored(colors().warning, "%s is there already.", m_connect.c_str());
+		if (ImGui::Button("Connect it")) pressed = connect = true;
+	}
+	if (!m_language_problem.empty()) ImGui::TextColored(colors().error, "%s", m_language_problem.c_str());
+	if (!pressed || !step) return false;
+	const strings_setup_result result = step(m_language_code, m_language_name, connect);
+	m_language_problem = result.error;
+	m_connect = result.existing_table.is_valid() ? result.existing_table.string() : std::string{};
+	return result.ok();
+}
+
+void edt::strings_panel::draw_setup()
+{
+	ImGui::TextUnformatted("The project has no localization.");
+	if (m_language_code.empty() && m_language_name.empty()) {
+		m_language_code = "en";
+		m_language_name = "English";
+	}
+	ImGui::SetNextItemWidth(edt::em(220.0f));
+	ImGui::InputTextWithHint("Code of the base language", "en, ru, pt-BR", &m_language_code);
+	ImGui::SetNextItemWidth(edt::em(220.0f));
+	ImGui::InputTextWithHint("Name in the language menu", "English", &m_language_name);
+	draw_setup_button("Create", m_ports.create);
+}
+
+void edt::strings_panel::draw_add_language(strings_document& document)
+{
+	if (!ImGui::BeginPopup("add_string_language")) return;
+	ImGui::SetNextItemWidth(edt::em(220.0f));
+	ImGui::InputTextWithHint("Code", "de, ru, pt-BR", &m_language_code);
+	ImGui::SetNextItemWidth(edt::em(220.0f));
+	ImGui::InputTextWithHint("Name", "Deutsch", &m_language_name);
+	if (document.is_dirty()) {
+		ImGui::TextColored(colors().warning, "Save the strings first.");
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Save##language")) m_ports.save();
+	}
+	ImGui::BeginDisabled(document.is_dirty());
+	const std::string code = m_language_code;
+	if (draw_setup_button("Add", m_ports.add_language)) {
+		m_notice = m_missing_only ? std::format("'{}' was added. Missing only is on: none of its strings is translated yet.",
+			normalized_language_code(code)) : std::format("'{}' was added.", normalized_language_code(code));
+		m_stale = true;
+		ImGui::CloseCurrentPopup();
+	}
+	ImGui::EndDisabled();
 	ImGui::EndPopup();
 }
 

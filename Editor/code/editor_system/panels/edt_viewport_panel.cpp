@@ -401,10 +401,10 @@ namespace edt
 		ImGui::SameLine();
 		ImGui::TextDisabled("|");
 		ImGui::SameLine();
-		ImGui::SetNextItemWidth(em(130.f));
+		ImGui::SetNextItemWidth(em(190.f));
 		const std::string& chosen = m_preview->chosen();
 		const bool previewing = !chosen.empty() && !localization->preview_suspended();
-		const std::string shown = std::format("{}: {}", previewing ? "Preview" : "Language", localization->language());
+		const std::string shown = std::format("Preview language: {}", localization->language());
 		if (ImGui::BeginCombo("##viewport_language", shown.c_str())) {
 			const auto offer = [&](const std::string& label, std::string_view code) {
 				if (ImGui::Selectable(label.c_str(), chosen == code)) m_preview->choose(code);

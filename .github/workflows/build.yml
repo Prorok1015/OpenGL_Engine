@@ -864,6 +864,16 @@ jobs:
           grep -q "the language shown is 'qps'" "headless_out/$run/editor.log"
           if errors "$run"; then exit 1; fi
           if grep -E '\[warning\] \[loc' "headless_out/$run/editor.log"; then exit 1; fi
+          # #2034: the Strings window over a project with languages, and over one without.
+          no_locale="$RUNNER_TEMP/no_locale"
+          cp -r "$proj" "$no_locale"
+          rm -r "$no_locale/res/locale"
+          for case in "editor_strings $proj" "editor_strings_empty $no_locale"; do
+            read -r run shown <<<"$case"
+            tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
+              -- --project "$shown" --trust-project --set editor/startup_level levels/smoke_level.desc editor/show_strings true
+            if errors "$run"; then exit 1; fi
+          done
 
       # #567: the project and its module of the step before.
       - name: Input recorded in one editor, replayed in another
