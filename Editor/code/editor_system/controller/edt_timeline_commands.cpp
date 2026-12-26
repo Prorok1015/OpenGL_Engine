@@ -443,7 +443,7 @@ std::vector<edt::registration> edt::register_timeline_commands(cmd::command_regi
 			return impl->change(call, command, numbered, [&](json::object& timeline) { return operation(timeline, call.args.as_object()); });
 		};
 	};
-	const std::string saved = " (timeline.preview shows the saved file, not these unsaved edits.) Edits the open document (opened quietly when it is not): one record of its undo history; nothing is saved (file.save_all).";
+	const std::string saved = " Edits the open document (opened quietly when it is not): one record of its undo history; nothing is saved (file.save_all). (timeline.preview shows the saved file, not these unsaved edits.)";
 	const std::string numbers = " `generation` is required: as timeline.read or the last command answered it.";
 
 	add("timeline.read", "Read a timeline clip (.anim.desc) with its unsaved edits: duration, wrap, a summary of tracks and events; "
