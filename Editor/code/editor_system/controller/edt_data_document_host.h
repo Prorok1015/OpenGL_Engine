@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_data_document.h"
+#include "edt_timeline_clipboard.h"
 #include "edt_desc_file_commands.h"
 #include "edt_pipeline_live.h"
 #include "edt_window_host.h"
@@ -186,6 +187,8 @@ namespace edt
 		void release_previews();
 		// Nothing of a timeline preview stays in the live worlds: Play starts, the game module changes.
 		void end_timeline_previews(std::string_view reason);
+		// "Animate" of the Inspector's field menu (#1991): one item for every open timeline window, for the selected node.
+		void draw_animate_menu(std::string_view component, std::string_view pointer);
 		void rebuild_previews();
 
 	private:
@@ -265,6 +268,7 @@ namespace edt
 		std::function<bool()> m_edits_locked;
 		// Before the windows: a window stops its preview through it.
 		std::unique_ptr<timeline_node_preview> m_timeline_preview;
+		std::shared_ptr<timeline_clipboard> m_timeline_clipboard = std::make_shared<timeline_clipboard>();
 		std::function<std::optional<std::string>(document_id)> m_instance_write_blocker;
 		std::function<std::optional<std::string>(document_id)> m_instance_revert;
 		link_namer m_link_namer;

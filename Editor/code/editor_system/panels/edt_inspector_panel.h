@@ -71,6 +71,9 @@ namespace edt
 		void set_agent_marks(std::function<bool(uint64_t node_id)> marked) { m_agent_marked = std::move(marked); }
 		// True while the document must not change (Play): the panel is drawn disabled with a hint.
 		void set_edits_locked(std::function<bool()> locked) { m_edits_locked = std::move(locked); }
+		// Right-click on a field of the selected node: the items about `component` (a desc type, or "transform") and the
+		// field at `pointer`.
+		void set_field_menu(std::function<void(std::string_view component, std::string_view pointer)> draw) { m_field_menu = std::move(draw); }
 		// What the "Prefab instance" section of an instance node can do: open the prefab in the prefab editor, apply records to its file.
 		void set_instance_hooks(instance_overrides_hooks hooks) { m_instance_hooks = std::move(hooks); }
 		// An edit made in the panel waits for its widget to let go before it is committed.
@@ -132,6 +135,8 @@ namespace edt
 		bool                           m_pending_commit = false;
 		std::function<bool(uint64_t)>  m_agent_marked;
 		std::function<bool()>          m_edits_locked;
+		std::function<void(std::string_view component, std::string_view pointer)> m_field_menu;
+		void transform_menu(const char* label, const char* pointer);
 		instance_overrides_hooks m_instance_hooks;
 		instance_overrides_state m_instance_ui;
 		// Why the last "Edit..." of a material did not open anything; shown under the field.
