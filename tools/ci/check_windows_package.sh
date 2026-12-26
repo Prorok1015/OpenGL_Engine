@@ -317,4 +317,6 @@ rc=0
 (cd "$packaged" && unset SNAKE_SDK_DIR && timeout 180 "./Empty Project.exe" --headless \
 	--set game/exit_after_level_loaded true resource/user_path "${work}/clean/user") || rc=$?
 if [[ $rc -ne 0 ]]; then echo "::error::the packaged game exited with ${rc} from a clean folder"; exit 1; fi
+# ---- 9. Cyrillic names (#2023) ----
+bash tools/ci/check_windows_utf8.sh "$root" "$work" projects/sandbox "$packaged" "Empty Project"
 echo "the package is complete"

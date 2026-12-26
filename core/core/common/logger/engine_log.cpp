@@ -14,8 +14,38 @@
 #include <unordered_map>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace {
+
+#ifdef _WIN32
+	// 0: the console's code page was not changed.
+	UINT s_console_page_before = 0;
+
+	// Log text is UTF-8; the console reads the bytes in its own code page (866 on a Russian Windows).
+	void show_utf8_in_console()
+	{
+		const UINT before = ::GetConsoleOutputCP();
+		if (before != 0 && before != CP_UTF8 && ::SetConsoleOutputCP(CP_UTF8)) s_console_page_before = before;
+	}
+
+	void restore_console_page()
+	{
+		if (s_console_page_before != 0) ::SetConsoleOutputCP(s_console_page_before);
+		s_console_page_before = 0;
+	}
+#else
+	void show_utf8_in_console() {}
+	void restore_console_page() {}
+#endif
 
 	constexpr std::size_t MAX_FILE_SIZE  = 5 * 1024 * 1024; // 5 MB
 	constexpr std::size_t MAX_FILE_COUNT = 3;
@@ -237,6 +267,7 @@ void engine::init_logger(console_target console)
 		}
 		console_sink->set_pattern("[%H:%M:%S.%e] [%^%l%$] [%n] %v");
 		s_sinks.push_back(console_sink);
+		show_utf8_in_console();
 	}
 
 	// File sink — rotating
@@ -286,6 +317,7 @@ void engine::shutdown_logger()
 		s_journal_bytes = 0;
 	}
 	spdlog::shutdown();
+	restore_console_page();
 	s_initialized = false;
 }
 
