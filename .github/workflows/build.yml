@@ -388,14 +388,6 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
             ./unit_tests --log_level=test_suite --run_test=AppEngineGlPictureTests
 
-      # The timeline window's frame on a big clip in a Debug build, the one developers run the editor in (#1994); report-only.
-      - name: Timeline window benchmark (Debug)
-        if: matrix.preset == 'ci-linux-clang-debug'
-        continue-on-error: true
-        timeout-minutes: 5
-        working-directory: build/ci-linux-clang-debug
-        run: ./unit_tests --run_test=TimelineWindowBench --log_level=message
-
       # #746: a base shape file of core/res/shapes that differs from the generator is written by the test to generated_shapes/;
       # these are the bytes to commit, as nobody builds locally.
       - name: Upload the generated base shapes
