@@ -11,7 +11,8 @@
 namespace edt
 {
 	// What an edit changed of a JSON object (#1988): only the subtrees that differ, so a record of an edit costs what
-	// was edited and not the whole document. Applying it brings the object back byte for byte, the order of keys
+	// was edited and not the whole document. A step under an array names an element by its index, so it keeps the length
+	// of every array on its path and does not hold for a value where one differs. Applying it brings the object back byte for byte, the order of keys
 	// included. A "__guid" of the root is left alone: a save may add it, and it is no edit.
 	class json_change
 	{
@@ -19,7 +20,7 @@ namespace edt
 		static json_change between(const boost::json::object& before, const boost::json::object& after);
 
 		bool empty() const { return m_steps.empty(); }
-		// The numbers, strings, bools and nulls the change keeps of both sides: what its memory grows with.
+		// The numbers, strings, bools and nulls the change keeps of both sides, its paths not counted.
 		std::size_t held_values() const;
 		// Takes `value` to the state after the edit (`forward`) or before it. False, and `value` is partly changed, when
 		// a place the edit changed is not there any more: apply it to a copy.
@@ -60,6 +61,8 @@ namespace edt
 		struct step
 		{
 			std::vector<token> path;
+			// The length of each array the path goes through, outermost first: the same before and after the edit.
+			std::vector<std::size_t> lengths;
 			std::variant<keys_step, splice_step, value_step> change;
 		};
 
@@ -68,5 +71,7 @@ namespace edt
 		void collect(std::vector<token>& path, const boost::json::object& before, const boost::json::object& after);
 
 		std::vector<step> m_steps;
+		// The lengths of the arrays of the path being collected.
+		std::vector<std::size_t> m_lengths;
 	};
 }

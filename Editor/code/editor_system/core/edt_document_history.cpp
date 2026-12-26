@@ -178,6 +178,25 @@ edt::rollback_result edt::document_history::rollback_group(std::uint64_t group)
 	return result;
 }
 
+namespace
+{
+	// Two keys name the same thing, or one is a JSON pointer to what holds the other ("/" holds all).
+	bool keys_overlap(const std::string& a, const std::string& b)
+	{
+		if (a == b) return true;
+		if (!a.starts_with('/') || !b.starts_with('/')) return false;
+		const auto holds = [](const std::string& outer, const std::string& inner) {
+			return outer == "/" || (inner.size() > outer.size() && inner.starts_with(outer) && inner[outer.size()] == '/');
+		};
+		return holds(a, b) || holds(b, a);
+	}
+
+	bool touches(const std::vector<std::string>& keys, const std::string& key)
+	{
+		return std::ranges::any_of(keys, [&](const std::string& other) { return keys_overlap(key, other); });
+	}
+}
+
 void edt::document_history::rollback_group(std::uint64_t group, rollback_result& result, const std::function<void()>& before_first_undo)
 {
 	result = {};
@@ -196,7 +215,7 @@ void edt::document_history::rollback_group(std::uint64_t group, rollback_result&
 				continue;
 			}
 			for (const auto& change : other.changes) {
-				if (std::find(change->keys().begin(), change->keys().end(), key) != change->keys().end()) {
+				if (touches(change->keys(), key)) {
 					return other.label;
 				}
 			}
@@ -204,9 +223,7 @@ void edt::document_history::rollback_group(std::uint64_t group, rollback_result&
 		return std::string{};
 	};
 	const auto shares_key = [](const history_change& a, const history_change& b) {
-		return std::any_of(a.keys().begin(), a.keys().end(), [&](const std::string& key) {
-			return std::find(b.keys().begin(), b.keys().end(), key) != b.keys().end();
-		});
+		return std::ranges::any_of(a.keys(), [&](const std::string& key) { return touches(b.keys(), key); });
 	};
 	bool rolled = false;
 	for (std::size_t r = m_position; r-- > 0;) {
@@ -226,9 +243,7 @@ void edt::document_history::rollback_group(std::uint64_t group, rollback_result&
 					if (!shares_key(change, *other_change)) {
 						continue;
 					}
-					const auto key = std::find_if(change.keys().begin(), change.keys().end(), [&](const std::string& k) {
-						return std::find(other_change->keys().begin(), other_change->keys().end(), k) != other_change->keys().end();
-					});
+					const auto key = std::ranges::find_if(change.keys(), [&](const std::string& k) { return touches(other_change->keys(), k); });
 					result.conflict_key = *key;
 					result.conflict_label = other.label;
 					break;

@@ -2795,6 +2795,44 @@ BOOST_AUTO_TEST_CASE(Rollback_AfterASaveThatRewroteTheAgentsReference_IsNoConfli
 	BOOST_TEST(document.own().at("speed").to_number<double>() == 4.0);
 }
 
+// A person who removed what holds the agent's value and made it again changed it: the keys differ, one holds the other.
+BOOST_AUTO_TEST_CASE(Rollback_AfterAPersonMadeAnewWhatHoldsTheAgentsValue_StopsThere)
+{
+	const res::tag file = put("held.desc", R"({"__type":"test.config","limits":{"min":1.0}})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const std::uint64_t group = document.begin_group("session", agent);
+	edt::data_document_test_access::agent_edit(document, [](json::object& own) { own["limits"] = json::object{ { "min", 2.0 } }; });
+	edt::data_document_test_access::agent_edit(document, [](json::object& own) { own.erase("limits"); }, cmd::origin::ui());
+	edt::data_document_test_access::agent_edit(document, [](json::object& own) { own["limits"] = json::object{ { "min", 7.0 } }; },
+		cmd::origin::ui());
+
+	const edt::rollback_result result = document.rollback_group(group);
+	BOOST_TEST(result.rolled_back == 0u);
+	BOOST_TEST(result.conflict_key.has_value());
+	BOOST_TEST(document.own().at("limits").as_object().at("min").to_number<double>() == 7.0);
+}
+
+// The same agent's later step put an element at the front: the earlier step's index names another element now.
+BOOST_AUTO_TEST_CASE(Rollback_OfAStepUnderALaterInsertion_StopsThere)
+{
+	const res::tag file = put("list.desc", R"({"__type":"test.config","goals":[1,2,3,4]})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const std::uint64_t first = document.begin_group("first", agent);
+	edt::data_document_test_access::agent_edit(document, [](json::object& own) { own["goals"] = json::array{ 1, 20, 3, 4 }; });
+	document.end_group(first);
+	(void)document.begin_group("second", agent);
+	edt::data_document_test_access::agent_edit(document, [](json::object& own) { own["goals"] = json::array{ 0, 1, 20, 3, 4 }; });
+
+	const edt::rollback_result result = document.rollback_group(first);
+	BOOST_TEST(result.rolled_back == 0u);
+	BOOST_TEST(result.conflict_key.has_value());
+	BOOST_TEST((document.own().at("goals") == json::value(json::array{ 0, 1, 20, 3, 4 })));
+}
+
 // #773: a save writes a reference as {guid, path} when its target has an ID, and the document holds what the file does; the
 // next save keeps it.
 BOOST_AUTO_TEST_CASE(Save_WritesTheIdOfAReferencedFile)

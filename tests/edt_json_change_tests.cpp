@@ -142,6 +142,35 @@ BOOST_AUTO_TEST_CASE(AnElementOfEveryObjectOfAnArray_KeepsOnlyThose)
 	}
 	const edt::json_change removed = edt::json_change::between(before, shorter);
 	BOOST_TEST(removed.held_values() == 100u);
+	value = shorter;
+	BOOST_REQUIRE(removed.apply(value, false));
+	BOOST_TEST((json::serialize(value) == json::serialize(before)));
+}
+
+// An element is named by its index: another length of an array on the way, and the index may name another element.
+BOOST_AUTO_TEST_CASE(AStepUnderAnArray_DoesNotHoldAfterAnElementCameOrWent)
+{
+	const json::object before = json::parse(R"({"l":[{"t":1},{"t":2}]})").as_object();
+	const json::object after = json::parse(R"({"l":[{"t":1},{"t":3}]})").as_object();
+	const edt::json_change change = edt::json_change::between(before, after);
+	BOOST_TEST(change.holds(after, false));
+	BOOST_TEST(!change.holds(json::parse(R"({"l":[{"t":0},{"t":3},{"t":3}]})").as_object(), false));
+	BOOST_TEST(!change.holds(json::parse(R"({"l":[{"t":3}]})").as_object(), false));
+}
+
+// A few numbers of a long list are one stretch, not a step each.
+BOOST_AUTO_TEST_CASE(TheSecondHalfOfAList_IsOneStretch)
+{
+	json::array times;
+	for (int i = 0; i < 100; ++i) times.emplace_back(i * 1.0);
+	const json::object before{ { "times", times } };
+	json::object after = before;
+	for (std::size_t i = 60; i < 100; ++i) after.at("times").as_array()[i] = static_cast<double>(i) + 0.5;
+	const edt::json_change change = edt::json_change::between(before, after);
+	BOOST_TEST(change.held_values() == 80u);
+	json::object value = after;
+	BOOST_REQUIRE(change.apply(value, false));
+	BOOST_TEST((json::serialize(value) == json::serialize(before)));
 }
 
 BOOST_AUTO_TEST_CASE(AGuidAddedBySave_StaysThroughUndo)
