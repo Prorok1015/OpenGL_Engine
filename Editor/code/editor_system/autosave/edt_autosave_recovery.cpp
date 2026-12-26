@@ -574,8 +574,10 @@ std::string edt::recovery_question_text(const std::vector<const recovery_session
 			std::string text = std::format("  {} {}, autosaved {}", recovery_kind_label(record.meta.kind),
 				record.meta.source.empty() ? std::string{ "(untitled level)" } : recovery_shown_text(record.meta.source),
 				recovery_shown_text(record.meta.saved_at));
-			if (record.source_changed) text += " - file changed on disk since the autosave";
-			if (record.source_not_checked) text += " - not checked whether the file changed on disk";
+			// A record of the string tables is checked key by key when it is restored, whatever the manifest's file says.
+			const bool by_key = record.meta.kind == k_autosave_kind_strings;
+			if (record.source_changed && !by_key) text += " - file changed on disk since the autosave";
+			if (record.source_not_checked && !by_key) text += " - not checked whether the file changed on disk";
 			if (!record.not_restorable.empty()) text += " - " + record.not_restorable;
 			line(text);
 		}
@@ -970,7 +972,9 @@ void edt::autosave_recovery::finish_record(std::size_t session, std::size_t reco
 	const std::string own_file = autosave_file_of(own_session, meta.kind, source);
 	const fs::path root = m_root;
 	const std::string dead_file = found.file;
-	const std::shared_ptr<const std::vector<std::byte>> bytes = found.bytes;
+	const std::shared_ptr<const std::vector<std::byte>> bytes = outcome.content ? outcome.content : found.bytes;
+	meta.payload_size = bytes->size();
+	meta.payload_sha256 = cmn::sha256_hex(*bytes);
 	const std::string meta_text = autosave_meta_text(meta);
 	auto relocate = [root, own_file, dead_file, bytes, meta_text]() -> std::string {
 		try {

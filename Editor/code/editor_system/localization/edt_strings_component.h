@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <span>
@@ -36,6 +37,8 @@ namespace edt
 			// The file is open with unsaved changes in another document.
 			std::function<bool(const res::tag&)> edited_elsewhere;
 			std::function<void(const res::tag&)> show_manifest;
+			// Where the texts of an autosave that did not go back are written.
+			std::function<std::filesystem::path()> project_root;
 		};
 
 		explicit strings_component(ports from);
@@ -53,8 +56,10 @@ namespace edt
 		struct restore_result
 		{
 			std::string error;
-			document_id document{};
+			document_id document = {};
 			std::uint64_t generation = 0;
+			// The document's autosave as it is now, with what did not go in.
+			std::vector<std::byte> content = {};
 		};
 		restore_result restore(std::span<const std::byte> bytes);
 		void request_close();
@@ -72,6 +77,8 @@ namespace edt
 
 	private:
 		strings_document* document() const;
+		// A new file beside the project with every text in full; empty when it cannot be written.
+		std::string write_left_out(const std::vector<std::string>& left_out) const;
 		void close_now();
 		void reload();
 		void report(const std::string& why) const;

@@ -1819,7 +1819,9 @@ BOOST_AUTO_TEST_CASE(TheStringTablesAreAutosaved_RecoveredByTheNextRun_AndTheirR
 		std::function<void(edt::autosave_recovery::restore_outcome)> done) {
 		restored = open_strings();
 		const auto result = restored->restore(*request.bytes);
-		done({ result.error, restored->id(), restored->generation() });
+		edt::autosave_recovery::restore_outcome outcome{ result.error, restored->id(), restored->generation() };
+		outcome.content = std::make_shared<const std::vector<std::byte>>(restored->autosave_capture().bytes);
+		done(std::move(outcome));
 	};
 	run(std::move(ports));
 	answer(edt::autosave_recovery::k_restore);
@@ -1836,6 +1838,45 @@ BOOST_AUTO_TEST_CASE(TheStringTablesAreAutosaved_RecoveredByTheNextRun_AndTheirR
 	autosave->tick();
 	BOOST_TEST(!fs::exists(openable(own_strings)));
 	BOOST_TEST(fs::exists(openable(own_data)));
+}
+
+BOOST_AUTO_TEST_CASE(ARecoveredStringsRecordDoesNotTakeThePlaceOfWhatTheRunHasAlready)
+{
+	constexpr std::size_t k_other_form = 3;
+	const res::tag manifest{ "res://locale/localization.desc" };
+	write_file(content / "locale" / "localization.desc", R"({"__type":"localization_desc","base":"en","languages":[
+		{"code":"en","name":"English","tables":["res://locale/ui.en.strings.desc"]}]})");
+	write_file(content / "locale" / "ui.en.strings.desc",
+		R"({"__type":"string_table_desc","language":"en","strings":{"a":"A","b":"B"}})");
+	const auto record_of = [](std::string_view key, std::string_view was, std::string_view now_text) {
+		return bytes_of(std::format(R"({{"format":1,"tables":[{{"file":"res://locale/ui.en.strings.desc","keys":{{"{}":{{"was":"{}","now":"{}"}}}}}}]}})",
+			key, was, now_text));
+	};
+	auto made = std::make_unique<edt::strings_document>(edt::strings_document::ports{ .resources = *rs, .descs = *descs,
+		.layout = [this] { return layout(); } });
+	BOOST_REQUIRE(made->reload().empty());
+	auto* strings = static_cast<edt::strings_document*>(&documents.adopt(std::move(made)));
+	BOOST_REQUIRE(strings->set("en", "a", k_other_form, "mine").empty());
+	put_record(other_session(), "strings", "locale/localization.desc", record_of("b", "B", "theirs"));
+	put_record(other_session(), "strings", "locale/localization.desc", record_of("a", "older", "lost?"),
+		"2026-11-24T11:00:00Z");
+
+	edt::autosave_recovery::ports ports = recovery_ports();
+	ports.restore_strings = [&](const edt::autosave_recovery::restore_request& request,
+		std::function<void(edt::autosave_recovery::restore_outcome)> done) {
+		const auto result = strings->restore(*request.bytes);
+		edt::autosave_recovery::restore_outcome outcome{ result.error, strings->id(), strings->generation() };
+		if (result.error.empty()) {
+			outcome.content = std::make_shared<const std::vector<std::byte>>(strings->autosave_capture().bytes);
+		}
+		done(std::move(outcome));
+	};
+	run(std::move(ports));
+	answer(edt::autosave_recovery::k_restore);
+
+	const std::vector<std::byte> kept = own_payload("strings", "locale/localization.desc");
+	const std::string text(reinterpret_cast<const char*>(kept.data()), kept.size());
+	for (const char* expected : { "mine", "theirs", "lost?" }) BOOST_CHECK_MESSAGE(text.find(expected) != std::string::npos, expected);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

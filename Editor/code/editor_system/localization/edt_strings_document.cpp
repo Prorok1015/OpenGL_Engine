@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <map>
 #include <utility>
 
 edt::strings_document::strings_document(ports from)
@@ -101,8 +102,14 @@ void edt::strings_document::type(std::string_view language, const std::string& k
 {
 	if (m_typed && (m_typed->language != language || m_typed->key != key || m_typed->form != form)) flush();
 	m_typed = typed_cell{ std::string(language), key, form, text };
-	// Typing is an edit of the document: what follows its generation (the autosave) sees it.
-	changed();
+	// Typing is an edit of the document: what follows its generation (the autosave) sees it. No string reads otherwise yet.
+	++m_generation;
+	if (m_events) m_events->document_changed.emit(id(), m_generation);
+}
+
+void edt::strings_document::drop_typed()
+{
+	if (std::exchange(m_typed, std::nullopt)) changed();
 }
 
 bool edt::strings_document::typed_differs() const
@@ -120,19 +127,18 @@ std::string edt::strings_document::flush()
 edt::autosave_snapshot edt::strings_document::autosave_capture() const
 {
 	std::vector<edited_string> edits = m_model.unsaved();
-	const auto put = [&edits](const edited_string& edit, bool over) {
-		const auto same = std::ranges::find_if(edits, [&](const edited_string& each) {
-			return each.file == edit.file && each.key == edit.key;
-		});
-		if (same == edits.end()) edits.push_back(edit);
-		else if (over) same->now = edit.now;
-	};
 	if (m_typed) {
 		if (const std::optional<edited_string> typed = m_model.preview(m_typed->language, m_typed->key, m_typed->form, m_typed->text)) {
-			put(*typed, true);
+			std::map<std::pair<std::string, std::string>, std::size_t> at;
+			for (std::size_t i = 0; i < edits.size(); ++i) at.emplace(std::pair{ edits[i].file.string(), edits[i].key }, i);
+			const auto found = at.find({ typed->file.string(), typed->key });
+			if (found == at.end()) edits.push_back(*typed);
+			else edits[found->second].now = typed->now;
 		}
 	}
-	for (const edited_string& edit : m_left_out) put(edit, false);
+	std::erase_if(edits, [](const edited_string& each) { return each.was == each.now; });
+	// Beside the edits of the same keys, never in their place: these texts are nowhere else.
+	edits.insert(edits.end(), m_left_out.begin(), m_left_out.end());
 
 	autosave_snapshot out;
 	out.bytes = write_strings_autosave(edits);
@@ -158,15 +164,17 @@ edt::strings_document::restored edt::strings_document::restore(std::span<const s
 		for (const std::optional<std::string>& form : edit.now ? edit.now->forms : decltype(loc::string_entry::forms){}) {
 			if (form) text += (text.empty() ? "" : " | ") + *form;
 		}
-		out.left_out.push_back(std::format("{} in {}: {}", strings_exchange::shown(edit.key),
-			strings_exchange::shown(edit.file.string()), strings_exchange::shown(text)));
+		out.left_out.push_back(std::format("{} in {}:\n{}", strings_exchange::shown(edit.key),
+			strings_exchange::shown(edit.file.string()), edit.now ? text : "(removed)"));
+		const bool kept = std::ranges::any_of(m_left_out, [&](const edited_string& each) {
+			return each.file == edit.file && each.key == edit.key && each.was == edit.was && each.now == edit.now;
+		});
+		if (!kept) m_left_out.push_back(edit);
 	}
 	if (!refused.empty() && !m_model.dirty()) {
-		out.error = "nothing of it goes into the tables as they are now:";
-		for (const std::string& line : out.left_out) out.error += "\n" + line;
+		out.error = "nothing of it goes into the tables as they are now";
 		return out;
 	}
-	m_left_out = refused;
 	changed();
 	return out;
 }
@@ -231,6 +239,7 @@ std::optional<edt::history_entry> edt::strings_document::next_redo_entry() const
 
 void edt::strings_document::changed()
 {
+	++m_revision;
 	++m_generation;
 	if (m_events) m_events->document_changed.emit(id(), m_generation);
 }

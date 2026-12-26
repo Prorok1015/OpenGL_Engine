@@ -1,5 +1,6 @@
 #include "edt_strings_component.h"
 #include "edt_strings_document.h"
+#include "edt_strings_exchange_commands.h"
 #include "edt_strings_panel.h"
 #include "../controller/edt_desc_file_commands.h"
 
@@ -12,7 +13,14 @@
 #include <snk/editor/edt_panel_registry.h>
 
 #include <format>
+#include <system_error>
 #include <utility>
+
+namespace
+{
+	constexpr std::size_t k_shown_left_out = 15;
+	constexpr std::size_t k_report_names = 100;
+}
 
 edt::strings_component::strings_component(ports from)
 	: m_ports(std::move(from))
@@ -71,21 +79,45 @@ std::string edt::strings_component::open()
 	return {};
 }
 
+std::string edt::strings_component::write_left_out(const std::vector<std::string>& left_out) const
+{
+	const std::filesystem::path root = m_ports.project_root ? m_ports.project_root() : std::filesystem::path{};
+	if (root.empty()) return {};
+	std::string text = "Texts of an autosave that were not restored: their keys had changed.\n";
+	for (const std::string& entry : left_out) text += "\n" + entry + "\n";
+	for (std::size_t i = 1; i <= k_report_names; ++i) {
+		const std::filesystem::path name = root
+			/ (i == 1 ? std::string{ "strings-not-restored.txt" } : std::format("strings-not-restored-{}.txt", i));
+		std::error_code ec;
+		if (std::filesystem::exists(name, ec)) continue;
+		if (!write_new_file(name, text).empty()) return {};
+		const std::u8string shown = name.generic_u8string();
+		return { shown.begin(), shown.end() };
+	}
+	return {};
+}
+
 edt::strings_component::restore_result edt::strings_component::restore(std::span<const std::byte> bytes)
 {
-	if (std::string why = open(); !why.empty()) return { std::move(why), {}, 0 };
+	if (std::string why = open(); !why.empty()) return { std::move(why) };
 	strings_document& open_document = *document();
 	strings_document::restored done = open_document.restore(bytes);
-	if (!done.error.empty()) return { std::move(done.error), {}, 0 };
+	std::string listed;
 	if (!done.left_out.empty()) {
-		std::string text = "Not restored, the table has changed since. These texts stay in the autosave until you save or drop the edits:";
-		for (const std::string& line : done.left_out) {
-			egLOG_WARN("editor/autosave", "not restored: {}", line);
-			text += "\n" + line;
+		const std::string whole = write_left_out(done.left_out);
+		// Without the file the record stays where it was: the texts are not shown in full anywhere else.
+		if (whole.empty()) return { "the texts that do not go back could not be written beside the project" };
+		for (std::size_t i = 0; i < done.left_out.size() && i < k_shown_left_out; ++i) {
+			listed += "\n" + strings_exchange::shown(done.left_out[i]);
 		}
-		report(text);
+		if (done.left_out.size() > k_shown_left_out) listed += std::format("\n... and {} more", done.left_out.size() - k_shown_left_out);
+		listed += "\nThe whole texts: " + whole;
+		egLOG_WARN("editor/autosave", "{} strings were not restored, they are in {}", done.left_out.size(), whole);
 	}
-	return { {}, m_shown, open_document.generation() };
+	if (!done.error.empty()) return { done.error + listed };
+	if (!listed.empty()) report("Not restored, the table has changed since:" + listed);
+	const autosave_snapshot now = open_document.autosave_capture();
+	return { {}, m_shown, open_document.generation(), now.bytes };
 }
 
 void edt::strings_component::show()

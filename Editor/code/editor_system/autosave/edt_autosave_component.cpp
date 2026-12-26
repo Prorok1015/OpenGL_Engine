@@ -470,7 +470,9 @@ void edt::autosave_component::adopt(document_id id, std::uint64_t generation)
 		record.on_disk = true;
 	}
 	record.due.reset();
-	record.written_generation = generation;
+	// A write in flight holds an older content and may end after the restored one: it is written again then.
+	if (record.in_flight) record.written_generation.reset();
+	else record.written_generation = generation;
 }
 
 void edt::autosave_component::report(document_id id, std::string file, std::string message)

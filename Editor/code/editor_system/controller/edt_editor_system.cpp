@@ -844,6 +844,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.show_manifest = [this](const res::tag& manifest) {
 			m_asset_open->data_documents().open(manifest, false, data_window_kind::generic);
+		},
+		.project_root = [&data] {
+			return data.has_value<prj::project_context>() ? data.require<prj::project_context>().root : std::filesystem::path{};
 		} });
 	m_strings->install(m_registrations);
 	// #746: parametric shapes (shape.create, shape.rebuild) as .poly.desc + .geom.desc files of res/.
@@ -1243,7 +1246,11 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 		std::function<void(autosave_recovery::restore_outcome)> done) {
 		if (!m_strings) return done({ "the string table window is not there", {}, 0 });
 		strings_component::restore_result restored = m_strings->restore(*request.bytes);
-		done({ std::move(restored.error), restored.document, restored.generation });
+		autosave_recovery::restore_outcome outcome{ std::move(restored.error), restored.document, restored.generation };
+		if (outcome.error.empty()) {
+			outcome.content = std::make_shared<const std::vector<std::byte>>(std::move(restored.content));
+		}
+		done(std::move(outcome));
 	};
 	m_recovery = std::make_unique<autosave_recovery>(std::move(ports));
 	m_recovery->install();

@@ -169,6 +169,9 @@ namespace edt
 			std::string error;
 			document_id document{};
 			std::uint64_t generation = 0;
+			// What the document's autosave is now, when the restored record alone does not say it (a document that takes a
+			// record into edits it has already): kept in its place. Null: the record's own bytes.
+			std::shared_ptr<const std::vector<std::byte>> content = {};
 		};
 		using restore_port = std::function<void(const restore_request&, std::function<void(restore_outcome)> done)>;
 		using choose_port = std::function<void(std::string title, std::string text, std::vector<std::string> options,

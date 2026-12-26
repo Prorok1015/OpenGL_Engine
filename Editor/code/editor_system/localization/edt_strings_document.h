@@ -47,7 +47,9 @@ namespace edt
 		// Records what was typed as an edit. Empty, or why it was refused (it is dropped then).
 		std::string flush();
 		// The typing is taken back (Esc).
-		void drop_typed() { m_typed.reset(); }
+		void drop_typed();
+		// Moves when a string may read otherwise; typing in a cell moves the generation alone.
+		std::uint64_t revision() const { return m_revision; }
 		std::string add_key(const std::string& key, const std::string& base_text, bool plural, const res::tag& table);
 		// Writes over a table that changed on disk since it was read.
 		save_result overwrite() { return write(true); }
@@ -59,7 +61,7 @@ namespace edt
 		{
 			// Not empty: nothing was taken in.
 			std::string error;
-			// The keys that did not go in, with the text that was to be restored: one line each.
+			// The keys that did not go in, with the whole text that was to be restored: one entry each.
 			std::vector<std::string> left_out;
 		};
 		// Takes an autosave of another run in as one step of undo; nothing is written. What did not go in stays in this
@@ -114,6 +116,7 @@ namespace edt
 		std::vector<res::tag> m_watched;
 		editor_events* m_events = nullptr;
 		std::uint64_t m_generation = 1;
+		std::uint64_t m_revision = 1;
 		bool m_disk_changed = false;
 		bool m_manifest_changed = false;
 		// The manifest changed under unsaved edits: the tables are read again once they are saved.

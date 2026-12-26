@@ -74,13 +74,13 @@ void edt::strings_panel::on_render()
 		if (!m_problem.empty()) ImGui::TextWrapped("%s", m_problem.c_str());
 		return;
 	}
-	if (m_editing && m_edit.generation != document->generation()) {
+	if (m_editing && m_edit.generation != document->revision()) {
 		// Recorded by a save: the field stays with its cursor. Undone or read again: it goes.
 		m_editing = document->model().value(m_edit.language, m_edit.key, m_edit.form).value_or(std::string{}) == m_edit.text;
-		m_edit.generation = document->generation();
+		m_edit.generation = document->revision();
 	}
 	draw_toolbar(*document);
-	if (m_stale || m_built_generation != document->generation()) rebuild(*document);
+	if (m_stale || m_built_generation != document->revision()) rebuild(*document);
 	m_edit.drawn = false;
 	draw_table(*document);
 	// A filter or a fold took the row away.
@@ -184,7 +184,7 @@ void edt::strings_panel::rebuild(const strings_document& document)
 		if (!m_open_keys.contains(key)) continue;
 		for (const std::size_t form : forms) m_rows.push_back({ key, form, false });
 	}
-	m_built_generation = document.generation();
+	m_built_generation = document.revision();
 	m_stale = false;
 }
 
@@ -275,7 +275,6 @@ void edt::strings_panel::draw_cell(strings_document& document, const row& shown,
 		} else {
 			if (typed) {
 				document.type(language, shown.key, shown.form, m_edit.text);
-				m_edit.generation = document.generation();
 			}
 			if (!focusing && ImGui::IsItemDeactivated()) end_edit();
 		}
@@ -291,7 +290,7 @@ void edt::strings_panel::draw_cell(strings_document& document, const row& shown,
 		if (clicked) {
 			const std::string key = shown.key;
 			end_edit();
-			m_edit = { key, language, shown.form, model.value(language, key, shown.form).value_or(""), true, document.generation(), true };
+			m_edit = { key, language, shown.form, model.value(language, key, shown.form).value_or(""), true, document.revision(), true };
 			m_editing = true;
 			++m_session;
 		}

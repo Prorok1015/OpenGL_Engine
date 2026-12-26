@@ -2,6 +2,7 @@
 
 #include <boost/json.hpp>
 
+#include <algorithm>
 #include <map>
 #include <utility>
 
@@ -39,21 +40,27 @@ namespace
 			if (partial == again.entries.end()) return false;
 			out = partial->second;
 			out->forms[static_cast<std::size_t>(loc::plural_form::other)].reset();
-			return true;
+			return std::ranges::any_of(out->forms, [](const auto& form) { return form.has_value(); });
 		}
 		out = found->second;
-		return true;
+		return std::ranges::any_of(out->forms, [](const auto& form) { return form.has_value(); });
 	}
 }
 
 std::vector<std::byte> edt::write_strings_autosave(const std::vector<edited_string>& edits)
 {
-	std::map<std::string, json::object> by_file;
+	// A key that is in twice (an edit of it, and a text of it that did not go back) takes another group of its file.
+	std::map<std::string, std::vector<json::object>> by_file;
 	for (const edited_string& edit : edits) {
-		by_file[edit.file.string()][edit.key] = json::object{ { "was", json_of(edit.was) }, { "now", json_of(edit.now) } };
+		std::vector<json::object>& groups = by_file[edit.file.string()];
+		auto free = std::ranges::find_if(groups, [&](const json::object& keys) { return !keys.contains(edit.key); });
+		if (free == groups.end()) free = groups.emplace(groups.end());
+		(*free)[edit.key] = json::object{ { "was", json_of(edit.was) }, { "now", json_of(edit.now) } };
 	}
 	json::array tables;
-	for (auto& [file, keys] : by_file) tables.push_back(json::object{ { "file", file }, { "keys", std::move(keys) } });
+	for (auto& [file, groups] : by_file) {
+		for (json::object& keys : groups) tables.push_back(json::object{ { "file", file }, { "keys", std::move(keys) } });
+	}
 	const std::string text = json::serialize(json::object{ { "format", k_format }, { "tables", std::move(tables) } });
 	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
 	return { data, data + text.size() };

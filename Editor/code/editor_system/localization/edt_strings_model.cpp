@@ -232,7 +232,10 @@ std::vector<edt::edited_string> edt::strings_model::restore(const std::vector<ed
 		if (current == edit.now) continue;
 		// A key the table does not have yet is a new one, and is checked as one.
 		const std::size_t table = static_cast<std::size_t>(found - m_tables.begin());
-		if (current != edit.was || (!current && !key_problem(edit.key).empty()) || !taken.emplace(table, edit.key).second) {
+		const bool is_new = std::ranges::none_of(m_tables, [&](const strings_exchange::table& each) {
+			return each.strings.entries.contains(edit.key);
+		});
+		if (current != edit.was || (is_new && !key_problem(edit.key).empty()) || !taken.emplace(table, edit.key).second) {
 			refused.push_back(edit);
 			continue;
 		}
