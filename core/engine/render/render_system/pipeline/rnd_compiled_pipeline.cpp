@@ -205,6 +205,10 @@ namespace
 				problems.push_back(make_problem(scope, "pipeline/target_size", tptr + "/camera",
 					std::format("fixed target '{}' cannot be bound to the camera", tname)));
 			}
+			if (tdesc.sampler && tdesc.sampler->compare && tdesc.camera.has_value()) {
+				problems.push_back(make_problem(scope, "pipeline/target_format", tptr + "/sampler/compare",
+					std::format("target '{}' compares depth: it cannot be the camera's own depth", tname)));
+			}
 			if (tdesc.sampler && tdesc.sampler->compare && !rnd::is_depth_target_format(tdesc.format)) {
 				problems.push_back(make_problem(scope, "pipeline/target_format", tptr + "/sampler/compare",
 					std::format("target '{}' compares depth and has no depth format", tname)));
@@ -356,6 +360,25 @@ namespace
 			}
 			if (pass.targets && pass.targets->depth && pass.targets->depth->name) {
 				check_side(*pass.targets->depth->name, pass_ptr + "/targets/depth/name");
+			}
+
+			// "camera" keeps what is there when the camera clears nothing, and a fixed target holds another view's picture.
+			const auto check_clear = [&](std::string_view target, rnd::pass_load_op load, const std::string& ptr) {
+				const auto found = pipeline.targets.find(target);
+				if (load == rnd::pass_load_op::camera && found != pipeline.targets.end() && found->second.resolution != 0) {
+					problems.push_back(make_problem(scope, "pipeline/target_size", ptr,
+						std::format("pass '{}' loads a fixed target by the camera's clear: say \"clear\" or \"load\"", name)));
+				}
+			};
+			if (pass.targets && pass.targets->color) {
+				for (std::size_t m = 0; m < pass.targets->color->size(); ++m) {
+					const rnd::pass_color_target_desc& color = (*pass.targets->color)[m];
+					check_clear(color.name, color.load, std::format("{}/targets/color/{}/load", pass_ptr, m));
+				}
+			}
+			if (pass.targets && pass.targets->depth && pass.targets->depth->name) {
+				check_clear(*pass.targets->depth->name, pass.targets->depth->load.value_or(rnd::pass_load_op::load),
+					pass_ptr + "/targets/depth/load");
 			}
 
 			std::vector<std::string> color_writes;

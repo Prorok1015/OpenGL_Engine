@@ -57,6 +57,22 @@ BOOST_AUTO_TEST_CASE(ASmallMoveOfTheCamera_KeepsTheTexelsInPlace)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(AFarPlaneAtInfinity_CoversUpToTheDistance)
+{
+	const glm::mat4 endless = glm::infinitePerspective(glm::radians(60.f), 1.f, 0.1f);
+	const auto fit = scn::detail::fit_shadow(k_view, endless, k_down, 20.f);
+	BOOST_REQUIRE(fit.has_value());
+	BOOST_CHECK_GT(fit->radius, 10.f);
+	BOOST_CHECK(covers(fit->projection() * fit->view, { 10, 2, -19 }));
+}
+
+BOOST_AUTO_TEST_CASE(AFarAwayCaster_PullsTheNearPlaneNoFartherThanTenDistances)
+{
+	const auto fit = scn::detail::fit_shadow(k_view, k_projection, k_down, 20.f);
+	BOOST_REQUIRE(fit.has_value());
+	BOOST_CHECK(fit->projection(1.0e6f) == fit->projection(fit->centre.z + fit->radius + 200.f));
+}
+
 BOOST_AUTO_TEST_CASE(NoDirectionOrNoDistance_FitsNothing)
 {
 	BOOST_CHECK(!scn::detail::fit_shadow(k_view, k_projection, glm::vec3{ 0.f }, 20.f));

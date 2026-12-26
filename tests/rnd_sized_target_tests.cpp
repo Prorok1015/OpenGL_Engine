@@ -3,6 +3,7 @@
 #include "edt_camera_redirect.h"
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/level/scn_view_problems.h>
 
 #include <algorithm>
@@ -118,6 +119,45 @@ BOOST_AUTO_TEST_CASE(TwoWorldsInOneTarget_EachDrawsAndClearsItsRectangleOnly)
 	BOOST_TEST(resolves == 2u);
 	BOOST_REQUIRE_EQUAL(depths.size(), 2u);
 	BOOST_CHECK(depths[0] == depths[1]);
+}
+
+// #2038: a shadow map is drawn at its own size and read whole, the camera's passes keep the camera's rectangle. The
+// frame runs with the validation layer on: a depth target that a later pass reads has to be made as a sampled one.
+BOOST_AUTO_TEST_CASE(AFixedDepthTarget_IsDrawnAtItsSize_ReadByALaterPass_AndTheViewKeepsItsOwn)
+{
+	const res::tag pipeline{ res::tag::memory, "fixture_pipelines/shadow.pipeline.desc" };
+	auto& resources = storage.require<res::resource_system>();
+	BOOST_REQUIRE(resources.store(pipeline, to_bytes(std::string{ R"({"__type":"pipeline_desc","__version":1,"targets":{)"
+		R"("shadow":{"format":"D32F","size":"fixed","resolution":64,"sampler":{"filter":"linear","compare":true}},)"
+		R"("depth":{"format":"D32","size":"view","camera":"depth_target"}},"passes":[)"
+		R"({"name":"map","__parent":"engine://passes/depth_prepass.pass.desc","targets":{"depth":{"name":"shadow","load":"clear"}}},)"
+		R"({"name":"prepass","__parent":"engine://passes/depth_prepass.pass.desc"},)"
+		R"({"name":"read","primitive":"fullscreen","shader":{"vertex":"engine://shaders/composition.vert",)"
+		R"("fragment":"engine://shaders/composition.frag"},"inputs":["shadow","depth"],)"
+		R"("targets":{"color":[{"name":"view.color","load":"camera"}]}},)"
+		R"({"name":"opaque","__parent":"engine://passes/opaque_texture.pass.desc"}]})" })));
+
+	const glm::ivec4 rect{ 100, 50, 300, 200 };
+	auto& world = add_view("shadowed", 0, rect, {});
+	auto& reg = world.state();
+	for (const entt::entity camera : reg.view<scn::camera_component>()) {
+		reg.emplace<scn::camera_pipeline>(camera, scn::camera_pipeline{ pipeline });
+	}
+
+	const recorded_frame frame = capture_frame(4);
+
+	const auto pass_named = [&](std::string_view name) -> const recorded_pass& {
+		const auto found = std::ranges::find(frame.passes, name, &recorded_pass::name);
+		BOOST_REQUIRE_MESSAGE(found != frame.passes.end(), "no pass " << name);
+		BOOST_REQUIRE(!found->draws.empty());
+		return *found;
+	};
+	const glm::ivec4 map{ 0, 0, 64, 64 };
+	BOOST_CHECK((pass_named("map").render_area == map));
+	BOOST_CHECK((pass_named("map").draws[0].viewport == map));
+	BOOST_CHECK((first_texel(pass_named("read").draws[0]) == glm::vec2(0.f)));
+	BOOST_CHECK((pass_named("opaque").render_area == rect));
+	BOOST_CHECK((pass_named("opaque").draws[0].viewport == rect));
 }
 
 BOOST_AUTO_TEST_CASE(ATargetIsClearedOnceWhenItIsMade_AndKeptAfter)

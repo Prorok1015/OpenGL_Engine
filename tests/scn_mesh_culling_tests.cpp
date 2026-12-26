@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include <snk/common/ds/ds_task_system.hpp>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include <snk/scene/level/scn_mesh_culling.h>
 
@@ -45,6 +46,36 @@ BOOST_AUTO_TEST_CASE(ARangeIsOutsideByItsOwnVertices)
 	BOOST_CHECK(culler.outside(geometry, k_second, glm::mat4{ 1.f }));
 	BOOST_CHECK(!culler.outside(geometry, k_second, moved(-10.f)));
 	BOOST_CHECK(culler.outside(geometry, k_first, moved(10.f)));
+}
+
+BOOST_AUTO_TEST_CASE(ALargeMeshIsBoxedByATask_AndDrawnUntilThen)
+{
+	const auto geometry = two_triangles();
+	geometry->indices.clear();
+	for (std::size_t i = 0; i <= scn::detail::mesh_culler::k_boxed_at_once; i += 3) {
+		geometry->indices.insert(geometry->indices.end(), { 0, 1, 2 });
+	}
+	const scn::mesh_view all{ .vx_begin = 3, .ind_begin = 0, .ind_end = geometry->indices.size() };
+	ds::task_system_config config;
+	config.mode = ds::policy::manual;
+	ds::task_system tasks(config);
+	scn::detail::mesh_culler culler(&tasks);
+	culler.set_view(small_view());
+
+	BOOST_CHECK(!culler.outside(geometry, all, glm::mat4{ 1.f }));
+	BOOST_TEST(tasks.run_one(ds::lane::compute));
+	BOOST_CHECK(culler.outside(geometry, all, glm::mat4{ 1.f }));
+}
+
+BOOST_AUTO_TEST_CASE(ATinyNearDistanceAgainstAFarOne_LeavesOutNothingInView)
+{
+	const auto geometry = two_triangles();
+	const glm::mat4 projection = glm::perspective(glm::radians(60.f), 16.f / 9.f, 0.0001f, 1000.f);
+	scn::detail::mesh_culler culler;
+	for (float away = 10.f; away < 1000.f; away += 10.f) {
+		culler.set_view(projection * glm::lookAt(glm::vec3{ 0, 0, away }, glm::vec3{ 0 }, glm::vec3{ 0, 1, 0 }));
+		BOOST_CHECK(!culler.outside(geometry, k_first, glm::mat4{ 1.f }));
+	}
 }
 
 BOOST_AUTO_TEST_CASE(AMirroredOrStretchedNode_MovesTheBoxWithIt)

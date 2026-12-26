@@ -4,9 +4,11 @@
 #include "shader/rnd_engine_material_compiler.h"
 #include <snk/resource/res_system.h>
 #include <snk/common/engine_assert.h>
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <iterator>
 #include <format>
 #include <string>
@@ -15,6 +17,20 @@
 
 namespace
 {
+	// A stage file of one layer put over by another layer's: what a desc promised of the file it was written for is not
+	// known of this one. Layers of a pack cannot be told apart and count as one.
+	bool is_put_over(const res::resource_system& resources, const res::tag& file)
+	{
+		if (!file.is_valid() || file.protocol() != res::tag::default_protocol()) return false;
+		const std::filesystem::path relative = fs_paths::path_from_utf8(file.relative());
+		int found = 0;
+		for (const std::filesystem::path& layer : resources.get_resource_layers()) {
+			std::error_code ec;
+			if (std::filesystem::exists(layer / relative, ec)) ++found;
+		}
+		return found > 1;
+	}
+
 	constexpr std::string_view k_load_code = "shader/load";
 
 	rnd::material_shader_state read_shader(const res::res_handle<rnd::shader_desc>& shader)
@@ -146,6 +162,10 @@ void rnd::material_instance_cache::compile(slot& s, const std::shared_ptr<materi
 	const material_shader_state shader = read_shader(s.shader);
 	// The compiler resolves the maps (texture_manager::require, which gives the id): the only place a material asks for a texture.
 	s.material = build_compiled_material(*m_compiler, m_variants, m_textures, desc, skinned, shader);
+	if (s.material->culled_by_bounds && m_resources
+		&& (is_put_over(*m_resources, shader.desc->vertex) || is_put_over(*m_resources, shader.desc->geometry))) {
+		s.material->culled_by_bounds = false;
+	}
 	s.texture_generations.clear();
 	for (const texture_id sampler : s.material->runtime.samplers) {
 		s.texture_generations.push_back(m_textures.generation_of(sampler));

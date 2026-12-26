@@ -128,7 +128,7 @@ namespace rnd::driver::gl
 
 		set_filtering(hdr.min, hdr.mag);
 		set_wrapping(hdr.wrap, hdr.wrap, hdr.wrap);
-		if (hdr.depth_compare) {
+		if (hdr.depth_compare && hdr.type != TEXTURE_TYPE::RENDERBUFFER) {
 			glTextureParameteri(id, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE);
 			glTextureParameteri(id, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL);
 		}

@@ -603,10 +603,11 @@ struct scn::render_data_extractor::ui_image_files
     rnd::engine_material premultiplied;
 };
 
-scn::render_data_extractor::render_data_extractor(context_manager& contexts, rnd::text_services* text, res::resource_system* resources)
+scn::render_data_extractor::render_data_extractor(context_manager& contexts, rnd::text_services* text, res::resource_system* resources, ds::task_system* tasks)
     : m_contexts(contexts)
     , m_text(text)
     , m_resources(resources)
+    , m_tasks(tasks)
     , m_own_targets(std::make_unique<detail::own_targets>())
 {}
 
@@ -646,7 +647,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             *m_display_shaders, view_rows);
     }
     if (!m_view_refresh) m_view_refresh = std::make_unique<detail::view_refresh>();
-    if (!m_culler) m_culler = std::make_unique<detail::mesh_culler>();
+    if (!m_culler) m_culler = std::make_unique<detail::mesh_culler>(m_tasks);
     m_view_refresh->begin_frame(texture_views, shown_textures, *m_own_targets, m_text ? m_text->font_changes() : 0, context);
     // A world all of whose cameras keep their last picture.
     const auto is_idle_world = [&](scn::world_context& w) {
@@ -842,14 +843,6 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     if (places) dc.hierarchy_order = places->order(m_ent, rnd::hierarchy_place::mesh);
                     dc.layers = *visible;
                 }
-                if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0) {
-                    rnd::object_params params;
-                    params.mask = own->mask;
-                    std::copy(std::begin(own->values), std::end(own->values), std::begin(params.values));
-                    dc.params.index = static_cast<uint32_t>(packet.params.size());
-                    packet.params.push_back(params);
-                }
-
                 const auto queue = mlt.queue;
 
                 // Resolve skinning before asking for the instance: the compiler bakes USE_ANIMATION from
@@ -898,21 +891,35 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     mat.dirty = false;
                     material = &context.materials->get(dc.material);
                 }
-                if (fit && (queue == scn::pass_queue::OPAQUE || queue == scn::pass_queue::MIX)) {
-                    const auto* held = holds ? holds->find(m_ent) : nullptr;
+                const auto* held = holds ? holds->find(m_ent) : nullptr;
+                // A geom_tag written without a patch is drawn at once; the hold still has the old geometry.
+                if (held && held->get_tag() != geom.geom_tag) held = nullptr;
+
+                bool casts = fit && (queue == scn::pass_queue::OPAQUE || queue == scn::pass_queue::MIX);
+                if (casts) {
                     const auto box = held ? m_culler->world_box(held->get(), mesh.mesh, m_trans.world) : std::nullopt;
-                    if (!box || has_skinning || !material->culled_by_bounds || ds::test_frustum(cast_volume, *box) != ds::frustum_test::outside) {
-                        rnd::draw_call_t caster = dc;
-                        caster.variant = material->opaque;
-                        packet.shadow_draws.push_back(std::move(caster));
-                        if (box) highest_caster = (std::max)(highest_caster, ds::transformed(*box, fit->view).max.z);
-                    }
+                    casts = !box || has_skinning || !material->culled_by_bounds || ds::test_frustum(cast_volume, *box) != ds::frustum_test::outside;
+                    if (casts && box) highest_caster = (std::max)(highest_caster, ds::transformed(*box, fit->view).max.z);
                 }
                 // A skeleton moves vertices out of the box of the bind pose.
-                if (material->culled_by_bounds && !has_skinning && holds) {
-                    const auto* held = holds->find(m_ent);
-                    if (held && m_culler->outside(held->get(), mesh.mesh, m_trans.world)) continue;
+                const bool seen = !material->culled_by_bounds || has_skinning || !held
+                    || !m_culler->outside(held->get(), mesh.mesh, m_trans.world);
+                if (!seen && !casts) continue;
+
+                if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0) {
+                    rnd::object_params params;
+                    params.mask = own->mask;
+                    std::copy(std::begin(own->values), std::end(own->values), std::begin(params.values));
+                    dc.params.index = static_cast<uint32_t>(packet.params.size());
+                    packet.params.push_back(params);
                 }
+                if (casts) {
+                    rnd::draw_call_t caster = dc;
+                    caster.variant = material->opaque;
+                    packet.shadow_draws.push_back(std::move(caster));
+                }
+                if (!seen) continue;
+
                 // Distance along the view axis: the transparent order, and the tie-break among equal opaque draws.
                 const glm::vec4 view_pos = packet.camera.view_matrix * glm::vec4(glm::vec3(m_trans.world[3]), 1.0f);
                 const float view_depth = -view_pos.z;

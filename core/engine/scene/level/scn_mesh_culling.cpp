@@ -35,12 +35,14 @@ std::optional<ds::aabb3> scn::detail::mesh_culler::box_of(const rnd::geometry_de
 void scn::detail::mesh_culler::set_view(const glm::mat4& view_projection)
 {
 	m_view = ds::frustum_from(view_projection);
-	const ds::frustum& view = m_view;
+	// The far plane is row 4 minus row 3, which keeps no precision when the near distance is tiny against the far one (0.0001
+	// against 1000 was the engine's own camera): a mesh in view would be left out. What lies past it is drawn and clipped.
+	m_view.planes[5] = glm::vec4{ 0.f, 0.f, 0.f, 1.f };
 	m_usable = true;
-	for (std::size_t i = 0; i < view.planes.size(); ++i) {
-		const glm::vec4& plane = view.planes[i];
+	for (std::size_t i = 0; i < 5; ++i) {
+		const glm::vec4& plane = m_view.planes[i];
 		const glm::vec3 normal{ plane };
-		// As spatial_world::overlap_frustum: a near or far plane with no normal may still be right, a side one is not.
+		// As spatial_world::overlap_frustum: a near plane with no normal may still be right, a side one is not.
 		if (!std::isfinite(plane.x) || !std::isfinite(plane.y) || !std::isfinite(plane.z) || !std::isfinite(plane.w)
 			|| (!(glm::dot(normal, normal) > 0.f) && (i < 4 || plane.w < 0.f))) {
 			m_usable = false;
@@ -59,12 +61,29 @@ bool scn::detail::mesh_culler::outside(const std::shared_ptr<rnd::geometry_desc>
 std::optional<ds::aabb3> scn::detail::mesh_culler::world_box(const std::shared_ptr<rnd::geometry_desc>& geometry,
 	const scn::mesh_view& range, const glm::mat4& world)
 {
-	if (!geometry) return std::nullopt;
+	// A matrix that divides moves the corners of a box off the box of the moved corners.
+	if (!geometry || world[0][3] != 0.f || world[1][3] != 0.f || world[2][3] != 0.f || world[3][3] != 1.f) return std::nullopt;
 	const key of{ geometry.get(), range.vx_begin, range.ind_begin, range.ind_end };
 	auto found = m_boxes.find(of);
 	if (found == m_boxes.end() || found->second.geometry.lock() != geometry) {
 		if (m_boxes.size() >= m_sweep_at) forget_the_gone();
-		found = m_boxes.insert_or_assign(of, entry{ geometry, box_of(*geometry, range) }).first;
+		entry made{ geometry, {}, {} };
+		if (m_tasks && range.ind_end > range.ind_begin && range.ind_end - range.ind_begin > k_boxed_at_once) {
+			made.making = m_tasks->run(ds::lane::compute, ds::task_desc{ "Box a mesh", "render/culling", false },
+				[geometry, range](ds::task_context&) { return box_of(*geometry, range); });
+		} else {
+			made.box = box_of(*geometry, range);
+		}
+		found = m_boxes.insert_or_assign(of, std::move(made)).first;
+	}
+	if (found->second.making) {
+		const ds::task_status status = found->second.making->status();
+		if (status == ds::task_status::ready) {
+			found->second.box = found->second.making->get();
+			found->second.making.reset();
+		} else if (status == ds::task_status::error || status == ds::task_status::cancelled) {
+			found->second.making.reset();
+		}
 	}
 	if (!found->second.box) return std::nullopt;
 	const ds::aabb3 box = ds::transformed(*found->second.box, world);

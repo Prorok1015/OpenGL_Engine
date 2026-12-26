@@ -125,7 +125,12 @@ namespace
 			state.polygon = m_polygon == rnd::pass_polygon_mode::camera ? rnd::scene_polygon(packet.camera)
 				: m_polygon == rnd::pass_polygon_mode::line ? rnd::driver::polygon_mode::LINE : rnd::driver::polygon_mode::FILL;
 			rnd::driver::set_target_formats(drv, state, pass);
-			const bool clips = m_queue != rnd::pass_filter_queue::sky && !casts
+			// The rects of clipped draws are pixels of the view: a target of its own size has none of them.
+			const auto fixed = [&drv](const rnd::driver::attachment_desc& attachment) {
+				return attachment.texture && drv.info(attachment.texture).fixed_extent;
+			};
+			const bool whole_target = std::ranges::any_of(pass.colors, fixed) || (pass.depth_stencil && fixed(*pass.depth_stencil));
+			const bool clips = m_queue != rnd::pass_filter_queue::sky && !casts && !whole_target
 				&& std::ranges::any_of(packet.per_draw, [](const rnd::per_draw_params& own) { return own.clipped != 0; });
 			state.scissor_test = clips;
 			state.set_layouts = m_queue == rnd::pass_filter_queue::sky ? context.layouts().skybox() : context.layouts().scene();

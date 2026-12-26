@@ -772,6 +772,10 @@ BOOST_AUTO_TEST_CASE(AFixedTarget_HasAResolution_AndItsPassHasOneSize)
 		"/targets/shadow/resolution", "pipeline/target_size");
 	expect(pipeline("camera.pipeline.desc", writes, R"("shadow":{"format":"D32F","size":"fixed","resolution":64,"camera":"depth_target"})"),
 		"/targets/shadow/camera", "pipeline/target_size");
+	expect(pipeline("kept.pipeline.desc", R"({"name":"s","primitive":"draw","targets":{"depth":{"name":"shadow","load":"camera"}}})", shadow),
+		"/passes/0/targets/depth/load", "pipeline/target_size");
+	expect(pipeline("own.pipeline.desc", "", R"("d":{"format":"D32F","camera":"depth_target","sampler":{"compare":true}})"),
+		"/targets/d/sampler/compare", "pipeline/target_format");
 	expect(pipeline("colour.pipeline.desc", "", R"("c":{"format":"RGBA8","sampler":{"compare":true}})"),
 		"/targets/c/sampler/compare", "pipeline/target_format");
 	expect(pipeline("mixed.pipeline.desc",

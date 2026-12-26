@@ -6,6 +6,10 @@
 #include <unordered_set>
 #include <vector>
 
+namespace ds {
+	class task_system;
+}
+
 namespace res {
 	class resource_system;
 }
@@ -26,7 +30,7 @@ namespace scn {
 		// `text`: the engine's text services; without them no text is extracted. `resources`: where the engine materials of the
 		// ui_image come from; without them none is drawn.
 		explicit render_data_extractor(context_manager& contexts, rnd::text_services* text = nullptr,
-			res::resource_system* resources = nullptr);
+			res::resource_system* resources = nullptr, ds::task_system* tasks = nullptr);
 		~render_data_extractor() override;
 		render_data_extractor(const render_data_extractor&) = delete;
 		render_data_extractor& operator=(const render_data_extractor&) = delete;
@@ -37,6 +41,7 @@ namespace scn {
 		context_manager& m_contexts;
 		rnd::text_services* m_text = nullptr;
 		res::resource_system* m_resources = nullptr;
+		ds::task_system* m_tasks = nullptr;
 		// Made with the first ui_image.
 		std::unique_ptr<ui_image_files> m_ui_images;
 		// Geometries already named in the warning of a mesh range no draw call can say: one line each, not one a frame.

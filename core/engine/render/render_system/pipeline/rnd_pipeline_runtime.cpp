@@ -305,6 +305,7 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 			: read ? driver::texture_usage::depth_target | driver::texture_usage::sampled : driver::texture_usage::depth_target;
 		t.sampling = desc.sampler.value_or(pipeline_sampler_desc{}).to_sampling();
 		t.side = desc.size == pipeline_target_size_mode::fixed ? static_cast<int>(desc.resolution) : 0;
+		t.sampling.fixed_extent = t.side > 0;
 	}
 
 	m_view_targets.resize(m_targets.size());

@@ -61,6 +61,14 @@ void frame_upload_pass::execute(render_context &context,
   std::pmr::vector<glm::mat4> bones(ds::frame_allocator());
   bones.reserve(bone_count);
 
+  // Every geometry of the frame is asked for, drawn or not: a mesh left out of this view (#2047) is loaded when it first
+  // appears and is not let go of as one nothing draws, so turning the camera costs no upload.
+  for (const auto &packet : packets) {
+    for (const res::tag &geometry : packet.geometries) {
+      if (geometry.is_valid()) context.geometry(geometry);
+    }
+  }
+
   for (auto &packet : packets) {
     packet.object_base = static_cast<uint32_t>(objects.size());
     packet.bone_base = static_cast<uint32_t>(bones.size());
