@@ -524,6 +524,11 @@ struct aud::audio_system::impl
 		}
 	}
 
+	void apply_master_gain()
+	{
+		if (output_mixer) output_mixer->set_master_gain(muted ? 0.f : volumes.master * volumes.master);
+	}
+
 	// Before the mixer: a decoded file is dropped only once no voice holds it. Destroyed after it.
 	sound_bank bank;
 	// The streams that play or are about to, without those of voices that end.
@@ -548,11 +553,6 @@ struct aud::audio_system::impl
 	// The time of the last frame, as far as it counts.
 	float frame_seconds = 0.f;
 	bool waiting_said = false;
-	void apply_master_gain()
-	{
-		if (output_mixer) output_mixer->set_master_gain(muted ? 0.f : volumes.master * volumes.master);
-	}
-
 	player_volumes volumes;
 	bool muted = false;
 	bool focused = true;
