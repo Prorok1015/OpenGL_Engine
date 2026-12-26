@@ -49,6 +49,13 @@ namespace edt
 		// The node of the level whose player plays `clip`; nullopt: none.
 		std::optional<target> node_playing(const res::tag& clip) const;
 
+		// The node the window `owner` previews on now.
+		std::optional<target> previewed(std::uint64_t owner) const;
+		// The nearest node, `node` itself or one above it, whose player plays `clip`.
+		std::optional<target> player_above(const res::tag& clip, const target& node) const;
+		// Why a value read off `node` and under it now is not the level's: Play, or a preview that is not `owner`'s.
+		std::string key_refusal(std::uint64_t owner, const target& node) const;
+
 		// `locked`: Play runs, nothing is previewed.
 		timeline_node_preview(const editor_services& services, std::function<bool()> locked);
 		~timeline_node_preview();

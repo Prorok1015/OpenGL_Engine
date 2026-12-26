@@ -419,9 +419,13 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 				const std::byte* first = reinterpret_cast<const std::byte*>(text.data());
 				return std::vector<std::byte>(first, first + text.size());
 			},
-			[this, node_of_clip](const scn::timeline_desc& clip) {
-				const std::optional<timeline_node_preview::target> node = node_of_clip();
-				return node ? timeline_targets(m_services, node->world, node->path, clip) : std::vector<timeline_target_node>{};
+			[this, &data, id](const scn::timeline_desc& clip) {
+				const selection& selected = m_context.selection().current();
+				std::optional<timeline_node_preview::target> level_node;
+				if (!selected.empty() && selected.document == m_context.documents().scene().id()) {
+					level_node = timeline_node_preview::target{ selected.world, selected.path };
+				}
+				return timeline_offer_of(m_services, *m_timeline_preview, id, data.source(), level_node, clip);
 			} });
 		panel = std::move(timeline);
 	} else if (kind == data_window_kind::by_type && has_window_of_its_own(data.type())) {
@@ -491,20 +495,26 @@ void edt::data_document_host::end_timeline_previews(std::string_view reason)
 void edt::data_document_host::draw_animate_menu(std::string_view component, std::string_view pointer)
 {
 	const selection& selected = m_context.selection().current();
-	if (selected.empty() || selected.document != m_context.documents().scene().id() || !selected.target.empty()) return;
-	const std::vector<std::uint64_t> path{ selected.path.begin(), selected.path.end() };
+	// The popup is open already: it says why when there is nothing to animate, never stays empty.
+	if (selected.empty() || selected.document != m_context.documents().scene().id()) {
+		ImGui::MenuItem("Animate", nullptr, false, false);
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Only a node of the level can be animated.");
+		return;
+	}
 	if (!ImGui::BeginMenu("Animate")) return;
 	bool any = false;
+	std::optional<document_id> added;
 	for (const auto& [id, shown] : m_windows) {
 		if (auto* timeline = dynamic_cast<timeline_window_panel*>(shown.panel.get())) {
 			ImGui::PushID(static_cast<int>(id));
-			timeline->draw_animate_item(path, component, pointer);
+			if (timeline->draw_animate_item(selected.path, component, pointer)) added = id;
 			ImGui::PopID();
 			any = true;
 		}
 	}
 	if (!any) ImGui::TextDisabled("Open the timeline of a clip first.");
 	ImGui::EndMenu();
+	if (added) show_link(*added);
 }
 
 void edt::data_document_host::release_previews()

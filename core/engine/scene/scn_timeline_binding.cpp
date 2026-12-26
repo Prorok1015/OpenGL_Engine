@@ -1089,7 +1089,7 @@ namespace
 	// component's schema, which the track's offset does not fit.
 	// What a channel of a node holds before a track of this frame writes it: what an earlier binding wrote this frame
 	// (animated_trs), else what local_transform shows.
-	std::array<float, 4> channel_now(entt::registry& reg, entt::entity entity, std::uint8_t channel)
+	std::array<float, 4> channel_now(const entt::registry& reg, entt::entity entity, std::uint8_t channel)
 	{
 		if (const auto* trs = reg.try_get<scn::animated_trs>(entity); trs && (trs->mask & channel) != 0) {
 			if (channel == scn::k_trs_rotation) {
@@ -1220,7 +1220,7 @@ namespace
 	}
 
 	// What an object draws a material parameter with now: its own value where it set one, else its material's.
-	std::array<float, 4> material_now(entt::registry& reg, entt::entity entity, std::uint8_t slot)
+	std::array<float, 4> material_now(const entt::registry& reg, entt::entity entity, std::uint8_t slot)
 	{
 		if (const auto* own = reg.try_get<scn::material_params_override>(entity); own && (own->mask & (1u << slot)) != 0) {
 			const glm::vec4& value = own->values[slot];
@@ -1876,4 +1876,14 @@ void scn::finish_transforms(entt::registry& reg, ecs::event<transform_updated>& 
 		}
 		trs.mask = 0;
 	}
+}
+
+std::array<float, 4> scn::timeline_channel_now(const entt::registry& reg, entt::entity entity, std::uint8_t channel)
+{
+	return channel_now(reg, entity, channel);
+}
+
+std::array<float, 4> scn::timeline_material_now(const entt::registry& reg, entt::entity entity, std::uint8_t slot)
+{
+	return material_now(reg, entity, slot);
 }

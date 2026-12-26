@@ -844,6 +844,8 @@ namespace
 					}
 					ImGuiColorEditFlags flags = ImGuiColorEditFlags_Float;
 					if (hint.hdr) flags |= ImGuiColorEditFlags_HDR;
+					// A right click opens the field's menu, not the widget's own options.
+					if (ctx.field_menu) flags |= ImGuiColorEditFlags_NoOptions;
 					row = ImGui::ColorEdit4(widget_label.c_str(), edited.data(), flags);
 					break;
 				}

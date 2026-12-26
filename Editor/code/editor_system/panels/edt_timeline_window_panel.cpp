@@ -205,28 +205,55 @@ bool edt::timeline_window_panel::add_track(const timeline_target_node& node, con
 		m_model.expand_group_of(made);
 		m_model.clear_selection();
 		m_model.select_track(made);
+		m_reveal_track = made;
 	}
 	return added;
 }
 
-void edt::timeline_window_panel::draw_animate_item(const std::vector<std::uint64_t>& path, std::string_view component, std::string_view pointer)
+bool edt::timeline_window_panel::add_track_of(const std::vector<std::uint64_t>& path, const std::string& component, const std::string& pointer)
+{
+	const timeline_offer offer = m_preview.targets ? m_preview.targets(m_model.clip()) : timeline_offer{};
+	const auto node = std::ranges::find(offer.nodes, path, &timeline_target_node::path);
+	if (node != offer.nodes.end()) {
+		for (const timeline_target_field& field : node->fields) {
+			if (field.component != component || field.path != pointer) continue;
+			if (!field.refused.empty()) {
+				m_refusal = field.refused;
+				return false;
+			}
+			return add_track(*node, field);
+		}
+	}
+	m_refusal = offer.refused.empty() ? "the field is gone" : offer.refused;
+	return false;
+}
+
+bool edt::timeline_window_panel::draw_animate_item(const std::vector<std::uint64_t>& path, std::string_view component, std::string_view pointer)
 {
 	refresh_model();
+	if (ImGui::IsWindowAppearing() || m_animate_generation != m_timeline.generation() + 1) {
+		m_animate_offer = m_preview.targets ? m_preview.targets(m_model.clip()) : timeline_offer{};
+		m_animate_generation = m_timeline.generation() + 1;
+	}
 	std::string refused = read_only_note();
-	const std::vector<timeline_target_node> nodes = m_preview.targets ? m_preview.targets(m_model.clip()) : std::vector<timeline_target_node>{};
-	const auto node = std::ranges::find(nodes, path, &timeline_target_node::path);
+	const auto node = std::ranges::find(m_animate_offer.nodes, path, &timeline_target_node::path);
 	const timeline_target_field* field = nullptr;
-	if (node != nodes.end()) {
-		const auto found = std::ranges::find_if(node->fields, [&](const timeline_target_field& held) { return held.component == component && held.path == pointer; });
+	if (node != m_animate_offer.nodes.end()) {
+		const auto found = std::ranges::find_if(node->fields, [&](const timeline_target_field& held) {
+			return is_component_shown_as(held.component, component) && held.path == pointer;
+		});
 		if (found != node->fields.end()) field = &*found;
 	}
 	if (refused.empty()) {
-		if (node == nodes.end()) refused = "the node is not under the object this clip animates";
+		if (!m_animate_offer.refused.empty()) refused = m_animate_offer.refused;
+		else if (node == m_animate_offer.nodes.end()) refused = "the node is not under the object this clip animates";
 		else if (!field) refused = "a timeline cannot animate this field";
 		else refused = field->refused;
 	}
-	if (ImGui::MenuItem(m_timeline.title().c_str(), nullptr, false, refused.empty())) add_track(*node, *field);
+	const bool added = ImGui::MenuItem(m_timeline.title().c_str(), nullptr, false, refused.empty())
+		&& add_track_of(path, field->component, field->path);
 	if (!refused.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", refused.c_str());
+	return added;
 }
 
 void edt::timeline_window_panel::draw_add_track(bool read_only)
@@ -234,39 +261,51 @@ void edt::timeline_window_panel::draw_add_track(bool read_only)
 	if (!m_preview.targets) return;
 	ImGui::BeginDisabled(read_only);
 	if (ImGui::Button("+ Track")) {
-		m_targets = m_preview.targets(m_model.clip());
+		m_offer = m_preview.targets(m_model.clip());
 		ImGui::OpenPopup("##add_track");
 	}
 	ImGui::EndDisabled();
 	if (!ImGui::BeginPopup("##add_track")) return;
-	if (m_targets.empty()) ImGui::TextDisabled("Select the node of the level the clip animates.");
-	for (std::size_t n = 0; n < m_targets.size(); ++n) {
-		const timeline_target_node& node = m_targets[n];
-		ImGui::PushID(static_cast<int>(n));
-		if (ImGui::BeginMenu(node.name.c_str())) {
-			// The fields come grouped by component.
-			for (std::size_t first = 0; first < node.fields.size();) {
-				std::size_t end = first;
-				while (end < node.fields.size() && node.fields[end].component == node.fields[first].component) ++end;
-				if (ImGui::BeginMenu(node.fields[first].component.c_str())) {
-					for (std::size_t i = first; i < end; ++i) {
-						const timeline_target_field& field = node.fields[i];
-						ImGui::PushID(static_cast<int>(i));
-						if (ImGui::MenuItem(field.label.c_str(), nullptr, false, field.refused.empty())) add_track(node, field);
-						if (!field.refused.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-							ImGui::SetTooltip("%s", field.refused.c_str());
-						}
-						ImGui::PopID();
-					}
-					ImGui::EndMenu();
-				}
-				first = end;
-			}
-			ImGui::EndMenu();
-		}
-		ImGui::PopID();
-	}
+	if (!m_offer.refused.empty()) ImGui::TextDisabled("%s", m_offer.refused.c_str());
+	// The first node is the root: the rest hang under it.
+	if (!m_offer.nodes.empty()) draw_target_node(0);
 	ImGui::EndPopup();
+}
+
+void edt::timeline_window_panel::draw_target_node(std::size_t at)
+{
+	const timeline_target_node& node = m_offer.nodes[at];
+	ImGui::PushID(static_cast<int>(at));
+	if (ImGui::BeginMenu(node.name.c_str())) {
+		// The fields come grouped by component.
+		for (std::size_t first = 0; first < node.fields.size();) {
+			std::size_t end = first;
+			while (end < node.fields.size() && node.fields[end].component == node.fields[first].component) ++end;
+			if (ImGui::BeginMenu(node.fields[first].component.c_str())) {
+				for (std::size_t i = first; i < end; ++i) {
+					const timeline_target_field& field = node.fields[i];
+					ImGui::PushID(static_cast<int>(i));
+					if (ImGui::MenuItem(field.label.c_str(), nullptr, false, field.refused.empty())) {
+						add_track_of(node.path, field.component, field.path);
+					}
+					if (!field.refused.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+						ImGui::SetTooltip("%s", field.refused.c_str());
+					}
+					ImGui::PopID();
+				}
+				ImGui::EndMenu();
+			}
+			first = end;
+		}
+		for (std::size_t child = at + 1; child < m_offer.nodes.size(); ++child) {
+			const std::vector<std::uint64_t>& path = m_offer.nodes[child].path;
+			if (path.size() == node.path.size() + 1 && std::equal(node.path.begin(), node.path.end(), path.begin())) {
+				draw_target_node(child);
+			}
+		}
+		ImGui::EndMenu();
+	}
+	ImGui::PopID();
 }
 
 void edt::timeline_window_panel::draw_preview_bar()
@@ -421,6 +460,11 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 			if (!expanded) continue;
 			for (const std::size_t track : group.tracks) {
 				m_rows.push_back({ track, y - origin.y + row * 0.5f });
+				if (m_reveal_track == track) {
+					ImGui::SetCursorScreenPos({ origin.x, y });
+					ImGui::SetScrollHereY();
+					m_reveal_track.reset();
+				}
 				if (!on_screen()) {
 					y += row;
 					continue;

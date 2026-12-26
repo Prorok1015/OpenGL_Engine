@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_timeline_edit.h"
+#include "edt_timeline_node_preview.h"
 #include <snk/scene/scn_timeline_desc.h>
 #include <boost/json/value.hpp>
 #include <cstdint>
@@ -38,4 +39,20 @@ namespace edt
 	// refused. Empty: no such node.
 	std::vector<timeline_target_node> timeline_targets(const editor_services& services, const std::string& world,
 		const std::vector<std::uint64_t>& path, const scn::timeline_desc& clip);
+
+	// What the window `owner` of the file `clip_file` offers: the nodes, or why there are none.
+	struct timeline_offer
+	{
+		std::vector<timeline_target_node> nodes;
+		std::string refused;
+	};
+
+	// The nodes under the one the window previews on; without a preview, under the nearest player of the clip at `selected`
+	// or above it; with nothing selected, under the node that plays it. Refused in Play and under another preview: a key
+	// would take a temporary value.
+	timeline_offer timeline_offer_of(const editor_services& services, const timeline_node_preview& preview, std::uint64_t owner,
+		const res::tag& clip_file, const std::optional<timeline_node_preview::target>& selected, const scn::timeline_desc& clip);
+
+	// Whether the Inspector's type `shown` (a desc type, or a module's component) is the catalog's `component`.
+	bool is_component_shown_as(std::string_view component, std::string_view shown);
 }
