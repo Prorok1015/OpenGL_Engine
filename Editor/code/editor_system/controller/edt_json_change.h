@@ -19,6 +19,8 @@ namespace edt
 		static json_change between(const boost::json::object& before, const boost::json::object& after);
 
 		bool empty() const { return m_steps.empty(); }
+		// The numbers, strings, bools and nulls the change keeps of both sides: what its memory grows with.
+		std::size_t held_values() const;
 		// Takes `value` to the state after the edit (`forward`) or before it. False, and `value` is partly changed, when
 		// a place the edit changed is not there any more: apply it to a copy.
 		bool apply(boost::json::object& value, bool forward) const;
