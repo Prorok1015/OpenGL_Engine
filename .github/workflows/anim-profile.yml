@@ -1,0 +1,89 @@
+name: Skeleton benchmark profile (Linux)
+
+# Branch wip/1474-anim-profile only, never merged: where the frame and the first frame of AnimSkeletonBench go (#1474).
+on:
+  push:
+    branches: [wip/1474-anim-profile]
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    name: Skeleton profile
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      OUT: ${{ github.workspace }}/prof_out
+      TEST: --run_test=AnimSkeletonBench/SkeletonSystemsOnCopiesOfA64BoneModel
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev jq valgrind
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-release
+
+      - name: Cache FetchContent (Boost)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FC_DIR }}
+          key: fc-ubuntu-latest-Release-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Configure
+        run: cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+
+      - name: Build unit_tests
+        run: cmake --build build/ci-linux-gcc-release --target unit_tests --parallel
+
+      # One run tells little on a shared runner.
+      - name: Benchmark, seven runs
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          mkdir -p "$OUT"
+          lscpu | tee "$OUT/cpu.txt"
+          for i in 1 2 3 4 5 6 7; do
+            SNK_BENCH_JSON="$OUT/bench_$i.json" ./unit_tests $TEST > "$OUT/bench_$i.log" 2>&1
+          done
+          jq -c '[.frame_ms.p50, .timeline.frame_ms.p50, .first_frame_ms.p50, .timeline.first_frame_ms.p50]' "$OUT"/bench_*.json
+
+      - name: Callgrind over the frames
+        continue-on-error: true
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          valgrind --tool=callgrind --cache-sim=yes --collect-atstart=no --toggle-collect='scn::context_set::update(*' \
+            --callgrind-out-file="$OUT/callgrind.out" ./unit_tests $TEST > "$OUT/callgrind.log" 2>&1 || tail -20 "$OUT/callgrind.log"
+          callgrind_annotate --inclusive=yes --threshold=99 "$OUT/callgrind.out" > "$OUT/inclusive.txt"
+          callgrind_annotate --threshold=95 "$OUT/callgrind.out" > "$OUT/self.txt"
+          callgrind_annotate --tree=both --inclusive=yes --threshold=90 "$OUT/callgrind.out" > "$OUT/tree.txt"
+          head -60 "$OUT/inclusive.txt" | cut -c1-260
+
+      - name: perf over the benchmark
+        continue-on-error: true
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" > /dev/null
+          sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          for i in 1 2 3 4 5 6 7 8; do
+            perf record -q -e cpu-clock -F 20000 -o "$OUT/perf_$i.data" ./unit_tests $TEST > /dev/null 2>&1
+            perf report -i "$OUT/perf_$i.data" --stdio --percent-limit 0.4 > "$OUT/perf_$i.txt" 2>/dev/null
+            rm -f "$OUT/perf_$i.data"
+          done
+          head -60 "$OUT/perf_1.txt" | cut -c1-220
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: skeleton-profile
+          path: ${{ env.OUT }}
