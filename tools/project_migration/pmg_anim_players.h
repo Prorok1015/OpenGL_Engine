@@ -35,6 +35,8 @@ namespace prj::migration::anim
 		bool types_done = false;
 		// What the scan found, before any step.
 		const scan_result& scan;
+		// True ends the work with anim::stopped. May be empty.
+		std::function<bool()> stop;
 	};
 
 	class player_planner
@@ -68,6 +70,7 @@ namespace prj::migration::anim
 		void work_out(entry& file);
 		void work_out(entry& file, unit_of_file& unit);
 		bool is_same(const std::string& name) const;
+		limits limits_of() const;
 
 		const desc_finder& m_finder;
 		planner_source m_source;

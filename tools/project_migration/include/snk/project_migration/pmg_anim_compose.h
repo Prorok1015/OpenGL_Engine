@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -21,7 +22,8 @@ namespace prj::migration::anim
 	inline constexpr std::string_view k_player_type = "timeline_player_desc";
 	inline constexpr std::string_view k_collection_type = "animation_collection_desc";
 
-	// before: as the engine of 0.3 read the files, with controllers. after: as this one does, a controller is nothing.
+	// before: as the engine of 0.3 read the files, with controllers. after: as this one does. A controller plays nothing then, but
+	// it still takes its key: a record of that key changes the dead component, whatever type the record has.
 	enum class reading { before, after };
 
 	enum class component_kind { controller, player, collection, prefab };
@@ -53,6 +55,8 @@ namespace prj::migration::anim
 		std::string path;
 		const boost::json::value* value = nullptr;
 		const boost::json::value* source = nullptr;
+		// It may mean the player of a base that was migrated before its file (reading::before).
+		bool old_file = true;
 	};
 
 	// The files a node is content of, the innermost first.
@@ -114,6 +118,29 @@ namespace prj::migration::anim
 		std::string problem;
 		// A type step still brings the file to the current format: until then its problem is k_older_format.
 		bool waits_for_step = false;
+		// The step has been through it: an old record that is still there never worked.
+		bool migrated = false;
+	};
+
+	// The scan was stopped.
+	struct stopped : std::runtime_error
+	{
+		stopped() : std::runtime_error("stopped") {}
+	};
+
+	// More nodes than the project lets one spawn make.
+	struct too_many_nodes : std::runtime_error
+	{
+		using std::runtime_error::runtime_error;
+	};
+
+	struct limits
+	{
+		// The project's prefab_limits.
+		std::size_t nesting = 16;
+		std::size_t nodes = 1'000'000;
+		// Asked now and then; true ends visit() with `stopped`. May be empty.
+		std::function<bool()> stop;
 	};
 
 	class composer
@@ -124,13 +151,13 @@ namespace prj::migration::anim
 		// A node as it ends up. `path`: the ids from the root of the file.
 		using visitor = std::function<void(const node_path& path, const node& now)>;
 
-		// `nesting`: prefabs open one inside another, the project's prefab_limits.nesting_depth.
-		composer(reading how, opener open, std::size_t nesting) : m_how(how), m_open(std::move(open)), m_nesting(nesting) {}
+		// Whether a node that is nothing but an instance of `file` need not be looked into.
+		using skipper = std::function<bool(const std::string& file, const node_path& at)>;
 
-		// Every node of a prefab_desc or world_desc object of `file` with all it instantiates. `same`: a node that is nothing but
-		// an instance of such a file is not looked into.
-		void visit(const prefab_file& file, const boost::json::object& root, const std::function<bool(const std::string& file)>& same,
-			const visitor& call);
+		composer(reading how, opener open, limits limit) : m_how(how), m_open(std::move(open)), m_limits(std::move(limit)) {}
+
+		// Every node of a prefab_desc or world_desc object of `file` with all it instantiates. Throws stopped and too_many_nodes.
+		void visit(const prefab_file& file, const boost::json::object& root, const skipper& skip, const visitor& call);
 
 		// Of the last visit(): what became of every record, and where the controllers written in its files stand.
 		const std::vector<applied_record>& records() const { return m_records; }
@@ -150,24 +177,25 @@ namespace prj::migration::anim
 
 		std::shared_ptr<const tree> tree_of(const prefab_file& file);
 		std::shared_ptr<const tree> read_tree(const prefab_file& file, const boost::json::object& root, int depth);
-		node read_node(const boost::json::object& object, bool is_root);
+		node read_node(const boost::json::object& object, bool is_root, bool old_file);
 		std::optional<component> read_component(std::string_view key, const boost::json::value& value, int depth = 0);
 		std::optional<record> read_record(const boost::json::value& value) const;
-		void read_records(const boost::json::object& object, std::vector<record>& out) const;
-		void apply_layer(node& base, const boost::json::object& layer, bool is_root);
+		void read_records(const boost::json::object& object, bool old_file, std::vector<record>& out) const;
+		void apply_layer(node& base, const boost::json::object& layer, bool is_root, bool old_file);
 		void set_component(node& at, std::string_view key, const boost::json::value& value);
 		void set_field(component& into, std::string_view name, const boost::json::value& value) const;
 
 		bool materialize(const node& from, node& out, const std::shared_ptr<const file_scope>& scope, const node_path& at);
 		void apply_records(node& root, const std::vector<record>& records, const std::shared_ptr<const file_scope>& scope, const node_path& at);
 		void apply_set(node& on, const record& one, applied_record& result);
-		void add_or_merge(std::vector<node>& siblings, const boost::json::object& value, const std::shared_ptr<const file_scope>& scope);
+		void add_or_merge(std::vector<node>& siblings, const boost::json::object& value, bool old_file, const std::shared_ptr<const file_scope>& scope);
 		void walk(const node& raw, const node_path& at, const std::shared_ptr<const file_scope>& scope,
-			const std::function<bool(const std::string& file)>& same, const visitor& call);
+			const skipper& skip, const visitor& call);
 
 		reading m_how;
 		opener m_open;
-		std::size_t m_nesting;
+		limits m_limits;
+		std::size_t m_nodes = 0;
 		std::map<std::string, std::shared_ptr<const tree>> m_trees;
 		std::vector<std::string> m_reading;
 		std::vector<applied_record> m_records;
@@ -189,6 +217,8 @@ namespace prj::migration::anim
 		bool any = false;
 		// The first clip in a loop, without a player of its own.
 		bool automatic = false;
+		// Its controller names a clip that is not there: it stood still.
+		bool stood = false;
 		// It has a player, and a controller nobody reads beside it.
 		bool both = false;
 		// Under which key its player is.
@@ -205,7 +235,7 @@ namespace prj::migration::anim
 		std::string text() const;
 	};
 
-	played played_by(const node& now);
+	played played_by(const node& now, reading how);
 
 	// The clip `name` of a model, or its first one (an empty name); null with `problem` when it cannot play.
 	boost::json::value clip_named(const std::vector<clip_entry>& clips, std::string_view name, std::string& problem);

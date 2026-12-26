@@ -194,23 +194,33 @@ namespace
 		return key == k_controller_type ? k_player_type : key;
 	}
 
-	// Whether what a file says nothing about was put there with the engine that has no controllers: it never played otherwise. Only
-	// after the step ran in the project: the new editor may save a level of 0.3 before that, and its models did play. Then a world
-	// that is still of 0.3 (from another branch) shows it by its version; a prefab shows nothing.
-	enum class origin { old, made_now, prefab_made_after };
+	bool step_ran(const scan_result& scan)
+	{
+		const std::vector<std::string>& ran = scan.manifest.applied_steps;
+		return std::ranges::find(ran, "engine.anim_clips") != ran.end();
+	}
 
-	origin origin_of(const scan_result& scan, const std::string& path, std::string_view unit)
+	// Whether the step has been through the file, or the file came after it: what it does not say was never otherwise. Not before
+	// the step ran in the project: the new editor may save a level of 0.3 before that, and its models did play. A world that is
+	// still of 0.3 later (from another branch) shows it by its version; a prefab shows nothing.
+	bool is_migrated(const scan_result& scan, const std::string& path, std::string_view unit)
 	{
 		// The step 5 -> 6 of world_desc came with the end of the controllers (#1474).
 		constexpr int first_world_without_controllers = 6;
-		const std::vector<std::string>& ran = scan.manifest.applied_steps;
+		if (!step_ran(scan)) return false;
 		const scanned_file* file = scan.find(path);
-		if (!file || std::ranges::find(ran, "engine.anim_clips") == ran.end()) return origin::old;
+		if (!file) return true;
 		const auto object = std::ranges::find(file->objects, unit, &typed_object::pointer);
-		if (object != file->objects.end() && object->type == "world_desc") {
-			return object->version >= first_world_without_controllers ? origin::made_now : origin::old;
-		}
-		return origin::prefab_made_after;
+		return object == file->objects.end() || object->type != "world_desc" || object->version >= first_world_without_controllers;
+	}
+
+	// The clip an old record asks for, "" for none.
+	std::string_view clip_asked(const json::object& record)
+	{
+		const json::value* value = record.if_contains("value");
+		if (!value) return {};
+		if (text_in(record, "path") == "/default_animation") return value->is_string() ? std::string_view{ value->as_string() } : std::string_view{};
+		return value->is_object() ? text_in(value->as_object(), "default_animation") : std::string_view{};
 	}
 }
 
@@ -225,9 +235,15 @@ struct player_planner::unit_of_file
 
 player_planner::player_planner(const desc_finder& finder, planner_source source)
 	: m_finder(finder), m_source(std::move(source)),
-	  m_before(reading::before, [this](const json::value& reference) -> const prefab_file& { return open(reference).before; }, m_source.scan.manifest.prefab_nesting),
-	  m_after(reading::after, [this](const json::value& reference) -> const prefab_file& { return open(reference).after; }, m_source.scan.manifest.prefab_nesting)
+	  m_before(reading::before, [this](const json::value& reference) -> const prefab_file& { return open(reference).before; }, limits_of()),
+	  m_after(reading::after, [this](const json::value& reference) -> const prefab_file& { return open(reference).after; }, limits_of())
 {
+}
+
+limits player_planner::limits_of() const
+{
+	const prj::prefab_spawn_limits& set = m_source.scan.manifest.prefab_limits;
+	return { set.nesting_depth, set.nodes_per_spawn, m_source.stop };
 }
 
 player_planner::entry& player_planner::open(const json::value& reference)
@@ -282,6 +298,7 @@ player_planner::entry& player_planner::open_tag(const res::tag& tag)
 			out.before.problem = std::format("{} cannot be read: {}", journal_path_text(tag.view()), journal_path_text(e.what()));
 		}
 	}
+	out.before.migrated = is_migrated(m_source.scan, out.path, {});
 	if (!out.before.root && out.before.problem.empty()) out.before.problem = std::format("{} is no JSON object", journal_path_text(tag.view()));
 	out.after = out.before;
 	return out;
@@ -309,6 +326,7 @@ const players_plan& player_planner::plan(const std::string& path)
 		} catch (const std::exception& e) {
 			made->before.problem = journal_path_text(e.what());
 		}
+		made->before.migrated = is_migrated(m_source.scan, path, {});
 		made->after = made->before;
 	}
 	entry& file = *made;
@@ -348,7 +366,16 @@ void player_planner::work_out(entry& file)
 	file.same = true;
 	for (const unit_place& place : index.units) {
 		unit_of_file unit{ index, place };
-		work_out(file, unit);
+		try {
+			work_out(file, unit);
+		} catch (const too_many_nodes& e) {
+			file.plan = {};
+			file.plan.left.push_back(std::format("its animation is not migrated: {}", e.what()));
+			file.edited = nullptr;
+			file.after.root = file.before.root;
+			file.same = true;
+			break;
+		}
 		file.same = file.same && unit.same;
 		file.plan.later = file.plan.later || unit.later;
 	}
@@ -360,21 +387,29 @@ void player_planner::work_out(entry& file)
 void player_planner::work_out(entry& file, unit_of_file& unit)
 {
 	const file_index& index = unit.index;
-	const auto same = [this](const std::string& name) { return is_same(name); };
+	// Models one of the two readings has and the other passed by.
+	std::set<node_path> opened;
+	const auto skip = [this, &opened](const std::string& name, const node_path& at) {
+		if (!is_same(name)) return false;
+		const auto below = opened.lower_bound(at);
+		return below == opened.end() || below->size() < at.size() || !std::equal(at.begin(), at.end(), below->begin());
+	};
+	prefab_file as_before = file.before;
+	as_before.migrated = is_migrated(m_source.scan, file.path, unit.place.pointer);
 	const auto place_of = [&index](const json::value* source) -> const place* {
 		const auto found = index.places.find(source);
 		return found == index.places.end() ? nullptr : &found->second;
 	};
 	using models = std::map<node_path, played>;
-	const auto look = [&](composer& with, const prefab_file& as, const json::object& root) {
+	const auto look = [&](composer& with, reading how, const prefab_file& as, const json::object& root) {
 		models out;
-		with.visit(as, root, same, [&out](const node_path& path, const node& now) {
-			played one = played_by(now);
+		with.visit(as, root, skip, [&out, how](const node_path& path, const node& now) {
+			played one = played_by(now, how);
 			if (one.any || !one.problem.empty()) out.emplace(path, std::move(one));
 		});
 		return out;
 	};
-	const models before = look(m_before, file.before, *unit.place.root);
+	models before = look(m_before, reading::before, as_before, *unit.place.root);
 	const std::vector<applied_record> records = m_before.records();
 	const std::map<const json::value*, node_path> controllers = m_before.controllers();
 	const std::map<const json::value*, bool> taken_away = m_before.taken_away();
@@ -384,7 +419,7 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 		return unit.place.pointer.empty() ? file.edited->as_object() : file.edited->at_pointer(unit.place.pointer).as_object();
 	};
 	const auto look_after = [&] {
-		return file.edited ? look(m_after, file.after, unit_after()) : look(m_after, file.after, *unit.place.root);
+		return look(m_after, reading::after, file.after, file.edited ? unit_after() : *unit.place.root);
 	};
 	const played none;
 	const auto model_at = [&none](const models& all, const node_path& path) -> const played& {
@@ -449,7 +484,8 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 			components[player_key(held)] = whole_player(clip, player);
 			file.plan.notes.push_back(std::format("the animation controller at {} is a timeline_player_desc now", at->pointer));
 		}
-		// The records.
+		// The records. What takes a component away finds the player only where the controller became one.
+		std::vector<std::string> removals;
 		std::set<const json::value*> reached;
 		for (const applied_record& one : records) reached.insert(one.source);
 		for (const json::value* source : index.controller_records) {
@@ -469,7 +505,11 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 			if (one.result == record_result::no_component || one.result == record_result::no_node) {
 				if (!named_so) continue;
 				const std::string& problem = one.problem.empty() ? model_at(before, one.at).problem : one.problem;
-				const std::string why = !problem.empty() ? problem : one.result == record_result::no_node ? "its node is not there"
+				std::string no_clip;
+				const std::string_view asked = clip_asked(record);
+				const std::vector<clip_entry>& clips = model_at(before, one.at).clips;
+				if (!asked.empty() && !clips.empty()) clip_named(clips, asked, no_clip);
+				const std::string why = !problem.empty() ? problem : !no_clip.empty() ? no_clip : one.result == record_result::no_node ? "its node is not there"
 					: "there is no animation controller on the node it is for, so it did nothing before either";
 				leave(*at, record_left(at->pointer, why), problem);
 				continue;
@@ -504,7 +544,10 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 				continue;
 			}
 			changed["component"] = json::string(player_key(text_in(record, "component")));
-			if (one.result == record_result::removed) continue;
+			if (one.result == record_result::removed) {
+				if (named_so) removals.push_back(at->pointer);
+				continue;
+			}
 			if (changed.contains("version")) changed["version"] = 1;
 			if (path.empty()) {
 				changed["value"] = std::move(fields);
@@ -524,8 +567,16 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 			components[k_player_type] = nullptr;
 			renamed.push_back(std::string(parent_of(at->pointer)));
 		}
-		if (!renamed.empty()) {
+		if (!renamed.empty() || !removals.empty()) {
 			look_after();
+			std::set<const json::value*> idle;
+			for (const applied_record& one : m_after.records()) {
+				if (one.result == record_result::no_component) idle.insert(one.source);
+			}
+			for (const std::string& pointer : removals) {
+				json::value& record = file.edited->at_pointer(pointer);
+				if (idle.contains(&record)) record.as_object()["component"] = json::string(k_controller_type);
+			}
 			for (const std::string& pointer : renamed) {
 				json::object& components = file.edited->at_pointer(pointer).as_object();
 				const auto done = m_after.taken_away().find(components.if_contains(k_player_type));
@@ -537,23 +588,36 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 	}
 
 	models after = look_after();
-	const auto differs = [&](const node_path& path, const played& was) {
-		return was.any && was.problem.empty() && !was.both && !model_at(after, path).same_as(was);
-	};
+	for (const auto& [path, now] : after) {
+		if (!before.contains(path)) opened.insert(path);
+	}
+	for (const auto& [path, was] : before) {
+		if (!after.contains(path)) opened.insert(path);
+	}
+	if (!opened.empty()) {
+		before = look(m_before, reading::before, as_before, *unit.place.root);
+		after = look_after();
+	}
 	// The models this file says something about.
 	std::set<node_path> told;
 	for (const auto& [source, path] : controllers) {
 		if (place_of(source)) told.insert(path);
 	}
 	for (const applied_record& one : records) {
-		if (one.result != record_result::other && place_of(one.source)) told.insert(one.at);
+		const bool did_nothing = one.result == record_result::other || one.result == record_result::no_component || one.result == record_result::no_node;
+		if (!did_nothing && place_of(one.source)) told.insert(one.at);
 	}
-	const origin made = origin_of(m_source.scan, file.path, unit.place.pointer);
-	if (file.edited) {
+	const auto differs = [&](const node_path& path, const played& was) {
+		return was.any && was.problem.empty() && !was.both && !model_at(after, path).same_as(was);
+	};
+	const bool is_world = text_in(*unit.place.root, "__type") == "world_desc";
+	// A prefab says it with a component of the node, so what is put over the prefab still comes over it; a level with a record,
+	// as the Inspector does. Where the component is not enough (a record of the base comes over it), the second turn adds one.
+	for (int turn = 0; file.edited && turn < (is_world ? 1 : 2); ++turn) {
 		std::set<std::string> thinned;
 		bool fixed = false;
 		for (const auto& [path, was] : before) {
-			if (!differs(path, was) || (made != origin::old && !told.contains(path))) continue;
+			if (!differs(path, was) || (as_before.migrated && !told.contains(path))) continue;
 			// The nodes of the path this file spells out.
 			struct raw_node
 			{
@@ -600,11 +664,21 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 				if (refers(chain[i])) holder = i;
 			}
 			json::object player = whole_player(was.clip, was.fields);
-			if (!holder && chain.size() == path.size() + 1) {
+			const bool spelled_out = chain.size() == path.size() + 1;
+			if (spelled_out && (!holder || (!is_world && turn == 0))) {
 				json::object& node = *chain.back().object;
+				if (json::array* list = holder ? records_of(chain[*holder]) : nullptr) {
+					for (json::value& one : *list) {
+						if (!is_ours(one, *holder)) continue;
+						one = nullptr;
+						thinned.insert(chain[*holder].pointer + "/overrides");
+					}
+				}
 				if (!node.contains("components") || !node.at("components").is_object()) node["components"] = json::object{};
 				node.at("components").as_object()[key] = std::move(player);
 				fixed = true;
+				file.plan.notes.push_back(std::format("the node at {} has a whole timeline_player_desc of its own now: its prefab gives it none with its values",
+					chain.back().pointer.empty() ? "the root" : chain.back().pointer));
 				continue;
 			}
 			const std::size_t at = holder.value_or(chain.size() - 1);
@@ -634,7 +708,10 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 			json::array& all = file.edited->at_pointer(*list).as_array();
 			all.erase(std::remove_if(all.begin(), all.end(), [](const json::value& record) { return record.is_null(); }), all.end());
 		}
-		if (fixed) after = look_after();
+		if (!fixed) break;
+		after = look_after();
+	}
+	if (file.edited) {
 		for (const left_component& one : left_components) {
 			std::string text = std::format("the animation controller at {} is not migrated: {}. ", one.at->pointer, one.why);
 			if (model_at(after, one.path).automatic) text += "The model plays its first clip in a loop now. ";
@@ -642,12 +719,44 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 		}
 		for (auto& [order, text] : left) file.plan.left.push_back(std::move(text));
 	}
+	// Said once a file: a level may hold thousands of one model.
+	struct counted
+	{
+		std::size_t count = 0;
+		std::string first;
+
+		void add(const node_path& path)
+		{
+			if (count++ == 0) first = path_text(path);
+		}
+	};
+	counted stood;
+	counted later;
 	for (const auto& [path, was] : before) {
 		if (waits(was.problem)) unit.later = unit.later || file.migrates;
+		const played& now = model_at(after, path);
+		if (was.stood && now.automatic && !told.contains(path)) {
+			// A file of the project names its own controller.
+			if (file.edited) stood.add(path);
+			else unit.same = false;
+		}
 		if (!differs(path, was)) continue;
 		unit.same = false;
-		if (file.edited && (made != origin::made_now || told.contains(path))) {
-			file.plan.left.push_back(std::format("the model at {} played {} and plays {} now. {}", path_text(path), was.text(), model_at(after, path).text(), k_advice));
-		}
+		if (!file.edited) continue;
+		if (as_before.migrated && !told.contains(path)) later.add(path);
+		else file.plan.left.push_back(std::format("the model at {} played {} and plays {} now. {}", path_text(path), was.text(), now.text(), k_advice));
+	}
+	for (const auto& [path, now] : after) {
+		if (before.contains(path) || !now.any || !now.problem.empty()) continue;
+		unit.same = false;
+		if (file.edited) file.plan.left.push_back(std::format("the model at {} played nothing and plays {} now", path_text(path), now.text()));
+	}
+	if (stood.count > 0) {
+		file.plan.left.push_back(std::format("{} model(s) stood still, as their prefab names a clip that is not there, and play their first clip now; the first is at {}",
+			stood.count, stood.first));
+	}
+	if (later.count > 0) {
+		file.plan.left.push_back(std::format("{} model(s) play without the animation controller of their prefab, which no engine reads now; the first is at {}. {}",
+			later.count, later.first, k_advice));
 	}
 }

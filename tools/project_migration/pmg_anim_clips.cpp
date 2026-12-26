@@ -404,7 +404,7 @@ void prj::migration::anim_clips_apply(project_step_context& context)
 	}
 	const desc_finder finder(context.assets, [&context](const std::string& path) { return context.files.read(path); });
 	anim::player_planner planner(finder, { [&context](const std::string& path) { return parsed(context, path); },
-		[&migrated](const std::string& path) { return migrated.contains(path); }, true, context.scan });
+		[&migrated](const std::string& path) { return migrated.contains(path); }, true, context.scan, {} });
 	// Every plan stands on the files as they were: none is written before all are made.
 	std::map<std::string, anim::players_plan> plans;
 	for (const std::string& path : migrated) {

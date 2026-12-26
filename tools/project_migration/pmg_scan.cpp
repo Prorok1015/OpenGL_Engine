@@ -575,7 +575,7 @@ namespace
 			return state;
 		}
 		state.format_version = parsed.data->format_version;
-		state.prefab_nesting = parsed.prefab_limits.nesting_depth;
+		state.prefab_limits = parsed.prefab_limits;
 		state.engine_version = prj::to_string(parsed.data->engine);
 		state.engine = prj::compare_engine_versions(parsed.data->engine, prj::current_engine_version());
 		if (*state.engine == prj::version_match::project_newer) {
@@ -803,8 +803,9 @@ namespace
 	}
 
 	// scanned_file::inline_clips and clips_left: over the whole project, as an instance names a clip of its prefab's file.
+	// Throws anim::stopped.
 	void mark_anim_clips(prj::migration::scan_result& result, const fs::path& project, const prj::migration::project_assets& assets,
-		const reference_texts& models)
+		const reference_texts& models, const std::function<bool()>& stop)
 	{
 		if (models.empty()) return;
 		const auto read = [&project](const std::string& file) {
@@ -828,7 +829,7 @@ namespace
 			return made;
 		};
 		prj::migration::anim::player_planner planner(finder, { [&prepare](const std::string& path) { return prepare(path)->root; },
-			[&migrates](const std::string& path) { return migrates.contains(path); }, false, result });
+			[&migrates](const std::string& path) { return migrates.contains(path); }, false, result, stop });
 		for (prj::migration::scanned_file& file : result.files) {
 			if (file.kind != file_class::current && file.kind != file_class::outdated) continue;
 			if (!models.contains(file.path)) continue;
@@ -1048,7 +1049,12 @@ prj::migration::scan_result prj::migration::scan_project(const fs::path& root, c
 	}
 	count_reference_fixes(result, types, assets, texts, options);
 	mark_material_stages(result, project, assets, materials);
-	mark_anim_clips(result, project, assets, models);
+	try {
+		mark_anim_clips(result, project, assets, models, options.stop);
+	} catch (const anim::stopped&) {
+		result.incomplete = true;
+		return result;
+	}
 	result.read_only_resources = assets.read_only_resources();
 	std::ranges::sort(result.read_only_resources, {}, [](const read_only_resource& file) {
 		return std::pair{ fs_paths::generic_utf8_of(file.layer), file.path };

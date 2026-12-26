@@ -952,14 +952,14 @@ std::string robot(std::string_view controller, std::string_view key = "animation
 }
 
 // As `robot`, but its clips are files already, as in a library that was migrated in part.
-std::string guard(std::string_view controller)
+std::string guard(std::string_view controller, std::string_view key = "animation_controller_desc")
 {
 	json::value prefab = json::parse(R"({"__type":"prefab_desc","__version":5,"components":{"animation_collection_desc":{
 		"__type":"animation_collection_desc","__version":2,"clips":[{"name":"Idle","timeline":"res://library/guard.Idle.anim.desc"},
 		{"name":"Run","timeline":"res://library/guard.Run.anim.desc"}]}}})");
 	json::object fields = json::parse(controller).as_object();
 	fields["__type"] = "animation_controller_desc";
-	prefab.at("components").as_object()["animation_controller_desc"] = std::move(fields);
+	prefab.at("components").as_object()[key] = std::move(fields);
 	return json::serialize(prefab);
 }
 
@@ -1037,6 +1037,17 @@ std::vector<project_case> project_cases()
 		{ { { 0xc0 }, "Run", 2.0 } } });
 	out.push_back({ "a controller taken away in the level", { { model, robot(run_slow) },
 		{ level, world_of(of_robot, { R"({"target":[],"op":"remove","component":"animation_controller_desc"})" }) } }, {}, { { { 0xc0 }, "Idle" } } });
+	auto own_key = library("{}");
+	own_key["library/guard.prefab.desc"] = guard(R"({"default_animation":"Run","loop":false})", "controller");
+	out.push_back({ "a key that is not the type, of a model that is not written", { { level, world_of(of_guard,
+		{ "", changes_controller(R"({"speed":2.0})", "controller"), changes_controller(R"({"__type":"animation_controller_desc","speed":2.0})", "controller") }) } }, own_key,
+		{ { { 0xc0 }, "Run", 1.0, false }, { { 0xc1 }, "Run", 2.0, false }, { { 0xc2 }, "Run", 2.0, false } } });
+	out.push_back({ "the controller of a model that is not written, taken away", { { level, world_of(of_guard,
+		{ R"({"target":[],"op":"remove","component":"animation_controller_desc"})", "" }) } }, library(run_slow),
+		{ { { 0xc0 }, "Idle" }, { { 0xc1 }, "Run", 0.5 } } });
+	out.push_back({ "a field of a nested model whose prefab gets a player of its own", { { "res/@mid/squad.prefab.desc", holder_of(of_guard) },
+		{ level, world_of("res://@mid/squad.prefab.desc", { at_first("/default_animation", R"("Idle")"), at_first("", R"({"speed":2.0})") }) } }, library(run_slow),
+		{ { { 0xc0, 0xd1 }, "Run", 0.5 }, { { 0xc1, 0xd1 }, "Idle", 2.0 } }, "it did nothing before either" });
 	return out;
 }
 
@@ -1127,13 +1138,14 @@ components_by_node composed_by_migration(case_project& project, std::string_view
 		return file;
 	};
 	components_by_node out;
-	pmg::anim::composer composer(how, open, 16);
+	pmg::anim::composer composer(how, open, {});
 	const pmg::anim::prefab_file& file = open(json::value("res://" + std::string(level.substr(4))));
 	BOOST_REQUIRE(file.root);
-	composer.visit(file, *file.root, {}, [&out](const pmg::anim::node_path& path, const pmg::anim::node& now) {
+	composer.visit(file, *file.root, {}, [&out, how](const pmg::anim::node_path& path, const pmg::anim::node& now) {
 		BOOST_TEST(now.problem.empty(), now.problem);
 		for (const pmg::anim::component& one : now.components) {
-			if (one.kind != pmg::anim::component_kind::controller && one.kind != pmg::anim::component_kind::player) continue;
+			const bool controller = one.kind == pmg::anim::component_kind::controller && how == pmg::anim::reading::before;
+			if (!controller && one.kind != pmg::anim::component_kind::player) continue;
 			out[path][one.key] = in_player_words(one.fields, false);
 		}
 	});
@@ -1186,6 +1198,7 @@ BOOST_AUTO_TEST_CASE(EveryModel_PlaysAfterTheMigration_WhatItPlayedBefore)
 				const pmg::migration_report report = project.migrate();
 				if (!one.named.empty()) BOOST_TEST(any_note(report, one.named));
 				BOOST_TEST(!any_note(report, " and plays "));
+				// The migration of its own result changes nothing, and what the first one left stays named.
 				BOOST_TEST(!project.planned(project.plan()));
 				const clips_fixture::played_world world(project, with_order(std::string(k_level), order));
 				for (const old_play& was : one.plays) {
@@ -1213,9 +1226,10 @@ BOOST_AUTO_TEST_CASE(ANewInstanceOfAModelThatKeepsItsController_IsNoReasonToMigr
 	write_text(project.at("res/models/later.prefab.desc"), holder_of("res://library/guard.prefab.desc"));
 	const pmg::migration_plan again = project.plan();
 	BOOST_TEST(!project.planned(again));
-	BOOST_TEST(again.scan.find("res/levels/later.desc")->clips_left.empty());
-	const std::string& named = again.scan.find("res/models/later.prefab.desc")->clips_left;
-	BOOST_TEST(named.find(" and plays ") != std::string::npos, named);
+	for (const std::string_view path : { "res/levels/later.desc", "res/models/later.prefab.desc" }) {
+		const std::string& named = again.scan.find(path)->clips_left;
+		BOOST_TEST(named.find("1 model(s) play without the animation controller of their prefab") != std::string::npos, named);
+	}
 }
 
 // The new editor saves a world as version 6 whether the project was migrated or not.
@@ -1231,6 +1245,19 @@ BOOST_AUTO_TEST_CASE(ALevelSavedBeforeTheMigration_KeepsWhatItsModelsPlayed)
 	BOOST_TEST(world.player(0xc0).clip.string().ends_with(".Run.anim.desc"));
 	BOOST_TEST((world.player(0xc0).wrap == scn::timeline_player_wrap::once));
 	BOOST_TEST(!project.planned(project.plan()));
+}
+
+// It stood: the clip it was to start with is not there. The engine now starts the first one.
+BOOST_AUTO_TEST_CASE(AModelOfALibraryThatStoodStill_IsNamed)
+{
+	project_case one{ "a library with a clip that is gone", { { std::string(k_level), world_of("res://library/guard.prefab.desc", { "", "" }) },
+		{ "res/models/robot.prefab.desc", robot("{}") } }, {}, {} };
+	one.library.emplace("library/guard.prefab.desc", guard(R"({"default_animation":"Jump"})"));
+	case_project project(one, "a");
+	const pmg::migration_plan planned_now = project.plan();
+	const std::string& named = planned_now.scan.find("res/alevels/level.desc")->clips_left;
+	BOOST_TEST(named.find("2 model(s) stood still") != std::string::npos, named);
+	BOOST_TEST(!planned_now.scan.find("res/alevels/level.desc")->inline_clips);
 }
 
 // What the scan costs when a project is opened: the times go to the log (category "bench").

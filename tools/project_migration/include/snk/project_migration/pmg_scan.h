@@ -120,8 +120,8 @@ namespace prj::migration
 		// What the last migration wrote (EPIC-58 2): the engine it ran with and every project step that ever ran.
 		std::string migrated_with;
 		std::vector<std::string> applied_steps;
-		// Its "prefab_limits.nesting_depth", the default without one.
-		std::size_t prefab_nesting = prj::prefab_spawn_limits{}.nesting_depth;
+		// Its "prefab_limits", the defaults without them.
+		prj::prefab_spawn_limits prefab_limits;
 	};
 
 	struct scan_options

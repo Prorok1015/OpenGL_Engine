@@ -179,7 +179,7 @@ std::optional<component> composer::read_component(std::string_view key, const js
 			out.kind = component_kind::controller;
 			out.fields = default_fields(out.kind);
 			out.problem = "it is a reference to another file";
-			return m_how == reading::before ? std::optional{ std::move(out) } : std::nullopt;
+			return out;
 		}
 		const prefab_file& file = m_open(value);
 		const std::string_view type = file.root ? text_in(*file.root, "__type") : std::string_view{};
@@ -189,7 +189,6 @@ std::optional<component> composer::read_component(std::string_view key, const js
 			return out;
 		}
 		if (type == k_controller_type) {
-			if (m_how == reading::after) return std::nullopt;
 			out.kind = component_kind::controller;
 			out.fields = default_fields(out.kind);
 			out.problem = "it is a reference to another file";
@@ -228,7 +227,6 @@ std::optional<component> composer::read_component(std::string_view key, const js
 		}
 	} else if (type == k_controller_type || type == k_player_type) {
 		out.kind = type == k_controller_type ? component_kind::controller : component_kind::player;
-		if (out.kind == component_kind::controller && m_how == reading::after) return std::nullopt;
 		out.fields = default_fields(out.kind);
 		if (parent) out.problem = "it takes its fields from another file";
 	} else {
@@ -267,14 +265,17 @@ std::optional<record> composer::read_record(const json::value& value) const
 	return out;
 }
 
-void composer::read_records(const json::object& object, std::vector<record>& out) const
+void composer::read_records(const json::object& object, bool old_file, std::vector<record>& out) const
 {
 	const json::value* list = object.if_contains("overrides");
 	if (!list || !list->is_array()) return;
 	for (const json::value& element : list->as_array()) {
 		// A level is mostly moves of its instances; none of them changes what a model plays.
 		if (const json::object* one = element.if_object(); one && text_in(*one, "component") == "transform") continue;
-		if (std::optional<record> one = read_record(element)) out.push_back(std::move(*one));
+		if (std::optional<record> one = read_record(element)) {
+			one->old_file = old_file;
+			out.push_back(std::move(*one));
+		}
 	}
 }
 
@@ -284,7 +285,7 @@ void composer::set_component(node& at, std::string_view key, const json::value& 
 	else erase_key(at.components, key);
 }
 
-node composer::read_node(const json::object& object, bool is_root)
+node composer::read_node(const json::object& object, bool is_root, bool old_file)
 {
 	node out;
 	if (!is_root) out.name = text_in(object, "name");
@@ -292,18 +293,18 @@ node composer::read_node(const json::object& object, bool is_root)
 	if (const json::value* components = object.if_contains("components"); components && components->is_object()) {
 		for (const auto& member : components->as_object()) set_component(out, member.key(), member.value());
 	}
-	read_records(object, out.records);
+	read_records(object, old_file, out.records);
 	if (const json::value* children = object.if_contains("children"); children && children->is_array()) {
 		out.children.reserve(children->as_array().size());
 		for (const json::value& child : children->as_array()) {
-			if (child.is_object()) out.children.push_back(read_node(child.as_object(), false));
+			if (child.is_object()) out.children.push_back(read_node(child.as_object(), false, old_file));
 		}
 	}
 	return out;
 }
 
 // One layer over the base (format v2): what it names changes, the rest stays the base's.
-void composer::apply_layer(node& base, const json::object& layer, bool is_root)
+void composer::apply_layer(node& base, const json::object& layer, bool is_root, bool old_file)
 {
 	if (!is_root && layer.contains("name")) base.name = text_in(layer, "name");
 	if (const json::value* components = layer.if_contains("components"); components && components->is_object()) {
@@ -314,12 +315,12 @@ void composer::apply_layer(node& base, const json::object& layer, bool is_root)
 				continue;
 			}
 			// A base that has its player already lost it here under the old name.
-			const bool of_controller = m_how == reading::before && key == k_controller_type;
+			const bool of_controller = m_how == reading::before && old_file && key == k_controller_type;
 			const bool had = erase_key(base.components, key) || (of_controller && erase_key(base.components, k_player_type));
 			if (key == k_controller_type || key == k_player_type) m_taken_away[&member.value()] = had;
 		}
 	}
-	read_records(layer, base.records);
+	read_records(layer, old_file, base.records);
 	const json::value* children = layer.if_contains("children");
 	if (!children || !children->is_array()) return;
 	for (const json::value& element : children->as_array()) {
@@ -334,9 +335,9 @@ void composer::apply_layer(node& base, const json::object& layer, bool is_root)
 		if (flag("__remove")) {
 			if (found != base.children.end()) base.children.erase(found);
 		} else if (flag("__new")) {
-			if (found == base.children.end()) base.children.push_back(read_node(*entry, false));
+			if (found == base.children.end()) base.children.push_back(read_node(*entry, false, old_file));
 		} else if (found != base.children.end()) {
-			apply_layer(*found, *entry, false);
+			apply_layer(*found, *entry, false, old_file);
 		}
 	}
 }
@@ -350,7 +351,7 @@ std::shared_ptr<const composer::tree> composer::read_tree(const prefab_file& fil
 	}
 	const json::value* parent = root.if_contains("__parent");
 	if (!parent) {
-		out->root = read_node(root, true);
+		out->root = read_node(root, true, !file.migrated);
 		finish_ids(out->root);
 		return out;
 	}
@@ -370,11 +371,11 @@ std::shared_ptr<const composer::tree> composer::read_tree(const prefab_file& fil
 	}
 	out->root = below->root;
 	if (root.contains("__layer")) {
-		apply_layer(out->root, root, true);
+		apply_layer(out->root, root, true, !file.migrated);
 		finish_ids(out->root);
 		return out;
 	}
-	node over = read_node(root, true);
+	node over = read_node(root, true, !file.migrated);
 	const std::uint64_t own_id = over.id;
 	finish_ids(over);
 	if (own_id != desc::invalid_node_id) out->root.id = own_id;
@@ -405,7 +406,7 @@ void composer::apply_set(node& on, const record& one, applied_record& result)
 	const auto named = [&on](std::string_view key) { return std::ranges::find(on.components, key, &component::key); };
 	auto at = named(one.component);
 	// A base that was migrated before this file has a player where the record expects a controller.
-	if (at == on.components.end() && m_how == reading::before && one.component == k_controller_type) at = named(k_player_type);
+	if (at == on.components.end() && m_how == reading::before && one.old_file && one.component == k_controller_type) at = named(k_player_type);
 	if (at == on.components.end()) {
 		result.result = record_result::no_component;
 		if (!one.path.empty() || (!one.value->is_object() && !one.value->is_string())) return;
@@ -454,9 +455,9 @@ void composer::apply_set(node& on, const record& one, applied_record& result)
 }
 
 // Overlays a node that is there: only what the JSON spells out changes.
-void composer::add_or_merge(std::vector<node>& siblings, const json::object& value, const std::shared_ptr<const file_scope>& scope)
+void composer::add_or_merge(std::vector<node>& siblings, const json::object& value, bool old_file, const std::shared_ptr<const file_scope>& scope)
 {
-	node read = read_node(value, false);
+	node read = read_node(value, false, old_file);
 	const auto there = read.id == desc::invalid_node_id ? siblings.end() : std::ranges::find(siblings, read.id, &node::id);
 	if (there == siblings.end()) {
 		read.inside = scope;
@@ -478,7 +479,7 @@ void composer::add_or_merge(std::vector<node>& siblings, const json::object& val
 	std::ranges::move(read.records, std::back_inserter(there->records));
 	if (const json::value* children = value.if_contains("children"); children && children->is_array()) {
 		for (const json::value& child : children->as_array()) {
-			if (child.is_object()) add_or_merge(there->children, child.as_object(), scope);
+			if (child.is_object()) add_or_merge(there->children, child.as_object(), old_file, scope);
 		}
 	}
 }
@@ -517,7 +518,7 @@ void composer::apply_records(node& root, const std::vector<record>& records, con
 		}
 		switch (one.op) {
 		case record_op::add_node:
-			add_or_merge(on->children, one.value->as_object(), scope);
+			add_or_merge(on->children, one.value->as_object(), one.old_file, scope);
 			break;
 		case record_op::remove:
 			if (one.component.empty()) {
@@ -525,7 +526,7 @@ void composer::apply_records(node& root, const std::vector<record>& records, con
 			} else {
 				result.result = record_result::no_component;
 				const component* held = on->find(one.component);
-				if (!held && m_how == reading::before && one.component == k_controller_type) held = on->find(k_player_type);
+				if (!held && m_how == reading::before && one.old_file && one.component == k_controller_type) held = on->find(k_player_type);
 				if (held && one.path.empty()) {
 					result.result = plays(*held) ? record_result::removed : record_result::other;
 					result.kind = held->kind;
@@ -559,8 +560,8 @@ bool composer::materialize(const node& from, node& out, const std::shared_ptr<co
 		problem.clear();
 		if (scope_has(scope, file.name)) {
 			problem = std::format("{} is inside itself", file.name);
-		} else if (scope->depth >= m_nesting) {
-			problem = std::format("prefabs are nested deeper than {} there (project setting prefab_limits.nesting_depth)", m_nesting);
+		} else if (scope->depth >= m_limits.nesting) {
+			problem = std::format("prefabs are nested deeper than {} there (project setting prefab_limits.nesting_depth)", m_limits.nesting);
 		} else {
 			made_from = tree_of(file);
 			file_name = file.name;
@@ -594,14 +595,18 @@ bool composer::materialize(const node& from, node& out, const std::shared_ptr<co
 }
 
 void composer::walk(const node& raw, const node_path& at, const std::shared_ptr<const file_scope>& scope,
-	const std::function<bool(const std::string& file)>& same, const visitor& call)
+	const skipper& skip, const visitor& call)
 {
+	if (++m_nodes > m_limits.nodes) {
+		throw too_many_nodes(std::format("it makes more than {} nodes (project setting prefab_limits.nodes_per_spawn)", m_limits.nodes));
+	}
+	if (m_nodes % 1024 == 0 && m_limits.stop && m_limits.stop()) throw stopped();
 	for (const component& one : raw.components) {
 		if (one.kind == component_kind::controller) m_controllers.emplace(one.source, at);
 	}
 	if (raw.components.size() == 1 && raw.components.front().kind == component_kind::prefab && raw.children.empty() && raw.records.empty()) {
 		const prefab_file& file = m_open(raw.components.front().reference);
-		if (file.root && same && same(file.name)) return;
+		if (file.root && skip && skip(file.name, at)) return;
 	}
 	node made;
 	const node* now = &raw;
@@ -611,13 +616,13 @@ void composer::walk(const node& raw, const node_path& at, const std::shared_ptr<
 		if (child.id == desc::invalid_node_id) continue;
 		node_path below = at;
 		below.push_back(child.id);
-		walk(child, below, child.inside ? child.inside : scope, same, call);
+		walk(child, below, child.inside ? child.inside : scope, skip, call);
 	}
 }
 
-void composer::visit(const prefab_file& file, const json::object& root, const std::function<bool(const std::string& file)>& same,
-	const visitor& call)
+void composer::visit(const prefab_file& file, const json::object& root, const skipper& skip, const visitor& call)
 {
+	m_nodes = 0;
 	m_records.clear();
 	m_controllers.clear();
 	m_taken_away.clear();
@@ -630,7 +635,7 @@ void composer::visit(const prefab_file& file, const json::object& root, const st
 		call({}, unknown);
 		return;
 	}
-	walk(made->root, {}, std::make_shared<const file_scope>(file_scope{ file.name, nullptr, 0 }), same, call);
+	walk(made->root, {}, std::make_shared<const file_scope>(file_scope{ file.name, nullptr, 0 }), skip, call);
 }
 
 json::value prj::migration::anim::clip_named(const std::vector<clip_entry>& clips, std::string_view name, std::string& problem)
@@ -648,11 +653,11 @@ json::value prj::migration::anim::clip_named(const std::vector<clip_entry>& clip
 	return found->timeline;
 }
 
-played prj::migration::anim::played_by(const node& now)
+played prj::migration::anim::played_by(const node& now, reading how)
 {
 	played out;
 	const component* player = now.first_of(component_kind::player);
-	const component* controller = now.first_of(component_kind::controller);
+	const component* controller = how == reading::before ? now.first_of(component_kind::controller) : nullptr;
 	const component* collection = now.first_of(component_kind::collection);
 	if (collection) {
 		const json::value* list = collection->fields.if_contains("clips");
@@ -685,6 +690,7 @@ played prj::migration::anim::played_by(const node& now)
 	} else if (chosen->kind == component_kind::controller || chosen->fields.contains("default_animation")) {
 		std::string problem;
 		out.clip = clip_named(out.clips, text_in(chosen->fields, "default_animation"), problem);
+		out.stood = out.problem.empty() && !out.clips.empty() && !problem.empty() && chosen->fields.contains("default_animation");
 		if (out.problem.empty()) out.problem = problem;
 	}
 	out.fields.erase("clip");
