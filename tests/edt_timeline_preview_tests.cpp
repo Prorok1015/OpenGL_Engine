@@ -173,7 +173,8 @@ struct preview_fixture : test_util::scene_env
 		state.commit("edit", edt::commit_mode::state_only);
 		BOOST_REQUIRE(level_ctrl.save_level_as("levels/a.desc"));
 		BOOST_REQUIRE(!state.is_dirty());
-		attach();
+		// A world of a game layer has the layer's services; attach() would swap them for the base ones.
+		if (!mgr->game_layer()) attach();
 	}
 
 	// What "+ Track" offers is read from the game layer's catalog; before open_level, whose worlds are the layer's.
@@ -1379,10 +1380,8 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 
 	edt::timeline_node_preview live(services, {});
 	BOOST_REQUIRE(live.start(1, k_on_card, bytes_of_text(json::serialize(made)), 0.0f) == "");
-	// The world is the layer's, so its player reads the clip through the layer's resources, and nothing pumps here.
-	const res::tag shown = world().get<scn::timeline_player>(card).clip;
-	const auto loaded = mgr->game_layer()->resources().require_sync<scn::timeline_desc>(shown);
-	BOOST_REQUIRE_MESSAGE(loaded.is_ready(), loaded.error_text());
+	BOOST_REQUIRE(mgr->game_layer()->resources()
+		.require<scn::timeline_desc>(world().get<scn::timeline_player>(card).clip).is_ready());
 	frame(0.0f);
 	ecs::event<scn::transform_updated> updated;
 	scn::finish_transforms(world(), updated);
