@@ -111,6 +111,9 @@ namespace edt
 		void on_hidden() override;
 		// Under the Save button, above the fields' scrolling child; nothing here.
 		virtual void draw_before_fields() {}
+		// Under the toolbar, the rest of the window: the fields in a scrolling child. A window with an editor of its
+		// own draws that instead.
+		virtual void draw_body();
 		// Under the fields, in their scrolling child; nothing here. Not called while the type has no schema.
 		virtual void draw_after_fields() {}
 		// A field the schema cannot draw (a custom one): its label and its JSON, read-only here. True when it changed `value`.

@@ -58,6 +58,7 @@ void edt::editor_settings_panel::on_render()
 		}
 	}
 	draw_autosave();
+	draw_timeline();
 	draw_modeller();
 	m_scroll_to_target = false;
 	m_open_sections = false;
@@ -167,6 +168,26 @@ void edt::editor_settings_panel::draw_modeller()
 	}
 	if (!m_modeller_message.empty()) {
 		ImGui::TextWrapped("%s", m_modeller_message.c_str());
+	}
+}
+
+void edt::editor_settings_panel::draw_timeline()
+{
+	if (!m_timeline.get || !m_timeline.set_snap) {
+		return;
+	}
+	bold_separator_text("Timeline");
+	const float snap = m_timeline.get().snap;
+	ImGui::SetNextItemWidth(em(120.f));
+	if (ImGui::BeginCombo("Snap step##timeline", timeline_snap_label(snap))) {
+		for (const timeline_snap_choice& choice : k_timeline_snaps) {
+			if (ImGui::Selectable(choice.label, choice.step == snap)) m_timeline_message = m_timeline.set_snap(choice.step);
+		}
+		ImGui::EndCombo();
+	}
+	mark("Snap step");
+	if (!m_timeline_message.empty()) {
+		ImGui::TextWrapped("%s", m_timeline_message.c_str());
 	}
 }
 
@@ -321,6 +342,7 @@ std::vector<edt::settings_search_entry> edt::editor_settings_search_entries(std:
 		field("Preset", "Duplicate preset", { "copy", "копия", "дублировать" }),
 		field("Autosave", "Autosave unsaved documents", { "автосохранение", "recovery" }),
 		field("Autosave", "Interval (seconds)", { "интервал автосохранения" }),
+		field("Timeline", "Snap step", { "timeline", "keys", "таймлайн", "прилипание" }),
 		field("Modeller", "Move step", { "snap", "привязка", "шаг перемещения" }),
 		field("Modeller", "Rotate step (degrees)", { "шаг поворота" }),
 		field("Modeller", "Scale step", { "шаг масштаба" }),

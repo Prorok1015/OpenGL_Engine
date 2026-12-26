@@ -204,7 +204,15 @@ void edt::data_document_panel::on_render()
 	}
 	ImGui::Separator();
 	draw_before_fields();
+	draw_body();
+	// One record for what a drag or a typed value did, taken once the widget is let go.
+	if (!ImGui::IsAnyItemActive()) {
+		m_document.commit_pending();
+	}
+}
 
+void edt::data_document_panel::draw_body()
+{
 	if (ImGui::BeginChild("##fields", ImVec2(0.f, 0.f), ImGuiChildFlags_None)) {
 		const desc::type_schema* schema = m_document.schema();
 		const desc::desc_system* descs = m_services.descs();
@@ -244,10 +252,6 @@ void edt::data_document_panel::on_render()
 		}
 	}
 	ImGui::EndChild();
-	// One record for what a drag or a typed value did, taken once the widget is let go.
-	if (!ImGui::IsAnyItemActive()) {
-		m_document.commit_pending();
-	}
 }
 
 bool edt::data_document_panel::draw_custom_field(const std::string& label, boost::json::value& value)
