@@ -7,6 +7,10 @@
 #include <snk/ecs/ecs_bus_context.hpp>
 #include <snk/game/gs_engine_frame_stages.h>
 #include <snk/game/gs_game_module.h>
+#include <snk/game/gs_input_recording.h>
+#include <snk/game/gs_input_replay.h>
+#include <snk/input/inp_ecs_input_manager.h>
+#include <snk/input/inp_input_router.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/scn_event_subscriptions.h>
@@ -89,6 +93,30 @@ struct strings_fixture : test_util::module_env {
 		set.add_systems(set.create_context(world, set.acquire_free_id()), {}, layer->systems());
 	}
 
+	// What the update stage asks of a run that is recorded or replayed.
+	inp::input_router& drive_router()
+	{
+		if (!root.has_value<inp::input_router>()) {
+			root.construct<inp::input_router>(std::make_shared<inp::ecs_input_manager>());
+			root.construct<gs::input_tape_slot>();
+		}
+		return root.require<inp::input_router>();
+	}
+
+	void drive(std::shared_ptr<gs::input_tape> tape)
+	{
+		static_cast<void>(drive_router());
+		root.require<gs::input_tape_slot>().tape = std::move(tape);
+	}
+
+	// One frame of the update stage; `loads` lets what is loading go on after it.
+	void frame(bool loads)
+	{
+		app::stage_context now{ root, std::chrono::duration<float>(0.01f) };
+		stages.run(now);
+		if (loads) pump();
+	}
+
 	app::frame_stage_registry stages;
 };
 
@@ -129,6 +157,70 @@ BOOST_AUTO_TEST_CASE(AModuleReadsAString_ChangesTheLanguageAndHearsIt)
 	frames(8);
 	BOOST_TEST((g_module_heard == std::vector<std::string>{ "en:Play", "ru:Играть" }));
 	loader.unload("strings_game", root);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_AUTO_TEST_SUITE(GsStringsReplayTests)
+
+// The recorder, the localization and the worlds as the update stage orders them.
+BOOST_AUTO_TEST_CASE(AReplayHandsTheChangeToTheWorldsInTheRecordedFrame_FastAndSlow)
+{
+	std::string text;
+	{
+		strings_fixture recorded;
+		recorded.add_world("level", "w");
+		recorded.frames(8);
+		auto recorder = std::make_shared<gs::input_recorder>(recorded.contexts(), recorded.drive_router(),
+			gs::input_recorder::options{ .set = "level", .header = {}, .check_every = 0,
+				.unfinished = [&recorded] { return recorded.rs->pending_loads(); } },
+			[&text](std::string_view lines) {
+				text += lines;
+				return std::string{};
+			});
+		recorded.drive(recorder);
+		for (int i = 0; i < 20; ++i) {
+			if (i == 2) BOOST_REQUIRE(recorded.strings().set_language("ru"));
+			recorded.frame(i > 8);
+		}
+		recorder->finish("done");
+		recorded.drive(nullptr);
+	}
+	std::string error;
+	const std::shared_ptr<const gs::recording> recording = gs::recording::read(text, error);
+	BOOST_REQUIRE_MESSAGE(recording, error);
+	std::optional<std::uint64_t> marked;
+	gs::recording::cursor walk(*recording);
+	for (std::uint64_t index = 0; const gs::recorded_frame* next = walk.next(); ++index) {
+		if (next->strings && *next->strings == "ru") marked = index;
+	}
+	BOOST_REQUIRE(marked.has_value());
+
+	for (const int every : { 1, 7 }) {
+		strings_fixture replayed;
+		replayed.add_world("level", "w");
+		replayed.frames(8);
+		auto replayer = std::make_shared<gs::input_replayer>(replayed.contexts(), replayed.drive_router(), recording,
+			gs::input_replayer::options{ .set = "level", .unfinished = [&replayed] { return replayed.rs->pending_loads(); },
+				.strings = &replayed.strings() });
+		std::optional<std::uint64_t> heard;
+		ecs::connection subscription = replayed.contexts().game_layer()->subscriptions().subscribe<loc::strings_changed>({},
+			[&](ecs::bus_context&, const ecs::envelope<loc::strings_changed>& e) {
+				if (std::string_view(e.payload.language) == "ru") heard = replayer->report().frames;
+			});
+		replayed.drive(replayer);
+		for (int i = 0; i < 400 && replayer->report().status == gs::replay_status::running; ++i) {
+			if (replayer->report().frames == 2 && replayed.strings().language() == "en") replayed.strings().set_language("ru");
+			replayed.frame(i % every == 0);
+		}
+		BOOST_TEST_CONTEXT("the tables load every " << every << " frames") {
+			BOOST_CHECK_MESSAGE(replayer->report().status != gs::replay_status::diverged, replayer->report().message);
+			BOOST_REQUIRE(heard.has_value());
+			BOOST_CHECK_EQUAL(*heard, *marked);
+		}
+		replayed.drive(nullptr);
+		subscription.disconnect();
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()
