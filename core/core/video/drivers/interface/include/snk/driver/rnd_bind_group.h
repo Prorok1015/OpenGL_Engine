@@ -107,9 +107,10 @@ namespace rnd::driver
 	};
 
 	// The table of backends that number each resource type on its own (GL, and the null backend that models it):
-	// 8 uniform blocks (2 per set), 2 storage buffers (object set) and 12 texture units (pass set 4, material set 8).
+	// 9 uniform blocks (frame set 3, the others 2), 2 storage buffers (object set) and 13 texture units (frame set 1,
+	// pass set 4, material set 8).
 	inline constexpr binding_table per_type_binding_table{ { {
-		binding_table::set_slots{ 2, 0, 0 },
+		binding_table::set_slots{ 3, 0, 1 },
 		binding_table::set_slots{ 2, 0, 4 },
 		binding_table::set_slots{ 2, 0, 8 },
 		binding_table::set_slots{ 2, 2, 0 },

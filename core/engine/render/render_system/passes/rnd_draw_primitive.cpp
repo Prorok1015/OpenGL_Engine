@@ -62,6 +62,16 @@ namespace
 		return params;
 	}
 
+	rnd::shadow_params receiver_params(const rnd::shadow_view_t& shadow, std::uint32_t side)
+	{
+		rnd::shadow_params params;
+		params.matrix = shadow.projection_on(side) * shadow.view;
+		// The projection is orthographic: a world unit along the light is half of -[2][2] of the depth range.
+		const float depth_bias = shadow.bias * -0.5f * shadow.projection[2][2];
+		params.values = { static_cast<float>(side), depth_bias, static_cast<float>(shadow.light), 1.0f };
+		return params;
+	}
+
 	rnd::global_params light_params(const rnd::shadow_view_t& shadow, const rnd::camera_render_data_t& camera, int side)
 	{
 		rnd::global_params params = view_params(camera);
@@ -88,6 +98,7 @@ namespace
 			m_from_material = !m_override
 				&& (!desc.shader || desc.shader->source.value_or(rnd::pass_shader_source::material) == rnd::pass_shader_source::material);
 			m_skip_empty = desc.when_empty.value_or(rnd::pass_when_empty::run) == rnd::pass_when_empty::skip;
+			m_reads_shadow = desc.inputs && !desc.inputs->empty();
 			if (desc.state) {
 				if (desc.state->depth) m_state.depth = desc.state->depth->to_driver();
 				if (desc.state->blend) {
@@ -137,6 +148,11 @@ namespace
 			rnd::pass_pipelines pipelines(drv, context, state);
 
 			context.write_view(casts ? light_params(*packet.shadow, packet.camera, view.render_area().z) : view_params(packet.camera));
+			if (m_reads_shadow && !casts && packet.shadow) {
+				if (const rnd::driver::texture_handle map = view.input(0)) {
+					context.write_shadow(receiver_params(*packet.shadow, drv.info(map).data.extent.width), map);
+				}
+			}
 			context.bind_frame();
 			drv.set_viewport(view.render_area());
 
@@ -322,6 +338,7 @@ namespace
 		rnd::pass_filter_queue m_queue = rnd::pass_filter_queue::opaque;
 		bool m_from_material = true;
 		bool m_skip_empty = false;
+		bool m_reads_shadow = false;
 		rnd::pass_sort_mode m_sort = rnd::pass_sort_mode::state;
 		std::uint32_t m_layers = rnd::k_all_layers;
 		rnd::pass_polygon_mode m_polygon = rnd::pass_polygon_mode::fill;
@@ -354,6 +371,9 @@ namespace
 		void validate(const boost::json::object& pass, std::vector<std::string>& problems) const override
 		{
 			const rnd::pass_desc desc = read(pass);
+			if (desc.inputs && desc.inputs->size() > 1) {
+				problems.push_back("a draw pass reads one input, the shadow map");
+			}
 			if (desc.shader && desc.shader->shader_override) {
 				const auto shader = override_of(desc);
 				if (!shader.is_ready() || shader.has_error()) {

@@ -1840,6 +1840,21 @@ jobs:
           tools/headless/check_card_glow.sh headless_out/card_glow/glow_cards_plain/scene.png headless_out/card_glow/glow_cards/scene.png \
             headless_out/card_glow/flip_cards/scene.png
 
+      # #2038: a card 2 mm above a table, with and without a light that casts shadows.
+      - name: Capture run (shadows)
+        run: |
+          for level in shadow_off shadow_on; do
+            out="$PWD/headless_out/shadows/$level"
+            HEADLESS_USER_DIR="$out/user" \
+            tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot "$out/final.png" \
+              --wait-for-log 'captured viewport' \
+              -- --project tools/headless/card_glow --set editor/startup_level "levels/$level.desc" capture/on_settled "$out/scene.png"
+            if ! grep -q "level loaded: .*$level.desc" "$out/editor.log"; then
+              echo "::error::the level $level did not load"; tail -20 "$out/editor.log"; exit 1
+            fi
+          done
+          tools/headless/check_shadows.sh headless_out/shadows/shadow_off/scene.png headless_out/shadows/shadow_on/scene.png
+
       # #713: every run above started with the repository root as the working directory (a GL backend under Xvfb included):
       # none of them may have left the layout file or a log folder there.
       - name: Smoke runs leave nothing in the working directory

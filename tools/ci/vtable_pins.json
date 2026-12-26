@@ -201,7 +201,7 @@
       "class": "render_context",
       "header": "core/engine/render/render_system/include/snk/render/rnd_render_context.h",
       "constant": "render_context_abi_revision",
-      "revision": 1,
+      "revision": 2,
       "bases": [],
       "virtuals": [
         "~render_context()",
@@ -220,7 +220,8 @@
         "void bind_material(material_instance_id)",
         "void upload_objects(std::span<const object_data>, std::span<const glm::mat4>)",
         "void bind_object(std::uint32_t, const res::tag&)",
-        "bool draw_fits(const res::tag&, std::uint32_t, std::uint32_t, std::uint32_t)"
+        "bool draw_fits(const res::tag&, std::uint32_t, std::uint32_t, std::uint32_t)",
+        "void write_shadow(const shadow_params&, driver::texture_handle)"
       ]
     },
     {

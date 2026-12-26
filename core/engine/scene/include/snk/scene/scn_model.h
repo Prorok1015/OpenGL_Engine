@@ -151,5 +151,6 @@ namespace scn {
         bool cast_shadows = false;
         // How far from the camera shadows are drawn.
         float shadow_distance = 30.f;
+        float shadow_bias = 0.0005f;
     };
 }

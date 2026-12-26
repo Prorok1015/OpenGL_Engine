@@ -134,15 +134,15 @@ BOOST_AUTO_TEST_CASE(BindingsAreNumberedPerResourceTypeAndNotBySetTimesSixteen)
 	// Each set owns a block of the bindings of a type, in the order of the sets.
 	BOOST_TEST(*table.resolve(frame_set, 0, binding_type::ubo) == 0u);
 	BOOST_TEST(*table.resolve(frame_set, 1, binding_type::ubo) == 1u);
-	BOOST_TEST(*table.resolve(pass_set, 0, binding_type::ubo) == 2u);
-	BOOST_TEST(*table.resolve(material_set, 0, binding_type::ubo) == 4u);
-	BOOST_TEST(*table.resolve(object_set, 0, binding_type::ubo) == 6u);
+	BOOST_TEST(*table.resolve(pass_set, 0, binding_type::ubo) == 3u);
+	BOOST_TEST(*table.resolve(material_set, 0, binding_type::ubo) == 5u);
+	BOOST_TEST(*table.resolve(object_set, 0, binding_type::ubo) == 7u);
 	BOOST_TEST(*table.resolve(object_set, 0, binding_type::ssbo) == 0u);
 	BOOST_TEST(*table.resolve(object_set, 1, binding_type::ssbo) == 1u);
-	BOOST_TEST(*table.resolve(pass_set, 0, binding_type::texture) == 0u);
-	BOOST_TEST(*table.resolve(pass_set, 3, binding_type::texture) == 3u);
-	BOOST_TEST(*table.resolve(material_set, 0, binding_type::texture) == 4u);
-	BOOST_TEST(*table.resolve(material_set, 7, binding_type::texture) == 11u);
+	BOOST_TEST(*table.resolve(pass_set, 0, binding_type::texture) == 1u);
+	BOOST_TEST(*table.resolve(pass_set, 3, binding_type::texture) == 4u);
+	BOOST_TEST(*table.resolve(material_set, 0, binding_type::texture) == 5u);
+	BOOST_TEST(*table.resolve(material_set, 7, binding_type::texture) == 12u);
 	BOOST_TEST(*table.resolve(object_set, 0, binding_type::ubo) != object_set * 16u);
 }
 
@@ -150,7 +150,7 @@ BOOST_AUTO_TEST_CASE(BindingsOutsideTheTableHaveNoNumber)
 {
 	const binding_table& table = per_type_binding_table;
 	BOOST_TEST(!table.resolve(4, 0, binding_type::ubo).has_value());
-	BOOST_TEST(!table.resolve(frame_set, 2, binding_type::ubo).has_value());
+	BOOST_TEST(!table.resolve(frame_set, 3, binding_type::ubo).has_value());
 	BOOST_TEST(!table.resolve(frame_set, 0, binding_type::ssbo).has_value());
 	BOOST_TEST(!table.resolve(object_set, 2, binding_type::ssbo).has_value());
 	BOOST_TEST(!table.resolve(pass_set, 4, binding_type::texture).has_value());
@@ -893,15 +893,15 @@ BOOST_AUTO_TEST_CASE(MacrosBecomeLayoutQualifiersWithTheBackendsBindings)
 	std::string errors;
 	BOOST_TEST(expanded("SNK_UBO(0, 1) uniform GlobalLights {};", &errors) == "layout(std140, binding = 1) uniform GlobalLights {};");
 	BOOST_TEST(errors.empty());
-	BOOST_TEST(expanded("SNK_UBO(3, 0) uniform ObjectData {};") == "layout(std140, binding = 6) uniform ObjectData {};");
+	BOOST_TEST(expanded("SNK_UBO(3, 0) uniform ObjectData {};") == "layout(std140, binding = 7) uniform ObjectData {};");
 	BOOST_TEST(expanded("SNK_SSBO(3, 1) readonly buffer IndexesBuffer {};") == "layout(std430, binding = 1) readonly buffer IndexesBuffer {};");
-	BOOST_TEST(expanded("SNK_TEX(2, 3) uniform sampler2D t;") == "layout(binding = 7) uniform sampler2D t;");
+	BOOST_TEST(expanded("SNK_TEX(2, 3) uniform sampler2D t;") == "layout(binding = 8) uniform sampler2D t;");
 }
 
 BOOST_AUTO_TEST_CASE(SeveralMacrosAndSpacingAreHandled)
 {
 	const std::string out = expanded("SNK_UBO( 0 ,0 ) uniform A {};\nvoid f();\nSNK_TEX(1,1) uniform sampler2D b;\n");
-	BOOST_TEST(out == "layout(std140, binding = 0) uniform A {};\nvoid f();\nlayout(binding = 1) uniform sampler2D b;\n");
+	BOOST_TEST(out == "layout(std140, binding = 0) uniform A {};\nvoid f();\nlayout(binding = 2) uniform sampler2D b;\n");
 }
 
 BOOST_AUTO_TEST_CASE(MacrosInLineCommentsAndOtherIdentifiersAreLeftAlone)
@@ -915,8 +915,8 @@ BOOST_AUTO_TEST_CASE(MacrosInLineCommentsAndOtherIdentifiersAreLeftAlone)
 BOOST_AUTO_TEST_CASE(AMacroOutsideTheTableIsReportedAndLeftInTheSource)
 {
 	std::string errors;
-	BOOST_TEST(expanded("SNK_UBO(0, 2) uniform A {};", &errors) == "SNK_UBO(0, 2) uniform A {};");
-	BOOST_TEST(errors.find("SNK_UBO(0, 2)") != std::string::npos);
+	BOOST_TEST(expanded("SNK_UBO(0, 3) uniform A {};", &errors) == "SNK_UBO(0, 3) uniform A {};");
+	BOOST_TEST(errors.find("SNK_UBO(0, 3)") != std::string::npos);
 	expanded("SNK_SSBO(0, 0) buffer B {};", &errors);
 	BOOST_TEST(!errors.empty());
 	expanded("SNK_TEX(4, 0) uniform sampler2D c;", &errors);
@@ -936,7 +936,7 @@ BOOST_AUTO_TEST_CASE(MacrosInBlockCommentsAreLeftAlone)
 
 	// The comment ends where it says: a macro behind it, on the same line or the next, is expanded.
 	BOOST_TEST(expanded("/* SNK_UBO(0, 0) */ SNK_UBO(0, 1) uniform A {};") == "/* SNK_UBO(0, 0) */ layout(std140, binding = 1) uniform A {};");
-	BOOST_TEST(expanded("/* a */\nSNK_TEX(1, 0) uniform sampler2D t;") == "/* a */\nlayout(binding = 0) uniform sampler2D t;");
+	BOOST_TEST(expanded("/* a */\nSNK_TEX(1, 0) uniform sampler2D t;") == "/* a */\nlayout(binding = 1) uniform sampler2D t;");
 
 	// Neither comment form hides the other.
 	BOOST_TEST(expanded("// /* SNK_UBO(0, 1) uniform A {};\n") == "// /* SNK_UBO(0, 1) uniform A {};\n");

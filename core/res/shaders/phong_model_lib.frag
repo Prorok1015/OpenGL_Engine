@@ -124,6 +124,53 @@ vec4 calcPointLight(PointLight light, vec3 normal, vec4 materialColor, vec4 mate
     return (ambient + diffuse + specular);
 }
 
+#ifdef LIGHTS_ENABLED
+SNK_UBO(0, 2) uniform Shadows
+{
+    mat4 shadowMatrix;
+    // x: the side of the map in texels, y: the depth bias, z: the index of the light, w: 1 while there is a map.
+    vec4 shadowValues;
+};
+SNK_TEX(0, 0) uniform sampler2DShadow shadowMap;
+
+// How much of the casting light reaches fragPos, 0 to 1.
+float shadowVisibility(vec3 fragPos)
+{
+    vec3 at = (shadowMatrix * vec4(fragPos, 1.0)).xyz * 0.5 + 0.5;
+    // Before any branch: derivatives are only defined where every pixel of the quad takes them.
+    vec3 dx = dFdx(at);
+    vec3 dy = dFdy(at);
+    if (shadowValues.w == 0.0 || any(greaterThan(abs(at - 0.5), vec3(0.5)))) {
+        return 1.0;
+    }
+
+    // How the depth of the surface's own plane changes across the map. Each texel is compared with the plane at its
+    // own centre, so a surface does not shade itself and the bias can stay under the thickness of a card on a table.
+    float det = dx.x * dy.y - dx.y * dy.x;
+    vec2 slope = vec2(0.0);
+    if (abs(det) > 1e-20) {
+        slope = clamp(vec2(dx.z * dy.y - dy.z * dx.y, dx.x * dy.z - dy.x * dx.z) / det, vec2(-4.0), vec2(4.0));
+    }
+
+    float side = shadowValues.x;
+    vec2 texel = at.xy * side - 0.5;
+    vec2 first = floor(texel);
+    vec2 part = texel - first;
+    // Texel centres only: the hardware compare gives that texel alone, the weights here make the 3x3 filter.
+    float lit = 0.0;
+    for (int y = -1; y <= 2; ++y) {
+        float wy = y == -1 ? 1.0 - part.y : y == 2 ? part.y : 1.0;
+        for (int x = -1; x <= 2; ++x) {
+            float wx = x == -1 ? 1.0 - part.x : x == 2 ? part.x : 1.0;
+            vec2 centre = (first + vec2(x, y) + 0.5) / side;
+            float depth = at.z + dot(slope, centre - at.xy) - shadowValues.y;
+            lit += wx * wy * texture(shadowMap, vec3(centre, depth));
+        }
+    }
+    return lit / 9.0;
+}
+#endif
+
 vec4 calculatePhongModel(vec3 norm, vec4 materialColor, vec4 materialSpecular, vec3 fragPos)
 {
     vec4 result = vec4(0);
@@ -131,8 +178,16 @@ vec4 calculatePhongModel(vec3 norm, vec4 materialColor, vec4 materialSpecular, v
     vec3 viewDir = normalize(cameraPosition - fragPos);
 
     // phase 1: Directional lighting
-    for(int i = 0; i < min(dirLightCount, MAX_LIGHT_COUNT); i++)
-        result += calcDirectionalLight(dirlights[i], norm, materialColor, materialSpecular, viewDir);
+    float visibility = shadowVisibility(fragPos);
+    for(int i = 0; i < min(dirLightCount, MAX_LIGHT_COUNT); i++) {
+        vec4 lit = calcDirectionalLight(dirlights[i], norm, materialColor, materialSpecular, viewDir);
+        if (i == int(shadowValues.z)) {
+            // The colour alone: alpha decides what is cut out, a shadow must not.
+            vec3 ambient = vec3(dirlights[i].ambient * materialColor);
+            lit.rgb = ambient + (lit.rgb - ambient) * visibility;
+        }
+        result += lit;
+    }
 
     // phase 2: Point lights
     for(int i = 0; i < min(pointLightCount, MAX_LIGHT_COUNT); i++)

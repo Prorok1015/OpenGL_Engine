@@ -387,6 +387,10 @@ namespace rnd {
 	{
 		glm::mat4 view{ 1.0f };
 		glm::mat4 projection{ 1.0f };
+		// Taken off the depth of what is lit before it is compared, in world units.
+		float bias = 0.0f;
+		// Which of the directional lights the map is of.
+		std::uint32_t light = 0;
 
 		// The projection for a map of `side` texels, moved so that the world's origin falls on a whole texel: the edges of
 		// shadows do not crawl as the camera moves. Whoever draws the map and whoever reads it take the same.

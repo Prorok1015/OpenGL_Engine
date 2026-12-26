@@ -118,12 +118,12 @@ BOOST_AUTO_TEST_CASE(TheLayoutHoldsTheTwoBlocksAndThreeMaps)
 	}
 	BOOST_TEST((layout->entries[4].type == binding_type::ubo));
 	BOOST_TEST(layout->entries[4].slot == rnd::bindings::material_uv_slot);
-	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::material_uv_slot, binding_type::ubo) == 5u);
+	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::material_uv_slot, binding_type::ubo) == 6u);
 	// The engine's shaders read them where the table of the backend puts set 2: the block at 4, the maps at units 4-6.
-	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::material_params_slot, binding_type::ubo) == 4u);
-	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::diffuse_slot, binding_type::texture) == 4u);
-	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::specular_slot, binding_type::texture) == 5u);
-	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::normal_slot, binding_type::texture) == 6u);
+	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::material_params_slot, binding_type::ubo) == 5u);
+	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::diffuse_slot, binding_type::texture) == 5u);
+	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::specular_slot, binding_type::texture) == 6u);
+	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::normal_slot, binding_type::texture) == 7u);
 }
 
 // #1623: the part of a map a slot reads is in the group, so materials that differ only in it do not share one. The rect of
