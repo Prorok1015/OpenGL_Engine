@@ -106,6 +106,9 @@ namespace edt
 		std::uint64_t m_read_generation = 0;
 		bool m_read = false;
 		bool m_fit = true;
+		// The clip follows the width of the lanes until a person zooms or pans.
+		bool m_view_moved = false;
+		float m_fitted_width = 0.0f;
 		std::string m_refusal;
 		std::vector<lane> m_lanes;
 		std::vector<key_mark> m_marks;
