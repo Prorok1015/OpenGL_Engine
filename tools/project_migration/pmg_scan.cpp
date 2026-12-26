@@ -1,5 +1,6 @@
 #include <snk/project_migration/pmg_scan.h>
 #include "pmg_anim_clips.h"
+#include "pmg_anim_players.h"
 #include "pmg_desc_finder.h"
 #include <snk/project_migration/pmg_apply.h>
 #include <snk/project_migration/pmg_project_steps.h>
@@ -19,6 +20,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -26,6 +28,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace json = boost::json;
@@ -285,7 +288,7 @@ namespace
 
 	// `materials`: the text of every outdated desc with a material_desc at version 1, kept until the asset index exists:
 	// whether the type step refuses its stages may depend on the ID of its parent (mark_material_stages). `models`: of every
-	// desc with a clip collection, an animation controller or override records, for mark_anim_clips.
+	// desc of nodes, and of one with a clip collection or an animation controller, for mark_anim_clips.
 	void scan_desc(prj::migration::scanned_file& file, const fs::path& project, const fs::path& path, const type_source& descs,
 		std::uintmax_t max_bytes, prj::migration::geometry_check_cache* checks, reference_texts& texts, reference_texts& materials,
 		reference_texts& models)
@@ -301,9 +304,13 @@ namespace
 			file.geometry_left = checks ? checks->problem(file.path, text, check) : check();
 			file.geometry_arrays = file.geometry_left.empty();
 		}
-		// A record names a component by its key, so a level may change a controller without the word.
-		if ((file.kind == file_class::current || file.kind == file_class::outdated) && (text.find("animation_collection_desc") != std::string::npos
-			|| text.find("animation_controller_desc") != std::string::npos || text.find("\"overrides\"") != std::string::npos)) {
+		// An instance may need a player of its own without a word about animation: its prefab may keep a controller.
+		const auto holds_nodes = [&root] {
+			const json::value* type = root.as_object().if_contains("__type");
+			return type && type->is_string() && (type->as_string() == "prefab_desc" || type->as_string() == "world_desc" || type->as_string() == "level_desc");
+		};
+		if ((file.kind == file_class::current || file.kind == file_class::outdated) && (holds_nodes()
+			|| text.find("animation_collection_desc") != std::string::npos || text.find("animation_controller_desc") != std::string::npos)) {
 			models.emplace(file.path, text);
 		}
 		if (file.kind == file_class::outdated && holds_material_v1(file)) materials.emplace(file.path, text);
@@ -799,28 +806,42 @@ namespace
 		const reference_texts& models)
 	{
 		if (models.empty()) return;
-		const prj::migration::desc_finder finder(assets, [&project](const std::string& file) {
-			prj::project_file_text read = prj::read_project_file(project, fs_paths::path_from_utf8(file), prj::migration::k_max_desc_bytes);
-			if (!read.error.empty() || !read.exists) throw std::runtime_error(read.error.empty() ? file + " is gone" : read.error);
-			return std::move(read.text);
-		});
+		const auto read = [&project](const std::string& file) {
+			prj::project_file_text text = prj::read_project_file(project, fs_paths::path_from_utf8(file), prj::migration::k_max_desc_bytes);
+			if (!text.error.empty() || !text.exists) throw std::runtime_error(text.error.empty() ? file + " is gone" : text.error);
+			return std::move(text.text);
+		};
+		const prj::migration::desc_finder finder(assets, read);
 		std::set<std::string> migrates;
 		for (const prj::migration::scanned_file& file : result.files) {
 			if ((file.kind == file_class::current || file.kind == file_class::outdated) && assets.assets().contains(file.path)) migrates.insert(file.path);
 		}
+		std::map<std::string, std::shared_ptr<const prj::migration::prepared_clips>> known;
+		const auto prepare = [&](const std::string& path) {
+			auto& made = known[path];
+			if (!made) {
+				const auto text = models.find(path);
+				json::value root = prj::migration::parse_desc_text(text != models.end() ? text->second : read(path), path);
+				made = std::make_shared<const prj::migration::prepared_clips>(prj::migration::prepare_clips(std::move(root), path));
+			}
+			return made;
+		};
+		prj::migration::anim::player_planner planner(finder, [&prepare](const std::string& path) { return prepare(path)->root; },
+			[&migrates](const std::string& path) { return migrates.contains(path); }, false);
 		for (prj::migration::scanned_file& file : result.files) {
 			if (file.kind != file_class::current && file.kind != file_class::outdated) continue;
-			const auto text = models.find(file.path);
-			if (text == models.end()) continue;
-			boost::system::error_code error;
-			const json::value root = parse_desc_json(without_bom(text->second), error);
-			if (error || !root.is_object()) continue;
-			prj::migration::anim_clips_state clips = prj::migration::anim_clips_of(root.as_object(), file.path, finder,
-				[&migrates](const std::string& path) { return migrates.contains(path); });
+			if (!models.contains(file.path)) continue;
+			const auto prepared = prepare(file.path);
+			const prj::migration::anim::file_plan& plan = planner.plan(file.path);
+			std::string left;
+			for (const std::vector<std::string>* list : { &prepared->left, &plan.left }) {
+				for (const std::string& one : *list) left += (left.empty() ? "" : "; ") + one;
+			}
+			const bool convertible = prepared->convertible || plan.changed || plan.later;
 			const bool covered = !migrates.contains(file.path);
-			file.inline_clips = clips.convertible && !covered;
-			if (covered && clips.convertible) file.clips_left = "its animation is not migrated: a file of a higher content root covers it";
-			else file.clips_left = std::move(clips.left);
+			file.inline_clips = convertible && !covered;
+			if (covered && convertible) file.clips_left = "its animation is not migrated: a file of a higher content root covers it";
+			else file.clips_left = std::move(left);
 		}
 	}
 

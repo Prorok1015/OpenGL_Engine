@@ -2,9 +2,12 @@
 #include "test_fixture_project.hpp"
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
+#include <snk/project_migration/pmg_anim_compose.h>
 #include <snk/project_migration/pmg_apply.h>
 #include <snk/project_migration/pmg_asset_steps.h>
 #include <snk/project_migration/pmg_project_steps.h>
+#include <snk/common/logger/engine_log.h>
+#include <snk/desc/desc_node_id.h>
 #include <snk/desc/desc_schema.h>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/model_codec/res_reference.h>
@@ -18,6 +21,8 @@
 #include <snk/scene/scn_transform_system.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/level/scn_world_desc.h>
 #include <snk/ecs/ecs_system.h>
 #include <boost/json.hpp>
 #include <algorithm>
@@ -556,10 +561,12 @@ BOOST_AUTO_TEST_CASE(AnInstanceOfANestedOrADerivedPrefab_FindsTheClipsOfTheModel
 		"overrides":[{}]}})", starts_with_clip("Run")));
 	write_text(at("res/levels/squad.desc"), world_of("res://models/squad.prefab.desc", { starts_with_clip("Run", R"("00000000000000d1")") }));
 	write_text(at("res/levels/red.desc"), world_of("res://models/red.prefab.desc", { starts_with_clip("Idle") }));
-	migrate();
+	const pmg::migration_report report = migrate();
 	const json::value idle = clips_of()[0].at("timeline");
 	const json::value run = clips_of()[1].at("timeline");
-	starts_with(record_of("res/levels/squad.desc", 0), run);
+	// A field of a component on the root of a nested instance: the engine never applied such a record (#2021).
+	BOOST_TEST(record_of("res/levels/squad.desc", 0).at("component").as_string() == "animation_controller_desc");
+	BOOST_TEST(any_note(report, "res/levels/squad.desc: the change of an animation controller at /children/0/overrides/0 stays as it is and does nothing"));
 	starts_with(record_of("res/levels/red.desc", 0), idle);
 	starts_with(json::parse(read_text(at("res/models/red.prefab.desc"))).at("overrides").at(0), run);
 	BOOST_TEST(!planned(plan()));
@@ -645,56 +652,6 @@ BOOST_AUTO_TEST_CASE(AnInstanceWhosePrefabGetsNoPlayer_Plays_WithWhatItChanged)
 	}
 }
 
-// The changes a prefab between the model and the level makes are the instance's too: that prefab gets a whole player when it can be
-// written, else the instance does.
-BOOST_AUTO_TEST_CASE(TheChangesOfAPrefabInBetween_StayWithTheInstance)
-{
-	const test_util::temp_dir library("pmg_anim_clips_between");
-	const std::string still = R"({"__type":"timeline_desc","__version":1,"duration":1.0,"wrap":"loop","tracks":[]})";
-	write_text(library.path() / "models/guard.Idle.anim.desc", still);
-	write_text(library.path() / "models/guard.Run.anim.desc", still);
-	write_text(library.path() / "models/guard.prefab.desc", R"({"__type":"prefab_desc","__version":5,"components":{
-		"animation_collection_desc":{"__type":"animation_collection_desc","__version":2,"clips":[
-			{"name":"Idle","timeline":"res://models/guard.Idle.anim.desc"},{"name":"Run","timeline":"res://models/guard.Run.anim.desc"}]},
-		"animation_controller_desc":{"__type":"animation_controller_desc","loop":false}}})");
-	const auto nested = [](std::string_view model) {
-		return std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{{"__id":"00000000000000d1","name":"first","components":{{
-			"prefab":{{"__type":"prefab_desc","__version":5,"__parent":"{}"}}}},"overrides":[{}]}}]}})", model,
-			changes_controller(R"({"default_animation":"Run","speed":0.5})"));
-	};
-	write_text(library.path() / "models/locked.prefab.desc", nested("res://models/robot.prefab.desc"));
-	read_only = { library.path() };
-	rs->unregistrate_resolver(res::tag::default_protocol());
-	rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ library.path(), copy.res() });
-
-	write_text(at(k_prefab), controlled_prefab_json(clip_json("Idle") + "," + clip_json("Run"), R"({ "loop": false })"));
-	write_text(at("res/models/open.prefab.desc"), nested("res://models/guard.prefab.desc"));
-	const std::string faster = R"({"target":["00000000000000d1"],"component":"animation_controller_desc","path":"","value":{"speed":2.0},"version":1})";
-	for (const std::string_view folder : { "a", "z" }) {
-		write_text(at(std::format("res/{}/open.desc", folder)), world_of("res://models/open.prefab.desc", { faster }));
-		write_text(at(std::format("res/{}/locked.desc", folder)), world_of("res://models/locked.prefab.desc", { faster }));
-	}
-	migrate();
-	for (const std::string_view folder : { "a", "z" }) {
-		const std::string open = std::format("res/{}/open.desc", folder);
-		const std::string locked = std::format("res/{}/locked.desc", folder);
-		// The prefab in between is a file of the project and has the whole player: the level changes one field of it.
-		BOOST_TEST((record_of(open, 0).at("value") == json::value{ { "speed", 2.0 } }));
-		// Its layer is not written, so its choice of the clip is the level's to say.
-		BOOST_TEST((record_of(locked, 0).at("value").at("clip") == clips_of()[1].at("timeline")));
-		for (const std::string& level : { open, locked }) {
-			const played_world played(*this, level);
-			const auto* player = played.reg->try_get<scn::timeline_player>(played.node({ 0xc0, 0xd1 }));
-			BOOST_REQUIRE(player);
-			BOOST_TEST(player->playing);
-			BOOST_TEST(player->clip.string().ends_with(".Run.anim.desc"), player->clip.string());
-			BOOST_TEST(player->speed == 2.0f);
-			BOOST_TEST((player->wrap == scn::timeline_player_wrap::once));
-		}
-	}
-	BOOST_TEST(!planned(plan()));
-}
-
 BOOST_AUTO_TEST_CASE(AControllerUnderItsOwnKey_Moves_AndSoDoTheRecordsThatNameTheKey)
 {
 	json::value prefab = json::parse(controlled_prefab_json(clip_json("Idle") + "," + clip_json("Run"), R"({ "default_animation": "Run" })"));
@@ -745,11 +702,12 @@ BOOST_AUTO_TEST_CASE(ARecordWithATypeOverAController_ChangesOnlyTheFieldsItHas)
 	BOOST_TEST((robots.player(0xc0).wrap == scn::timeline_player_wrap::once));
 }
 
-// The import gives a channel of the model's root an empty target; the prefab does not say the root's name.
+// The import gives a channel of the model's root an empty target, and the root an id made of its name.
 BOOST_AUTO_TEST_CASE(AClipThatMovesTheRootOfTheModel_StillMovesIt)
 {
 	json::value prefab = json::parse(prefab_json(clip_json("Walk", "RobotRoot")));
 	prefab.at("components").as_object()["animated_node_desc"] = json::object{ { "__type", "animated_node_desc" }, { "__version", 1 } };
+	prefab.as_object()["__id"] = desc::format_node_id(desc::derive_node_id("RobotRoot"));
 	write_text(at(k_prefab), json::serialize(prefab));
 	write_text(at("res/levels/robots.desc"), world_of("res://models/robot.prefab.desc", { "" }));
 	migrate();
@@ -759,6 +717,30 @@ BOOST_AUTO_TEST_CASE(AClipThatMovesTheRootOfTheModel_StillMovesIt)
 	BOOST_TEST(robots.x_of({ 0xc0 }) > 0.0f);
 	BOOST_TEST(robots.x_of({ 0xc0, 0xa1, 0xa2 }) == 0.0f);
 }
+
+// The tracks of a node that is gone must not move the whole model.
+BOOST_AUTO_TEST_CASE(AClipOfALostNode_DoesNotMoveTheRoot)
+{
+	json::value prefab = json::parse(prefab_json(clip_json("Lost", "Nobody") + "," + clip_json("Run")));
+	prefab.at("components").as_object()["animated_node_desc"] = json::object{ { "__type", "animated_node_desc" }, { "__version", 1 } };
+	prefab.as_object()["__id"] = desc::format_node_id(desc::derive_node_id("RobotRoot"));
+	write_text(at(k_prefab), json::serialize(prefab));
+	const pmg::migration_report report = migrate();
+	BOOST_TEST(any_note(report, "clip 'Lost': not migrated, it will not play: none of the nodes it moves is in this file"));
+	BOOST_TEST(clips_of()[0].as_object().contains("inline"));
+}
+
+#ifndef _WIN32 // Windows cannot make the file
+BOOST_AUTO_TEST_CASE(AClipBesideAFileWithANameWindowsRefuses_IsListed_AndNotOfferedAgain)
+{
+	write_text(at("res/models/aux.prefab.desc"), prefab_json(clip_json("Run")));
+	const pmg::migration_plan planned_now = plan();
+	const pmg::scanned_file* file = planned_now.scan.find("res/models/aux.prefab.desc");
+	BOOST_REQUIRE(file);
+	BOOST_TEST(!file->inline_clips);
+	BOOST_TEST(file->clips_left.find("no file can be named beside this one") != std::string::npos, file->clips_left);
+}
+#endif
 
 BOOST_AUTO_TEST_CASE(AVariant_TakesThePlayerAway_AndFindsTheClipsOfItsBase)
 {
@@ -919,6 +901,324 @@ BOOST_AUTO_TEST_CASE(TheTypeStep_KeepsAClipUnderInline_AndLeavesNewEntriesAlone)
 	BOOST_TEST(json::serialize(clips[0]) == R"({"name":"Run","inline":{"name":"Run","duration":2}})");
 	BOOST_TEST(json::serialize(clips[1]) == R"({"name":"","inline":"res://old.clip.desc"})");
 	BOOST_TEST(json::serialize(clips[2]) == R"({"name":"New","timeline":"res://new.anim.desc"})");
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// Whole projects before the migration, and what the engine of 0.3 played in them (assemble_animation_controller and
+// assemble_animation_collection of 0.3, records by scn_prefab_desc.cpp). '@' in a path is "a" or "z": files migrate in the order
+// of their paths, and the result must not depend on it.
+namespace {
+
+struct old_play
+{
+	std::vector<std::uint64_t> node;
+	std::string_view clip;
+	double speed = 1.0;
+	bool loop = true;
+	bool playing = true;
+};
+
+struct project_case
+{
+	std::string_view name;
+	std::map<std::string, std::string> files;
+	// Of a read-only layer.
+	std::map<std::string, std::string> library;
+	std::vector<old_play> plays;
+	// What the report says of a change that never worked.
+	std::string_view named = {};
+};
+
+constexpr std::string_view k_level = "res/@levels/level.desc";
+
+std::string with_order(std::string text, std::string_view order)
+{
+	for (std::size_t at = text.find('@'); at != std::string::npos; at = text.find('@', at)) text.replace(at, 1, order);
+	return text;
+}
+
+// Two clips, Idle and Run. `controller`: its fields, empty for none.
+std::string robot(std::string_view controller, std::string_view key = "animation_controller_desc")
+{
+	const std::string clips = clip_json("Idle") + "," + clip_json("Run");
+	if (controller.empty()) return prefab_json(clips);
+	json::value prefab = json::parse(controlled_prefab_json(clips, controller));
+	json::object& components = prefab.at("components").as_object();
+	json::value held = components.at("animation_controller_desc");
+	components.erase("animation_controller_desc");
+	components[key] = std::move(held);
+	return json::serialize(prefab);
+}
+
+// As `robot`, but its clips are files already, as in a library that was migrated in part.
+std::string guard(std::string_view controller)
+{
+	json::value prefab = json::parse(R"({"__type":"prefab_desc","__version":5,"components":{"animation_collection_desc":{
+		"__type":"animation_collection_desc","__version":2,"clips":[{"name":"Idle","timeline":"res://library/guard.Idle.anim.desc"},
+		{"name":"Run","timeline":"res://library/guard.Run.anim.desc"}]}}})");
+	json::object fields = json::parse(controller).as_object();
+	fields["__type"] = "animation_controller_desc";
+	prefab.at("components").as_object()["animation_controller_desc"] = std::move(fields);
+	return json::serialize(prefab);
+}
+
+// A prefab with an instance of another at d1.
+std::string holder_of(std::string_view prefab, std::string_view records = "")
+{
+	return std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{{"__id":"00000000000000d1","name":"first","components":{{
+		"prefab":{{"__type":"prefab_desc","__version":5,"__parent":"{}"}}}},"overrides":[{}]}}]}})", prefab, records);
+}
+
+std::string variant_of(std::string_view prefab, std::string_view rest)
+{
+	return std::format(R"({{"__type":"prefab_desc","__version":5,"__parent":"{}","__layer":2{}}})", prefab, rest);
+}
+
+std::string at_first(std::string_view path, std::string_view value)
+{
+	return std::format(R"({{"target":["00000000000000d1"],"component":"animation_controller_desc","path":"{}","value":{},"version":1}})", path, value);
+}
+
+std::vector<project_case> project_cases()
+{
+	const std::string clip_file = R"({"__type":"timeline_desc","__version":1,"duration":1.0,"wrap":"loop","tracks":[]})";
+	const auto library = [&clip_file](std::string_view controller) {
+		return std::map<std::string, std::string>{ { "library/guard.Idle.anim.desc", clip_file }, { "library/guard.Run.anim.desc", clip_file },
+			{ "library/guard.prefab.desc", guard(controller) } };
+	};
+	const std::string model = "res/models/robot.prefab.desc";
+	const std::string_view of_robot = "res://models/robot.prefab.desc";
+	const std::string_view of_guard = "res://library/guard.prefab.desc";
+	const std::string level{ k_level };
+	const std::string run_slow = R"({"default_animation":"Run","speed":0.5})";
+
+	std::vector<project_case> out;
+	out.push_back({ "no controller anywhere", { { model, robot("") }, { level, world_of(of_robot, { "", changes_controller(R"({"speed":2.0})") }) } }, {},
+		{ { { 0xc0 }, "Idle" }, { { 0xc1 }, "Idle", 2.0 } } });
+	out.push_back({ "the root of a nested model, a component", { { model, robot(run_slow) }, { "res/@mid/squad.prefab.desc", holder_of(of_robot) },
+		{ level, world_of("res://@mid/squad.prefab.desc", { at_first("", R"({"speed":2.0})"), "" }) } }, {},
+		{ { { 0xc0, 0xd1 }, "Idle", 2.0 }, { { 0xc1, 0xd1 }, "Run", 0.5 } } });
+	out.push_back({ "the root of a nested model, a field", { { model, robot(run_slow) }, { "res/@mid/squad.prefab.desc", holder_of(of_robot) },
+		{ level, world_of("res://@mid/squad.prefab.desc", { at_first("/speed", "2.0") }) } }, {},
+		{ { { 0xc0, 0xd1 }, "Run", 0.5 } }, "it did nothing before either" });
+	out.push_back({ "a nested model with records of its own", { { model, robot(R"({"loop":false})") },
+		{ "res/@mid/squad.prefab.desc", holder_of(of_robot, changes_controller(run_slow)) },
+		{ level, world_of("res://@mid/squad.prefab.desc", { "", at_first("", R"({"speed":2.0,"autoplay":false})") }) } }, {},
+		{ { { 0xc0, 0xd1 }, "Run", 0.5, false }, { { 0xc1, 0xd1 }, "Run", 0.5, true, false } } });
+	auto locked = library(R"({"loop":false})");
+	locked.emplace("library/squad.prefab.desc", holder_of(of_guard, changes_controller(run_slow)));
+	out.push_back({ "a prefab in between that is not written", { { level, world_of("res://library/squad.prefab.desc", { "", at_first("", R"({"speed":2.0})") }) } },
+		locked, { { { 0xc0, 0xd1 }, "Run", 0.5, false }, { { 0xc1, 0xd1 }, "Run", 0.5 } } });
+	out.push_back({ "a model that is not written", { { level, world_of(of_guard, { "", changes_controller(R"({"speed":2.0})"), changes_controller(R"({"default_animation":"Idle"})") }) } },
+		library(R"({"default_animation":"Run","loop":false})"),
+		{ { { 0xc0 }, "Run", 1.0, false }, { { 0xc1 }, "Run", 2.0, false }, { { 0xc2 }, "Idle", 1.0, false } } });
+	out.push_back({ "a variant without the controller", { { model, robot(run_slow) },
+		{ "res/@mid/still.prefab.desc", variant_of(of_robot, R"(,"components":{"animation_controller_desc":null})") },
+		{ level, world_of("res://@mid/still.prefab.desc", { "", changes_controller(R"({"speed":2.0})") }) } }, {},
+		{ { { 0xc0 }, "Idle" }, { { 0xc1 }, "Idle", 2.0 } } });
+	const std::string own = R"(,"components":{"animation_controller_desc":{"__type":"animation_controller_desc","speed":3.0,"loop":false}})";
+	out.push_back({ "a variant with a controller of its own", { { model, robot(run_slow) },
+		{ "res/@mid/red.prefab.desc", variant_of(of_robot, std::format(R"(,"overrides":[{}])", starts_with_clip("Run"))) },
+		{ "res/@mid/blue.prefab.desc", variant_of("res://@mid/red.prefab.desc", own) },
+		{ "res/@mid/plain.prefab.desc", variant_of(of_robot, own) },
+		{ level, world_of("res://@mid/blue.prefab.desc", { "", starts_with_clip("Idle") }) }, { "res/@levels/other.desc", world_of("res://@mid/plain.prefab.desc", { "" }) } }, {},
+		{ { { 0xc0 }, "Run", 3.0, false }, { { 0xc1 }, "Idle", 3.0, false } } });
+	auto red = library("{}");
+	red.emplace("library/red.prefab.desc", variant_of(of_guard, std::format(R"(,"overrides":[{}])", changes_controller(run_slow))));
+	out.push_back({ "a variant with a controller of its own, over records that are not written", {
+		{ "res/@mid/blue.prefab.desc", variant_of("res://library/red.prefab.desc", own) }, { level, world_of("res://@mid/blue.prefab.desc", { "" }) } }, red,
+		{ { { 0xc0 }, "Run", 0.5, false } } });
+	out.push_back({ "a key that is not the type", { { model, robot(run_slow, "controller") }, { level, world_of(of_robot,
+		{ changes_controller(R"({"speed":2.0,"loop":false})", "controller"), changes_controller(R"({"default_animation":"Idle"})", "controller"), "" }) } }, {},
+		{ { { 0xc0 }, "Run", 2.0, false }, { { 0xc1 }, "Idle", 0.5 }, { { 0xc2 }, "Run", 0.5 } } });
+	out.push_back({ "a record without a target", { { model, robot(run_slow) },
+		{ level, world_of(of_robot, { R"({"component":"animation_controller_desc","path":"","value":{"speed":2.0},"version":1})" }) } }, {},
+		{ { { 0xc0 }, "Run", 2.0 } } });
+	out.push_back({ "a controller taken away in the level", { { model, robot(run_slow) },
+		{ level, world_of(of_robot, { R"({"target":[],"op":"remove","component":"animation_controller_desc"})" }) } }, {}, { { { 0xc0 }, "Idle" } } });
+	return out;
+}
+
+struct case_project : clips_fixture
+{
+	case_project(const project_case& one, std::string_view order) : library("pmg_anim_table_library")
+	{
+		for (const auto& [path, text] : one.files) write_text(at(with_order(path, order)), with_order(text, order));
+		for (const auto& [path, text] : one.library) write_text(library.path() / path, text);
+		read_only = { library.path() };
+		rs->unregistrate_resolver(res::tag::default_protocol());
+		rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ library.path(), copy.res() });
+	}
+
+	test_util::temp_dir library;
+};
+
+using components_by_node = std::map<std::vector<std::uint64_t>, json::object>;
+
+// The fields that decide what plays, in the words of a player whatever the component is.
+json::object in_player_words(const json::object& fields, bool controller)
+{
+	json::object out{ { "clip", nullptr }, { "speed", 1.0 }, { "playing", true }, { "wrap", json::string(controller ? "loop" : "as_clip") } };
+	for (const auto& member : fields) {
+		const std::string_view name = member.key();
+		if (name == "clip" || name == "default_animation") out["clip"] = member.value();
+		else if (name == "speed") out["speed"] = member.value().to_number<double>();
+		else if (name == "playing" || name == "autoplay") out["playing"] = member.value();
+		else if (name == "wrap") out["wrap"] = member.value();
+		else if (name == "loop") out["wrap"] = json::string(member.value().as_bool() ? "loop" : "once");
+	}
+	return out;
+}
+
+// What the engine's own expansion gives every node of a world.
+components_by_node expanded_by_engine(clips_fixture& project, std::string_view level, bool controllers)
+{
+	components_by_node out;
+	const res::tag tag{ "res://" + std::string(level.substr(4)) };
+	const auto world = project.load<scn::world_desc>(tag);
+	BOOST_REQUIRE(world);
+	const auto walk = [&](auto& self, const scn::prefab_desc::prefab_node& raw, const std::vector<std::uint64_t>& path) -> void {
+		scn::prefab_desc::prefab_node made;
+		res::tag source;
+		const bool instance = scn::expand_instance(*project.assembler, raw, made, source, tag);
+		const scn::prefab_desc::prefab_node& now = instance ? made : raw;
+		for (const auto& [key, component] : now.components) {
+			const bool controller = component.type_name == "animation_controller_desc";
+			if (!controller && component.type_name != "timeline_player_desc") continue;
+			if (controller && !controllers) continue;
+			out[path][key] = in_player_words(scn::compose_component_json(component, nullptr), controller);
+		}
+		for (const auto& child : now.children) {
+			std::vector<std::uint64_t> below = path;
+			below.push_back(child.node_id);
+			self(self, child, below);
+		}
+	};
+	walk(walk, world->get_root(), {});
+	return out;
+}
+
+// The same by the migration's composer.
+components_by_node composed_by_migration(case_project& project, std::string_view level, pmg::anim::reading how)
+{
+	std::map<std::string, std::unique_ptr<json::value>> texts;
+	std::map<std::string, pmg::anim::prefab_file> files;
+	const auto open = [&](const json::value& reference) -> const pmg::anim::prefab_file& {
+		const auto named = res::reference_from_json(reference);
+		const std::string name = reference.is_string() ? std::string(reference.as_string()) : named ? named->path.string() : std::string{};
+		pmg::anim::prefab_file& file = files[name];
+		if (!file.name.empty()) return file;
+		file.name = name;
+		for (const fs::path& layer : { project.copy.res(), project.library.path() }) {
+			const fs::path path = layer / name.substr(std::min<std::size_t>(name.size(), 6));
+			if (file.root || !fs::is_regular_file(path)) continue;
+			auto& text = texts[name];
+			text = std::make_unique<json::value>(json::parse(read_text(path)));
+			file.root = &text->as_object();
+		}
+		if (!file.root) file.problem = "missing";
+		return file;
+	};
+	components_by_node out;
+	pmg::anim::composer composer(how, open);
+	const pmg::anim::prefab_file& file = open(json::value("res://" + std::string(level.substr(4))));
+	BOOST_REQUIRE(file.root);
+	composer.visit(file, *file.root, {}, [&out](const pmg::anim::node_path& path, const pmg::anim::node& now) {
+		BOOST_TEST(now.problem.empty(), now.problem);
+		for (const pmg::anim::component& one : now.components) {
+			if (one.kind != pmg::anim::component_kind::controller && one.kind != pmg::anim::component_kind::player) continue;
+			out[path][one.key] = in_player_words(one.fields, false);
+		}
+	});
+	return out;
+}
+
+std::string text_of(const components_by_node& all)
+{
+	std::string out;
+	for (const auto& [path, components] : all) {
+		for (const std::uint64_t id : path) out += std::format("/{:x}", id);
+		out += " " + json::serialize(components) + "\n";
+	}
+	return out;
+}
+
+}
+
+BOOST_AUTO_TEST_SUITE(PmgAnimComposeTests)
+
+// The migration composes the files by a copy of the engine's rules: here is where the two are held together.
+BOOST_AUTO_TEST_CASE(TheComposer_GivesWhatTheEngineExpands_BeforeAndAfterTheMigration)
+{
+	for (const project_case& one : project_cases()) {
+		for (const std::string_view order : { "a", "z" }) {
+			BOOST_TEST_CONTEXT(one.name << ", files in order " << order) {
+				const std::string level = with_order(std::string(k_level), order);
+				{
+					case_project old(one, order);
+					const components_by_node engine = expanded_by_engine(old, level, true);
+					const components_by_node ours = composed_by_migration(old, level, pmg::anim::reading::before);
+					BOOST_TEST((engine == ours), "engine:\n" << text_of(engine) << "migration:\n" << text_of(ours));
+				}
+				case_project migrated(one, order);
+				if (migrated.planned(migrated.plan())) migrated.migrate();
+				const components_by_node engine = expanded_by_engine(migrated, level, false);
+				const components_by_node ours = composed_by_migration(migrated, level, pmg::anim::reading::after);
+				BOOST_TEST((engine == ours), "engine:\n" << text_of(engine) << "migration:\n" << text_of(ours));
+			}
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(EveryModel_PlaysAfterTheMigration_WhatItPlayedBefore)
+{
+	for (const project_case& one : project_cases()) {
+		for (const std::string_view order : { "a", "z" }) {
+			BOOST_TEST_CONTEXT(one.name << ", files in order " << order) {
+				case_project project(one, order);
+				const pmg::migration_report report = project.migrate();
+				if (!one.named.empty()) BOOST_TEST(any_note(report, one.named));
+				BOOST_TEST(!any_note(report, " and plays "));
+				BOOST_TEST(!project.planned(project.plan()));
+				const clips_fixture::played_world world(project, with_order(std::string(k_level), order));
+				for (const old_play& was : one.plays) {
+					const auto* player = world.reg->try_get<scn::timeline_player>(world.node(was.node));
+					BOOST_REQUIRE(player);
+					BOOST_TEST(player->clip.string().ends_with(std::format(".{}.anim.desc", was.clip)), player->clip.string());
+					BOOST_TEST(player->speed == static_cast<float>(was.speed));
+					BOOST_TEST((player->wrap == (was.loop ? scn::timeline_player_wrap::loop : scn::timeline_player_wrap::once)));
+					BOOST_TEST(player->playing == was.playing);
+				}
+			}
+		}
+	}
+}
+
+// What the scan costs when a project is opened: the times go to the log (category "bench").
+BOOST_AUTO_TEST_CASE(AScanOfALevelOfManyInstances_LooksAtEachOnce)
+{
+	for (const std::size_t count : { std::size_t{ 5000 }, std::size_t{ 20000 } }) {
+		for (const std::string_view component : { "transform", "animation_controller_desc" }) {
+			clips_fixture project;
+			write_text(project.at(k_prefab), robot(R"({"default_animation":"Run"})"));
+			std::string children;
+			for (std::size_t i = 0; i < count; ++i) {
+				children += std::format(R"({}{{"__id":"{:016x}","name":"r","components":{{"prefab":{{"__type":"prefab_desc","__version":5,
+					"__parent":"res://models/robot.prefab.desc"}}}},"overrides":[{{"target":[],"component":"{}","path":"","value":{{"speed":2.0}},"version":1}}]}})",
+					i == 0 ? "" : ",", i + 1000, component);
+			}
+			write_text(project.at("res/levels/many.desc"),
+				std::format(R"({{"__type":"world_desc","__version":6,"name":"w","systems":[],"children":[{}]}})", children));
+			const auto start = std::chrono::steady_clock::now();
+			const pmg::scan_result scan = pmg::scan_project(project.copy.root(), *project.descs);
+			const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+			egLOG_INFO("bench", "scan of a level with {} instances and {} records: {:.0f} ms", count, component, ms);
+			BOOST_REQUIRE(scan.find("res/levels/many.desc"));
+			BOOST_TEST(scan.find("res/levels/many.desc")->inline_clips == (component != "transform"));
+			BOOST_TEST(scan.find("res/levels/many.desc")->clips_left.empty());
+		}
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()
