@@ -74,6 +74,10 @@ namespace aud
 		std::size_t collect();
 		std::size_t voice_count() const;
 		bool has_voice(mixer_voice voice) const;
+		// Whether a voice is there that is not held.
+		bool is_sounding() const;
+		// By render(), since the start.
+		std::uint64_t frames_mixed() const;
 
 		// Fills all of `out`, k_channels samples a frame; a sample left over past the last whole frame is 0.
 		void render(std::span<float> out);

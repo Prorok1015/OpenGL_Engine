@@ -1,6 +1,7 @@
 *.sh text eol=lf
 *.ttf binary
 *.ogg binary
+*.wav binary
 *.resource text eol=lf
 *.desc text eol=lf
 *.bin binary

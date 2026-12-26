@@ -1,4 +1,6 @@
 #include <boost/test/unit_test.hpp>
+#include "aud_test_card.hpp"
+#include "aud_test_ear.hpp"
 #include "aud_test_wav.hpp"
 #include "heap_allocation_counter.hpp"
 #include "test_scene_env.hpp"
@@ -6,15 +8,19 @@
 #include <snk/audio/aud_audio_source.h>
 #include <snk/audio/aud_audio_system.h>
 #include <snk/audio/aud_command_queue.h>
+#include <snk/audio/aud_device_output.h>
 #include <snk/audio/aud_sound_resource.h>
+#include <snk/application/app_deterministic_time.h>
 #include <snk/application/app_frame_stage.h>
 #include <snk/common/ds/ds_store.hpp>
 #include <snk/common/logger/engine_log_sinks.h>
+#include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_describe_ops.h>
 #include <snk/ecs/ecs_random.hpp>
 #include <snk/ecs/ecs_system.h>
 #include <snk/game/gs_audio_frame_stage.h>
 #include <snk/game/gs_input_replay.h>
+#include <snk/input/inp_input_system.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_scene_switch.h>
 #include <snk/scene/level/scn_world_snapshot.h>
@@ -59,6 +65,7 @@ void gamble(entt::registry& reg)
 	me.luck = me.luck * 31 % 100'003 + reg.ctx().get<ecs::rng>().next_int(1, 6);
 	if (me.luck % 2 == 0) me.voice = aud::play(reg, test_util::ram_res_env::tag_of("varied.sound.desc")).value;
 	if (me.luck % 5 == 0) aud::stop(reg, { me.voice });
+	if (me.luck % 7 == 0) aud::play_music(reg, test_util::ram_res_env::tag_of(me.luck % 2 == 0 ? "hum.sound.desc" : "varied.sound.desc"));
 }
 
 constexpr float k_frame = 0.02f;
@@ -66,6 +73,9 @@ constexpr float k_quiet = 0.001f;
 
 bool near(float heard, float expected) { return std::abs(heard - expected) < 0.01f; }
 
+using test_util::ear;
+using test_util::k_stair;
+using test_util::stairs;
 using test_util::wav_of;
 
 std::vector<std::byte> fixture_file(std::string_view name)
@@ -106,22 +116,6 @@ struct log_capture
 	mutable std::mutex mutex;
 	std::vector<std::string> lines;
 	engine::log_sink_handle sink; // last: removed first
-};
-
-// Mixes as null_output does and keeps the last frame.
-struct ear final : aud::sound_output
-{
-	explicit ear(float& level) : heard(level) {}
-
-	void advance(aud::mixer& voices, float seconds) override
-	{
-		buffer.assign(static_cast<std::size_t>(std::lround(seconds * static_cast<float>(voices.sample_rate()))) * aud::mixer::k_channels, 0.f);
-		voices.render(buffer);
-		heard = buffer.empty() ? 0.f : buffer.back();
-	}
-
-	float& heard;
-	std::vector<float> buffer;
 };
 
 struct audio_env : test_util::scene_env
@@ -187,6 +181,15 @@ struct audio_env : test_util::scene_env
 	float settle() { return frames(4); }
 
 	std::size_t voices() const { return audio->stats().voices; }
+
+	// A music of stairs(); stair() is the one heard at the end of the last frame, counted from 1.
+	res::tag climb(std::string_view name, std::string_view load)
+	{
+		rs->store(tag_of("climb.wav"), stairs());
+		return put(std::format("{}.sound.desc", name),
+			std::format(R"({{"__type":"sound_desc","__version":1,"clips":["memory://t/climb.wav"],"loop":true,"load":"{}"}})", load));
+	}
+	long stair() const { return std::lround(heard / k_stair); }
 
 	std::shared_ptr<scn::hot_reload_manager> hot;
 	ecs::system_factory systems;
@@ -1035,6 +1038,308 @@ BOOST_AUTO_TEST_CASE(WithoutADevice_SoundsEndWithTheTimeOfTheFrames_OfWhichOneCo
 	BOOST_TEST(voices() == 0u);
 }
 
+BOOST_AUTO_TEST_CASE(TheMusic_IsOne_HoweverOftenItIsAskedFor)
+{
+	entt::registry& w = world();
+	sound("theme", "theme", 0.3f, 3.f, R"("loop":true)");
+	for (int i = 0; i < 20; ++i) {
+		BOOST_TEST(aud::play_music(w, named("theme"), 0.f));
+		frames(1);
+	}
+	BOOST_TEST(near(heard, 0.3f));
+	BOOST_TEST(audio->stats().music == 1u);
+	BOOST_TEST(audio->stats().music_fading == 0u);
+	BOOST_TEST(voices() == 0u);
+	BOOST_TEST(aud::stop_music(w, 0.1f));
+	BOOST_TEST(frames(8) == 0.f);
+	BOOST_TEST(audio->stats().music == 0u);
+	aud::play_music(w, named("theme"), 0.f);
+	BOOST_TEST(near(settle(), 0.3f));
+}
+
+BOOST_AUTO_TEST_CASE(NewMusic_FadesInAsTheOldFadesOut_WithoutAHole)
+{
+	entt::registry& w = world();
+	sound("day", "day", 0.2f, 5.f, R"("loop":true)");
+	sound("night", "night", 0.3f, 5.f, R"("loop":true,"load":"stream")");
+	aud::play_music(w, named("day"), 0.f);
+	settle();
+	aud::play_music(w, named("night"), 0.2f);
+	float least = 1.f;
+	float most = 0.f;
+	for (int i = 0; i < 20; ++i) {
+		const float now = frames(1);
+		least = std::min(least, now);
+		most = std::max(most, now);
+	}
+	BOOST_TEST(least > 0.19f);
+	BOOST_TEST(most < 0.31f);
+	BOOST_TEST(near(heard, 0.3f));
+	BOOST_TEST(audio->stats().music_fading == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(MusicChangedAgainAndAgain_LeavesTwoAtMostToFadeOut)
+{
+	entt::registry& w = world();
+	for (int i = 0; i < 6; ++i) sound(std::format("m{}", i), std::format("m{}", i), 0.05f * static_cast<float>(i + 1), 5.f, R"("loop":true)");
+	for (int i = 0; i < 6; ++i) {
+		aud::play_music(w, named(std::format("m{}", i)), 2.f);
+		frames(5);
+		BOOST_TEST(audio->stats().music == 1u);
+		BOOST_TEST(audio->stats().music_fading <= 2u);
+	}
+	BOOST_TEST(near(frames(110), 0.3f));
+	BOOST_TEST(audio->stats().music_fading == 0u);
+	// Asked for and taken back before it started.
+	aud::play_music(w, named("m0"));
+	aud::play_music(w, named("m5"));
+	BOOST_TEST(near(frames(80), 0.3f));
+}
+
+BOOST_AUTO_TEST_CASE(MusicThatCannotBeLoaded_LeavesTheOldOne)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	sound("theme", "theme", 0.3f, 3.f, R"("loop":true)");
+	aud::play_music(w, named("theme"), 0.f);
+	settle();
+	const res::tag missing = put("missing.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/missing.wav"]})");
+	for (int i = 0; i < 5; ++i) {
+		aud::play_music(w, missing, 0.f);
+		BOOST_TEST(near(frames(2), 0.3f));
+	}
+	BOOST_TEST(logs.count("missing.sound.desc' does not play") == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(StopAndThenOtherMusic_InOneFrame_LeavesNoHole_TheSameMusicStartsAgain)
+{
+	entt::registry& w = world();
+	aud::play_music(w, climb("theme", "stream"), 0.f);
+	frames(20);
+	BOOST_TEST(stair() >= 3);
+	aud::stop_music(w, 0.f);
+	aud::play_music(w, named("theme"), 0.f);
+	frames(6);
+	BOOST_TEST(stair() <= 2);
+	BOOST_TEST(stair() >= 1);
+
+	sound("other", "other", 0.3f, 5.f, R"("loop":true,"load":"stream")");
+	frames(40);
+	float least = heard;
+	aud::stop_music(w, 0.f);
+	aud::play_music(w, named("other"), 0.f);
+	for (int i = 0; i < 8; ++i) least = std::min(least, frames(1));
+	BOOST_TEST(least > 0.15f);
+	BOOST_TEST(near(heard, 0.3f));
+
+	// While the new one loads: neither is heard.
+	aud::play_music(w, named("theme"), 0.f);
+	aud::stop_music(w, 0.f);
+	BOOST_TEST(frames(5) == 0.f);
+	BOOST_TEST(audio->stats().music == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(MusicThereAndBack_IsHeardAsTheLastOneAskedFor)
+{
+	entt::registry& w = world();
+	sound("a", "a", 0.2f, 5.f, R"("loop":true)");
+	sound("b", "b", 0.1f, 5.f, R"("loop":true)");
+	aud::play_music(w, named("a"), 0.f);
+	settle();
+	aud::play_music(w, named("b"), 0.4f);
+	frames(10);
+	aud::play_music(w, named("a"), 0.4f);
+	for (int i = 0; i < 30; ++i) {
+		const float now = frames(1);
+		BOOST_TEST(now > 0.09f);
+		BOOST_TEST(now < 0.31f);
+	}
+	BOOST_TEST(near(heard, 0.2f));
+	BOOST_TEST(audio->stats().music_fading == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(MusicCommandsInAPause_WaitForItsEnd)
+{
+	entt::registry& w = world();
+	sound("theme", "theme", 0.3f, 5.f, R"("loop":true)");
+	play_set().set_mode(ecs::run_mode::pause);
+	aud::play_music(w, named("theme"), 0.f);
+	BOOST_TEST(frames(10) == 0.f);
+	BOOST_TEST(audio->stats().music == 0u);
+	play_set().set_mode(ecs::run_mode::play);
+	BOOST_TEST(near(settle(), 0.3f));
+	play_set().set_mode(ecs::run_mode::pause);
+	aud::stop_music(w, 0.f);
+	frames(5);
+	BOOST_TEST(audio->stats().music == 1u);
+	play_set().set_mode(ecs::run_mode::play);
+	BOOST_TEST(frames(2) == 0.f);
+	BOOST_TEST(audio->stats().music == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AStrangeFadeOfTheMusic_IsBroughtIntoRange)
+{
+	entt::registry& w = world();
+	sound("theme", "theme", 0.3f, 5.f, R"("loop":true)");
+	for (const float fade : { -1.f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+		aud::play_music(w, named("theme"), fade);
+		BOOST_TEST(near(settle(), 0.3f));
+		aud::stop_music(w, fade);
+		BOOST_TEST(frames(3) == 0.f);
+	}
+	aud::play_music(w, named("theme"), 0.f);
+	settle();
+	aud::stop_music(w, 1e9f);
+	// 60 seconds and a little more, in frames of the most that counts.
+	frames(300, 0.1f);
+	BOOST_TEST(near(heard, 0.15f));
+	frames(310, 0.1f);
+	BOOST_TEST(audio->stats().music_fading == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(WhileTheWorldsGo_AQueueTakesNothing_AndKeepsTheMusicAskedForBefore)
+{
+	aud::command_queue queue("s");
+	const aud::play_params params;
+	queue.play(1, named("hum"), params);
+	queue.play_music(1, named("hum"), 1.f);
+	queue.preload(1, named("hum"));
+	queue.worlds_go();
+	const aud::voice_id late = queue.play(1, named("hum"), params);
+	BOOST_TEST(late.value == 2u);
+	queue.play_music(1, named("step"), 1.f);
+	queue.stop_music(1, 1.f);
+	queue.worlds_gone();
+	queue.play(2, named("step"), params);
+	std::vector<aud::sound_command> taken;
+	queue.take(taken);
+	BOOST_TEST_REQUIRE(taken.size() == 2u);
+	BOOST_TEST((taken[0].what == aud::sound_command::kind::play_music));
+	BOOST_TEST(taken[0].sound.view() == named("hum").view());
+	BOOST_TEST((taken[1].voice == aud::voice_id{ 3 }));
+}
+
+BOOST_AUTO_TEST_CASE(TheMusic_StandsInPause_NotWhenTheTimeStands_AndGoesOnFromItsPlace)
+{
+	for (const char* load : { "memory", "stream" }) {
+		entt::registry& w = world();
+		aud::play_music(w, climb(std::format("theme_{}", load), load), 0.f);
+		frames(10);
+		const long before = stair();
+		BOOST_TEST(before >= 1);
+		play_set().set_mode(ecs::run_mode::pause);
+		BOOST_TEST(frames(50) == 0.f);
+		BOOST_TEST(audio->stats().music == 1u);
+		play_set().set_mode(ecs::run_mode::play);
+		frames(10);
+		BOOST_TEST(stair() == before + 2);
+		play_set().set_time_scale(0.f);
+		frames(10);
+		BOOST_TEST(stair() == before + 4);
+		play_set().set_time_scale(1.f);
+		mgr->destroy_set("play");
+		frames(2);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheMusic_GoesOnInTheNextLevel)
+{
+	const res::tag next = put("next.desc", R"({"__type":"level_desc","name":"next","worlds":[{"__type":"world_desc","name":"n","systems":[]}]})");
+	entt::registry& w = world();
+	aud::play_music(w, climb("theme", "stream"), 0.f);
+	aud::play(w, named("hum"));
+	frames(10);
+	BOOST_REQUIRE(scn::request_level(w, next));
+	frames(5);
+	BOOST_REQUIRE(play_set().has("n"));
+	BOOST_TEST(voices() == 0u);
+	const long there = stair();
+	frames(10);
+	BOOST_TEST(stair() == there + 2);
+	BOOST_TEST(there >= 2);
+}
+
+BOOST_AUTO_TEST_CASE(MusicAskedForBesideTheNextLevel_Plays_ThatOfWorldsBeingDestroyedDoesNot)
+{
+	sound("boss", "boss", 0.3f, 3.f, R"("loop":true)");
+	entt::registry& w = world();
+	w.on_destroy<aud::audio_source>().connect<+[](entt::registry& reg, entt::entity) {
+		aud::play_music(reg, named("hum"), 0.f);
+		aud::play(reg, named("hum"));
+	}>();
+	source(w, named("step"));
+	aud::play_music(w, named("boss"), 0.f);
+	aud::play(w, named("hum"));
+	play_set().clear();
+	BOOST_TEST(near(settle(), 0.3f));
+	BOOST_TEST(voices() == 0u);
+	BOOST_TEST(audio->stats().music == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(PlayAndStop_TwentyTimes_LeavesNoMusicBehind)
+{
+	sound("theme", "theme", 0.3f, 3.f, R"("loop":true,"load":"stream")");
+	for (int i = 0; i < 20; ++i) {
+		aud::play_music(world(), named("theme"), 0.f);
+		frames(i % 6);
+		BOOST_TEST(heard < 0.31f);
+		BOOST_TEST(audio->stats().music <= 1u);
+		mgr->destroy_set("play");
+		if (i % 3 != 0) continue;
+		BOOST_TEST(frames(2) == 0.f);
+		BOOST_TEST(audio->stats().music == 0u);
+	}
+	BOOST_TEST(frames(3) == 0.f);
+	BOOST_TEST(audio->stats().music == 0u);
+
+	// And the switch to Edit.
+	aud::play_music(world(), named("theme"), 0.f);
+	BOOST_TEST(near(settle(), 0.3f));
+	play_set().set_mode(ecs::run_mode::edit);
+	BOOST_TEST(frames(2) == 0.f);
+	BOOST_TEST(audio->stats().music == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(TheMusicOfASetThatIsBuiltAgain_WaitsForIt_AndEndsWithTheTicket)
+{
+	aud::play_music(world(), climb("theme", "stream"), 0.f);
+	frames(10);
+	const long before = stair();
+	std::shared_ptr<void> ticket = play_set().sounds().music_ticket();
+	mgr->destroy_set("play");
+	BOOST_TEST(frames(20) == 0.f);
+	BOOST_TEST(audio->stats().music == 1u);
+	world();
+	play_set().sounds().keep_music(ticket);
+	ticket.reset();
+	frames(10);
+	BOOST_TEST(stair() == before + 2);
+	BOOST_TEST(audio->stats().music == 1u);
+
+	ticket = play_set().sounds().music_ticket();
+	mgr->destroy_set("play");
+	frames(3);
+	BOOST_TEST(audio->stats().music == 1u);
+	ticket.reset();
+	BOOST_TEST(frames(2) == 0.f);
+	BOOST_TEST(audio->stats().music == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(TheMusic_TakesNoPlaceOfOtherSounds)
+{
+	entt::registry& w = world();
+	audio->set_max_streams(1);
+	sound("theme", "theme", 0.3f, 5.f, R"("loop":true,"load":"stream","category":"sfx")");
+	sound("speech", "speech", 0.1f, 5.f, R"("load":"stream")");
+	aud::play_music(w, named("theme"), 0.f);
+	aud::play(w, named("speech"));
+	BOOST_TEST(near(settle(), 0.4f));
+	aud::play(w, named("speech"));
+	BOOST_TEST(near(settle(), 0.4f));
+	BOOST_TEST(audio->stats().streams == 1u);
+	BOOST_TEST(audio->stats().music == 1u);
+}
+
 // EPIC-75 section 9: a recorded run replays the same without any sound.
 BOOST_AUTO_TEST_CASE(AGameWithSoundAndOneWithout_EndInTheSameState)
 {
@@ -1058,6 +1363,179 @@ BOOST_AUTO_TEST_CASE(AGameWithSoundAndOneWithout_EndInTheSameState)
 	BOOST_TEST(me.voice > 1u);
 }
 
+// A recording of a game heard through a device is replayed without one: AC 4 of #1974.
+BOOST_AUTO_TEST_CASE(ADeviceThatPlaysIsLostAndMuted_ChangesNothingInTheGame)
+{
+	const auto play = [](audio_env& env, const std::shared_ptr<test_util::sound_card>& card) {
+		env.sound("varied", "varied", 0.1f, 0.2f, R"("volume_jitter":0.5,"pitch_jitter":0.2,"max_instances":2)");
+		env.systems.register_system<&gamble>("test::gamble", { .phase = ecs::phase::update });
+		env.mgr->catalog().add<gambler>("test.gambler", desc::bind_described<gambler>("test.gambler", 1, desc::schema_kind::component));
+		scn::context_set& set = env.play_set();
+		env.mgr->create_context("play", "w", scn::context_kind::runtime, { "test::gamble" });
+		set.set_seed(7);
+		aud::device_times times;
+		times.fade_out = std::chrono::milliseconds(5);
+		times.close = std::chrono::seconds(30);
+		if (card) env.audio->set_output(std::make_unique<aud::device_output>(std::make_unique<test_util::card_device>(card), times));
+		for (int i = 0; i < 200; ++i) {
+			env.frames();
+			if (!card) continue;
+			if (i == 50) {
+				const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+				while (!card->plays() && std::chrono::steady_clock::now() < limit) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				BOOST_TEST(card->plays());
+			}
+			card->play(960);
+			if (i == 100) env.audio->set_muted(true);
+			if (i == 150) card->set(&test_util::sound_card::running, false);
+		}
+		return gs::digest_of(*env.mgr, set);
+	};
+	audio_env without;
+	const gs::state_digest heard_run = play(*this, std::make_shared<test_util::sound_card>());
+	const gs::state_digest silent_run = play(without, nullptr);
+	BOOST_TEST(!gs::first_difference(heard_run, silent_run).has_value());
+	audio.reset();
+}
+
+BOOST_AUTO_TEST_CASE(AnotherOutputTakesTheSounds_WhereTheyAre)
+{
+	const auto card = std::make_shared<test_util::sound_card>();
+	aud::device_times times;
+	times.fade_out = std::chrono::milliseconds(5);
+	times.close = std::chrono::seconds(30);
+	entt::registry& w = world();
+	aud::play_music(w, climb("theme", "memory"), 0.f);
+	frames(10);
+	const long first = stair();
+	BOOST_TEST(first >= 1);
+
+	audio->set_output(std::make_unique<aud::device_output>(std::make_unique<test_util::card_device>(card), times));
+	const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (!card->plays() && std::chrono::steady_clock::now() < limit) {
+		frames(1, 0.f);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	BOOST_TEST_REQUIRE(card->plays());
+	frames(1, 0.f);
+	const std::vector<float> on_card = card->play(4800);
+	BOOST_TEST(std::lround(on_card.back() / k_stair) == first + 1);
+
+	audio->set_output(std::make_unique<ear>(heard));
+	BOOST_TEST(card->get(&test_util::sound_card::let_go));
+	frames(5);
+	BOOST_TEST(stair() == first + 2);
+	BOOST_TEST(audio->stats().music == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(ASoundIsExpected_WhileAWorldWithSoundsRuns_AndThePersonIsThere)
+{
+	struct listener final : aud::sound_output
+	{
+		explicit listener(bool& where) : expected(where) {}
+		void advance(aud::mixer&, float) override {}
+		void expect_sound(bool is_expected) override { expected = is_expected; }
+		bool& expected;
+	};
+	bool expected = false;
+	audio->set_output(std::make_unique<listener>(expected));
+	const auto expects = [&] {
+		frames(1);
+		return expected;
+	};
+	entt::registry& w = world();
+	BOOST_TEST(!expects());
+	aud::stop_music(w);
+	BOOST_TEST(!expects());
+	aud::preload(w, named("step"));
+	BOOST_TEST(expects());
+	BOOST_TEST(expects());
+	audio->set_focused(false);
+	BOOST_TEST(!expects());
+	audio->set_focused(true);
+	BOOST_TEST(expects());
+	// The menu of a game whose time stands: its ui sounds.
+	play_set().set_time_scale(0.f);
+	BOOST_TEST(expects());
+	play_set().set_time_scale(1.f);
+	play_set().set_mode(ecs::run_mode::pause);
+	BOOST_TEST(!expects());
+	play_set().set_mode(ecs::run_mode::play);
+	BOOST_TEST(expects());
+	play_set().set_mode(ecs::run_mode::edit);
+	BOOST_TEST(!expects());
+
+	entt::registry& other = world("w", "other");
+	const entt::entity lamp = source(other, named("hum"));
+	other.get<aud::audio_source>(lamp).playing = false;
+	BOOST_TEST(expects());
+}
+
+BOOST_AUTO_TEST_CASE(MutedSounds_GoOnUnheard)
+{
+	entt::registry& w = world();
+	aud::play(w, named("hum"));
+	aud::play_music(w, climb("theme", "stream"), 0.f);
+	BOOST_TEST(frames(8) > 0.26f);
+	audio->set_muted(true);
+	BOOST_TEST(frames(3) < k_quiet);
+	BOOST_TEST(voices() == 1u);
+	audio->set_muted(false);
+	BOOST_TEST(frames(3) > 0.25f + 1.5f * k_stair);
+}
+
+BOOST_AUTO_TEST_CASE(AGameWithoutFocus_IsMuted_UnlessItsConfigurationSaysNo)
+{
+	ds::app_data_storage storage;
+	app::frame_stage_registry stages;
+	gs::register_mute_in_background_stage(stages);
+	const auto names = stages.stage_names();
+	BOOST_TEST_REQUIRE((std::ranges::find(names, "mute_in_background") < std::ranges::find(names, "update")));
+	app::stage_context context{ storage, std::chrono::duration<float>(k_frame) };
+	stages.run(context);
+
+	auto& input = storage.construct<inp::input_system>();
+	auto& system = storage.construct<aud::audio_system>(*rs, tasks);
+	system.set_output(std::make_unique<ear>(heard));
+	audio.reset();
+	entt::registry& w = world();
+	aud::play(w, named("hum"));
+	const auto hear = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			stages.run(context);
+			pump();
+			frame.run(*mgr, &system, k_frame);
+		}
+		return heard;
+	};
+	int window = 0;
+	input.on_window_created(&window);
+	BOOST_TEST(near(hear(4), 0.25f));
+	input.on_window_focus_lost(&window);
+	BOOST_TEST(hear(3) < k_quiet);
+	input.on_window_focus_gained(&window);
+	BOOST_TEST(near(hear(3), 0.25f));
+	cfg::set_variable("audio/mute_in_background", "false");
+	input.on_window_focus_lost(&window);
+	BOOST_TEST(near(hear(3), 0.25f));
+	cfg::set_variable("audio/mute_in_background", "true");
+	storage.destruct<aud::audio_system>();
+}
+
+BOOST_AUTO_TEST_CASE(NoDeviceIsOpened_WithoutAWindow_InFixedTime_AndWhenTheConfigurationSaysSo)
+{
+	log_capture logs;
+	const app::deterministic_time wall{};
+	const app::deterministic_time fixed{ .fixed_dt = 0.016f };
+	BOOST_TEST(gs::opens_sound_device("auto", true, wall));
+	BOOST_TEST(!gs::opens_sound_device("auto", false, wall));
+	BOOST_TEST(!gs::opens_sound_device("auto", true, fixed));
+	BOOST_TEST(!gs::opens_sound_device("null", true, wall));
+	BOOST_TEST(logs.count("audio/backend") == 0u);
+	BOOST_TEST(gs::opens_sound_device("alsa", true, wall));
+	BOOST_TEST(logs.count("audio/backend is 'auto' or 'null', not 'alsa'") == 1u);
+}
+
 #if SNK_TEST_COUNTS_HEAP
 BOOST_AUTO_TEST_CASE(AWarmFrameOfAThousandSources_TakesNothingFromTheHeap)
 {
@@ -1067,6 +1545,7 @@ BOOST_AUTO_TEST_CASE(AWarmFrameOfAThousandSources_TakesNothingFromTheHeap)
 	for (int i = 0; i < 1000; ++i) source(w, named(i % 2 == 0 ? "fire" : "lamp"));
 	sound("long", "long", 0.001f, 10.f, R"("max_instances":64)");
 	sound("told", "told", 0.001f, 10.f, R"("load":"stream","max_instances":64)");
+	aud::play_music(w, climb("theme", "stream"));
 	for (int i = 0; i < 8; ++i) {
 		aud::play(w, named("long"));
 		aud::play(w, named("told"));
