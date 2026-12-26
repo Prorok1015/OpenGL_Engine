@@ -13,6 +13,7 @@
 #include "edt_timeline_targets.h"
 #include "edt_timeline_edit.h"
 #include "edt_world_controller.h"
+#include <snk/render/rnd_render_service_init.h>
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/command/cmd_registry.h>
 #include <snk/desc/desc_describe_ops.h>
@@ -1246,6 +1247,17 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 	std::ofstream(content / "textured.desc", std::ios::binary) << R"({"__type":"material_desc","__version":2,"shader":"res://glow.shader.desc",
 		"defines":["USE_TXM_AS_DIFFUSE"],"uniforms":{"albedo":[1,0,0,1],"emissive":[0,1,0],"shininess":8}})";
 	use_game_layer();
+	// shader_desc is a render desc, which the scene environment does not register.
+	struct render_descs
+	{
+		explicit render_descs(desc::desc_system& system) : descs(system) { engine::render::register_render_descs(descs); }
+		~render_descs() { engine::render::unregister_render_descs(descs); }
+		render_descs(const render_descs&) = delete;
+		render_descs& operator=(const render_descs&) = delete;
+
+		desc::desc_system& descs;
+	};
+	const render_descs render{ *descs };
 	open_level();
 	desc::schema_registry resolve;
 	const auto binding = desc::bind_runtime(desc::parse_type_schema(json::parse(R"json({
@@ -1394,7 +1406,8 @@ BOOST_AUTO_TEST_CASE(TheOffer_IsOfTheObjectThatPlays_AndRefusedInPlayAndUnderAno
 	BOOST_REQUIRE_MESSAGE(under.refused.empty(), under.refused);
 	BOOST_REQUIRE(under.nodes.size() == 2u);
 	BOOST_TEST((under.nodes[0].path == k_on_card.path));
-	BOOST_TEST(under.nodes[1].name == "node 00000000000000b1");
+	// The assembler names a nameless node itself.
+	BOOST_TEST(under.nodes[1].name == "unnamed_child");
 	BOOST_TEST(!edt::timeline_offer_of(services, live, 1, flip, k_on_crate, scn::timeline_desc{}).refused.empty());
 
 	BOOST_REQUIRE(live.start(1, k_on_crate, clip_bytes(1.0), 0.0f) == "");
