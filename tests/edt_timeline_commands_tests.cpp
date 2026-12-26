@@ -191,7 +191,7 @@ BOOST_AUTO_TEST_CASE(AGesturePlayAParentOrAForeignSource_RefuseAndChangeNothing)
 	BOOST_TEST(run("timeline.event.set", foreign).code == cmd::codes::invalid_args);
 	json::object child = event;
 	child["source"] = "res://child.anim.desc";
-	BOOST_TEST(run("timeline.event.set", child).code == cmd::codes::failed);
+	BOOST_TEST(run("timeline.event.set", child).code == cmd::codes::invalid_args);
 	const cmd::result unknown = run("timeline.track.add",
 		{ { "component", "no.such" }, { "path", "/x" }, { "type", "float" }, { "time", 0.0 }, { "value", 1 } });
 	BOOST_TEST(unknown.code == cmd::codes::invalid_args);
@@ -249,7 +249,8 @@ BOOST_AUTO_TEST_CASE(EveryEditingCommand_ChangesTheClip_AndAGivenGenerationIsAlw
 	next("timeline.event.remove", { { "event", 0 } });
 	next("timeline.clip.set", { { "duration", 2.0 }, { "wrap", "loop" } });
 	next("timeline.track.remove", { { "track", 0 } });
-	BOOST_TEST(document->own().at("tracks").as_array().empty());
+	// The default of the schema is no own value.
+	BOOST_TEST(!document->own().contains("tracks"));
 
 	for (const auto& [id, args] : std::vector<std::pair<std::string, json::object>>{
 			{ "timeline.clip.set", { { "duration", 3.0 } } },
@@ -299,10 +300,10 @@ BOOST_AUTO_TEST_CASE(DataOfAnEvent_IsAnObject_KeptWhenLeftOut_TakenAwayByNull)
 	BOOST_TEST(!event_of(0).contains("data"));
 
 	generation_of(run("timeline.event.set",
-		{ { "event", 0 }, { "time", 0.6 }, { "name", "a" }, { "data", std::string(4000, 'x') }, { "generation", generation } }));
+		{ { "event", 0 }, { "time", 0.6 }, { "name", "a" }, { "data", json::object{ { "text", std::string(4000, 'x') } } }, { "generation", generation } }));
 	const cmd::result summary = run("timeline.read", {});
 	BOOST_TEST(summary.value.as_object().at("events").as_array()[0].as_object().contains("data_left_out_bytes"));
-	BOOST_TEST(event_of(0).at("data").as_string().size() == 4000u);
+	BOOST_TEST(event_of(0).at("data").as_object().at("text").as_string().size() == 4000u);
 }
 
 BOOST_AUTO_TEST_CASE(Read_IsCutByRowsAndByBytes_AndGoesOnFromTheCursor)

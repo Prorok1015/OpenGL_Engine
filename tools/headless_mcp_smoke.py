@@ -350,9 +350,8 @@ def prepare_timeline(fixture, scratch):
     return project, answers
 
 
-def drive_timeline(session, first_id, project, timeout):
-    """A new clip, a track and two more keys by timeline.*, saved, then previewed on a node of the level: the picture of the
-    viewport changes while the preview lasts and comes back after it. Needs a display. Returns the next free id."""
+def timeline_calls(session, first_id, timeout):
+    """(next_id, call): tools/call with retries while the editor is still loading."""
     request_id = first_id
 
     def next_id():
@@ -371,18 +370,16 @@ def drive_timeline(session, first_id, project, timeout):
                 raise SmokeFailure(f"{name} answered with an error: {text}")
             time.sleep(0.5)
 
-    # The start level may still be loading.
-    deadline = session.deadline(timeout)
-    ref = None
-    while ref is None:
-        items = call("scene_query", {"filter": {"name_glob": "Glow card"}}, timeout).get("items", [])
-        ref = next((item["ref"] for item in items if item.get("name") == "Glow card"), None)
-        if ref is None:
-            if time.monotonic() > deadline:
-                raise SmokeFailure("no node 'Glow card' in the level")
-            time.sleep(0.5)
+    return next_id, call
 
-    clip = "res://anim/agent.anim.desc"
+
+CLIP = "res://anim/agent.anim.desc"
+
+
+def edit_timeline(session, first_id, project, timeout):
+    """A new clip, a track and two more keys by timeline.*, saved. Headless: the answer file lets the agent save."""
+    next_id, call = timeline_calls(session, first_id, timeout)
+    clip = CLIP
     call("desc_create", {"path": clip, "desc": {"__type": "timeline_desc", "duration": 1.0}}, timeout)
     answer = call("timeline_track_add", {"source": clip, "component": "transform", "path": "/position", "type": "vec3",
                                          "time": 0.0, "value": [0, 0, 0]}, timeout)
@@ -403,6 +400,26 @@ def drive_timeline(session, first_id, project, timeout):
 
     if [key.get("value") for key in read.get("keys", [])] != [[0, 0, 0], [0, 1, 0], [1, 0, 0]]:
         raise SmokeFailure(f"timeline_read: unexpected key values {read.get('keys')!r}")
+
+    return next_id()
+
+
+def preview_timeline(session, first_id, timeout):
+    """The saved clip previewed on a node of the level: the picture of the viewport changes while the preview lasts and
+    comes back after it. Needs a window: viewport.capture needs a display."""
+    next_id, call = timeline_calls(session, first_id, timeout)
+    clip = CLIP
+
+    # The start level may still be loading.
+    deadline = session.deadline(timeout)
+    ref = None
+    while ref is None:
+        items = call("scene_query", {"filter": {"name_glob": "Glow card"}}, timeout).get("items", [])
+        ref = next((item["ref"] for item in items if item.get("name") == "Glow card"), None)
+        if ref is None:
+            if time.monotonic() > deadline:
+                raise SmokeFailure("no node 'Glow card' in the level")
+            time.sleep(0.5)
 
     def picture():
         result = session.request(next_id(), "tools/call", {"name": "viewport_capture", "arguments": {"max_side": 320}})
@@ -451,19 +468,23 @@ def run(arguments):
         if arguments.timeline:
             scratch = tempfile.mkdtemp(prefix="snk_mcp_timeline_")
             project, answers = prepare_timeline(arguments.timeline, scratch)
-            editor_args = [*editor_args, "--project", project, "--agent-policy", answers]
+            editor_args = [*editor_args, "--project", project]
+            # Two editors: only a headless one takes the answers that let it save, only one with a window has pictures.
+            run_editor(arguments, [*editor_args, "--agent-policy", answers], project)
+            return run_editor(arguments, editor_args, project, windowed=True)
         return run_editor(arguments, editor_args, project)
     finally:
         if scratch:
             shutil.rmtree(scratch, ignore_errors=True)
 
 
-def run_editor(arguments, editor_args, project):
+def run_editor(arguments, editor_args, project, windowed=False):
     command = [arguments.editor, "--mcp-stdio", *editor_args]
-    if not arguments.timeline:
+    if not windowed:
         command.insert(1, "--headless")
     print("$ " + " ".join(command))
-    session = EditorSession(command, arguments.stderr, arguments.request_timeout, arguments.overall_timeout)
+    stderr = arguments.stderr + ".window" if windowed and arguments.stderr else arguments.stderr
+    session = EditorSession(command, stderr, arguments.request_timeout, arguments.overall_timeout)
     try:
         init = session.request(1, "initialize", {
             "protocolVersion": PROTOCOL_VERSION,
@@ -491,8 +512,12 @@ def run_editor(arguments, editor_args, project):
             next_request = drive_play(session, next_request, arguments.request_timeout, arguments.stderr, arguments.play_until_log)
         if arguments.migrate:
             drive_migration(session, next_request, project, arguments.request_timeout)
+        if windowed:
+            preview_timeline(session, next_request, arguments.request_timeout)
+            # A windowed editor stays open when its stdin closes: it is stopped below.
+            return 0
         if arguments.timeline:
-            drive_timeline(session, next_request, project, arguments.request_timeout)
+            edit_timeline(session, next_request, project, arguments.request_timeout)
 
         code = session.close_and_wait(arguments.exit_timeout)
         if code != 0:
@@ -518,7 +543,7 @@ def main():
                         help="migrate a copy of this project folder (tests/data/projects/migration_v1) over MCP (#761)")
     parser.add_argument("--timeline", metavar="FIXTURE",
                         help="make, edit, save and preview a clip over MCP in a copy of this project folder (#1993); "
-                             "runs the editor with its window, so under a display (xvfb-run)")
+                             "the second editor has a window, so under a display (xvfb-run)")
     parser.add_argument("--exit-timeout", type=float, default=30.0, help="seconds to wait for the exit after stdin closes")
     parser.add_argument("editor_args", nargs=argparse.REMAINDER, help="more arguments for the editor, after --")
     arguments = parser.parse_args()
