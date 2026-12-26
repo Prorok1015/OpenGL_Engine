@@ -4,6 +4,7 @@
 #include "test_scene_env.hpp"
 #include <snk/audio/aud_audio_system.h>
 #include <snk/audio/aud_sound_resource.h>
+#include <snk/config/cfg_variables.h>
 #include <snk/game/gs_audio_frame_stage.h>
 #include <snk/game/gs_audio_settings.h>
 #include <snk/game/gs_settings.h>
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <cstddef>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -41,11 +43,17 @@ struct desk_fixture : test_util::scene_env
 		: hot(std::make_shared<scn::hot_reload_manager>(*assembler, *rs))
 		, mgr(std::make_unique<scn::context_manager>(*rs, *assembler, systems, hot))
 	{
+		cfg::reset_layers_for_tests();
 		const fs::path res_root = fs::path(SNK_TEST_PROJECT_DIR) / "res";
 		rs->unregistrate_resolver(res::tag::default_protocol());
 		rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ res_root });
 		aud::register_sound_descs(*descs);
 		aud::register_sound_support(*rs, *descs);
+		// The files are read on a thread the frames of a test do not wait for. Held: the cache keeps nothing by itself.
+		for (const std::string_view name : { "tune", "march", "knock" }) {
+			loaded.push_back(require_loaded<aud::sound_resource>(res::tag{ std::format("res://sounds/{}.sound.desc", name) }));
+			BOOST_REQUIRE_MESSAGE(loaded.back().is_ready() && !loaded.back().has_error(), name);
+		}
 		audio = std::make_unique<aud::audio_system>(*rs, tasks);
 		audio->set_output(std::make_unique<test_util::ear>(heard));
 
@@ -65,9 +73,11 @@ struct desk_fixture : test_util::scene_env
 	{
 		audio.reset();
 		mgr.reset();
+		loaded.clear();
 		aud::unregister_sound_support(*rs);
 		aud::unregister_sound_descs(*descs);
 		rs->unregistrate_resolver(res::tag::default_protocol());
+		cfg::reset_layers_for_tests();
 	}
 
 	void frames(int count, const inp::action_injection& keys = {})
@@ -101,6 +111,7 @@ struct desk_fixture : test_util::scene_env
 	ecs::system_factory systems;
 	gs::game_settings settings;
 	std::unique_ptr<scn::context_manager> mgr;
+	std::vector<res::res_handle<aud::sound_resource>> loaded;
 	std::unique_ptr<aud::audio_system> audio;
 	gs::audio_frame frame;
 	inp::action_map_ref map;

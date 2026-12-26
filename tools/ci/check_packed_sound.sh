@@ -7,10 +7,10 @@ set -euo pipefail
 
 game="${1:?game}"; user_dir="${2:?user folder}"; log="${3:?log}"
 
-# Three seconds at the speed of a clock: the sounds are loaded and decoded meanwhile.
+# Ten seconds at the speed of a clock: on a slow runner the level and its sounds take a part of them to load.
 rc=0
 timeout 120 "$game" --headless --set game/start_level res://levels/sound_check.desc resource/user_path "$user_dir" \
-	game/exit_after_level_loaded false app/exit_after_frames 180 app/headless_target_fps 60 >"$log.stdout" 2>"$log" || rc=$?
+	game/exit_after_level_loaded false app/exit_after_frames 600 app/headless_target_fps 60 >"$log.stdout" 2>"$log" || rc=$?
 
 fail() { tail -20 "$log"; echo "::error::$1"; exit 1; }
 [[ $rc -eq 0 ]] || fail "the packed game exited with $rc on its sound level (124 = timed out)"
