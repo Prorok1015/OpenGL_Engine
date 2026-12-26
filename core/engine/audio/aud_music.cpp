@@ -44,9 +44,7 @@ void aud::music_places::play(const res::tag& sound, float fade_seconds)
 	if (where.current.voice != 0 && !where.stop_fade && where.sound == sound) return;
 	// After a stop() of this frame or of a pause: the old one goes on until the new one is there, without a hole.
 	if (where.sound != sound) where.stop_fade.reset();
-	where.next.emplace();
-	where.next->sound = &m_bank.get(sound);
-	where.next->fade_seconds = fade_of(fade_seconds);
+	where.next = next_track{ .sound = &m_bank.get(sound), .fade_seconds = fade_of(fade_seconds) };
 }
 
 void aud::music_places::stop(float fade_seconds)
