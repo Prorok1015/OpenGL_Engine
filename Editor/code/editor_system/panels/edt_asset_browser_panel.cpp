@@ -483,7 +483,7 @@ namespace edt
 		}
 		// An item whose click would open nothing (a name the creator cannot split) is not offered.
 		const std::string_view type = item == material_menu_item::from_shader ? k_shader_type : k_material_type;
-		if (item != material_menu_item::none && !m_material_creator->source_of(res::tag::make(file.relative.generic_string()), type)) {
+		if (item != material_menu_item::none && !m_material_creator->source_of(res::tag::make(fs_paths::generic_utf8_of(file.relative)), type)) {
 			return material_menu_item::none;
 		}
 		return item;
@@ -563,9 +563,9 @@ namespace edt
 		if (!whole.starts_with(scheme) || whole.size() == scheme.size()) {
 			return false;
 		}
-		const std::filesystem::path relative{ std::string{ whole.substr(scheme.size()) } };
+		const std::filesystem::path relative = fs_paths::path_from_utf8(whole.substr(scheme.size()));
 		navigate_to(relative.parent_path());
-		m_selection.click(0, false, false, { relative.generic_string() });
+		m_selection.click(0, false, false, { fs_paths::generic_utf8_of(relative) });
 		return true;
 	}
 
@@ -899,7 +899,7 @@ namespace edt
 					if (ImGui::BeginPopupContextItem()) {
 						if (ImGui::IsWindowAppearing()) {
 							m_offers_open_as_data = m_open_as_data_offered && m_open_as_data
-								&& m_open_as_data_offered(res::tag::make(e.src.relative.generic_string()));
+								&& m_open_as_data_offered(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 							// Only a look for the sidecar: the re-import itself refuses what it cannot take.
 							const std::string extension = to_lower(fs_paths::utf8_of(e.src.path.extension()));
 							const auto& pictures = image_importer::k_extensions;
@@ -915,7 +915,7 @@ namespace edt
 							m_material_item = m_material_form ? material_item_of(e.src) : material_menu_item::none;
 						}
 						if (m_offers_open_as_data && menu_item("Open as data")) {
-							m_open_as_data(res::tag::make(e.src.relative.generic_string()));
+							m_open_as_data(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 						}
 						if (m_operation_form) {
 							draw_operation_items(e.src, true);
@@ -932,15 +932,15 @@ namespace edt
 						if (m_offers_model_reimport && menu_item("Re-import...")) {
 							m_reimport_model(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 						}
-						if (m_variant_form && e.src.relative.generic_string().ends_with(".prefab.desc") && menu_item("Create Variant")) {
-							m_variant_form->open(res::tag::make(e.src.relative.generic_string()));
+						if (m_variant_form && fs_paths::generic_utf8_of(e.src.relative).ends_with(".prefab.desc") && menu_item("Create Variant")) {
+							m_variant_form->open(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 							m_variant_requested = true;
 						}
 						if (m_material_form && m_material_item == material_menu_item::from_shader && menu_item("Create Material")) {
-							m_material_requested = m_material_form->open_from_shader(res::tag::make(e.src.relative.generic_string()));
+							m_material_requested = m_material_form->open_from_shader(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 						}
 						if (m_material_form && m_material_item == material_menu_item::variant && menu_item("Create Material Variant")) {
-							m_material_requested = m_material_form->open_variant_of(res::tag::make(e.src.relative.generic_string()));
+							m_material_requested = m_material_form->open_variant_of(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 						}
 						ImGui::EndPopup();
 					}

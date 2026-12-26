@@ -24,7 +24,7 @@
 | `ds::polymorphic_cast` | `ds_polymorphic_cast_tests.cpp` | 2 | Плохо | 3 теста отключены из-за бага |
 | `Timer` | `timer_tests.cpp` | 1 | Плохо | Flaky busy-loop |
 | `eng::transform3d` | `transform_3d_tests.cpp` | 5 | Отлично | epsilon-сравнения |
-| Transform system | `transform_system_tests.cpp` | 2 | Хорошо | Иерархия глубин + world matrix |
+| Transform system | `scn_systems_tests.cpp` | 18 | Хорошо | Настоящая система: глубины, world matrix, порядок событий, удалённые узлы |
 | `scn::*_desc` (6 типов) | `scn_desc_prefab_tests.cpp` | 22 | Отлично | Assembly в ECS |
 | Editor panels | `edt_panel_tests.cpp` | 13 | Слабо | Smoke-тесты "не крашится" |
 | Editor inspector/console | `edt_inspector_console_tests.cpp` | 14 | Слабо | Smoke-тесты |

@@ -10,7 +10,9 @@
 #include "edt_font_window_panel.h"
 #include "edt_timeline_window_panel.h"
 #include "../audio/edt_sound_window_panel.h"
+#include "edt_timeline_node_preview.h"
 #include "edt_pipeline_window_panel.h"
+#include <snk/desc/desc_node_id.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_action_registry.h>
@@ -37,10 +39,12 @@ edt::data_document_host::data_document_host(editor_context& context, editor_serv
 	, m_focus_other(std::move(focus_other))
 	, m_live_pipelines(live_pipeline_ports())
 {
+	m_timeline_preview = std::make_unique<timeline_node_preview>(m_services, [this] { return m_edits_locked && m_edits_locked(); });
 	m_closed = m_context.events().document_closed.subscribe([this](document_id id) {
 		const auto found = m_windows.find(id);
 		const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
 		m_live_pipelines.forget(id);
+		m_timeline_preview->stop(id);
 		m_windows.erase(id);
 		m_asset_questions.erase(id);
 		m_waiting_count.erase(id);
@@ -404,6 +408,27 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	} else if (kind == data_window_kind::by_type && data.type() == k_timeline_type) {
 		auto timeline = std::make_shared<timeline_window_panel>(data, m_services, id, quiet);
 		timeline->set_snap_port({ m_timeline_snap, m_set_timeline_snap });
+		const auto node_of_clip = [this, &data]() -> std::optional<timeline_node_preview::target> {
+			const selection& selected = m_context.selection().current();
+			// Nothing of the level selected: the node that plays this clip.
+			if (selected.empty() || selected.document != m_context.documents().scene().id() || !selected.target.empty()) {
+				return m_timeline_preview->node_playing(data.source());
+			}
+			return timeline_node_preview::target{ selected.world, { selected.path.begin(), selected.path.end() } };
+		};
+		timeline->set_preview_port({ m_timeline_preview.get(),
+			node_of_clip,
+			[&data] {
+				const std::string text = boost::json::serialize(data.own());
+				const std::byte* first = reinterpret_cast<const std::byte*>(text.data());
+				return std::vector<std::byte>(first, first + text.size());
+			},
+			[this, node_of_clip](const std::vector<std::string>& below) -> std::optional<std::string> {
+				std::optional<timeline_node_preview::target> node = node_of_clip();
+				if (!node) return std::nullopt;
+				for (const std::string& id : below) node->path.push_back(desc::parse_node_id(id).value_or(0));
+				return m_timeline_preview->node_name(*node);
+			} });
 		panel = std::move(timeline);
 	} else if (kind == data_window_kind::by_type && data.type() == k_sound_type && m_sound_preview && m_services.writable_resources()) {
 		panel = std::make_shared<sound_window_panel>(data, m_services, *m_sound_preview, *m_services.writable_resources(), id, quiet);
@@ -466,8 +491,14 @@ std::uint64_t edt::data_document_host::title_revision(document_id id, const data
 	return link_title_revision(m_context.documents(), id) ^ (data.generation() * 0x9e3779b97f4a7c15ull);
 }
 
+void edt::data_document_host::end_timeline_previews(std::string_view reason)
+{
+	if (m_timeline_preview) m_timeline_preview->end_all(reason);
+}
+
 void edt::data_document_host::release_previews()
 {
+	end_timeline_previews("the game module changed");
 	for (auto& [id, open] : m_windows) {
 		if (preview_stage* stage = stage_of(*open.panel)) stage->release_world();
 	}
@@ -617,6 +648,7 @@ void edt::data_document_host::request_save_to_asset(document_id id)
 
 void edt::data_document_host::tick()
 {
+	if (m_timeline_preview) m_timeline_preview->tick();
 	refresh_pipeline_problems();
 	// The pipeline windows' checks follow their documents drawn or not: a window in a hidden tab keeps its Problems rows right.
 	for (const auto& [id, shown] : m_windows) {
