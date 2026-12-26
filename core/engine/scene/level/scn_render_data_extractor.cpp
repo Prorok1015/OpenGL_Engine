@@ -871,7 +871,6 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 }
                 // A skeleton moves vertices out of the box of the bind pose.
                 if (material->culled_by_bounds && !has_skinning && holds) {
-                    PROFILE_SCOPE("Extract.Cull");
                     const auto* held = holds->find(m_ent);
                     if (held && m_culler->outside(held->get(), mesh.mesh, m_trans.world)) continue;
                 }
