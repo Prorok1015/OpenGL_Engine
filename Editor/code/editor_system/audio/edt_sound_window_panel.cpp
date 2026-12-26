@@ -8,15 +8,17 @@
 #include <boost/json/value.hpp>
 #include <imgui.h>
 #include <cstddef>
-#include <filesystem>
 #include <format>
+#include <string>
+#include <string_view>
 #include <utility>
 
 namespace
 {
 	std::string file_name(const res::tag& file)
 	{
-		return std::filesystem::path(std::string(file.relative())).filename().generic_string();
+		const std::string_view path = file.relative();
+		return std::string(path.substr(path.rfind('/') + 1));
 	}
 
 	void draw_file_facts(const edt::sound_window_model& model, std::size_t index, const gui::theme_semantic_colors& colors)

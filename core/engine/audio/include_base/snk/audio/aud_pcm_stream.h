@@ -51,9 +51,9 @@ namespace aud
 		// The file could not be read. There is no sound in it then, or no more.
 		bool failed() const { return m_failed.load(std::memory_order_acquire); }
 		bool damaged() const { return m_damaged.load(std::memory_order_relaxed); }
-		// How often the sound had to wait for the decoding.
 		// Frames given to read() so far, each round of a loop counted.
 		std::uint64_t played() const { return m_taken.load(std::memory_order_acquire); }
+		// How often the sound had to wait for the decoding.
 		std::uint32_t interruptions() const { return m_interruptions.load(std::memory_order_relaxed); }
 
 		// Whole frames, interleaved. Fewer than fit in `out` only at the end of the sound. Without enough decoded sound it gives

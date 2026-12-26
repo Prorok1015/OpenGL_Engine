@@ -347,6 +347,16 @@ BOOST_AUTO_TEST_CASE(AClosedWindow_StopsItsSound)
 	BOOST_TEST(std::abs(frames()) < k_quiet);
 }
 
+BOOST_AUTO_TEST_CASE(TheTitleOfAFileWindow_KeepsANameThatIsNotLatin)
+{
+	// "Game" in Russian; its first letter ends in the byte 0x98, which no character of the Windows code page 1251 has.
+	const std::string name = "\xD0\x98\xD0\xB3\xD1\x80\xD0\xB0.wav";
+	const edt::sound_file_panel in_a_folder("sound_file:1", res::tag{ "res://sounds/" + name }, *preview, *rs);
+	BOOST_TEST(in_a_folder.get_title() == name + " (read-only)###sound_file:1");
+	const edt::sound_file_panel in_the_root("sound_file:2", res::tag{ "res://" + name }, *preview, *rs);
+	BOOST_TEST(in_the_root.get_title() == name + " (read-only)###sound_file:2");
+}
+
 BOOST_AUTO_TEST_CASE(ThePosition_IsWrittenInMinutesAndTenths)
 {
 	BOOST_TEST(edt::sound_position_text(1.26, 64.0) == "0:01.2 / 1:04.0");
