@@ -658,9 +658,16 @@ BOOST_AUTO_TEST_CASE(SetOwnList_WritesTheListAsOneStepOfUndo_AndNotIntoAFileWith
 	const res::tag file = put("config.desc", R"({"__type":"test.config","speed":2.0,"goals":[1]})");
 	edt::data_document document = make();
 	BOOST_REQUIRE(document.open(file).opened);
+	const std::uint64_t opened = document.generation();
 	BOOST_TEST(!document.set_own_list("goals", json::array{ 1 }));
+	BOOST_TEST(!document.set_own_list("goals", json::array{ 1.0 }), "the same number, spelled otherwise");
+	BOOST_TEST(!document.set_own_list("goals", json::array{}));
+	BOOST_TEST(document.generation() == opened);
 	BOOST_TEST(!document.is_dirty());
+	BOOST_TEST(document.set_own_list("goals", json::array{ 3 }));
+	BOOST_TEST(document.generation() == opened + 1);
 	BOOST_TEST(document.set_own_list("goals", json::array{ 3, 4 }));
+	BOOST_TEST(document.generation() == opened + 2);
 	BOOST_TEST(document.is_dirty());
 	document.commit_pending();
 	BOOST_TEST(json::serialize(document.shown().at("goals")) == "[3,4]");

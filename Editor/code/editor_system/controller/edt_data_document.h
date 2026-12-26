@@ -205,7 +205,8 @@ namespace edt
 		// True when `own` changed.
 		bool edit(const std::function<bool(boost::json::value& shown)>& draw);
 		// Puts `value` under `key` of `own` as it is, without composing the document, so a drag over a large list stays
-		// cheap. Only for a file without "__parent": what is shown there is what the file holds. True when `own` changed.
+		// cheap. Only for a file without "__parent": what is shown there is what the file holds. `value` is not empty (edit()
+		// would drop a list equal to the default). True when `own` changed, by the same comparison edit() uses.
 		bool set_own_list(std::string_view key, boost::json::array value);
 		// An edit made by a command (#1993): one record of its own under `label` and `origin`, after whatever was pending.
 		bool edit_as(const cmd::origin& origin, std::string label, const std::function<bool(boost::json::value& shown)>& draw);
