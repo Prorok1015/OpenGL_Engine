@@ -42,6 +42,24 @@ bool aud::preload(const entt::registry& world, const res::tag& sound)
 	return port && port->queue->preload(port->world, sound);
 }
 
+bool aud::play_music(const entt::registry& world, const res::tag& sound, float fade_seconds)
+{
+	const sound_port* port = port_of(world, "play_music");
+	return port && port->queue->play_music(port->world, sound, fade_seconds);
+}
+
+bool aud::stop_music(const entt::registry& world, float fade_seconds)
+{
+	const sound_port* port = port_of(world, "stop_music");
+	return port && port->queue->stop_music(port->world, fade_seconds);
+}
+
+aud::command_queue::command_queue(std::string set_name)
+	: m_set_name(std::move(set_name))
+	, m_music(std::make_shared<char>())
+{
+}
+
 bool aud::command_queue::accepts(const res::tag* sound)
 {
 	if (!m_open) {
@@ -59,6 +77,7 @@ bool aud::command_queue::accepts(const res::tag* sound)
 
 bool aud::command_queue::has_room(std::size_t& used, std::size_t limit, remark full)
 {
+	if (m_going) return false;
 	if (used < limit) {
 		++used;
 		return true;
@@ -105,6 +124,27 @@ bool aud::command_queue::preload(std::uint64_t world, const res::tag& sound)
 	return true;
 }
 
+bool aud::command_queue::play_music(std::uint64_t world, const res::tag& sound, float fade_seconds)
+{
+	if (!accepts(&sound)) return false;
+	if (!has_room(m_starts, k_max_starts, remark::many_starts)) return true;
+	m_commands.push_back({ .what = sound_command::kind::play_music, .sound = sound, .fade_seconds = fade_seconds, .world = world });
+	return true;
+}
+
+bool aud::command_queue::stop_music(std::uint64_t world, float fade_seconds)
+{
+	if (!accepts(nullptr)) return false;
+	if (!has_room(m_stops, k_max_stops, remark::many_stops)) return true;
+	m_commands.push_back({ .what = sound_command::kind::stop_music, .fade_seconds = fade_seconds, .world = world });
+	return true;
+}
+
+void aud::command_queue::keep_music(std::shared_ptr<void> ticket)
+{
+	if (ticket) m_music = std::move(ticket);
+}
+
 void aud::command_queue::restore(std::uint64_t last_voice)
 {
 	m_last_voice = last_voice;
@@ -115,14 +155,21 @@ void aud::command_queue::set_open(bool open)
 {
 	if (m_open == open) return;
 	m_open = open;
-	if (!open) drop_worlds();
-}
-
-void aud::command_queue::drop_worlds()
-{
+	if (open) return;
+	++m_worlds_epoch;
 	m_commands.clear();
 	m_starts = 0;
 	m_stops = 0;
+	m_music = std::make_shared<char>();
+}
+
+void aud::command_queue::worlds_go()
+{
+	const auto is_music = [](const sound_command& command) {
+		return command.what == sound_command::kind::play_music || command.what == sound_command::kind::stop_music;
+	};
+	std::erase_if(m_commands, [&](const sound_command& command) { return !is_music(command); });
+	m_going = true;
 	++m_worlds_epoch;
 }
 

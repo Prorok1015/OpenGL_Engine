@@ -5,6 +5,7 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/scn_text_key.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/level/scn_world_snapshot.h>
 #include <snk/desc/desc_migrations.h>
@@ -259,6 +260,19 @@ BOOST_AUTO_TEST_CASE(DerivedComponentsAreRebuiltForTheFirstFrame)
 		BOOST_TEST(to.get<scn::bone_matrices_component>(entity).matrices.size() == static_cast<std::size_t>(skeleton.bone_count));
 	}
 	BOOST_TEST(skeleton_seen);
+}
+
+BOOST_AUTO_TEST_CASE(ATranslatedStringIsNotSaved)
+{
+	scn::world_context source{ 1, "main" };
+	const entt::entity label = source.state().create();
+	source.state().emplace<scn::text_key>(label).key = "play";
+	source.state().emplace<scn::localized_text>(label).text = "translated";
+	scn::snapshot_report report;
+	const std::string saved = json::serialize(scn::capture_world(source, layer, *descs, report));
+	BOOST_TEST(saved.find("scn.text_key") != std::string::npos);
+	BOOST_TEST(saved.find("scn.localized_text") == std::string::npos);
+	BOOST_TEST(saved.find("translated") == std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(TimeAndRandomStreamContinueWhereTheyStood)

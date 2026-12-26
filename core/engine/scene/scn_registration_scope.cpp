@@ -17,6 +17,7 @@
 #include <snk/scene/scn_directional_light_desc.h>
 #include <snk/scene/scn_input_actions_desc.h>
 #include <snk/scene/scn_strings_desc.h>
+#include <snk/scene/scn_text_key.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/render/rnd_material_migration.h>
 #include <snk/scene/scn_mesh_node_desc.h>
@@ -185,6 +186,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<ui_grid_desc>(ui_grid_desc::__type, true);
 	scope.desc<ui_style_desc>(ui_style_desc::__type, true);
 	scope.desc<text_desc>(text_desc::__type, true);
+	scope.desc<text_key_desc>(text_key_desc::__type, true);
 	scope.desc<text_effects_desc>(text_effects_desc::__type, true);
 	scope.desc<aud::audio_source_desc>(aud::audio_source_desc::__type, true);
 	scope.desc<skybox_desc>(skybox_desc::__type, true);
@@ -280,6 +282,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<ui_grid_desc>(scope, ui_grid_desc::__type, assemble_ui_grid);
 	simple_spawner<ui_style_desc>(scope, ui_style_desc::__type, assemble_ui_style);
 	simple_spawner<text_desc>(scope, text_desc::__type, assemble_text);
+	simple_spawner<text_key_desc>(scope, text_key_desc::__type, assemble_text_key);
 	simple_spawner<text_effects_desc>(scope, text_effects_desc::__type, assemble_text_effects);
 	simple_spawner<aud::audio_source_desc>(scope, aud::audio_source_desc::__type, aud::assemble_audio_source);
 	simple_spawner<skybox_desc>(scope, skybox_desc::__type, assemble_skybox);
