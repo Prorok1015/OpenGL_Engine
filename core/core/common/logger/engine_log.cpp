@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -30,17 +31,20 @@ namespace {
 	// 0: the console's code page was not changed.
 	UINT s_console_page_before = 0;
 
-	// Log text is UTF-8; the console reads the bytes in its own code page (866 on a Russian Windows).
-	void show_utf8_in_console()
-	{
-		const UINT before = ::GetConsoleOutputCP();
-		if (before != 0 && before != CP_UTF8 && ::SetConsoleOutputCP(CP_UTF8)) s_console_page_before = before;
-	}
-
 	void restore_console_page()
 	{
 		if (s_console_page_before != 0) ::SetConsoleOutputCP(s_console_page_before);
 		s_console_page_before = 0;
+	}
+
+	// Log text is UTF-8; the console reads the bytes in its own code page (866 on a Russian Windows). The console outlives
+	// the process: its page comes back on every exit, also one before shutdown_logger (--help, a bad config).
+	void show_utf8_in_console()
+	{
+		const UINT before = ::GetConsoleOutputCP();
+		if (before == 0 || before == CP_UTF8 || !::SetConsoleOutputCP(CP_UTF8)) return;
+		s_console_page_before = before;
+		[[maybe_unused]] static const int registered = std::atexit(restore_console_page);
 	}
 #else
 	void show_utf8_in_console() {}

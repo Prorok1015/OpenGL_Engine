@@ -22,7 +22,9 @@ check_manifest "${root}/bin/editor.exe"
 check_manifest "${root}/bin/snk_model_decoder.exe"
 
 # On drive C:, while the package is on D:, as a person's projects may be on another drive than the editor.
-place="$(cygpath -m "$(mktemp -d /c/snk_utf8_XXXXXX)")/Игры и миры"
+scratch="$(mktemp -d /c/snk_utf8_XXXXXX)"
+trap 'rm -rf "$scratch"' EXIT
+place="$(cygpath -m "$scratch")/Игры и миры"
 mkdir -p "$place"
 user=("APPDATA=$(cygpath -w "${place}/Иван/Roaming")" "LOCALAPPDATA=$(cygpath -w "${place}/Иван/Local")")
 cp -r "$sandbox" "${place}/Проект"

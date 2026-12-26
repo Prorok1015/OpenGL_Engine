@@ -8,8 +8,11 @@ A tag is UTF-8. On Windows std::filesystem::path reads a std::string, and path::
 the code page of the process: a Cyrillic name comes out garbled, or the call throws. fs_paths::path_from_utf8, utf8_of and
 generic_utf8_of (snk/common/fs_paths.h) are UTF-8 everywhere. This script, run in the CI job Plan, refuses:
   - path(<tag>.relative()) and the same through std::string(...);
-  - .generic_string(), and .string() of stem(), filename(), extension() or parent_path().
-A plain .string() is not read: a tag has one too. Comments and string literals are not read. EXCEPTIONS below allow a file
+  - <folder> / std::string(<tag>.relative());
+  - .generic_string(), and .string() of stem(), filename(), lexically_relative(...) and the like;
+  - any .string() inside tag::make(...).
+Another plain .string(), and a path made of a plain variable, are not read: a tag has a .string() too, and the type of a
+variable is not known here. Comments and string literals are not read. EXCEPTIONS below allow a file
 its number of findings, with the reason; one that finds fewer fails too.
 """
 import re
@@ -18,7 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from check_ui_sizes import strip_code  # noqa: E402
+from check_ui_sizes import close_of, strip_code  # noqa: E402
 
 SCANNED = ('core', 'Editor', 'apps', 'tools')
 SUFFIXES = {'.cpp', '.h', '.hpp', '.inl'}
@@ -36,18 +39,30 @@ EXCEPTIONS = {
 	'tools/desc_resave/main.cpp': (1, 'a console tool with the UTF-8 manifest, for the paths of this repository'),
 }
 
+# A chain that ends in a call: tag, m_state.level_tag, get_tag(), docs[i].tag; line breaks between its links are fine.
+CHAIN = r'(?:\w|::|\[[^\]]*\]|\(\)|\s*(?:\.|->)\s*)+?'
+PATH_CALLS = 'stem|filename|extension|parent_path|relative_path|lexically_relative|lexically_normal'
 NARROW = [
-	re.compile(r'\bpath(?:\s+\w+)?\s*[({]\s*(?:std::string\s*[({]\s*)?[\w.]+(?:(?:->|\.)\w+)*(?:\.|->)relative\(\)'),
-	re.compile(r'(?:\.|->)generic_string\(\)'),
-	re.compile(r'(?:\.|->)(?:stem|filename|extension|parent_path)\(\)\.string\(\)'),
+	re.compile(r'\bpath(?:\s+\w+)?\s*[({]\s*(?:std::string(?:_view)?\s*[({]\s*)?' + CHAIN + r'(?:\.|->)\s*relative\(\)'),
+	re.compile(r'/\s*std::string(?:_view)?\s*[({]\s*' + CHAIN + r'(?:\.|->)\s*relative\(\)'),
+	re.compile(r'(?:\.|->)\s*generic_string\(\)'),
+	re.compile(r'(?:\.|->)\s*(?:' + PATH_CALLS + r')\((?:[^()]|\([^()]*\))*\)\s*\.\s*string\(\)'),
 ]
+TAG_MAKE = re.compile(r'\btag::make\s*\(')
+STRING_CALL = re.compile(r'(?:\.|->)\s*string\(\)')
 
 
 def find_narrow(text):
 	"""[(line, text)] of the conversions through the code page in C++ source `text`."""
 	code = strip_code(text)
-	found = [(code.count('\n', 0, m.start()) + 1, m.group(0)) for pattern in NARROW for m in pattern.finditer(code)]
-	return sorted(found)
+	spans = [m.span() for pattern in NARROW for m in pattern.finditer(code)]
+	for m in TAG_MAKE.finditer(code):
+		end = close_of(code, m.end() - 1)
+		inside = STRING_CALL.search(code, m.end(), end) if end > 0 else None
+		# One line for one conversion: `tag::make(p.stem().string())` is found above already.
+		if inside and not any(a < inside.end() and inside.start() < b for a, b in spans):
+			spans.append((m.start(), inside.end()))
+	return [(code.count('\n', 0, a) + 1, ' '.join(code[a:b].split())) for a, b in sorted(spans)]
 
 
 def scan(root, exceptions):
@@ -78,11 +93,20 @@ def self_test():
 		'auto a = (root / file).generic_string();',
 		'auto a = on_disk->generic_string();',
 		'auto a = entry.path().filename().string();',
+		'm_ports.level_load.begin_and_watch(res::tag::make(relative.string()));',
+		'open(res::tag::make(\n\tentry.path()\n\t\t.string()));',
+		'const auto a = res::tag::make(file.stem().string());',
+		'auto a = file.lexically_relative(root / "res").string();',
+		'auto a = root / std::string(tag.relative());',
+		'auto a = std::filesystem::path(handle.get_tag().relative());',
+		'auto a = fs::path(std::string(\n\tdocs[i].tag.relative()));',
 	]
 	good = [
 		'auto a = fs_paths::path_from_utf8(tag.relative()).stem();',
 		'auto a = fs_paths::generic_utf8_of(root / file);',
 		'auto a = tag.string();',
+		'auto a = res::tag::make(fs_paths::generic_utf8_of(relative));',
+		'auto a = level_tag.relative().size() / std::string(name).size();',
 		'// path(tag.relative())',
 		'auto a = "x.generic_string()";',
 		'const agent_level_path checked = check_agent_level_path(prefab.relative());',
