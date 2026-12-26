@@ -1,15 +1,26 @@
 #include <snk/game/gs_audio_frame_stage.h>
 #include <snk/audio/aud_audio_source.h>
 #include <snk/audio/aud_command_queue.h>
+#include <snk/audio/aud_device_output.h>
+#include <snk/audio/aud_sound_device.h>
+#include <snk/application/app_deterministic_time.h>
+#include <snk/common/ds/ds_store.hpp>
 #include <snk/common/eng_profiler.h>
+#include <snk/common/logger/engine_log.h>
+#include <snk/common/text_escape.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/input/inp_input_system.h>
 #include <snk/scene/level/scn_context_manager.h>
+#include <snk/window/wnd_null_window_system.h>
+#include <snk/window/wnd_window_system.h>
 #include <algorithm>
 #include <cstddef>
 #include <memory>
 
 CFG_VAR_DEF_INT(cfg_audio_pcm_budget_mb, "audio/pcm_budget_mb", 64);
 CFG_VAR_DEF_INT(cfg_audio_max_streams, "audio/max_streams", 8);
+CFG_VAR_DEF_STRING(cfg_audio_backend, "audio/backend", "auto");
+CFG_VAR_DEF_BOOL(cfg_audio_mute_in_background, "audio/mute_in_background", true);
 
 void gs::audio_frame::run(scn::context_manager& contexts, aud::audio_system* audio, float seconds)
 {
@@ -52,4 +63,28 @@ void gs::register_audio_frame_stage(app::frame_stage_registry& registry)
 			}
 			frame->run(c.storage.require<scn::context_manager>(), audio, c.dt.count());
 		});
+}
+
+bool gs::opens_sound_device(std::string_view backend, bool has_window, const app::deterministic_time& time)
+{
+	if (backend != "auto" && backend != "null") {
+		egLOG_WARN("audio", "audio/backend is 'auto' or 'null', not '{}': 'auto' is taken", text_escape::escaped_text(backend, 64));
+	}
+	return backend != "null" && has_window && !time.enabled();
+}
+
+void gs::choose_sound_output(ds::app_data_storage& data)
+{
+	const bool has_window = dynamic_cast<const wnd::null_window_system*>(&data.require<wnd::window_system>()) == nullptr;
+	if (!opens_sound_device(*cfg_audio_backend, has_window, data.require<app::deterministic_time>())) return;
+	data.require<aud::audio_system>().set_output(std::make_unique<aud::device_output>(aud::make_sound_device(aud::device_backend::system)));
+}
+
+void gs::register_mute_in_background_stage(app::frame_stage_registry& registry)
+{
+	registry.add_stage("mute_in_background", app::builtin_stage::update, app::stage_side::before, [](app::stage_context& c) {
+		if (!c.storage.has_value<aud::audio_system>() || !c.storage.has_value<inp::input_system>()) return;
+		const bool focused = c.storage.require<inp::input_system>().get_focused_window() != nullptr;
+		c.storage.require<aud::audio_system>().set_muted(cfg_audio_mute_in_background && !focused);
+	});
 }

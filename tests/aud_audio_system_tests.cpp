@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "aud_test_card.hpp"
 #include "aud_test_ear.hpp"
 #include "aud_test_wav.hpp"
 #include "heap_allocation_counter.hpp"
@@ -7,15 +8,19 @@
 #include <snk/audio/aud_audio_source.h>
 #include <snk/audio/aud_audio_system.h>
 #include <snk/audio/aud_command_queue.h>
+#include <snk/audio/aud_device_output.h>
 #include <snk/audio/aud_sound_resource.h>
+#include <snk/application/app_deterministic_time.h>
 #include <snk/application/app_frame_stage.h>
 #include <snk/common/ds/ds_store.hpp>
 #include <snk/common/logger/engine_log_sinks.h>
+#include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_describe_ops.h>
 #include <snk/ecs/ecs_random.hpp>
 #include <snk/ecs/ecs_system.h>
 #include <snk/game/gs_audio_frame_stage.h>
 #include <snk/game/gs_input_replay.h>
+#include <snk/input/inp_input_system.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_scene_switch.h>
 #include <snk/scene/level/scn_world_snapshot.h>
@@ -1352,6 +1357,106 @@ BOOST_AUTO_TEST_CASE(AGameWithSoundAndOneWithout_EndInTheSameState)
 	BOOST_TEST(!gs::first_difference(heard_run, silent_run).has_value());
 	const auto& me = world().get<gambler>(world().view<gambler>().front());
 	BOOST_TEST(me.voice > 1u);
+}
+
+// A recording of a game heard through a device is replayed without one: AC 4 of #1974.
+BOOST_AUTO_TEST_CASE(ADeviceThatPlaysIsLostAndMuted_ChangesNothingInTheGame)
+{
+	const auto play = [](audio_env& env, const std::shared_ptr<test_util::sound_card>& card) {
+		env.sound("varied", "varied", 0.1f, 0.2f, R"("volume_jitter":0.5,"pitch_jitter":0.2,"max_instances":2)");
+		env.systems.register_system<&gamble>("test::gamble", { .phase = ecs::phase::update });
+		env.mgr->catalog().add<gambler>("test.gambler", desc::bind_described<gambler>("test.gambler", 1, desc::schema_kind::component));
+		scn::context_set& set = env.play_set();
+		env.mgr->create_context("play", "w", scn::context_kind::runtime, { "test::gamble" });
+		set.set_seed(7);
+		aud::device_times times;
+		times.fade_out = std::chrono::milliseconds(5);
+		times.close = std::chrono::seconds(30);
+		if (card) env.audio->set_output(std::make_unique<aud::device_output>(std::make_unique<test_util::card_device>(card), times));
+		for (int i = 0; i < 200; ++i) {
+			env.frames();
+			if (!card) continue;
+			if (i == 50) {
+				const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+				while (!card->plays() && std::chrono::steady_clock::now() < limit) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				BOOST_TEST(card->plays());
+			}
+			card->play(960);
+			if (i == 100) env.audio->set_muted(true);
+			if (i == 150) card->set(&test_util::sound_card::running, false);
+		}
+		return gs::digest_of(*env.mgr, set);
+	};
+	audio_env without;
+	const gs::state_digest heard_run = play(*this, std::make_shared<test_util::sound_card>());
+	const gs::state_digest silent_run = play(without, nullptr);
+	BOOST_TEST(!gs::first_difference(heard_run, silent_run).has_value());
+	audio.reset();
+}
+
+BOOST_AUTO_TEST_CASE(MutedSounds_GoOnUnheard)
+{
+	entt::registry& w = world();
+	aud::play(w, named("hum"));
+	aud::play_music(w, climb("theme", "stream"), 0.f);
+	BOOST_TEST(frames(8) > 0.26f);
+	audio->set_muted(true);
+	BOOST_TEST(frames(3) < k_quiet);
+	BOOST_TEST(voices() == 1u);
+	audio->set_muted(false);
+	BOOST_TEST(frames(3) > 0.25f + 1.5f * k_stair);
+}
+
+BOOST_AUTO_TEST_CASE(AGameWithoutFocus_IsMuted_UnlessItsConfigurationSaysNo)
+{
+	ds::app_data_storage storage;
+	app::frame_stage_registry stages;
+	gs::register_mute_in_background_stage(stages);
+	const auto names = stages.stage_names();
+	BOOST_TEST_REQUIRE((std::ranges::find(names, "mute_in_background") < std::ranges::find(names, "update")));
+	app::stage_context context{ storage, std::chrono::duration<float>(k_frame) };
+	stages.run(context);
+
+	auto& input = storage.construct<inp::input_system>();
+	auto& system = storage.construct<aud::audio_system>(*rs, tasks);
+	system.set_output(std::make_unique<ear>(heard));
+	audio.reset();
+	entt::registry& w = world();
+	aud::play(w, named("hum"));
+	const auto hear = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			stages.run(context);
+			pump();
+			frame.run(*mgr, &system, k_frame);
+		}
+		return heard;
+	};
+	int window = 0;
+	input.on_window_created(&window);
+	BOOST_TEST(near(hear(4), 0.25f));
+	input.on_window_focus_lost(&window);
+	BOOST_TEST(hear(3) < k_quiet);
+	input.on_window_focus_gained(&window);
+	BOOST_TEST(near(hear(3), 0.25f));
+	cfg::set_variable("audio/mute_in_background", "false");
+	input.on_window_focus_lost(&window);
+	BOOST_TEST(near(hear(3), 0.25f));
+	cfg::set_variable("audio/mute_in_background", "true");
+	storage.destruct<aud::audio_system>();
+}
+
+BOOST_AUTO_TEST_CASE(NoDeviceIsOpened_WithoutAWindow_InFixedTime_AndWhenTheConfigurationSaysSo)
+{
+	log_capture logs;
+	const app::deterministic_time wall{};
+	const app::deterministic_time fixed{ .fixed_dt = 0.016f };
+	BOOST_TEST(gs::opens_sound_device("auto", true, wall));
+	BOOST_TEST(!gs::opens_sound_device("auto", false, wall));
+	BOOST_TEST(!gs::opens_sound_device("auto", true, fixed));
+	BOOST_TEST(!gs::opens_sound_device("null", true, wall));
+	BOOST_TEST(logs.count("audio/backend") == 0u);
+	BOOST_TEST(gs::opens_sound_device("alsa", true, wall));
+	BOOST_TEST(logs.count("audio/backend is 'auto' or 'null', not 'alsa'") == 1u);
 }
 
 #if SNK_TEST_COUNTS_HEAP

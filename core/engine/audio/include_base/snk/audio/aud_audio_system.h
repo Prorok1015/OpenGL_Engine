@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace ds { class task_system; }
@@ -16,13 +17,34 @@ namespace res { class resource_system; }
 // Base only (include_base/, not installed in the SDK).
 namespace aud
 {
+	enum class device_state : std::uint8_t
+	{
+		// This output uses no device.
+		none,
+		// Not needed yet, or nothing sounded for long.
+		resting,
+		opening,
+		playing,
+		// There is none, or it was lost. It is looked for while something sounds.
+		missing,
+	};
+
+	struct device_status
+	{
+		device_state state = device_state::none;
+		// Of the device that plays or rests.
+		std::string name;
+		std::uint32_t losses = 0;
+	};
+
 	// Where the mixed sound goes. Main thread.
 	class SNK_API sound_output
 	{
 	public:
 		virtual ~sound_output();
-		// The time of one frame passed; called while there are voices.
+		// The time of one frame passed; called every frame, also without voices. Destroyed before the mixer.
 		virtual void advance(mixer& voices, float seconds) = 0;
+		virtual device_status status() const;
 	};
 
 	// Without a device: the sound is mixed at the speed of the frames and thrown away, so voices go on and end as they would.
@@ -101,7 +123,10 @@ namespace aud
 		audio_system(const audio_system&) = delete;
 		audio_system& operator=(const audio_system&) = delete;
 
+		// Null: a null_output.
 		void set_output(std::unique_ptr<sound_output> output);
+		// Everything goes on unheard; a change is spread over 20 ms.
+		void set_muted(bool muted);
 		// Of all decoded sound together. Sounds that do not play go first; one that still does not fit is decoded while it
 		// plays.
 		void set_pcm_budget(std::size_t bytes);
@@ -115,6 +140,7 @@ namespace aud
 		void end_frame(float seconds);
 
 		audio_stats stats() const;
+		device_status device() const;
 
 	private:
 		struct impl;

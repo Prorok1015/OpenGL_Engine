@@ -110,6 +110,7 @@ void engine::engine_module::initialize_services(ds::app_data_storage& data)
 		input_service->push_consumable_listener(m_content_scale_listener);
 	}
 	input::input_init(data);
+	gs::choose_sound_output(data);
 	// EPIC-58 section 7.2: a format of the player's written at another version than its steps lead to would read back as
 	// newer (bindings never saved again) or go through a step it needs not.
 	const auto& descs = data.require<desc::desc_system>();

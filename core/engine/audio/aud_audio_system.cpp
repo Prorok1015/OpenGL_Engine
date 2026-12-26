@@ -160,11 +160,17 @@ namespace
 
 aud::sound_output::~sound_output() = default;
 
+aud::device_status aud::sound_output::status() const
+{
+	return {};
+}
+
 void aud::null_output::advance(mixer& voices, float seconds)
 {
 	const auto samples_in = [&voices](float time) {
 		return static_cast<std::size_t>(time * static_cast<float>(voices.sample_rate())) * mixer::k_channels;
 	};
+	if (voices.voice_count() == 0) return;
 	if (m_scratch.empty()) m_scratch.resize(samples_in(k_longest_seconds));
 	voices.render(std::span{ m_scratch }.first(std::min(samples_in(std::clamp(seconds, 0.f, k_longest_seconds)), m_scratch.size())));
 }
@@ -538,6 +544,7 @@ struct aud::audio_system::impl
 	// The time of the last frame, as far as it counts.
 	float frame_seconds = 0.f;
 	bool waiting_said = false;
+	bool muted = false;
 	// After the rest, so that its thread stops first.
 	stream_feeder feeder;
 	music_places music;
@@ -558,6 +565,11 @@ aud::audio_system::~audio_system() = default;
 void aud::audio_system::set_output(std::unique_ptr<sound_output> output)
 {
 	m_impl->output = output ? std::move(output) : std::make_unique<null_output>();
+}
+
+void aud::audio_system::set_muted(bool muted)
+{
+	if (std::exchange(m_impl->muted, muted) != muted && m_impl->output_mixer) m_impl->output_mixer->set_master_gain(muted ? 0.f : 1.f);
 }
 
 void aud::audio_system::set_pcm_budget(std::size_t bytes)
@@ -673,8 +685,8 @@ void aud::audio_system::end_frame(float seconds)
 	self.hold_voices();
 	self.music.end_frame(*self.output_mixer);
 	self.feeder.feed();
+	self.output->advance(*self.output_mixer, seconds);
 	if (self.output_mixer->voice_count() > 0) {
-		self.output->advance(*self.output_mixer, seconds);
 		self.output_mixer->collect();
 		self.say_troubles();
 		std::erase_if(self.voices, [&self](const voice& other) { return !self.output_mixer->has_voice(other.sound); });
@@ -697,4 +709,9 @@ aud::audio_stats aud::audio_system::stats() const
 		.music = self.music.playing(),
 		.music_fading = self.music.fading(),
 	};
+}
+
+aud::device_status aud::audio_system::device() const
+{
+	return m_impl->output->status();
 }
