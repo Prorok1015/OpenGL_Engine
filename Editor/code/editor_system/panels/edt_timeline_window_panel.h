@@ -47,6 +47,9 @@ namespace edt
 			std::function<std::optional<timeline_node_preview::target>()> selected;
 			// The clip as it is now, as a file holds it.
 			std::function<std::vector<std::byte>()> bytes;
+			// The name of the node at `target` under the object the window works with: empty when it has none or there is no
+			// such node, nullopt when there is no object.
+			std::function<std::optional<std::string>(const std::vector<std::string>& target)> node_name = nullptr;
 		};
 		void set_preview_port(preview_port port) { m_preview = std::move(port); }
 		// Why the last edit was refused; empty: it was not.
@@ -97,6 +100,7 @@ namespace edt
 		void draw_clip_header(bool read_only);
 		void draw_ruler(float names_width, float width);
 		void draw_preview_bar();
+		void draw_names_hint();
 		// The live preview follows the document and the cursor.
 		void follow_preview();
 		void draw_rows(float names_width, bool read_only);
@@ -121,6 +125,9 @@ namespace edt
 		std::uint64_t m_read_generation = 0;
 		bool m_read = false;
 		bool m_fit = true;
+		// The clip follows the width of the lanes until a person zooms or pans.
+		bool m_view_moved = false;
+		float m_fitted_width = 0.0f;
 		std::string m_refusal;
 		std::vector<lane> m_lanes;
 		std::vector<key_mark> m_marks;

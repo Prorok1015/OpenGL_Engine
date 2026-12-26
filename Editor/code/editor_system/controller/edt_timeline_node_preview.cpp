@@ -275,6 +275,13 @@ void edt::timeline_node_preview::count_unbound(preview& shown) const
 	shown.unbound = unbound.size();
 }
 
+std::string edt::timeline_node_preview::node_name(const target& node) const
+{
+	const live_node found = find_node(m_services, node);
+	const auto* name = found.registry ? found.registry->try_get<scn::name_component>(found.entity) : nullptr;
+	return name ? name->name : std::string{};
+}
+
 std::optional<edt::timeline_node_preview::target> edt::timeline_node_preview::node_playing(const res::tag& clip) const
 {
 	std::optional<target> out;
