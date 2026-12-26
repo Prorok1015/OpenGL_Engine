@@ -168,13 +168,14 @@ namespace
 				prj::migration::typed_object found;
 				found.pointer = pointer;
 				found.type = std::string{ type->as_string() };
-				found.known = descs.known(found.type) || (sidecar && pointer.empty() && found.type == res::asset_meta_type);
+				found.known = descs.known(found.type) || prj::migration::retired_animation_type(found.type)
+					|| (sidecar && pointer.empty() && found.type == res::asset_meta_type);
 				if (const auto version = version_of(obj)) {
 					found.version = *version;
 				} else if (bad_version.empty()) {
 					bad_version = std::format("'{}' at '{}' has an invalid __version", found.type, pointer);
 				}
-				found.current = found.known ? descs.current_version(found.type) : 0;
+				found.current = found.known ? std::max(descs.current_version(found.type), 1) : 0;
 				objects.push_back(std::move(found));
 			}
 			for (const auto& member : obj) {
@@ -297,7 +298,8 @@ namespace
 			file.geometry_left = checks ? checks->problem(file.path, text, check) : check();
 			file.geometry_arrays = file.geometry_left.empty();
 		}
-		if ((file.kind == file_class::current || file.kind == file_class::outdated) && text.find("animation_collection_desc") != std::string::npos) {
+		if ((file.kind == file_class::current || file.kind == file_class::outdated) && (text.find("animation_collection_desc") != std::string::npos
+			|| text.find("animation_controller_desc") != std::string::npos)) {
 			prj::migration::anim_clips_state clips = prj::migration::anim_clips_of(root.as_object());
 			file.inline_clips = clips.convertible;
 			file.clips_left = std::move(clips.left);

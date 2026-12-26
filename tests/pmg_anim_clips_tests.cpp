@@ -17,6 +17,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -61,6 +62,23 @@ std::string prefab_json(std::string_view clips)
 		{{"__id":"00000000000000a0","name":"Hand"}},
 		{{"__id":"00000000000000a1","name":"Arm","components":{{"animated_node_desc":{{"__type":"animated_node_desc","__version":1}}}},"children":[
 			{{"__id":"00000000000000a2","name":"Hand","components":{{"animated_node_desc":{{"__type":"animated_node_desc","__version":1}}}}}}]}}]}})", clips);
+}
+
+// The prefab above with an animation controller beside its clips.
+std::string controlled_prefab_json(std::string_view clips, std::string_view controller)
+{
+	json::value prefab = json::parse(prefab_json(clips));
+	json::object fields = json::parse(controller).as_object();
+	fields["__type"] = "animation_controller_desc";
+	prefab.at("components").as_object()["animation_controller_desc"] = std::move(fields);
+	return json::serialize(prefab);
+}
+
+// A world with an instance of the prefab above that changes its controller.
+std::string instance_json(std::string_view record)
+{
+	return std::format(R"({{"__type":"world_desc","__version":6,"name":"w","systems":[],"children":[{{"__id":"00000000000000b1","name":"robot",
+		"components":{{"robot":{{"__type":"prefab_desc","__version":5}}}},"overrides":[{}]}}]}})", record);
 }
 
 bool any_note(const pmg::migration_report& report, std::string_view part)
@@ -273,6 +291,104 @@ BOOST_AUTO_TEST_CASE(AChangeOfAClipInAnInstance_IsListed_NotLostInSilence)
 	BOOST_TEST(file->clips_left.find("/children/0/overrides/0") != std::string::npos, file->clips_left);
 	const auto skipped = pmg::skipped_by(planned_now);
 	BOOST_TEST((std::ranges::find(skipped, std::string(level), &pmg::skipped_file::path) != skipped.end()));
+}
+
+BOOST_AUTO_TEST_CASE(AController_BecomesAPlayer_WithItsClipSpeedLoopAndAutoplay)
+{
+	write_text(at(k_prefab), controlled_prefab_json(clip_json("Idle") + "," + clip_json("Run"),
+		R"({ "default_animation": "Run", "speed": 0.5, "loop": false, "autoplay": false })"));
+	const pmg::migration_report report = migrate();
+	BOOST_TEST(any_note(report, "is a timeline_player_desc now"));
+	const json::value prefab = json::parse(read_text(at(k_prefab)));
+	const json::object& components = prefab.at("components").as_object();
+	BOOST_TEST(!components.contains("animation_controller_desc"));
+	const json::object& player = components.at("timeline_player_desc").as_object();
+	BOOST_TEST(player.at("__type").as_string() == "timeline_player_desc");
+	BOOST_TEST((player.at("clip") == clips_of()[1].at("timeline")));
+	BOOST_TEST(player.at("speed").to_number<double>() == 0.5);
+	BOOST_TEST(player.at("wrap").as_string() == "once");
+	BOOST_TEST(!player.at("playing").as_bool());
+
+	const std::string once = read_text(at(k_prefab));
+	const pmg::migration_plan again = plan();
+	BOOST_TEST(!planned(again));
+	BOOST_TEST(again.scan.find(k_prefab)->clips_left.empty());
+	pmg::apply_migration(again, context());
+	BOOST_TEST(read_text(at(k_prefab)) == once);
+}
+
+BOOST_AUTO_TEST_CASE(AControllerWithoutAClip_StartsWithTheFirst_AsItDid)
+{
+	write_text(at(k_prefab), controlled_prefab_json(clip_json("Idle") + "," + clip_json("Run"), "{}"));
+	migrate();
+	const json::value player = json::parse(read_text(at(k_prefab))).at("components").at("timeline_player_desc");
+	BOOST_TEST((player.at("clip") == clips_of()[0].at("timeline")));
+	BOOST_TEST(player.at("speed").to_number<double>() == 1.0);
+	BOOST_TEST(player.at("wrap").as_string() == "loop");
+	BOOST_TEST(player.at("playing").as_bool());
+}
+
+BOOST_AUTO_TEST_CASE(AControllerOfAnUnknownClip_Stays_AndIsNamedInTheReport)
+{
+	write_text(at(k_prefab), controlled_prefab_json(clip_json("Run"), R"({ "default_animation": "Jump" })"));
+	const pmg::migration_report report = migrate();
+	refers_to(0, "Run", k_run);
+	BOOST_TEST(any_note(report, "is not migrated, its clip, speed and loop are lost: its clip 'Jump' is not in the collection"));
+	const json::value prefab = json::parse(read_text(at(k_prefab)));
+	BOOST_TEST(prefab.at("components").as_object().contains("animation_controller_desc"));
+	BOOST_TEST(!prefab.at("components").as_object().contains("timeline_player_desc"));
+
+	const pmg::migration_plan again = plan();
+	BOOST_TEST(!planned(again));
+	BOOST_TEST(again.completes());
+	const auto skipped = pmg::skipped_by(again);
+	const auto listed = std::ranges::find(skipped, std::string(k_prefab), &pmg::skipped_file::path);
+	BOOST_REQUIRE(listed != skipped.end());
+	BOOST_TEST(listed->reason.find("'Jump'") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AChangeOfAControllerInAnInstance_ChangesThePlayer)
+{
+	constexpr std::string_view level = "res/levels/robots.desc";
+	const auto record = [](std::string_view path, std::string_view value) {
+		return std::format(R"({{"target":[],"component":"animation_controller_desc","path":"{}","value":{},"version":1}})", path, value);
+	};
+	write_text(at(level), instance_json(record("/speed", "2.0") + "," + record("/loop", "false") + "," + record("", R"({"autoplay":false})") + ","
+		+ record("/default_animation", R"("Run")") + R"(,{"target":["00000000000000a1"],"op":"remove","component":"animation_controller_desc"})"));
+	const pmg::migration_report report = migrate();
+	BOOST_TEST(any_note(report, "the change of an animation controller at /children/0/overrides/3 stays as it is and does nothing"));
+	const json::value world = json::parse(read_text(at(level)));
+	const json::array& records = world.at("children").at(0).at("overrides").as_array();
+	BOOST_REQUIRE(records.size() == 5u);
+	for (const std::size_t moved : { 0u, 1u, 2u, 4u }) BOOST_TEST(records[moved].at("component").as_string() == "timeline_player_desc");
+	BOOST_TEST(records[0].at("path").as_string() == "/speed");
+	BOOST_TEST(records[0].at("value").to_number<double>() == 2.0);
+	BOOST_TEST(records[1].at("path").as_string() == "/wrap");
+	BOOST_TEST(records[1].at("value").as_string() == "once");
+	BOOST_TEST((records[2].at("value") == json::value{ { "playing", false } }));
+	BOOST_TEST(records[3].at("component").as_string() == "animation_controller_desc");
+	BOOST_TEST(records[4].at("op").as_string() == "remove");
+	BOOST_TEST(!planned(plan()));
+}
+
+BOOST_AUTO_TEST_CASE(ARollbackAfterControllers_ReturnsTheProjectByteForByte)
+{
+	write_text(at(k_prefab), controlled_prefab_json(clip_json("Idle") + "," + clip_json("Run"), R"({ "default_animation": "Run", "loop": false })"));
+	write_text(at("res/levels/robots.desc"),
+		instance_json(R"({"target":[],"component":"animation_controller_desc","path":"/speed","value":2.0,"version":1})"));
+	const auto project = [this] {
+		std::map<std::string, std::string> files;
+		for (const auto& item : fs::recursive_directory_iterator(copy.root())) {
+			const std::string path = item.path().lexically_relative(copy.root()).generic_string();
+			if (item.is_regular_file() && !path.starts_with(".snk/")) files.emplace(path, read_text(item.path()));
+		}
+		return files;
+	};
+	const auto before = project();
+	migrate();
+	BOOST_REQUIRE((project() != before));
+	BOOST_TEST(!pmg::rollback_migration(copy.root(), "test-migration").has_value());
+	BOOST_TEST((project() == before));
 }
 
 BOOST_AUTO_TEST_CASE(TheTypeStep_KeepsAClipUnderInline_AndLeavesNewEntriesAlone)

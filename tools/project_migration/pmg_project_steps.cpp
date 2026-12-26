@@ -851,7 +851,7 @@ void prj::migration::register_engine_project_steps(project_step_registry& regist
 	project_step clips;
 	clips.id = "engine.anim_clips";
 	clips.phase = project_phase::post;
-	clips.summary = "animation clips inside a prefab to .anim.desc files beside it";
+	clips.summary = "animation clips inside a prefab to .anim.desc files beside it, animation controllers to timeline players";
 	clips.needed = &anim_clips_needed;
 	clips.apply = &anim_clips_apply;
 	registry.add(std::move(clips));

@@ -31,6 +31,10 @@ namespace
 	constexpr int k_max_depth = 128;
 	constexpr std::string_view k_collection_type = "animation_collection_desc";
 	constexpr std::string_view k_animated_node_type = "animated_node_desc";
+	constexpr std::string_view k_clip_type = "animation_clip_desc";
+	constexpr std::string_view k_controller_type = "animation_controller_desc";
+	constexpr std::string_view k_player_type = "timeline_player_desc";
+	constexpr std::string_view k_controller_advice = "Add a timeline_player_desc to the node and choose its clip in the Inspector";
 	constexpr std::string_view k_clip_suffix = ".anim.desc";
 
 	using node_targets = std::map<std::string, std::vector<std::string>, std::less<>>;
@@ -184,6 +188,148 @@ namespace
 		for (const auto& member : *object) collect_overrides(member.value(), pointer + "/" + escaped_token(member.key()), out, depth + 1);
 	}
 
+	// A field of animation_controller_desc as timeline_player_desc has it; nullopt: none, or a value of another kind.
+	std::optional<std::pair<std::string_view, json::value>> player_field(std::string_view name, const json::value& value)
+	{
+		if (name == "speed" && value.is_number()) return std::pair{ std::string_view{ "speed" }, value };
+		if (name == "autoplay" && value.is_bool()) return std::pair{ std::string_view{ "playing" }, value };
+		if (name == "loop" && value.is_bool()) return std::pair{ std::string_view{ "wrap" }, json::value(value.as_bool() ? "loop" : "once") };
+		return std::nullopt;
+	}
+
+	// A controller of a node, and the entry of the collection beside it that its player starts with; or why there is none.
+	struct controller_site
+	{
+		std::string components;
+		std::string key;
+		std::string node;
+		std::string clip;
+		std::string problem;
+	};
+
+	controller_site site_of(const json::object& node, const std::string& pointer, std::string_view key, const std::vector<inline_clip>& clips)
+	{
+		controller_site site{ pointer + "/components", std::string(key), std::string(text_in(node, "name")), {}, {} };
+		const json::object& components = node.at("components").as_object();
+		const json::array* list = nullptr;
+		std::string list_pointer;
+		for (const auto& member : components) {
+			const json::object* component = member.value().if_object();
+			if (!component) continue;
+			if (text_in(*component, "__type") == k_player_type) {
+				site.problem = "the node has a timeline_player_desc already";
+				return site;
+			}
+			if (text_in(*component, "__type") == k_collection_type && component->contains("clips") && component->at("clips").is_array()) {
+				list = &component->at("clips").as_array();
+				list_pointer = std::format("{}/{}/clips", site.components, escaped_token(member.key()));
+			}
+		}
+		if (!list || list->empty()) {
+			site.problem = "there are no clips on its node";
+			return site;
+		}
+		const std::string_view wanted = text_in(components.at(key).as_object(), "default_animation");
+		for (std::size_t i = 0; i < list->size(); ++i) {
+			const json::object* entry = (*list)[i].if_object();
+			const std::string at = std::format("{}/{}", list_pointer, i);
+			if (!wanted.empty() && (!entry || text_in(*entry, "name") != wanted)) continue;
+			const bool moves = std::ranges::any_of(clips, [&at](const inline_clip& clip) { return clip.pointer == at && clip.problem.empty(); });
+			if ((entry && entry->contains("timeline")) || moves) site.clip = at;
+			else site.problem = std::format("its clip '{}' stays inside the file and does not play", journal_path_text(entry ? text_in(*entry, "name") : ""));
+			return site;
+		}
+		site.problem = std::format("its clip '{}' is not in the collection", journal_path_text(wanted));
+		return site;
+	}
+
+	void collect_controllers(const json::value& value, const std::string& pointer, const std::vector<inline_clip>& clips, std::vector<controller_site>& out,
+		int depth)
+	{
+		if (depth > k_max_depth) return;
+		if (const json::array* array = value.if_array()) {
+			if (!array->empty() && array->front().is_number()) return;
+			for (std::size_t i = 0; i < array->size(); ++i) collect_controllers((*array)[i], std::format("{}/{}", pointer, i), clips, out, depth + 1);
+			return;
+		}
+		const json::object* object = value.if_object();
+		if (!object) return;
+		if (const json::value* components = object->if_contains("components"); components && components->is_object()) {
+			for (const auto& component : components->as_object()) {
+				if (component.value().is_object() && text_in(component.value().as_object(), "__type") == k_controller_type) {
+					out.push_back(site_of(*object, pointer, component.key(), clips));
+				}
+			}
+		}
+		for (const auto& member : *object) {
+			collect_controllers(member.value(), pointer + "/" + escaped_token(member.key()), clips, out, depth + 1);
+		}
+	}
+
+	// The override record of an instance that changes a controller, as one that changes the player; nullopt: it chooses a
+	// clip by name, adds a controller, or is of no form known here.
+	std::optional<json::object> player_record(const json::object& record)
+	{
+		json::object out = record;
+		out["component"] = json::string(k_player_type);
+		const std::string_view path = text_in(record, "path");
+		if (text_in(record, "op") == "remove") return path.empty() ? std::optional{ std::move(out) } : std::nullopt;
+		const json::value* value = record.if_contains("value");
+		if (!value) return std::nullopt;
+		if (out.contains("version")) out["version"] = 1;
+		if (!path.empty()) {
+			const auto field = player_field(path.substr(1), *value);
+			if (!field) return std::nullopt;
+			out["path"] = std::format("/{}", field->first);
+			out["value"] = field->second;
+			return out;
+		}
+		const json::object* fields = value->if_object();
+		if (!fields) return std::nullopt;
+		json::object changed;
+		for (const auto& member : *fields) {
+			const auto field = player_field(member.key(), member.value());
+			if (!field) return std::nullopt;
+			changed[field->first] = field->second;
+		}
+		out["value"] = std::move(changed);
+		return out;
+	}
+
+	struct controller_record
+	{
+		std::string pointer;
+		std::optional<json::object> moved;
+	};
+
+	void collect_controller_records(const json::value& value, const std::string& pointer, std::vector<controller_record>& out, int depth)
+	{
+		if (depth > k_max_depth) return;
+		if (const json::array* array = value.if_array()) {
+			if (!array->empty() && array->front().is_number()) return;
+			for (std::size_t i = 0; i < array->size(); ++i) collect_controller_records((*array)[i], std::format("{}/{}", pointer, i), out, depth + 1);
+			return;
+		}
+		const json::object* object = value.if_object();
+		if (!object) return;
+		if (text_in(*object, "component") == k_controller_type && object->contains("target")) {
+			out.push_back({ pointer, player_record(*object) });
+			return;
+		}
+		for (const auto& member : *object) collect_controller_records(member.value(), pointer + "/" + escaped_token(member.key()), out, depth + 1);
+	}
+
+	std::string controller_left(const controller_site& site)
+	{
+		return std::format("the animation controller{} is not migrated, its clip, speed and loop are lost: {}. {}",
+			site.node.empty() ? std::string{} : std::format(" of node '{}'", journal_path_text(site.node)), site.problem, k_controller_advice);
+	}
+
+	std::string record_left(const controller_record& record)
+	{
+		return std::format("the change of an animation controller at {} stays as it is and does nothing. {}", record.pointer, k_controller_advice);
+	}
+
 	std::string where(const std::string& path, const inline_clip& clip)
 	{
 		return clip.name.empty() ? std::format("{}: the clip at {}", path, clip.pointer) : std::format("{}: clip '{}'", path, journal_path_text(clip.name));
@@ -292,6 +438,42 @@ namespace
 		std::set<std::string> m_created;
 	};
 
+	// Makes players of the controllers and of the records that change them. The clips have moved by now.
+	std::size_t move_controllers(project_step_context& context, const std::string& path, json::value& root)
+	{
+		std::vector<controller_site> sites;
+		collect_controllers(root, {}, {}, sites, 0);
+		std::vector<controller_record> records;
+		collect_controller_records(root, {}, records, 0);
+		std::size_t moved = 0;
+		for (const controller_site& site : sites) {
+			if (!site.problem.empty()) {
+				context.warn(std::format("{}: {}", path, controller_left(site)));
+				continue;
+			}
+			json::object& components = root.at_pointer(site.components).as_object();
+			json::object player{ { "__type", json::string(k_player_type) }, { "__version", 1 }, { "clip", root.at_pointer(site.clip + "/timeline") },
+				{ "playing", true }, { "speed", 1.0 }, { "wrap", "loop" } };
+			for (const auto& member : components.at(site.key).as_object()) {
+				if (auto field = player_field(member.key(), member.value())) player[field->first] = std::move(field->second);
+			}
+			components.erase(site.key);
+			components[site.key == k_controller_type ? k_player_type : std::string_view{ site.key }] = std::move(player);
+			context.warn(std::format("{}: the animation controller{} is a timeline_player_desc now", path,
+				site.node.empty() ? std::string{} : std::format(" of node '{}'", journal_path_text(site.node))));
+			++moved;
+		}
+		for (controller_record& record : records) {
+			if (!record.moved) {
+				context.warn(std::format("{}: {}", path, record_left(record)));
+				continue;
+			}
+			root.at_pointer(record.pointer) = std::move(*record.moved);
+			++moved;
+		}
+		return moved;
+	}
+
 	struct file_outcome
 	{
 		std::size_t moved = 0;
@@ -331,12 +513,18 @@ namespace
 			}
 			++done.moved;
 		}
-		if (done.moved > 0) {
+		const std::size_t players = move_controllers(context, path, root);
+		if (done.moved > 0 || players > 0) {
 			const std::vector<std::byte> bytes = desc::pretty_json_bytes(root);
 			context.files.write(path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
 		}
 		return done;
 	}
+}
+
+bool prj::migration::retired_animation_type(std::string_view type)
+{
+	return type == k_clip_type || type == k_controller_type;
 }
 
 prj::migration::anim_clips_state prj::migration::anim_clips_of(const json::object& root)
@@ -348,6 +536,18 @@ prj::migration::anim_clips_state prj::migration::anim_clips_of(const json::objec
 	for (const inline_clip& clip : clips) {
 		if (clip.problem.empty()) state.convertible = true;
 		else add_left(std::format("clip '{}' stays inside this file and will not play: {}. {}", journal_path_text(clip.name), clip.problem, k_clip_advice));
+	}
+	std::vector<controller_site> controllers;
+	collect_controllers(root, {}, clips, controllers, 0);
+	for (const controller_site& site : controllers) {
+		if (site.problem.empty()) state.convertible = true;
+		else add_left(controller_left(site));
+	}
+	std::vector<controller_record> changes;
+	collect_controller_records(root, {}, changes, 0);
+	for (const controller_record& change : changes) {
+		if (change.moved) state.convertible = true;
+		else add_left(record_left(change));
 	}
 	std::vector<std::string> overrides;
 	for (const auto& member : root) collect_overrides(member.value(), "/" + escaped_token(member.key()), overrides, 1);

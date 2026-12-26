@@ -9,11 +9,17 @@ namespace prj::migration
 {
 	inline constexpr std::string_view k_clip_advice = "Import the model again to get its animation back";
 
+	// Types of the old skeleton player that no engine registers since 0.4 (animation_clip_desc, animation_controller_desc):
+	// known to the scan, or a project that holds one would never count as migrated.
+	bool retired_animation_type(std::string_view type);
+
 	struct anim_clips_state
 	{
-		// A clip inside the desc can move to a .anim.desc of its own.
+		// A clip inside the desc can move to a .anim.desc of its own, or an animation_controller_desc (or an override of one)
+		// can become a timeline_player_desc.
 		bool convertible = false;
-		// The clips that cannot, and the override records that change a clip by its place in the old list; empty: none.
+		// The clips and controllers that cannot, and the override records that change a clip by its place in the old list;
+		// empty: none.
 		std::string left;
 	};
 
