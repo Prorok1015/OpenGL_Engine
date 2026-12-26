@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  RELEASE_SHA: 964015ed04d1cfdacfdb268965afabb1a98be438
+  RELEASE_SHA: 6514cb115fd3c6a7f4a261381cc6d5e35d7ada24
 
 jobs:
   package:
