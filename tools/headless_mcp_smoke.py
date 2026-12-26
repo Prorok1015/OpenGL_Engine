@@ -398,6 +398,8 @@ def drive_timeline(session, first_id, project, timeout):
         saved = json.load(file)
     if saved["tracks"][0]["times"] != [0.0, 0.5, 1.0]:
         raise SmokeFailure(f"the saved clip has the key times {saved['tracks'][0]['times']!r}")
+    if saved["tracks"][0]["values"] != [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0]:
+        raise SmokeFailure(f"the saved clip has the key values {saved['tracks'][0]['values']!r}")
 
     if [key.get("value") for key in read.get("keys", [])] != [[0, 0, 0], [0, 1, 0], [1, 0, 0]]:
         raise SmokeFailure(f"timeline_read: unexpected key values {read.get('keys')!r}")
