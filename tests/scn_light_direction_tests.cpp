@@ -28,6 +28,12 @@ BOOST_AUTO_TEST_CASE(TheTurnOfTheNodeAndOfItsParents_TurnsTheLight_AndScaleDoesN
 	BOOST_CHECK(near_to(scn::light_direction_in_world(k_down, child), turned));
 }
 
+BOOST_AUTO_TEST_CASE(AMirroredNode_MirrorsItsLight)
+{
+	const glm::mat4 mirrored = glm::scale(glm::mat4{ 1.f }, glm::vec3{ 2.f, -3.f, 1.f });
+	BOOST_CHECK(near_to(scn::light_direction_in_world(k_down, mirrored), -k_down));
+}
+
 BOOST_AUTO_TEST_CASE(AFlatNode_LeavesTheDirectionAsWritten)
 {
 	const glm::mat4 flat = glm::scale(quarter_turn_about_z(), glm::vec3{ 1.f, 0.f, 1.f });
