@@ -3859,6 +3859,27 @@ BOOST_AUTO_TEST_CASE(a_tag_field_holds_a_reference_any_other_text_only_warns_abo
 	BOOST_TEST(rs->pending_loads() == pending);
 }
 
+BOOST_AUTO_TEST_CASE(a_texture_a_camera_of_the_level_draws_into_is_not_missing)
+{
+	open_level();
+	cam().components.at("camera").overrides["color_targets"] = json::array{ "memory://__hud", "res://gone_target.txm.desc" };
+	json::object& fields = crate().components.at("stat").overrides;
+	fields["screen"] = "memory://__hud";
+	fields["other"] = "memory://__nobody_draws_it";
+	scn::prefab_desc::prefab_comp_node sky;
+	sky.type_name = "skybox_desc";
+	sky.overrides["material"] = "memory://__hud";
+	crate().components["sky"] = std::move(sky);
+
+	const auto found = edt::run_play_preflight(state, checks());
+	BOOST_TEST(!with_note(found, "/worlds/0/children/0/components/camera/color_targets/0"));
+	BOOST_TEST(!with_note(found, "/worlds/0/children/1/components/stat/screen"));
+	BOOST_TEST(!with_note(found, "/worlds/0/children/1/components/sky/material"));
+	BOOST_TEST(with_note(found, "/worlds/0/children/1/components/stat/other", "missing_resource"));
+	// A file is no texture made at run time, whoever names it.
+	BOOST_TEST(with_note(found, "/worlds/0/children/0/components/camera/color_targets/1", "missing_resource"));
+}
+
 namespace {
 
 // A desc with a map of tags: the preflight reads each value as a reference.

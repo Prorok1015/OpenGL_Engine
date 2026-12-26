@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <format>
 #include <iterator>
 #include <optional>
@@ -459,7 +460,7 @@ namespace edt
 		}
 		// An item whose click would open nothing (a name the creator cannot split) is not offered.
 		const std::string_view type = item == material_menu_item::from_shader ? k_shader_type : k_material_type;
-		if (item != material_menu_item::none && !m_material_creator->source_of(res::tag::make(file.relative.generic_string()), type)) {
+		if (item != material_menu_item::none && !m_material_creator->source_of(res::tag::make(fs_paths::generic_utf8_of(file.relative)), type)) {
 			return material_menu_item::none;
 		}
 		return item;
@@ -539,9 +540,9 @@ namespace edt
 		if (!whole.starts_with(scheme) || whole.size() == scheme.size()) {
 			return false;
 		}
-		const std::filesystem::path relative{ std::string{ whole.substr(scheme.size()) } };
+		const std::filesystem::path relative = fs_paths::path_from_utf8(whole.substr(scheme.size()));
 		navigate_to(relative.parent_path());
-		m_selection.click(0, false, false, { relative.generic_string() });
+		m_selection.click(0, false, false, { fs_paths::generic_utf8_of(relative) });
 		return true;
 	}
 
@@ -776,8 +777,7 @@ namespace edt
 
 		// Room under the list for "Used by" of the picked file.
 		m_usage_file = selected_file();
-		const bool shows_usages = !m_usage_file.empty() && m_usages.has_source();
-		const float usages_height = shows_usages ? ImGui::GetTextLineHeightWithSpacing() * 10.f : 0.f;
+		const float usages_height = update_usages_height();
 		if (ImGui::BeginChild("##asset_files", ImVec2(0.f, -usages_height), ImGuiChildFlags_None)) {
 			// ".." back button (disabled at root)
 			{
@@ -804,7 +804,7 @@ namespace edt
 				bool picked = false;
 				if (picture_row) {
 					const ImVec2 row_min = ImGui::GetCursorScreenPos();
-					const float row_height = em(2.5f);
+					const float row_height = em(32.5f);
 					// The name is drawn over the row below, next to the thumbnail: the selectable only holds the place and the id.
 					picked = ImGui::Selectable(("##" + e.label).c_str(), selected_row, ImGuiSelectableFlags_None, ImVec2(0.f, row_height));
 					draw_picture_row(e.src, e.label, row_min.x, row_min.y, row_height, no_preview);
@@ -870,7 +870,7 @@ namespace edt
 					if (ImGui::BeginPopupContextItem()) {
 						if (ImGui::IsWindowAppearing()) {
 							m_offers_open_as_data = m_open_as_data_offered && m_open_as_data
-								&& m_open_as_data_offered(res::tag::make(e.src.relative.generic_string()));
+								&& m_open_as_data_offered(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 							// Only a look for the sidecar: the re-import itself refuses what it cannot take.
 							const std::string extension = to_lower(fs_paths::utf8_of(e.src.path.extension()));
 							const auto& pictures = image_importer::k_extensions;
@@ -886,7 +886,7 @@ namespace edt
 							m_material_item = m_material_form ? material_item_of(e.src) : material_menu_item::none;
 						}
 						if (m_offers_open_as_data && menu_item("Open as data")) {
-							m_open_as_data(res::tag::make(e.src.relative.generic_string()));
+							m_open_as_data(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 						}
 						if (m_operation_form) {
 							draw_operation_items(e.src, true);
@@ -903,15 +903,15 @@ namespace edt
 						if (m_offers_model_reimport && menu_item("Re-import...")) {
 							m_reimport_model(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 						}
-						if (m_variant_form && e.src.relative.generic_string().ends_with(".prefab.desc") && menu_item("Create Variant")) {
-							m_variant_form->open(res::tag::make(e.src.relative.generic_string()));
+						if (m_variant_form && fs_paths::generic_utf8_of(e.src.relative).ends_with(".prefab.desc") && menu_item("Create Variant")) {
+							m_variant_form->open(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 							m_variant_requested = true;
 						}
 						if (m_material_form && m_material_item == material_menu_item::from_shader && menu_item("Create Material")) {
-							m_material_requested = m_material_form->open_from_shader(res::tag::make(e.src.relative.generic_string()));
+							m_material_requested = m_material_form->open_from_shader(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 						}
 						if (m_material_form && m_material_item == material_menu_item::variant && menu_item("Create Material Variant")) {
-							m_material_requested = m_material_form->open_variant_of(res::tag::make(e.src.relative.generic_string()));
+							m_material_requested = m_material_form->open_variant_of(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
 						}
 						ImGui::EndPopup();
 					}
@@ -947,13 +947,34 @@ namespace edt
 	}
 }
 
+float edt::asset_browser_panel::update_usages_height()
+{
+	const ImVec2 from = ImGui::GetCursorScreenPos();
+	const ImVec2 room = ImGui::GetContentRegionAvail();
+	constexpr float k_largest_share = 0.35f;
+	const float height = std::floor(std::min(ImGui::GetTextLineHeightWithSpacing() * 10.f, room.y * k_largest_share));
+	const bool wanted = !m_usage_file.empty() && m_usages.has_source();
+	if (wanted != m_usages_shown) {
+		// The first click of a double click picks the file: its row must still be under the cursor for the second (#1932).
+		// Showing covers the end of the list; hiding moves a list that is scrolled to its end.
+		const float changes_from = wanted ? from.y + room.y - height : from.y;
+		if (!ImGui::IsMouseHoveringRect(ImVec2(from.x, changes_from), ImVec2(from.x + room.x, from.y + room.y), false))
+			m_usages_shown = wanted;
+	}
+	return m_usages_shown ? height : 0.f;
+}
+
 void edt::asset_browser_panel::draw_usages()
 {
-	if (m_usage_file.empty() || !m_usages.has_source())
+	if (!m_usages_shown)
 		return;
 	ImGui::Separator();
-	if (ImGui::BeginChild("##asset_usages", ImVec2(0.f, 0.f), ImGuiChildFlags_None))
-		draw_usage_rows();
+	if (ImGui::BeginChild("##asset_usages", ImVec2(0.f, 0.f), ImGuiChildFlags_None)) {
+		if (m_usage_file.empty())
+			ImGui::TextDisabled("Used by: no file is picked");
+		else
+			draw_usage_rows();
+	}
 	ImGui::EndChild();
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/common/common.h>
+#include <snk/desc/desc_system.h>
 #include <snk/model_codec/res_tag.h>
 #include <snk/resource/res_system.h>
 #include "edt_model_importer.h"
@@ -68,7 +69,9 @@ namespace edt {
 
 	class asset_exporter {
 	public:
-		asset_exporter(res::resource_system& res);
+		// `descs` (null: nothing is stamped) gives every exported desc the current `__version`: the importer writes only
+		// the prefab's, and a desc without one is read as version 1 and offered for migration.
+		explicit asset_exporter(res::resource_system& res, const desc::desc_system* descs = nullptr);
 
 		// Build tag remapping: memory://... → res://target_folder/...
 		std::unordered_map<res::tag, res::tag> build_remap(
@@ -125,7 +128,8 @@ namespace edt {
 		// The bytes the export writes for `mem_tag` (a desc remapped and pretty-printed, else as it is); nullopt for a
 		// geometry desc (written with its binary file), and with `error` set when it cannot be read.
 		std::optional<std::vector<std::byte>> planned_bytes(const res::tag& mem_tag,
-			const std::unordered_map<res::tag, res::tag>& remap, std::string& error) const;
+			const std::unordered_map<res::tag, res::tag>& remap, std::string& error,
+			const std::unordered_map<res::tag, res::asset_id>& ids = {}) const;
 
 		// The re-import's look at what the export would overwrite below `top` (#1194): each remap target there is
 		// hashed and compared with `made` (the prefab's record, paths below `target_folder`) and with what the export
@@ -165,6 +169,7 @@ namespace edt {
 
 	private:
 		res::resource_system& m_res;
+		const desc::desc_system* m_descs = nullptr;
 
 		// The file holds these bytes already (an import of an unchanged model): it is not written again, so file watchers and
 		// git see nothing (#559).

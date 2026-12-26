@@ -255,6 +255,20 @@ bool same_entries(const json::array& a, const json::array& b)
 	return left && right ? *left == *right : a == b;
 }
 
+bool change_defines(const edt::data_document& document, json::value& shown, const std::function<void(json::array& defines)>& change)
+{
+	if (!shown.is_object()) return false;
+	json::value& field = shown.as_object()["defines"];
+	if (!field.is_array()) field = json::array{};
+	const json::array before = field.as_array();
+	change(field.as_array());
+	const json::array inherited = defines_of(document.base());
+	// The parents' list as they have it: the edit drops the own field (apply_edit) and the material follows them again.
+	// Only when the files' list is that too: a list equal to an open parent's unsaved one stays own (#1574).
+	if (same_entries(field.as_array(), inherited) && same_entries(field.as_array(), defines_of(document.file_base()))) field = inherited;
+	return !(before == field.as_array());
+}
+
 }
 
 bool edt::is_compiler_define(std::string_view name)
@@ -320,21 +334,28 @@ bool edt::material_window_model::write_defines(const std::function<void(json::ar
 {
 	// A toggle is a click, not a drag: it is a record of its own, apart from an edit of a field still pending.
 	m_document.commit_pending();
-	const json::array inherited = defines_of(m_document.base());
-	const json::array on_disk = defines_of(m_document.file_base());
-	const bool changed = m_document.edit([&](json::value& shown) {
-		if (!shown.is_object()) return false;
-		json::value& field = shown.as_object()["defines"];
-		if (!field.is_array()) field = json::array{};
-		const json::array before = field.as_array();
-		change(field.as_array());
-		// The parents' list as they have it: the edit drops the own field (apply_edit) and the material follows them again.
-		// Only when the files' list is that too: a list equal to an open parent's unsaved one stays own (#1574).
-		if (same_entries(field.as_array(), inherited) && same_entries(field.as_array(), on_disk)) field = inherited;
-		return !(before == field.as_array());
-	});
+	const bool changed = m_document.edit([&](json::value& shown) { return change_defines(m_document, shown, change); });
 	m_document.commit_pending();
 	return changed;
+}
+
+bool edt::switch_define(const data_document& document, json::value& shown, std::string_view name, bool on)
+{
+	if (holds(define_names(shown), name) == on) return false;
+	return change_defines(document, shown, [&](json::array& defines) {
+		if (on) {
+			defines.emplace_back(json::string(name));
+			return;
+		}
+		const auto named = [&](const json::value& entry) { return entry.is_string() && entry_name(entry.as_string()) == name; };
+		defines.erase(std::remove_if(defines.begin(), defines.end(), named), defines.end());
+	});
+}
+
+bool edt::material_window_model::shader_tests(std::string_view name)
+{
+	scan();
+	return holds(m_shader_names, name);
 }
 
 namespace
