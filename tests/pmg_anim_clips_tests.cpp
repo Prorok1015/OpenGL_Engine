@@ -121,7 +121,9 @@ std::string instance_json(std::string_view record)
 
 bool any_note(const pmg::migration_report& report, std::string_view part)
 {
-	return std::ranges::any_of(report.project_notes, [part](const std::string& note) { return note.find(part) != std::string::npos; });
+	// A file the step has nothing to change in is listed among those left as they are.
+	return std::ranges::any_of(report.project_notes, [part](const std::string& note) { return note.find(part) != std::string::npos; })
+		|| std::ranges::any_of(report.skipped, [part](const pmg::skipped_file& file) { return (file.path + ": " + file.reason).find(part) != std::string::npos; });
 }
 
 struct clips_fixture : test_util::scene_env
@@ -167,6 +169,10 @@ struct clips_fixture : test_util::scene_env
 		pmg::apply_outcome outcome = pmg::apply_migration(planned_now, context());
 		BOOST_REQUIRE_MESSAGE(outcome.refused.empty(), outcome.refused);
 		BOOST_REQUIRE_MESSAGE(outcome.report.error.empty(), outcome.report.error);
+		// The one who applies a migration tells the resources about the files, as the editor does.
+		for (const pmg::applied_file& file : outcome.report.files) {
+			if (file.path.starts_with("res/")) rs->evict_cached(res::tag{ "res://" + file.path.substr(4) });
+		}
 		return outcome.report;
 	}
 
