@@ -277,6 +277,30 @@ BOOST_AUTO_TEST_CASE(TheStringTablesGoInByTheirManifest_AndWhatIsWrongWithThemIs
 	BOOST_TEST(found("menu.none") == 1);
 }
 
+BOOST_AUTO_TEST_CASE(AWorldInItsOwnFileGivesItsKeyOnce_AndACookWithoutTypesSaysItDidNotCheck)
+{
+	asset("locale/localization.desc", desc_text("localization_desc", R"("base": "en", "languages": [
+		{ "code": "en", "name": "English", "tables": ["res://locale/ui.en.strings.desc"], "fonts": [] } ])"));
+	asset("locale/ui.en.strings.desc", desc_text("string_table_desc", R"("language": "en", "strings": {})"));
+	asset("hud.desc", desc_text("world_desc", R"("children": [ { "__id": "00000000000000a1", "name": "label",
+		"components": { "key": { "__type": "text_key_desc", "__version": 1, "key": "menu.none" } } } ])"));
+	asset("main.desc", desc_text("level_desc", R"("name": "main", "worlds": ["res://hud.desc"])"));
+
+	const auto localization_rows = [](const gck::cook_report& report) {
+		std::vector<gck::problem> rows;
+		std::ranges::copy_if(report.problems, std::back_inserter(rows),
+			[](const gck::problem& problem) { return problem.kind == gck::problem_kind::localization; });
+		return rows;
+	};
+	const std::vector<gck::problem> checked = localization_rows(cook_cleaning());
+	BOOST_REQUIRE_EQUAL(checked.size(), 1u);
+	BOOST_TEST(checked.front().file == "res://hud.desc");
+
+	const std::vector<gck::problem> unchecked = localization_rows(cook());
+	BOOST_REQUIRE_EQUAL(unchecked.size(), 1u);
+	BOOST_TEST(unchecked.front().message.find("not checked") != std::string::npos);
+}
+
 BOOST_AUTO_TEST_CASE(TwoCooksGiveTheSameBytes)
 {
 	check_ok(cook());

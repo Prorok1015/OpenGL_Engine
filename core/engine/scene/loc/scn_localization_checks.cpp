@@ -4,9 +4,11 @@
 #include <snk/scene/scn_text_key.h>
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <map>
 #include <set>
+#include <tuple>
 
 namespace
 {
@@ -157,6 +159,8 @@ std::vector<loc::finding> loc::check_keys(std::span<const named_key> keys, std::
 void loc::collect_text_keys(const scn::ecs_assembler& assembler, const scn::prefab_desc::prefab_node& node, const res::tag& file,
 	std::vector<std::string>& keys, std::vector<res::tag>& instantiated)
 {
+	// The files being expanded: prefabs that instantiate one another would otherwise branch at every level.
+	std::vector<res::tag> open{ file };
 	const auto walk = [&](const auto& self, const scn::prefab_desc::prefab_node& written, const res::tag& of_file, int depth) -> void {
 		if (depth > k_max_depth) return;
 		scn::prefab_desc::prefab_node expanded;
@@ -171,8 +175,14 @@ void loc::collect_text_keys(const scn::ecs_assembler& assembler, const scn::pref
 			const boost::json::value* key = composed.if_contains("key");
 			if (key && key->is_string() && !key->get_string().empty()) keys.emplace_back(key->get_string().c_str());
 		}
-		const res::tag& inside = source.string().empty() ? of_file : source;
+		const bool enters = !source.string().empty();
+		if (enters) {
+			if (std::ranges::any_of(open, [&source](const res::tag& tag) { return tag.string() == source.string(); })) return;
+			open.push_back(source);
+		}
+		const res::tag inside = enters ? source : of_file;
 		for (const auto& child : spawned.children) self(self, child, inside, depth + 1);
+		if (enters) open.pop_back();
 	};
 	walk(walk, node, file, 0);
 }

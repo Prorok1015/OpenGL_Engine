@@ -33,6 +33,7 @@
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/level/scn_text_problems.h>
 #include <snk/scene/scn_localization.h>
+#include <snk/scene/scn_text_key.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <imgui.h>
 #include <algorithm>
@@ -335,35 +336,36 @@ void edt::problems_component::follow_localization()
 		m_localization.clear(m_ports.context.problems());
 		return;
 	}
-	const scn::context_set* level = m_ports.services.level_set();
-	std::uint64_t key = 14695981039346656037ull;
-	const auto mix = [&key](std::uint64_t value) { key = (key ^ value) * 1099511628211ull; };
-	mix(assets->database().revision());
-	mix(m_ports.state.generation());
-	mix(std::hash<std::string_view>{}(m_ports.state.level_tag.view()));
-	const auto for_each_prefab = [this](const auto& visit) {
+	// The worlds of the level and the open prefabs, not those of Play, as follow_texts takes them.
+	const auto for_each_world = [this](const auto& visit) {
+		if (const scn::context_set* level = m_ports.services.level_set()) {
+			level->for_each([&](const scn::world_context& world) { visit(world.state(), m_ports.state.level_tag.string()); });
+		}
 		m_ports.context.documents().for_each([&visit](document& open) {
 			auto* prefab = dynamic_cast<prefab_document*>(&open);
 			const entt::registry* world = prefab && prefab->is_open() ? prefab->get_registry() : nullptr;
-			if (world) visit(*prefab, *world);
+			if (world) visit(*world, prefab->source_tag().string());
 		});
 	};
-	for_each_prefab([&](const prefab_document& prefab, const entt::registry&) {
-		mix(prefab.id());
-		mix(prefab.generation());
+	// Of the keys as they are in the worlds now, so a row never lags behind a world that is rebuilt later in the frame.
+	std::uint64_t keys_version = 14695981039346656037ull;
+	const auto mix = [&keys_version](std::uint64_t value) { keys_version = (keys_version ^ value) * 1099511628211ull; };
+	for_each_world([&mix](const entt::registry& world, const std::string& file) {
+		for (const auto [entity, named] : world.view<const scn::text_key>().each()) {
+			mix(std::hash<std::string_view>{}(file));
+			mix(std::hash<std::string_view>{}(named.key));
+		}
 	});
-	if (level) level->for_each([&](const scn::world_context& world) { mix(reinterpret_cast<std::uintptr_t>(&world.state())); });
-	if (!m_localization.moved(key)) return;
-	std::vector<localization_world> worlds;
-	if (level) {
-		level->for_each([&](const scn::world_context& world) {
-			worlds.push_back({ &world.state(), m_ports.state.level_tag.string() });
-		});
-	}
-	for_each_prefab([&](const prefab_document& prefab, const entt::registry& world) {
-		worlds.push_back({ &world, prefab.source_tag().string() });
+	const std::uint64_t tables_revision = assets->database().revision();
+	if (!m_localization.moved(tables_revision, keys_version)) return;
+	std::vector<loc::named_key> keys;
+	for_each_world([&keys](const entt::registry& world, const std::string& file) {
+		for (const auto [entity, named] : world.view<const scn::text_key>().each()) {
+			if (!named.key.empty()) keys.push_back({ file, named.key });
+		}
 	});
-	m_localization.publish(m_ports.context.problems(), key, m_ports.context.resources(), res::tag{ loc::k_manifest }, worlds);
+	m_localization.publish(m_ports.context.problems(), tables_revision, keys_version,
+		[this] { return load_string_tables(m_ports.context.resources(), res::tag{ loc::k_manifest }); }, keys);
 }
 
 void edt::problems_component::forget_fonts(bool context_alive)

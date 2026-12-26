@@ -1,4 +1,6 @@
 #include <boost/test/unit_test.hpp>
+#include "test_scene_env.hpp"
+#include "edt_localization_problems.h"
 
 #include <snk/scene/scn_localization_checks.h>
 
@@ -74,6 +76,49 @@ BOOST_AUTO_TEST_CASE(AKeyNoTableHasIsFoundByItsFile_AndARowNamesTheFirstFew)
 BOOST_AUTO_TEST_CASE(ThePlaceholdersOfAStringAreTheNamesItReplaces)
 {
 	BOOST_CHECK(loc::placeholders_of("{b} {{c}} {a} {b} {") == (keys{ "a", "b" }));
+}
+
+BOOST_FIXTURE_TEST_CASE(PrefabsThatInstantiateOneAnotherTwiceEach_AreWalkedOnce, test_util::scene_env)
+{
+	const auto two_of = [this](std::string_view name, std::string_view other) {
+		std::string text = R"({ "__type": "prefab_desc", "__version": 5, "components": {
+			"key": { "__type": "text_key_desc", "key": ")";
+		text.append(name).append(R"(" } }, "children": [ { "__id": "00000000000000b1", "name": "x", "components": { "ref": "memory://t/)")
+			.append(other).append(R"(" } }, { "__id": "00000000000000b2", "name": "y", "components": { "ref": "memory://t/)")
+			.append(other).append(R"(" } } ] })");
+		return put(name, text);
+	};
+	const res::tag first = two_of("a.prefab.desc", "b.prefab.desc");
+	two_of("b.prefab.desc", "a.prefab.desc");
+
+	const auto prefab = require_loaded<scn::prefab_desc>(first);
+	std::vector<std::string> keys;
+	std::vector<res::tag> instantiated;
+	loc::collect_text_keys(*assembler, prefab.get()->get_root(), first, keys, instantiated);
+	BOOST_CHECK_LE(keys.size(), 8u);
+	BOOST_CHECK(std::ranges::find(keys, "b.prefab.desc") != keys.end());
+}
+
+BOOST_AUTO_TEST_CASE(AnEditOfTheWorldsDoesNotReadTheTablesAgain)
+{
+	const loc::string_table_entries en = table(R"({ "a": "A" })");
+	int loads = 0;
+	const auto load = [&] {
+		++loads;
+		auto manifest = std::make_shared<loc::localization_desc>();
+		manifest->base = "en";
+		return edt::loaded_string_tables{ manifest, {}, { { "en", "en.strings", &en } } };
+	};
+	edt::problem_list problems;
+	edt::localization_problem_publisher publisher;
+	publisher.publish(problems, 1, 1, load, { { "level", "a" } });
+	BOOST_CHECK_EQUAL(problems.size(), 0u);
+	publisher.publish(problems, 1, 2, load, { { "level", "z" } });
+	BOOST_CHECK_EQUAL(problems.size(), 1u);
+	BOOST_CHECK_EQUAL(loads, 1);
+	publisher.publish(problems, 2, 2, load, {});
+	BOOST_CHECK_EQUAL(problems.size(), 0u);
+	BOOST_CHECK_EQUAL(loads, 2);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
