@@ -248,6 +248,35 @@ BOOST_AUTO_TEST_CASE(WhatTheStartSceneReachesGoesInTheRestIsListed)
 	BOOST_TEST(pack->manifest().entries[level->dependencies.front()].paths.front() == "res://textures/a.png");
 }
 
+BOOST_AUTO_TEST_CASE(TheStringTablesGoInByTheirManifest_AndWhatIsWrongWithThemIsAWarning)
+{
+	asset("locale/localization.desc", desc_text("localization_desc", R"("base": "en", "languages": [
+		{ "code": "en", "name": "English", "tables": ["res://locale/ui.en.strings.desc"], "fonts": [] },
+		{ "code": "ru", "name": "Russian", "tables": ["res://locale/ui.ru.strings.desc"], "fonts": [] } ])"));
+	asset("locale/ui.en.strings.desc", desc_text("string_table_desc",
+		R"("language": "en", "strings": { "play": "Play {name}", "quit": "Quit" })"));
+	asset("locale/ui.ru.strings.desc", desc_text("string_table_desc", R"("language": "ru", "strings": { "play": "Play" })"));
+	level(R"("children": [ { "__id": "00000000000000a1", "name": "label",
+		"components": { "key": { "__type": "text_key_desc", "__version": 1, "key": "menu.none" } } } ])");
+
+	const gck::cook_report report = cook_cleaning();
+	BOOST_TEST((report.status == gck::cook_status::ok));
+	BOOST_TEST(packed(report, "res://locale/localization.desc"));
+	BOOST_TEST(packed(report, "res://locale/ui.en.strings.desc"));
+	BOOST_TEST(packed(report, "res://locale/ui.ru.strings.desc"));
+
+	const auto found = [&report](std::string_view key) {
+		return std::ranges::count_if(report.problems, [key](const gck::problem& problem) {
+			return problem.kind == gck::problem_kind::localization && problem.level == gck::severity::warning
+				&& std::ranges::find(problem.items, key) != problem.items.end();
+		});
+	};
+	// "quit" is not translated, "play" lost its {name}, "menu.none" is in no table.
+	BOOST_TEST(found("quit") == 1);
+	BOOST_TEST(found("play") == 1);
+	BOOST_TEST(found("menu.none") == 1);
+}
+
 BOOST_AUTO_TEST_CASE(TwoCooksGiveTheSameBytes)
 {
 	check_ok(cook());

@@ -32,6 +32,7 @@
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/level/scn_text_problems.h>
+#include <snk/scene/scn_localization.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <imgui.h>
 #include <algorithm>
@@ -327,10 +328,49 @@ void edt::problems_component::follow_texts()
 #endif
 }
 
+void edt::problems_component::follow_localization()
+{
+	asset_component* assets = m_ports.assets ? m_ports.assets() : nullptr;
+	if (!assets) {
+		m_localization.clear(m_ports.context.problems());
+		return;
+	}
+	const scn::context_set* level = m_ports.services.level_set();
+	std::uint64_t key = 14695981039346656037ull;
+	const auto mix = [&key](std::uint64_t value) { key = (key ^ value) * 1099511628211ull; };
+	mix(assets->database().revision());
+	mix(m_ports.state.generation());
+	mix(std::hash<std::string_view>{}(m_ports.state.level_tag.view()));
+	const auto for_each_prefab = [this](const auto& visit) {
+		m_ports.context.documents().for_each([&visit](document& open) {
+			auto* prefab = dynamic_cast<prefab_document*>(&open);
+			const entt::registry* world = prefab && prefab->is_open() ? prefab->get_registry() : nullptr;
+			if (world) visit(*prefab, *world);
+		});
+	};
+	for_each_prefab([&](const prefab_document& prefab, const entt::registry&) {
+		mix(prefab.id());
+		mix(prefab.generation());
+	});
+	if (level) level->for_each([&](const scn::world_context& world) { mix(reinterpret_cast<std::uintptr_t>(&world.state())); });
+	if (!m_localization.moved(key)) return;
+	std::vector<localization_world> worlds;
+	if (level) {
+		level->for_each([&](const scn::world_context& world) {
+			worlds.push_back({ &world.state(), m_ports.state.level_tag.string() });
+		});
+	}
+	for_each_prefab([&](const prefab_document& prefab, const entt::registry& world) {
+		worlds.push_back({ &world, prefab.source_tag().string() });
+	});
+	m_localization.publish(m_ports.context.problems(), key, m_ports.context.resources(), res::tag{ loc::k_manifest }, worlds);
+}
+
 void edt::problems_component::forget_fonts(bool context_alive)
 {
 	if (context_alive) {
 		m_texts.clear(m_ports.context.problems());
+		m_localization.clear(m_ports.context.problems());
 		m_atlas.clear(m_ports.context.problems());
 		m_fonts.clear(m_ports.context.problems());
 	} else {
