@@ -25,6 +25,15 @@ namespace edt
 		return object && !object->contains("__type");
 	}
 
+	// In a custom field an object may be the codec's own (a value by name, a list by slot): only one that holds a "guid" text and
+	// nothing but "guid" and "path" stands for a file, as in the samplers of a material (#1929). A wrong guid is told as one.
+	inline bool is_reference_in_custom_field(const boost::json::value& value)
+	{
+		const boost::json::object* object = value.if_object();
+		const boost::json::value* guid = object ? object->if_contains("guid") : nullptr;
+		return guid && guid->is_string() && object->size() == (object->contains("path") ? 2u : 1u);
+	}
+
 	// What is wrong with a reference object, empty when nothing: only "guid" and "path", at least one of them, "guid" a
 	// UUID that is not nil, "path" a string. The same rule as res::reference_from_json, with the reason.
 	inline std::string reference_object_problem(const boost::json::object& object)

@@ -31,3 +31,6 @@
 [submodule "lib3dparty/freetype"]
 	path = lib3dparty/freetype
 	url = https://github.com/freetype/freetype.git
+[submodule "lib3dparty/miniaudio"]
+	path = lib3dparty/miniaudio
+	url = https://github.com/mackron/miniaudio.git
