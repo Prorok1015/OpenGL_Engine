@@ -1448,4 +1448,68 @@ BOOST_AUTO_TEST_CASE(TheInspectorsAnimateItem_AddsTheTrack_UnlessTheClipIsReadOn
 	}
 }
 
+// A preview shows the unsaved clip from memory:// only: nothing of the project is written, so no mirror can be in the
+// usage index, a package or the recent files.
+BOOST_AUTO_TEST_CASE(PreviewingAnEditedClip_WritesNoFileOfTheProject_AndClosingTheWindowFreesItsMirrors)
+{
+	open_level();
+	edt::desc_file_layout layout;
+	layout.top_layer = [this] { return content; };
+	layout.layers = [this] { return std::vector<fs::path>{ content }; };
+	layout.open_level_files = [] { return std::vector<std::string>{}; };
+	edt::data_document document(services, layout);
+	BOOST_REQUIRE(document.open(res::tag::make("flip.anim.desc")).opened);
+	edt::timeline_node_preview live(services, {});
+	edt::timeline_window_panel panel(document, services, edt::document_id{ 7 });
+	const auto bytes = [&document] { return bytes_of_text(json::serialize(document.own())); };
+	panel.set_preview_port({ &live, [] { return std::optional{ k_on_card }; }, bytes, {} });
+	const auto files = [this] {
+		std::vector<std::string> out;
+		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(content)) out.push_back(entry.path().generic_string());
+		std::ranges::sort(out);
+		return out;
+	};
+	const std::vector<std::string> files_before = files();
+	const std::string clip_before = read_file(content / "flip.anim.desc");
+
+	frames_of_imgui imgui;
+	const auto draw = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			ImGui::NewFrame();
+			panel.render();
+			ImGui::EndFrame();
+		}
+	};
+	draw(2);
+	BOOST_REQUIRE(live.start(7, k_on_card, bytes(), 0.0f) == "");
+	draw(2);
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		shown.as_object()["duration"] = 2.0;
+		return true;
+	}));
+	draw(3);
+	BOOST_TEST(mirrors(*ram) >= 1u);
+
+	panel.set_open(false);
+	draw(2);
+	BOOST_TEST(!live.status_of(7).active);
+	BOOST_TEST(mirrors(*ram) == 0u);
+	BOOST_TEST((read_file(content / "flip.anim.desc") == clip_before));
+	BOOST_TEST((files() == files_before));
+}
+
+BOOST_AUTO_TEST_CASE(ProblemsOfAPreviewMirror_AreNoRows)
+{
+	open_level();
+	edt::timeline_node_preview live(services, {});
+	const std::string clip = R"({"__type":"timeline_desc","duration":1.0,"tracks":[
+		{"target":[],"component":"no.such","path":"/x","type":"float","times":[0.0],"values":[1]}]})";
+	BOOST_REQUIRE(live.start(1, k_on_card, bytes_of_text(clip), 0.0f) == "");
+	frame(0.0f);
+	std::vector<scn::timeline_player_problem> found = scn::timeline_player_problems(world());
+	BOOST_REQUIRE(!found.empty());
+	edt::drop_mirror_problems(found);
+	BOOST_TEST(found.empty());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
