@@ -283,7 +283,10 @@ edt::timeline_window_model::paste_plan edt::timeline_window_model::plan_paste(co
 	};
 	const timeline_clipboard::key& leading = clipboard.keys.front();
 	const bool one_track = std::ranges::all_of(clipboard.keys, [&](const timeline_clipboard::key& key) { return same_address(key, leading); });
-	const bool into_selected = one_track && m_track && *m_track < m_clip.tracks.size() && m_clip.tracks[*m_track].type == leading.type;
+	// A name of an enum or a tag means something for its own field only.
+	const bool of_its_field = leading.type == scn::timeline_value_type::enum_ || leading.type == scn::timeline_value_type::tag;
+	const bool into_selected = one_track && !of_its_field && m_track && *m_track < m_clip.tracks.size()
+		&& m_clip.tracks[*m_track].type == leading.type;
 	float last = 0.0f;
 	for (const timeline_clipboard::key& key : clipboard.keys) {
 		std::size_t track = into_selected ? *m_track : 0;
@@ -293,6 +296,7 @@ edt::timeline_window_model::paste_plan edt::timeline_window_model::plan_paste(co
 		if (track == m_clip.tracks.size()) {
 			const std::string under = key.target.empty() ? std::string{} : group_label(key.target) + ": ";
 			out.refused = std::format("the clip has no track {}{}{}", under, key.component, key.path);
+			out.missing = { key.target, key.component + key.path };
 			return out;
 		}
 		if (!usable(track)) {

@@ -263,4 +263,13 @@ BOOST_AUTO_TEST_CASE(PastedKeysKeepTheirInterpolation_AndOneThatDoesNotFitPastes
 	BOOST_TEST(interp(file, 0) == (std::vector<std::string>{ "step", "ease_in", "linear", "ease_out" }), boost::test_tools::per_element());
 }
 
+BOOST_AUTO_TEST_CASE(APasteIntoSeveralTracks_RefusedAtTheLast_PastesNone)
+{
+	json::object file = timeline();
+	const std::string before = json::serialize(file);
+	const std::vector<te::pasted_key> keys{ { 0, 0.5f, json::array{ 1, 1, 1 }, nullptr }, { 1, 1.0f, json::array{ 1, 1 }, nullptr } };
+	BOOST_TEST(!te::paste_keys(file, keys));
+	BOOST_TEST((json::serialize(file) == before));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

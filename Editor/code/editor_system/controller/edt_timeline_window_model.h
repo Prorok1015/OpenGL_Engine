@@ -100,6 +100,8 @@ namespace edt
 		{
 			// Why nothing can be pasted; empty: `keys` can.
 			std::string refused;
+			// Set when the clip has no track for a key: its node and field, for a message with the node's name.
+			std::optional<std::pair<std::vector<std::string>, std::string>> missing;
 			// Set when the clip only has to be this long.
 			std::optional<float> needs_duration;
 			std::vector<timeline_edit::pasted_key> keys;

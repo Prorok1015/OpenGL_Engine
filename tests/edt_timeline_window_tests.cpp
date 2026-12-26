@@ -710,4 +710,79 @@ BOOST_FIXTURE_TEST_CASE(ADraggedBezierHandle_IsOneRecord, window_fixture)
 	BOOST_TEST(document.history().size() == records + 1);
 }
 
+BOOST_FIXTURE_TEST_CASE(TextTypedForAnEvent_GoesToThatEvent_WhateverIsClickedNext, window_fixture)
+{
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		json::object& timeline = shown.as_object();
+		return edt::timeline_edit::add_event(timeline, 0.2f, "first", json::value())
+			&& edt::timeline_edit::add_event(timeline, 0.8f, "second", json::value());
+	}));
+	document.commit_pending();
+	frames(2);
+	const auto type_into_the_name = [this](std::size_t event, const char* text) {
+		click(*panel.event_position(event));
+		wait();
+		const auto field = panel.event_field_position(0);
+		BOOST_REQUIRE(field.has_value());
+		click(*field);
+		ImGui::GetIO().AddInputCharactersUTF8(text);
+		frames(2);
+	};
+
+	type_into_the_name(0, "x");
+	click(*panel.event_position(1));
+	wait();
+	BOOST_TEST(panel.model().clip().events[0].name != "first");
+	BOOST_TEST(panel.model().clip().events[1].name == "second");
+
+	type_into_the_name(1, "y");
+	click(key(0, 1));
+	BOOST_TEST(panel.model().clip().events[1].name != "second");
+}
+
+BOOST_FIXTURE_TEST_CASE(DataThatDoesNotParse_StaysTyped_WhileTheEventIsSelected, window_fixture)
+{
+	const auto at = panel.events_lane_position(0.4f);
+	BOOST_REQUIRE(at.has_value());
+	click(*at);
+	click(*at);
+	wait();
+	const auto field = panel.event_field_position(1);
+	BOOST_REQUIRE(field.has_value());
+	click(*field);
+	ImGui::GetIO().AddInputCharactersUTF8("{ nope");
+	frames(2);
+	const auto mark = panel.event_position(0);
+	const auto to = panel.events_lane_position(0.7f);
+	move_to(*mark);
+	button(true);
+	move_to(*to);
+	button(false);
+	BOOST_TEST(panel.model().clip().events[0].time == 0.7f, boost::test_tools::tolerance(1e-3f));
+	BOOST_TEST(panel.event_data_text() == "{ nope");
+}
+
+BOOST_FIXTURE_TEST_CASE(EscapeDuringABezierDrag_PutsItBack_AndKeepsTheSelection, window_fixture)
+{
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		json::object& timeline = shown.as_object();
+		return static_cast<bool>(edt::timeline_edit::set_interp(timeline, 0, 1,
+			json::object{ { "bezier", json::array{ 0.25, 0.25, 0.75, 0.75 } } }));
+	}));
+	document.commit_pending();
+	frames(2);
+	panel.model().select({ 0, 1 });
+	frames(3);
+	const auto handle = panel.bezier_handle_position(0);
+	BOOST_REQUIRE(handle.has_value());
+	move_to(*handle);
+	button(true);
+	move_to({ handle->x + 30.f, handle->y - 20.f });
+	press(ImGuiKey_Escape);
+	button(false);
+
+	BOOST_TEST(scn::interp_of(panel.model().clip().tracks[0], 1).bezier[0] == 0.25f);
+	BOOST_TEST(panel.model().is_selected({ 0, 1 }));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

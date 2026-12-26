@@ -71,6 +71,10 @@ namespace edt
 		std::optional<point> ruler_position(float time) const;
 		std::optional<point> event_position(std::size_t event) const;
 		std::optional<point> events_lane_position(float time) const;
+		// The selected event's name (0) and data (1) fields.
+		std::optional<point> event_field_position(std::size_t field) const;
+		// What the data field of the selected event holds, written or not.
+		std::string event_data_text() const;
 		// The handle (0 or 1) of the bezier graph.
 		std::optional<point> bezier_handle_position(std::size_t handle) const;
 
@@ -150,6 +154,11 @@ namespace edt
 		void paste_keys();
 		// The paste that was refused for the end of the clip, with the clip made longer: one record.
 		void draw_extend_and_paste();
+		// Why the last edit was refused; the offer to lengthen the clip for a paste belongs to its own refusal only.
+		void refuse(std::string why);
+		// Writes what was typed into the event's fields to the event it was typed for.
+		void commit_event_text();
+		void cancel_bezier_drag();
 
 		data_document& m_timeline;
 		timeline_window_model m_model;
@@ -185,13 +194,29 @@ namespace edt
 		std::optional<refused_paste> m_refused_paste;
 		std::vector<std::pair<std::size_t, point>> m_event_marks;
 		float m_events_y = 0.0f;
-		// The text of the selected event's fields, read again when another event or another version is shown.
-		std::optional<std::pair<std::size_t, std::uint64_t>> m_event_text_of;
-		std::string m_event_name;
-		std::string m_event_data;
-		std::string m_event_data_error;
+		// The fields of the selected event as they are typed: of the event they were opened for.
+		struct event_text
+		{
+			std::size_t event = 0;
+			// The document they were read from: changed by anyone else, the index may name another event.
+			std::uint64_t generation = 0;
+			std::string name{};
+			std::string data{};
+			// Why the data is not written; the text stays as typed.
+			std::string data_error{};
+			bool name_typed = false;
+			bool data_typed = false;
+		};
+		std::optional<event_text> m_event_text;
+		std::array<std::optional<point>, 2> m_event_fields;
 		std::array<std::optional<point>, 2> m_bezier_handles;
-		std::optional<scn::timeline_interp> m_bezier_before;
+		struct bezier_drag
+		{
+			std::array<float, 4> before{};
+			std::vector<timeline_edit::key_ref> segments;
+			std::size_t handle = 0;
+		};
+		std::optional<bezier_drag> m_bezier_drag;
 		bool m_drag_cancelled = false;
 		std::optional<box_corner> m_box_from;
 		// Every open row, also the ones scrolled out, with y from the top of the content.

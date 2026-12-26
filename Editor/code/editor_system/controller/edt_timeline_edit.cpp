@@ -173,6 +173,48 @@ namespace
 		return found;
 	}
 
+	// Puts one key into the copy of a track: `times` are the track's and follow it. The index of the key.
+	std::size_t put_key(json::object& held, scn::timeline_value_type type, std::vector<float>& times, float time, const json::array& entries)
+	{
+		const std::size_t per_key = entries.size();
+		json::array& keys = held[keys_name(type)].get_array();
+		std::size_t index = key_at(times, time);
+		if (index != k_none) {
+			for (std::size_t i = 0; i < per_key; ++i) keys[index * per_key + i] = entries[i];
+			return index;
+		}
+		index = static_cast<std::size_t>(std::ranges::lower_bound(times, time) - times.begin());
+		json::array& stored_times = held["times"].get_array();
+		stored_times.insert(stored_times.begin() + static_cast<std::ptrdiff_t>(index), desc::float_json_number(time));
+		times.insert(times.begin() + static_cast<std::ptrdiff_t>(index), time);
+		keys.insert(keys.begin() + static_cast<std::ptrdiff_t>(index * per_key), entries.begin(), entries.end());
+		if (json::value* interp = held.if_contains("interp"); interp && interp->is_array()) {
+			json::array& segments = interp->get_array();
+			const std::size_t from = index == 0 ? 0 : index - 1;
+			const json::value split = from < segments.size() ? segments[from] : json::value(default_interp(type));
+			segments.insert(segments.begin() + static_cast<std::ptrdiff_t>(std::min(index, segments.size())), split);
+		}
+		return index;
+	}
+
+	bool is_interp_entry(const json::value& interp)
+	{
+		scn::timeline_interp_list parsed;
+		// Read as one entry of a list: a bezier object is no whole "interp", only a segment of one.
+		return desc::json_codec<scn::timeline_interp_list>::from_json(parsed, json::array{ interp });
+	}
+
+	// "interp" of the copy of a track as one entry per segment.
+	json::array& interp_list(json::object& held, scn::timeline_value_type type, std::size_t keys)
+	{
+		const json::value* written = held.if_contains("interp");
+		if (!written || !written->is_array()) {
+			const json::value every = written ? *written : json::value(default_interp(type));
+			held["interp"] = json::array(keys > 0 ? keys - 1 : 0, every);
+		}
+		return held["interp"].get_array();
+	}
+
 	// The list of a track's keys of one kind, stride entries per key.
 	bool holds_keys(const json::object& track, std::string_view name, std::size_t entries)
 	{
@@ -234,27 +276,9 @@ edt::timeline_edit::result edt::timeline_edit::set_key(json::object& timeline, s
 	const std::optional<json::array> entries = entries_of(*type, value);
 	if (!entries) return failure("the value does not fit the type of the track", at);
 
-	const std::vector<float> times = times_of(*held);
-	const std::string_view list = keys_name(*type);
-	const std::size_t per_key = entries->size();
-	if (!holds_keys(*held, list, times.size() * per_key)) return failure("the keys of the track do not match its times", at);
-	json::array& keys = (*held)[list].get_array();
-
-	std::size_t index = key_at(times, time);
-	if (index != k_none) {
-		for (std::size_t i = 0; i < per_key; ++i) keys[index * per_key + i] = (*entries)[i];
-		return replace_item(timeline, "tracks", track, std::move(edited), index);
-	}
-	index = static_cast<std::size_t>(std::ranges::lower_bound(times, time) - times.begin());
-	json::array& stored_times = (*held)["times"].get_array();
-	stored_times.insert(stored_times.begin() + static_cast<std::ptrdiff_t>(index), desc::float_json_number(time));
-	keys.insert(keys.begin() + static_cast<std::ptrdiff_t>(index * per_key), entries->begin(), entries->end());
-	if (json::value* interp = held->if_contains("interp"); interp && interp->is_array()) {
-		json::array& segments = interp->get_array();
-		const std::size_t from = index == 0 ? 0 : index - 1;
-		const json::value split = from < segments.size() ? segments[from] : json::value(default_interp(*type));
-		segments.insert(segments.begin() + static_cast<std::ptrdiff_t>(std::min(index, segments.size())), split);
-	}
+	std::vector<float> times = times_of(*held);
+	if (!holds_keys(*held, keys_name(*type), times.size() * entries->size())) return failure("the keys of the track do not match its times", at);
+	const std::size_t index = put_key(*held, *type, times, time, *entries);
 	return replace_item(timeline, "tracks", track, std::move(edited), index);
 }
 
@@ -393,59 +417,89 @@ edt::timeline_edit::result edt::timeline_edit::remove_key(json::object& timeline
 edt::timeline_edit::result edt::timeline_edit::set_interp(json::object& timeline, std::size_t track, std::size_t segment,
 	const json::value& interp)
 {
-	if (auto refused = refused_whole(timeline)) return *refused;
-	const json::object* original = item_of(timeline, "tracks", track);
-	if (!original) return failure("no such track", "/tracks");
-	json::object edited = *original;
-	json::object* held = &edited;
-	const std::string at = std::format("/tracks/{}/interp", track);
-	const std::optional<scn::timeline_value_type> type = type_of(*held);
-	if (!type) return failure("the type of the track is unknown", at);
-	const std::vector<float> times = times_of(*held);
-	if (segment + 1 >= times.size()) return failure("no such segment", at);
-	scn::timeline_interp_list parsed;
-	// Read as one entry of a list: a bezier object is no whole "interp", only a segment of one.
-	if (!desc::json_codec<scn::timeline_interp_list>::from_json(parsed, json::array{ interp })) {
-		return failure("an interpolation is a name or {\"bezier\": [x1, y1, x2, y2]}", at);
-	}
-
-	const json::value* written = held->if_contains("interp");
-	const json::value every = written && !written->is_array() ? *written : json::value(default_interp(*type));
-	if (!written || !written->is_array()) (*held)["interp"] = json::array(times.size() - 1, every);
-	json::array& segments = (*held)["interp"].get_array();
-	if (segment >= segments.size()) return failure("the interpolation of the track does not match its keys", at);
-	segments[segment] = interp;
-	return replace_item(timeline, "tracks", track, std::move(edited), segment);
+	const key_ref one{ track, segment };
+	result out = set_interps(timeline, { &one, 1 }, interp);
+	if (out) out.index = segment;
+	return out;
 }
 
 edt::timeline_edit::result edt::timeline_edit::set_interps(json::object& timeline, std::span<const key_ref> segments,
 	const json::value& interp)
 {
-	json::object edited = timeline;
-	for (const key_ref& segment : segments) {
-		if (result out = set_interp(edited, segment.track, segment.key, interp); !out) return out;
+	if (auto refused = refused_whole(timeline)) return *refused;
+	std::vector<key_ref> sorted(segments.begin(), segments.end());
+	std::ranges::stable_sort(sorted, {}, &key_ref::track);
+	std::vector<std::pair<std::size_t, json::object>> edited;
+	for (std::size_t first = 0; first < sorted.size();) {
+		const std::size_t track = sorted[first].track;
+		const json::object* original = item_of(timeline, "tracks", track);
+		if (!original) return failure("no such track", "/tracks");
+		json::object held = *original;
+		const std::string at = std::format("/tracks/{}/interp", track);
+		const std::optional<scn::timeline_value_type> type = type_of(held);
+		if (!type) return failure("the type of the track is unknown", at);
+		if (!is_interp_entry(interp)) return failure("an interpolation is a name or {\"bezier\": [x1, y1, x2, y2]}", at);
+		const std::size_t keys = times_of(held).size();
+		for (; first < sorted.size() && sorted[first].track == track; ++first) {
+			if (sorted[first].key + 1 >= keys) return failure("no such segment", at);
+			json::array& list = interp_list(held, *type, keys);
+			if (sorted[first].key >= list.size()) return failure("the interpolation of the track does not match its keys", at);
+			list[sorted[first].key] = interp;
+		}
+		if (auto problem = problem_of(timeline, "tracks", held, track)) return *problem;
+		edited.emplace_back(track, std::move(held));
 	}
-	timeline = std::move(edited);
+	for (auto& [index, track] : edited) (*list_of(timeline, "tracks"))[index] = std::move(track);
 	return done();
 }
 
 edt::timeline_edit::result edt::timeline_edit::paste_keys(json::object& timeline, std::span<const pasted_key> keys)
 {
-	json::object edited = timeline;
-	for (const pasted_key& key : keys) {
-		if (result out = set_key(edited, key.track, key.time, key.value); !out) return out;
+	if (auto refused = refused_whole(timeline)) return *refused;
+	std::vector<const pasted_key*> sorted;
+	sorted.reserve(keys.size());
+	for (const pasted_key& key : keys) sorted.push_back(&key);
+	std::ranges::stable_sort(sorted, {}, [](const pasted_key* key) { return key->track; });
+	std::vector<std::pair<std::size_t, json::object>> edited;
+	for (std::size_t first = 0; first < sorted.size();) {
+		const std::size_t track = sorted[first]->track;
+		std::size_t end = first;
+		while (end < sorted.size() && sorted[end]->track == track) ++end;
+		const json::object* original = item_of(timeline, "tracks", track);
+		if (!original) return failure("no such track", "/tracks");
+		json::object held = *original;
+		const std::string at = std::format("/tracks/{}", track);
+		const std::optional<scn::timeline_value_type> type = type_of(held);
+		if (!type) return failure("the type of the track is unknown", at + "/type");
+		std::vector<float> times = times_of(held);
+		bool checked = false;
+		for (std::size_t i = first; i < end; ++i) {
+			const pasted_key& key = *sorted[i];
+			if (!std::isfinite(key.time)) return failure("a key time is a finite number");
+			const std::optional<json::array> entries = entries_of(*type, key.value);
+			if (!entries) return failure("the value does not fit the type of the track", at);
+			if (!checked && !holds_keys(held, keys_name(*type), times.size() * entries->size())) {
+				return failure("the keys of the track do not match its times", at);
+			}
+			checked = true;
+			put_key(held, *type, times, key.time, *entries);
+		}
+		// Only now: a key pasted later would split a segment pasted before it.
+		for (std::size_t i = first; i < end; ++i) {
+			const pasted_key& key = *sorted[i];
+			if (key.interp.is_null()) continue;
+			const std::size_t index = key_at(times, key.time);
+			if (index == k_none || index + 1 >= times.size()) continue;
+			if (!is_interp_entry(key.interp)) return failure("an interpolation is a name or {\"bezier\": [x1, y1, x2, y2]}", at + "/interp");
+			json::array& list = interp_list(held, *type, times.size());
+			if (index >= list.size()) return failure("the interpolation of the track does not match its keys", at + "/interp");
+			list[index] = key.interp;
+		}
+		if (auto problem = problem_of(timeline, "tracks", held, track)) return *problem;
+		edited.emplace_back(track, std::move(held));
+		first = end;
 	}
-	// Only now: a key pasted later would split a segment pasted before it.
-	for (const pasted_key& key : keys) {
-		if (key.interp.is_null()) continue;
-		const json::object* track = item_of(edited, "tracks", key.track);
-		if (!track) return failure("no such track", "/tracks");
-		const std::vector<float> times = times_of(*track);
-		const std::size_t index = key_at(times, key.time);
-		if (index == k_none || index + 1 >= times.size()) continue;
-		if (result out = set_interp(edited, key.track, index, key.interp); !out) return out;
-	}
-	timeline = std::move(edited);
+	for (auto& [index, track] : edited) (*list_of(timeline, "tracks"))[index] = std::move(track);
 	return done();
 }
 
