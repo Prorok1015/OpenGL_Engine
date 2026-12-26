@@ -6,6 +6,8 @@
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_strings_desc.h>
 
+#include <boost/json.hpp>
+
 #include <algorithm>
 #include <cstdlib>
 #include <format>
@@ -84,6 +86,14 @@ std::optional<std::string> loc::match_language(std::string_view wanted, std::spa
 		if (found != available.end()) return *found;
 	}
 	return std::nullopt;
+}
+
+std::string loc::strings_changed_json(const strings_changed& event)
+{
+	boost::json::object out;
+	out["language"] = event.language;
+	out["language_changed"] = event.language_changed;
+	return boost::json::serialize(out);
 }
 
 void loc::open_language_setting()
@@ -251,6 +261,9 @@ struct loc::localization::impl {
 				egLOG_WARN("loc", "{}: the key '{}' is already in an earlier table of '{}'", table.tag.string(),
 					text_escape::escaped_text(key, k_logged_text_bytes), table.language);
 			}
+		}
+		if (language != next_language) {
+			egLOG_INFO("loc", "the language shown is '{}'", text_escape::escaped_text(next_language, k_logged_text_bytes));
 		}
 		language = next_language;
 		++generation;

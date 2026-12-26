@@ -37,12 +37,16 @@ namespace loc
 	inline constexpr std::size_t k_max_language_code = 15;
 
 	// The bus event of every world, once a frame after the strings changed: another language, or a table read again.
+	// A world made later does not get it: read language() when it starts. The frame is not the same in a replay, as the
+	// tables load in their own time.
 	struct strings_changed
 	{
 		// The language shown, ended by a zero; empty when the project has none any more.
 		char language[k_max_language_code + 1];
 		bool language_changed;
 	};
+
+	SNK_API std::string strings_changed_json(const strings_changed& event);
 
 	struct language_info
 	{

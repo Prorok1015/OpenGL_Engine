@@ -234,6 +234,14 @@ BOOST_FIXTURE_TEST_CASE(ALanguageCodeTooLongForTheEventRefusesTheManifest, local
 	BOOST_CHECK(service.languages().empty());
 }
 
+BOOST_AUTO_TEST_CASE(TheEventIsJsonWhateverTheCodeHolds)
+{
+	loc::strings_changed change{ "a\"b\\c", true };
+	const boost::json::value read = boost::json::parse(loc::strings_changed_json(change));
+	BOOST_CHECK_EQUAL(std::string_view(read.as_object().at("language").as_string()), "a\"b\\c");
+	BOOST_CHECK(read.as_object().at("language_changed").as_bool());
+}
+
 BOOST_FIXTURE_TEST_CASE(AProjectWithoutAManifestHasNoLanguage, localization_fixture)
 {
 	loc::localization service(*rs, tag_of("localization.desc"), "en");
