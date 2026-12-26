@@ -42,7 +42,10 @@ namespace aud
 	// The music of the set: one at a time (EPIC-75 section 7, #1973). It goes on over a change of the level and over a reload of the
 	// module in the editor's Play, follows the player's music volume whatever the category of the sound, and is not stopped by a
 	// time scale of 0. `sound` that plays already, or is about to: nothing. Else the music that plays goes on until the new one is
-	// loaded, then one fades out while the other fades in; when the new one cannot be loaded, the old one stays.
+	// loaded, then one fades out while the other fades in; when the new one cannot be loaded, the old one stays. That holds after a
+	// stop_music() in the same frame too, unless both name one sound: it starts from the beginning.
+	// A fade takes 60 seconds at most. In a pause both calls wait for its end, and only then does the new music begin to load:
+	// preload() it to have it at once.
 	SNK_API bool play_music(const entt::registry& world, const res::tag& sound, float fade_seconds = 1.f);
 	SNK_API bool stop_music(const entt::registry& world, float fade_seconds = 1.f);
 	// Loads and decodes the sound, so that a later play() starts at once.

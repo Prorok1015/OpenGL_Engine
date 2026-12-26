@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "aud_test_ear.hpp"
 #include "aud_test_wav.hpp"
 #include "heap_allocation_counter.hpp"
 #include "test_scene_env.hpp"
@@ -67,22 +68,10 @@ constexpr float k_quiet = 0.001f;
 
 bool near(float heard, float expected) { return std::abs(heard - expected) < 0.01f; }
 
+using test_util::ear;
+using test_util::k_stair;
+using test_util::stairs;
 using test_util::wav_of;
-
-constexpr float k_stair = 0.02f;
-
-// 40 stairs of 0.1 s, the first of level 0.02 and each 0.02 louder: what is heard tells the place in the file.
-std::vector<std::byte> stairs()
-{
-	constexpr std::size_t k_header = 44;
-	std::vector<std::byte> file = wav_of(0.f, 4.f);
-	for (std::size_t i = 0; k_header + 2 * i + 1 < file.size(); ++i) {
-		const auto sample = static_cast<std::uint32_t>(std::lround(static_cast<float>(i / 4800 + 1) * k_stair * 32768.f));
-		file[k_header + 2 * i] = static_cast<std::byte>(sample & 0xFFu);
-		file[k_header + 2 * i + 1] = static_cast<std::byte>(sample >> 8);
-	}
-	return file;
-}
 
 std::vector<std::byte> fixture_file(std::string_view name)
 {
@@ -114,22 +103,6 @@ struct log_capture
 	mutable std::mutex mutex;
 	std::vector<std::string> lines;
 	engine::log_sink_handle sink; // last: removed first
-};
-
-// Mixes as null_output does and keeps the last frame.
-struct ear final : aud::sound_output
-{
-	explicit ear(float& level) : heard(level) {}
-
-	void advance(aud::mixer& voices, float seconds) override
-	{
-		buffer.assign(static_cast<std::size_t>(std::lround(seconds * static_cast<float>(voices.sample_rate()))) * aud::mixer::k_channels, 0.f);
-		voices.render(buffer);
-		heard = buffer.empty() ? 0.f : buffer.back();
-	}
-
-	float& heard;
-	std::vector<float> buffer;
 };
 
 struct audio_env : test_util::scene_env
@@ -1127,6 +1100,114 @@ BOOST_AUTO_TEST_CASE(MusicThatCannotBeLoaded_LeavesTheOldOne)
 		BOOST_TEST(near(frames(2), 0.3f));
 	}
 	BOOST_TEST(logs.count("missing.sound.desc' does not play") == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(StopAndThenOtherMusic_InOneFrame_LeavesNoHole_TheSameMusicStartsAgain)
+{
+	entt::registry& w = world();
+	aud::play_music(w, climb("theme", "stream"), 0.f);
+	frames(20);
+	BOOST_TEST(stair() >= 3);
+	aud::stop_music(w, 0.f);
+	aud::play_music(w, named("theme"), 0.f);
+	frames(6);
+	BOOST_TEST(stair() <= 2);
+	BOOST_TEST(stair() >= 1);
+
+	sound("other", "other", 0.3f, 5.f, R"("loop":true,"load":"stream")");
+	frames(40);
+	float least = heard;
+	aud::stop_music(w, 0.f);
+	aud::play_music(w, named("other"), 0.f);
+	for (int i = 0; i < 8; ++i) least = std::min(least, frames(1));
+	BOOST_TEST(least > 0.15f);
+	BOOST_TEST(near(heard, 0.3f));
+
+	// While the new one loads: neither is heard.
+	aud::play_music(w, named("theme"), 0.f);
+	aud::stop_music(w, 0.f);
+	BOOST_TEST(frames(5) == 0.f);
+	BOOST_TEST(audio->stats().music == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(MusicThereAndBack_IsHeardAsTheLastOneAskedFor)
+{
+	entt::registry& w = world();
+	sound("a", "a", 0.2f, 5.f, R"("loop":true)");
+	sound("b", "b", 0.1f, 5.f, R"("loop":true)");
+	aud::play_music(w, named("a"), 0.f);
+	settle();
+	aud::play_music(w, named("b"), 0.4f);
+	frames(10);
+	aud::play_music(w, named("a"), 0.4f);
+	for (int i = 0; i < 30; ++i) {
+		const float now = frames(1);
+		BOOST_TEST(now > 0.09f);
+		BOOST_TEST(now < 0.31f);
+	}
+	BOOST_TEST(near(heard, 0.2f));
+	BOOST_TEST(audio->stats().music_fading == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(MusicCommandsInAPause_WaitForItsEnd)
+{
+	entt::registry& w = world();
+	sound("theme", "theme", 0.3f, 5.f, R"("loop":true)");
+	play_set().set_mode(ecs::run_mode::pause);
+	aud::play_music(w, named("theme"), 0.f);
+	BOOST_TEST(frames(10) == 0.f);
+	BOOST_TEST(audio->stats().music == 0u);
+	play_set().set_mode(ecs::run_mode::play);
+	BOOST_TEST(near(settle(), 0.3f));
+	play_set().set_mode(ecs::run_mode::pause);
+	aud::stop_music(w, 0.f);
+	frames(5);
+	BOOST_TEST(audio->stats().music == 1u);
+	play_set().set_mode(ecs::run_mode::play);
+	BOOST_TEST(frames(2) == 0.f);
+	BOOST_TEST(audio->stats().music == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AStrangeFadeOfTheMusic_IsBroughtIntoRange)
+{
+	entt::registry& w = world();
+	sound("theme", "theme", 0.3f, 5.f, R"("loop":true)");
+	for (const float fade : { -1.f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+		aud::play_music(w, named("theme"), fade);
+		BOOST_TEST(near(settle(), 0.3f));
+		aud::stop_music(w, fade);
+		BOOST_TEST(frames(3) == 0.f);
+	}
+	aud::play_music(w, named("theme"), 0.f);
+	settle();
+	aud::stop_music(w, 1e9f);
+	// 60 seconds and a little more, in frames of the most that counts.
+	frames(300, 0.1f);
+	BOOST_TEST(near(heard, 0.15f));
+	frames(310, 0.1f);
+	BOOST_TEST(audio->stats().music_fading == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(WhileTheWorldsGo_AQueueTakesNothing_AndKeepsTheMusicAskedForBefore)
+{
+	aud::command_queue queue("s");
+	const aud::play_params params;
+	queue.play(1, named("hum"), params);
+	queue.play_music(1, named("hum"), 1.f);
+	queue.preload(1, named("hum"));
+	queue.worlds_go();
+	const aud::voice_id late = queue.play(1, named("hum"), params);
+	BOOST_TEST(late.value == 2u);
+	queue.play_music(1, named("step"), 1.f);
+	queue.stop_music(1, 1.f);
+	queue.worlds_gone();
+	queue.play(2, named("step"), params);
+	std::vector<aud::sound_command> taken;
+	queue.take(taken);
+	BOOST_TEST_REQUIRE(taken.size() == 2u);
+	BOOST_TEST((taken[0].what == aud::sound_command::kind::play_music));
+	BOOST_TEST(taken[0].sound.view() == named("hum").view());
+	BOOST_TEST((taken[1].voice == aud::voice_id{ 3 }));
 }
 
 BOOST_AUTO_TEST_CASE(TheMusic_StandsInPause_NotWhenTheTimeStands_AndGoesOnFromItsPlace)

@@ -7,9 +7,10 @@
 namespace
 {
 	constexpr float k_cut_seconds = 0.01f;
+	constexpr float k_longest_fade_seconds = 60.f;
 	constexpr std::size_t k_most_leaving = 2;
 
-	float fade_of(float seconds) { return std::isfinite(seconds) ? std::max(seconds, k_cut_seconds) : k_cut_seconds; }
+	float fade_of(float seconds) { return std::isfinite(seconds) ? std::clamp(seconds, k_cut_seconds, k_longest_fade_seconds) : k_cut_seconds; }
 }
 
 void aud::music_places::begin_frame()
@@ -41,6 +42,8 @@ void aud::music_places::play(const res::tag& sound, float fade_seconds)
 	if (where.next && where.next->sound->tag == sound) return;
 	where.next.reset();
 	if (where.current.voice != 0 && !where.stop_fade && where.sound == sound) return;
+	// After a stop() of this frame or of a pause: the old one goes on until the new one is there, without a hole.
+	if (where.sound != sound) where.stop_fade.reset();
 	where.next.emplace();
 	where.next->sound = &m_bank.get(sound);
 	where.next->fade_seconds = fade_of(fade_seconds);

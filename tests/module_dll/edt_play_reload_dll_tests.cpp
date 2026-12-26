@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "../aud_test_ear.hpp"
 #include "../aud_test_wav.hpp"
 #include "../test_module_env.hpp"
 #include "../test_quad_geometry.hpp"
@@ -45,6 +46,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -678,6 +680,98 @@ BOOST_AUTO_TEST_CASE(a_short_sound_of_the_level_is_not_heard_again_after_a_reloa
 	play.stop();
 	frames(2);
 	BOOST_TEST(audio.stats().voices == 0u);
+	BOOST_TEST(audio.stats().music == 0u);
+}
+
+// #1973: the music of Play stands while the module is swapped and goes on from its place, also when the new build is taken back.
+// When Play does not come back, neither does the music.
+BOOST_AUTO_TEST_CASE(the_music_goes_on_from_its_place_after_a_reload_in_play_and_ends_when_play_does_not_come_back)
+{
+	aud::register_sound_descs(*descs);
+	aud::register_sound_support(*rs, *descs);
+	rs->store(tag_of("climb.wav"), test_util::stairs());
+	const res::tag theme = put("theme.sound.desc",
+		R"({"__type":"sound_desc","__version":1,"clips":["memory://t/climb.wav"],"loop":true,"load":"stream"})");
+	aud::audio_system audio(*rs, tasks);
+	float heard = 0.f;
+	audio.set_output(std::make_unique<test_util::ear>(heard));
+	gs::audio_frame sounds;
+	// Which of the stairs is heard after `count` frames of 0.02 s; one lasts 5 frames.
+	const auto stair_after = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			run_frame();
+			pump();
+			heard = 0.f;
+			sounds.run(contexts(), &audio, 0.02f);
+		}
+		return std::lround(heard / test_util::k_stair);
+	};
+
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level();
+	BOOST_REQUIRE(play.start());
+	BOOST_REQUIRE(aud::play_music(play_world()->state(), theme, 0.f));
+	const long before = stair_after(10);
+	BOOST_TEST(before >= 1);
+
+	project.rebuild(g_v2_path);
+	const core::reload_report report = reload_play();
+	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
+	BOOST_TEST(!test_util::resident(project.copy(0)));
+	BOOST_TEST(stair_after(10) == before + 2);
+
+	project.rebuild(g_bad_restore_path);
+	trap_restore = true;
+	BOOST_REQUIRE((reload_play().status == core::reload_status::reloaded));
+	BOOST_REQUIRE(play.reloading());
+	BOOST_TEST(stair_after(7) == 0);
+	BOOST_TEST(audio.stats().music == 1u);
+	const core::reload_report reverted = host.revert(std::string{ dll_game::module_name }, gate.hooks());
+	play.end_revert(reverted);
+	trap_restore = false;
+	run_reload_polls();
+	BOOST_REQUIRE((play.state() == edt::play_state::playing));
+	BOOST_TEST(stair_after(10) == before + 4);
+
+	play.stop();
+	BOOST_TEST(stair_after(2) == 0);
+	BOOST_TEST(audio.stats().music == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(the_music_ends_when_the_build_play_cannot_be_restored_in_is_not_taken_back)
+{
+	aud::register_sound_descs(*descs);
+	aud::register_sound_support(*rs, *descs);
+	rs->store(tag_of("climb.wav"), test_util::stairs());
+	const res::tag theme = put("theme.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/climb.wav"],"loop":true})");
+	aud::audio_system audio(*rs, tasks);
+	gs::audio_frame sounds;
+	const auto frames = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			run_frame();
+			pump();
+			sounds.run(contexts(), &audio, 0.02f);
+		}
+	};
+
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level();
+	BOOST_REQUIRE(play.start());
+	BOOST_REQUIRE(aud::play_music(play_world()->state(), theme, 0.f));
+	frames(6);
+	BOOST_TEST(audio.stats().music == 1u);
+
+	project.rebuild(g_bad_restore_path);
+	trap_restore = true;
+	BOOST_REQUIRE((reload_play().status == core::reload_status::reloaded));
+	trap_restore = false;
+	frames(3);
+	BOOST_TEST(audio.stats().music == 1u);
+	play.end_revert(core::reload_report{ core::reload_status::refused, "nothing can take the build back" });
+	BOOST_TEST(!play.active());
+	frames(3);
 	BOOST_TEST(audio.stats().music == 0u);
 }
 

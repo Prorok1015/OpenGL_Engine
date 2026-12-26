@@ -139,17 +139,29 @@ void aud::sound_bank::say_damaged(const res::tag& file)
 	}
 }
 
+std::size_t aud::sound_bank::bytes_in_use() const
+{
+	std::size_t bytes = 0;
+	for (const auto& [clip, file] : m_decoded) {
+		if (file.status == pcm_state::decoding || held(file)) bytes += file.bytes;
+	}
+	return bytes;
+}
+
+bool aud::sound_bank::fits(const std::shared_ptr<const clip_resource>& clip)
+{
+	if (m_decoded.contains(clip)) return true;
+	const std::size_t bytes = pcm_bytes_of(*clip);
+	return bytes <= m_budget && bytes_in_use() <= m_budget - bytes;
+}
+
 bool aud::sound_bank::make_room(std::size_t bytes)
 {
 	finish_decoded();
 	for (auto file = m_decoded.begin(); file != m_decoded.end();) {
 		file = file->first.expired() && !held(file->second) ? drop(file) : std::next(file);
 	}
-	std::size_t in_use = 0;
-	for (const auto& [clip, file] : m_decoded) {
-		if (file.status == pcm_state::decoding || held(file)) in_use += file.bytes;
-	}
-	if (bytes > m_budget || in_use > m_budget - bytes) return false;
+	if (bytes > m_budget || bytes_in_use() > m_budget - bytes) return false;
 	while (m_bytes > m_budget - bytes) {
 		auto oldest = m_decoded.end();
 		for (auto file = m_decoded.begin(); file != m_decoded.end(); ++file) {
