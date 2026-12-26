@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -216,17 +217,17 @@ bytes page_of(std::uint32_t serial, std::uint32_t number, const bytes& packet)
 	return page;
 }
 
-// Between the headers and the sound of `file`: `count` page starts, 27 bytes apart, each of which claims a page of 64 KiB.
-bytes with_false_pages(const bytes& file, std::size_t count)
+// Before page `page` of `file`: `count` page starts, 27 bytes apart, each of which claims a page of 64 KiB.
+bytes with_false_pages(const bytes& file, std::size_t page, std::size_t count)
 {
-	const auto sound = file.begin() + static_cast<std::ptrdiff_t>(pages_of(file)[first_sound_page(file)].offset);
-	bytes out(file.begin(), sound);
+	const auto rest = file.begin() + static_cast<std::ptrdiff_t>(pages_of(file)[page].offset);
+	bytes out(file.begin(), rest);
 	for (std::size_t i = 0; i < count; ++i) {
 		put(out, "OggS");
 		out.insert(out.end(), 23, std::byte{ 0xFF });
 	}
-	out.insert(out.end(), sound, file.end());
-	// The last ones claim more than the sound: they are judged only when that much follows.
+	out.insert(out.end(), rest, file.end());
+	// The last ones claim more than the rest: they are judged only when that much follows.
 	out.resize(out.size() + (std::size_t{ 80 } << 10));
 	return out;
 }
@@ -528,7 +529,8 @@ BOOST_AUTO_TEST_CASE(Vorbis_ACodebookOfMillions_IsRefusedBeforeTheDecoder_WhichW
 BOOST_AUTO_TEST_CASE(Vorbis_FalsePages_AreSkipped_ButNotWithoutAnEnd)
 {
 	const bytes tone = fixture("tone_mono.ogg");
-	const bytes file = with_false_pages(tone, 300);
+	const std::size_t sound = first_sound_page(tone);
+	const bytes file = with_false_pages(tone, sound, 300);
 	const auto opened = aud::open_sound(shared(file));
 	BOOST_REQUIRE_MESSAGE(opened.reader, opened.error);
 	BOOST_TEST(opened.reader->damaged());
@@ -537,12 +539,21 @@ BOOST_AUTO_TEST_CASE(Vorbis_FalsePages_AreSkipped_ButNotWithoutAnEnd)
 	aud::sound_limits limits;
 	limits.max_resyncs = 299;
 	BOOST_TEST(mentions(refusal(file, limits), "too damaged"));
-	BOOST_TEST(mentions(refusal(with_false_pages(tone, 10'000)), "too damaged"));
+	BOOST_TEST(mentions(refusal(with_false_pages(tone, sound, 10'000)), "too damaged"));
+
+	// The dearest file that still opens: the headers are read three times.
+	const auto dearest = shared(with_false_pages(tone, 1, aud::sound_limits{}.max_resyncs));
+	const auto begun = std::chrono::steady_clock::now();
+	const auto slow = aud::open_sound(dearest);
+	const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - begun;
+	BOOST_TEST(slow.reader, slow.error);
+	BOOST_TEST_MESSAGE("a sound with as many false pages as are allowed opened in " << took.count() << " ms");
 }
 
 BOOST_AUTO_TEST_CASE(Vorbis_OpeningStops_WhenItIsTold)
 {
-	const auto file = shared(with_false_pages(fixture("tone_mono.ogg"), 300));
+	const bytes tone = fixture("tone_mono.ogg");
+	const auto file = shared(with_false_pages(tone, first_sound_page(tone), 300));
 	int asked = 0;
 	const auto opened = aud::open_sound(file, {}, [&asked] { return ++asked == 50; });
 	BOOST_TEST(!opened.reader);
