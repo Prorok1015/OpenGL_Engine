@@ -54,7 +54,7 @@ namespace json = boost::json;
 constexpr float k_frame = 0.02f;
 constexpr float k_quiet = 0.001f;
 
-bool near(float heard, float expected) { return std::abs(heard - expected) < 0.01f; }
+bool is_about(float heard, float expected) { return std::abs(heard - expected) < 0.01f; }
 
 void write_file(const fs::path& file, const std::vector<std::byte>& bytes)
 {
@@ -192,7 +192,7 @@ BOOST_AUTO_TEST_CASE(AFile_IsHeard_WhenThePlayerSetNoVolume_AndTheGameIsMuted)
 	audio->set_muted(true);
 	preview->play_file("a", half, {});
 	BOOST_TEST((preview->status_of("a").sound.state == aud::preview_state::loading));
-	BOOST_TEST(near(frames(), 0.5f));
+	BOOST_TEST(is_about(frames(), 0.5f));
 	BOOST_TEST(plays("a"));
 	BOOST_TEST(!preview->status_of("b").active());
 	BOOST_TEST(std::abs(frames(60)) < k_quiet);
@@ -204,10 +204,10 @@ BOOST_AUTO_TEST_CASE(OnlyOneSoundPlays_AndOnlyItsOwnerStopsIt)
 	preview->play_file("a", half, { .loop = true });
 	frames();
 	preview->play_file("b", quarter, { .loop = true });
-	BOOST_TEST(near(frames(), 0.25f));
+	BOOST_TEST(is_about(frames(), 0.25f));
 	BOOST_TEST(!plays("a"));
 	preview->stop("a");
-	BOOST_TEST(near(frames(), 0.25f));
+	BOOST_TEST(is_about(frames(), 0.25f));
 	preview->stop("b");
 	BOOST_TEST(std::abs(frames()) < k_quiet);
 }
@@ -234,7 +234,7 @@ BOOST_AUTO_TEST_CASE(ASoundOfAComponent_TakesItsOwnValues_AndStopsWithItsButton)
 		preview->status_of("node");
 		frames(1);
 	}
-	BOOST_TEST(near(heard, 0.125f));
+	BOOST_TEST(is_about(heard, 0.125f));
 	BOOST_TEST(std::abs(frames()) < k_quiet);
 }
 
@@ -255,16 +255,16 @@ BOOST_AUTO_TEST_CASE(TheFileOnTheDisk_IsFree_WhileItsSoundPlaysAndAfter)
 	window.update();
 	BOOST_TEST_REQUIRE(window.refusal() == "");
 	window.toggle();
-	BOOST_TEST(near(frames(), 0.5f));
+	BOOST_TEST(is_about(frames(), 0.5f));
 
 	std::error_code error;
 	BOOST_TEST(fs::remove(res_root / "half.wav", error), error.message());
 	write_file(res_root / "half.wav", test_util::wav_of(0.25f, 1.f));
 	rs->signal_changed(half);
-	BOOST_TEST(near(frames(), 0.5f));
+	BOOST_TEST(is_about(frames(), 0.5f));
 	window.toggle();
 	window.toggle();
-	BOOST_TEST(near(frames(), 0.25f));
+	BOOST_TEST(is_about(frames(), 0.25f));
 	window.toggle();
 	frames();
 	BOOST_TEST(fs::remove(res_root / "half.wav", error), error.message());
@@ -289,15 +289,15 @@ BOOST_AUTO_TEST_CASE(WhatIsEdited_IsHeardAtOnce)
 	aud::sound_desc sound = sound_of({ half, quarter });
 	window.set_sound(sound);
 	window.toggle();
-	BOOST_TEST(near(frames(), 0.5f));
+	BOOST_TEST(is_about(frames(), 0.5f));
 	sound.volume = 0.5f;
 	window.set_sound(sound);
-	BOOST_TEST(near(frames(), 0.25f));
+	BOOST_TEST(is_about(frames(), 0.25f));
 	window.select(1);
-	BOOST_TEST(near(frames(), 0.125f));
+	BOOST_TEST(is_about(frames(), 0.125f));
 	sound.clips = { half };
 	window.set_sound(sound);
-	BOOST_TEST(near(frames(), 0.25f));
+	BOOST_TEST(is_about(frames(), 0.25f));
 	BOOST_TEST(window.selected() == 0u);
 
 	const double before = window.status().sound.position_seconds;
@@ -352,7 +352,7 @@ BOOST_AUTO_TEST_CASE(AClosedWindow_StopsItsSound)
 		edt::sound_window_model window(*preview, *rs, "window");
 		window.set_sound(sound_of({ half }));
 		window.toggle();
-		BOOST_TEST(near(frames(), 0.5f));
+		BOOST_TEST(is_about(frames(), 0.5f));
 	}
 	BOOST_TEST(std::abs(frames()) < k_quiet);
 }
@@ -403,19 +403,19 @@ BOOST_AUTO_TEST_CASE(TheWindowOfADocument_PlaysItsUnsavedValues)
 		BOOST_TEST(panel.model().refusal() == "");
 		panel.model().toggle();
 		for (int i = 0; i < 4; ++i) draw();
-		BOOST_TEST(near(heard, 0.5f));
+		BOOST_TEST(is_about(heard, 0.5f));
 
 		BOOST_TEST_REQUIRE(document.edit([](json::value& shown) {
 			shown.as_object()["volume"] = 0.5;
 			return true;
 		}));
 		for (int i = 0; i < 4; ++i) draw();
-		BOOST_TEST(near(heard, 0.25f));
+		BOOST_TEST(is_about(heard, 0.25f));
 		BOOST_TEST(document.is_dirty());
 
 		alone.model().toggle();
 		for (int i = 0; i < 4; ++i) draw();
-		BOOST_TEST(near(heard, 0.25f));
+		BOOST_TEST(is_about(heard, 0.25f));
 		BOOST_TEST(!panel.model().status().active());
 	}
 	ImGui::DestroyContext(imgui);

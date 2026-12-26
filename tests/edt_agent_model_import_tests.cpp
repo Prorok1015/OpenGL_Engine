@@ -460,9 +460,9 @@ BOOST_AUTO_TEST_CASE(Describe_ARefusalShowsAnEscapeOfThePathOnce)
 
 BOOST_AUTO_TEST_CASE(Describe_ALongPath_KeepsTheNameOfTheFile)
 {
-	std::string far = fs_paths::generic_utf8_of(fs::weakly_canonical(dir.path()));
-	for (int i = 0; i < 12; ++i) far += "/" + std::string(100, 'a');
-	const std::optional<std::string> text = service->describe({ far + "/last_words.glb", "hero", "models" }, agent);
+	std::string folder = fs_paths::generic_utf8_of(fs::weakly_canonical(dir.path()));
+	for (int i = 0; i < 12; ++i) folder += "/" + std::string(100, 'a');
+	const std::optional<std::string> text = service->describe({ folder + "/last_words.glb", "hero", "models" }, agent);
 	BOOST_REQUIRE(text.has_value());
 	BOOST_TEST(text->find(".../last_words.glb\n") != std::string::npos, *text);
 }
