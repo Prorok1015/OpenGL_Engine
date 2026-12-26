@@ -135,7 +135,7 @@ BOOST_AUTO_TEST_CASE(AFixedDepthTarget_IsDrawnAtItsSize_ReadByALaterPass_AndTheV
 		R"({"name":"read","primitive":"fullscreen","shader":{"vertex":"engine://shaders/composition.vert",)"
 		R"("fragment":"engine://shaders/composition.frag"},"inputs":["shadow","depth"],)"
 		R"("targets":{"color":[{"name":"view.color","load":"camera"}]}},)"
-		R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc"}]})" })));
+		R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","when":{"view":{"target_is_texture":false}}}]})" })));
 
 	const glm::ivec4 rect{ 100, 50, 300, 200 };
 	auto& world = add_view("shadowed", 0, rect, {});

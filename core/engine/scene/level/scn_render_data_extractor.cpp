@@ -281,7 +281,9 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
             }
         }
 
-        // Woken only when there is a map for each: else such a camera would draw every frame and still get none.
+        // Woken only while the cameras drawn every frame leave a map: else such a camera would draw every frame and get none.
+        // Those woken past the free maps are listed again and woken next frame, when the ones before them have theirs.
+        const auto every_frame = static_cast<std::size_t>(std::ranges::count(shadowed, false, &shadowed_camera::on_request));
         std::size_t waiting = 0;
         contexts.for_each([&](scn::world_context& world) {
             auto& reg = world.state();
@@ -290,7 +292,7 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
                 waiting += left->cameras.size();
             }
         });
-        if (waiting != 0 && shadowed.size() + waiting <= max_maps) {
+        if (waiting != 0 && every_frame < max_maps) {
             contexts.for_each([](scn::world_context& world) {
                 auto& reg = world.state();
                 if (auto* left = reg.ctx().find<left_without_shadows>()) {
@@ -859,7 +861,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 cast_volume = ds::frustum_from(fit->projection(fit->centre.z + fit->radius + 1.0e5f) * fit->view);
                 packet.shadow.emplace();
                 shadowed.push_back({ packets.size(), &w, ent, view && view->refresh != scn::camera_refresh::every_frame,
-                    rnd::targets_backbuffer(cam.color_targets) });
+                    packet.window_camera || rnd::targets_backbuffer(cam.color_targets) });
                 packet.shadow_draws.reserve(mesh_count);
             }
             const auto* holds = reg.ctx().find<scn::geometry_holds>();

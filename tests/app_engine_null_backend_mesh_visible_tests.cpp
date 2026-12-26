@@ -58,7 +58,7 @@ struct mesh_visible_fixture : test_util::null_engine_fixture
 			R"("shadow":{"format":"D32F","size":"fixed","resolution":64,"sampler":{"filter":"linear","compare":true}}},"passes":[)"
 			R"({"name":"map","__parent":"engine://passes/depth_prepass.pass.desc","filter":{"queue":"shadow"},)"
 			R"("targets":{"depth":{"name":"shadow","load":"clear"}}},)"
-			R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc"}]})";
+			R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","when":{"view":{"target_is_texture":false}}}]})";
 		const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
 		BOOST_REQUIRE(storage.require<res::resource_system>().store(tag, { bytes, bytes + text.size() }));
 		storage.require<rnd::render_system>().set_default_pipeline(tag);
@@ -172,8 +172,7 @@ BOOST_AUTO_TEST_CASE(PastTheLimitOfMaps_ACameraDrawsWithoutShadows)
 	auto& light = mesh.reg->emplace<scn::directional_light>(lit);
 	light.direction = { 0.f, -1.f, -1.f, 0.f };
 	light.cast_shadows = true;
-	cfg::set_variable("render/max_shadow_maps", "0");
-	std::size_t with_shadow = 1;
+	std::size_t with_shadow = 0;
 	auto& stages = storage.require<app::frame_stage_registry>();
 	stages.add_stage("shadow_maps", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
 		with_shadow = 0;
@@ -181,6 +180,9 @@ BOOST_AUTO_TEST_CASE(PastTheLimitOfMaps_ACameraDrawsWithoutShadows)
 			with_shadow += packet.shadow ? 1 : 0;
 		}
 	});
+	BOOST_REQUIRE(run_frames(1) == 1);
+	BOOST_REQUIRE(with_shadow > 0u);
+	cfg::set_variable("render/max_shadow_maps", "0");
 	BOOST_REQUIRE(run_frames(1) == 1);
 	stages.remove_stage("shadow_maps");
 	cfg::clear_layer_value(cfg::value_layer::cli, "render/max_shadow_maps");

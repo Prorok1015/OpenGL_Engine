@@ -135,14 +135,6 @@ namespace
 		return type && type->is_string() ? std::string{ view_of(type->get_string()) } : std::string{};
 	}
 
-	std::string referenced_path(const json::value& reference)
-	{
-		if (reference.is_string()) return std::string{ view_of(reference.get_string()) };
-		const json::object* object = reference.if_object();
-		const json::value* path = object ? object->if_contains("path") : nullptr;
-		return path && path->is_string() ? std::string{ view_of(path->get_string()) } : std::string{};
-	}
-
 	bool lies_in(const fs::path& folder, const fs::path& path)
 	{
 		if (folder.empty()) return false;
@@ -570,6 +562,20 @@ namespace
 			if (desc && (is_stage_put_over(stage_of(*desc, "vertex")) || is_stage_put_over(stage_of(*desc, "geometry")))) {
 				(*desc)["culling"] = "none";
 			}
+		}
+
+		// The path of a reference: of the file its ID names, wherever that moved, else the one written.
+		std::string referenced_path(const json::value& reference) const
+		{
+			if (reference.is_string()) return std::string{ view_of(reference.get_string()) };
+			const json::object* object = reference.if_object();
+			if (!object) return {};
+			if (const json::value* guid = object->if_contains("guid"); guid && guid->is_string()) {
+				const std::optional<res::asset_id> id = res::asset_id_from_text(view_of(guid->get_string()));
+				if (const auto found = id ? m_files->find(*id) : std::nullopt) return m_files->files()[*found].paths.back();
+			}
+			const json::value* path = object->if_contains("path");
+			return path && path->is_string() ? std::string{ view_of(path->get_string()) } : std::string{};
 		}
 
 		// The stage file a shader desc is built with: its own, or else the one its __parent chain gives it.

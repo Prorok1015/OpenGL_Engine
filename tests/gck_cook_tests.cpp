@@ -477,7 +477,10 @@ BOOST_AUTO_TEST_CASE(AShaderWhoseVertexStageTheProjectReplacesIsPackedWithoutCul
 	engine_file("shaders/included.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/c.vert", )" + frag));
 	asset("shaders/move.glsl", "float moved_far;\n");
 	asset("shaders/a.vert", "#version 450 core\nvoid main() {}\n");
-	asset("child.shader.desc", desc_text("shader_desc", R"("__parent": "res://shaders/replaced.shader.desc", "culling": "bounds")"));
+	// By its ID: the path written beside it is stale.
+	asset("child.shader.desc", desc_text("shader_desc", std::format(
+		R"("__parent": {{ "guid": "{}", "path": "res://shaders/moved.shader.desc" }}, "culling": "bounds")",
+		id_of("engine/shaders/replaced.shader.desc"))));
 	level(R"("first": "res://shaders/replaced.shader.desc", "second": "res://shaders/kept.shader.desc", "third": "res://child.shader.desc", "fourth": "res://shaders/included.shader.desc")");
 
 	const gck::cook_report report = cook();
