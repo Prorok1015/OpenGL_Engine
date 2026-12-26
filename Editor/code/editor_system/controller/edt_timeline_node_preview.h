@@ -46,6 +46,8 @@ namespace edt
 			std::string node_name;
 		};
 
+		// Empty: the node has no name, or there is no such node.
+		std::string node_name(const target& node) const;
 		// The node of the level whose player plays `clip`; nullopt: none.
 		std::optional<target> node_playing(const res::tag& clip) const;
 

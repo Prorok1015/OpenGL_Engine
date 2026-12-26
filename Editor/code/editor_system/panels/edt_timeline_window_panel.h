@@ -50,6 +50,9 @@ namespace edt
 			std::function<std::vector<std::byte>()> bytes;
 			// What "+ Track" and "Animate" offer (timeline_offer_of).
 			std::function<timeline_offer(const scn::timeline_desc& clip)> targets;
+			// The name of the node at `target` under the object the window works with: empty when it has none or there is no
+			// such node, nullopt when there is no object.
+			std::function<std::optional<std::string>(const std::vector<std::string>& target)> node_name = nullptr;
 		};
 		void set_preview_port(preview_port port) { m_preview = std::move(port); }
 		// A track for `field` of `node` with its first key at the cursor, shown selected. False: refused (refusal()).
@@ -109,6 +112,7 @@ namespace edt
 		void draw_target_node(std::size_t at);
 		// Adds a track with the value the field holds now, at the cursor of now.
 		bool add_track_of(const std::vector<std::uint64_t>& path, const std::string& component, const std::string& pointer);
+		void draw_names_hint();
 		// The live preview follows the document and the cursor.
 		void follow_preview();
 		void draw_rows(float names_width, bool read_only);
@@ -133,6 +137,9 @@ namespace edt
 		std::uint64_t m_read_generation = 0;
 		bool m_read = false;
 		bool m_fit = true;
+		// The clip follows the width of the lanes until a person zooms or pans.
+		bool m_view_moved = false;
+		float m_fitted_width = 0.0f;
 		std::string m_refusal;
 		std::vector<lane> m_lanes;
 		std::vector<key_mark> m_marks;

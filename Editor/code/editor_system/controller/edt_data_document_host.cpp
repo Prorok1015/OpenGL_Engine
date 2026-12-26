@@ -11,6 +11,7 @@
 #include "edt_timeline_window_panel.h"
 #include "edt_timeline_node_preview.h"
 #include "edt_pipeline_window_panel.h"
+#include <snk/desc/desc_node_id.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_action_registry.h>
@@ -426,6 +427,12 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 					level_node = timeline_node_preview::target{ selected.world, selected.path };
 				}
 				return timeline_offer_of(m_services, *m_timeline_preview, id, data.source(), level_node, clip);
+			},
+			[this, node_of_clip](const std::vector<std::string>& below) -> std::optional<std::string> {
+				std::optional<timeline_node_preview::target> node = node_of_clip();
+				if (!node) return std::nullopt;
+				for (const std::string& id : below) node->path.push_back(desc::parse_node_id(id).value_or(0));
+				return m_timeline_preview->node_name(*node);
 			} });
 		panel = std::move(timeline);
 	} else if (kind == data_window_kind::by_type && has_window_of_its_own(data.type())) {
