@@ -56,7 +56,7 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<loc::string_table_desc> = attrs(
 		f("language").tooltip("BCP-47 code of the table's language: en, ru, pt-BR"),
-		f("strings").kind(field_kind::custom).optional().tooltip("Key to a string, or to plural forms {one, few, many, other}"),
+		f("strings").kind(field_kind::custom).free_json().optional().tooltip("Key to a string, or to plural forms {one, few, many, other}"),
 		f("notes").optional().tooltip("Key to a note for the translator; kept in the table of the base language"));
 
 	template<>
