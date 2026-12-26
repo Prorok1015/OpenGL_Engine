@@ -5,11 +5,16 @@ on:
   push:
     branches: [wip/1474-c2b-tests]
 
+# A newer push takes the machine over.
+concurrency:
+  group: c2b-tests
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 env:
-  TEST_SHA: 0ad2eafcf84295f32d18750555db6e34ffc3b4e4
+  TEST_SHA: aca832c19bae2c11e386612de6658c7be919ead2
 
 jobs:
   tests:
