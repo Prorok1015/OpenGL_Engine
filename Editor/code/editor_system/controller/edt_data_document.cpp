@@ -876,6 +876,15 @@ bool edt::data_document::edit(const std::function<bool(json::value&)>& draw)
 	return true;
 }
 
+bool edt::data_document::edit_as(const cmd::origin& origin, std::string label, const std::function<bool(json::value&)>& draw)
+{
+	commit_pending();
+	if (!edit(draw)) return false;
+	record_change(m_committed_own, m_own, std::move(label), origin);
+	commit_to_own();
+	return true;
+}
+
 bool edt::data_document::edit_marked(const std::function<bool(json::value&, const schema_ui::field_origin&)>& draw)
 {
 	const desc::type_schema* type_schema = schema();

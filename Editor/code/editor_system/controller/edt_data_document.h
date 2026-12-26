@@ -204,6 +204,8 @@ namespace edt
 		// `draw` edits a copy of what is shown; what it changed goes into `own` as the pointers that differ from the base.
 		// True when `own` changed.
 		bool edit(const std::function<bool(boost::json::value& shown)>& draw);
+		// An edit made by a command (#1993): one record of its own under `label` and `origin`, after whatever was pending.
+		bool edit_as(const cmd::origin& origin, std::string label, const std::function<bool(boost::json::value& shown)>& draw);
 		// The same with where each value comes from (S56-7): `draw` puts the origin in its schema_ui::context for the marks
 		// of the fields, and a reset or an unset the person asks for goes into the same edit (one record of the history). An edit
 		// still pending when a reset is asked for is recorded first, so the reset is a record of its own.

@@ -1,4 +1,5 @@
 #include "edt_editor_system.h"
+#include "edt_timeline_commands.h"
 #include "edt_instance_material.h"
 #include "edt_font_status.h"
 #include "edt_text_commands.h"
@@ -813,6 +814,29 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		desc_files.events = &m_context->events();
 		desc_files.document_names = m_asset_open->document_names();
 		for (auto& command : register_desc_file_commands(m_context->actions().commands(), std::move(desc_files))) {
+			m_registrations.push_back(std::move(command));
+		}
+	}
+	// #1993: timeline.* over the open .anim.desc documents.
+	{
+		timeline_command_ports timeline_ports{ .services = m_services, .layout = m_asset_open->desc_layout() };
+		timeline_ports.open = [this](const res::tag& source, std::string& why) -> data_document* {
+			document_manager& documents = m_context->documents();
+			document* open = documents.find_by_source(source);
+			if (!open) {
+				const open_outcome outcome = m_asset_open->open_for_agent(source);
+				why = outcome.why;
+				open = documents.find_by_source(source);
+			}
+			auto* data = dynamic_cast<data_document*>(open);
+			if (!data && why.empty()) why = "the file is not open as a data document";
+			return data;
+		};
+		timeline_ports.gesture_active = [this] { return person_is_editing(); };
+		timeline_ports.locked = [this] { return m_play && m_play->active(); };
+		timeline_ports.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr;
+		timeline_ports.events = &m_context->events();
+		for (auto& command : register_timeline_commands(m_context->actions().commands(), std::move(timeline_ports))) {
 			m_registrations.push_back(std::move(command));
 		}
 	}
