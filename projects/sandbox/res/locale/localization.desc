@@ -1,0 +1,29 @@
+{
+    "__type" : "localization_desc",
+    "__version" : 1,
+    "base" : "en",
+    "languages" : [
+        {
+            "code" : "en",
+            "name" : "English",
+            "tables" : [
+                {
+                    "guid" : "4a717f0c-4db3-470d-ad5f-fe21159f1bad",
+                    "path" : "res://locale/ui.en.strings.desc"
+                }
+            ],
+            "fonts" : []
+        },
+        {
+            "code" : "ru",
+            "name" : "Русский",
+            "tables" : [
+                {
+                    "guid" : "50037584-3c41-4070-a586-f43762011d8b",
+                    "path" : "res://locale/ui.ru.strings.desc"
+                }
+            ],
+            "fonts" : []
+        }
+    ]
+}

@@ -2,6 +2,7 @@
 #include "../controller/edt_render_pipeline_problems.h"
 #include "edt_anim_problems.h"
 #include "edt_atlas_problems.h"
+#include "edt_localization_problems.h"
 #include "edt_text_problems.h"
 #include "edt_desc_location.h"
 #include "edt_desc_problems.h"
@@ -113,6 +114,8 @@ namespace edt
 		// The texts of the level's worlds and of the open prefabs with a problem as rows of the source "fonts.texts" (#1658; the frame
 		// hook, only when a world's scn::text_problems, the level or a prefab changed). Not the worlds of Play. Nothing without FreeType.
 		void follow_texts();
+		// The source "localization" (EPIC-76): the string tables when a file changes, the keys of the open level and prefabs.
+		void follow_localization();
 		// Drops the rows of "fonts.files" and the handles that keep the fonts loaded (before the font adapter goes). With the context gone
 		// (`context_alive` false) only the handles: its problem list is not there to touch.
 		void forget_fonts(bool context_alive);
@@ -146,6 +149,7 @@ namespace edt
 		atlas_problem_publisher m_atlas;
 		// The source "fonts.texts" (#1658).
 		text_problem_publisher m_texts;
+		localization_problem_publisher m_localization;
 		const void* m_embedded_set = nullptr;
 		std::uint64_t m_embedded_generation = 0;
 		const void* m_ui_layout_set = nullptr;
