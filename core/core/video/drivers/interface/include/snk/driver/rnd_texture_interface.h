@@ -126,6 +126,8 @@ namespace rnd::driver
 		FILTERING min = FILTERING::LINEAR;
 		FILTERING mag = FILTERING::LINEAR;
 		WRAPPING wrap = WRAPPING::CLAMP_TO_EDGE;
+		// A depth texture read by a comparing sampler (sampler2DShadow): lit where the reference is not behind the texel.
+		bool depth_compare = false;
 	};
 
 	// A texture is internal to its backend: the driver owns it and hands out a texture_handle (driver_interface::

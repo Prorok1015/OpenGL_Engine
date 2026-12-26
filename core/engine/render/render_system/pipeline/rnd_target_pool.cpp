@@ -10,7 +10,7 @@ namespace
 {
 	bool same_sampling(const rnd::render_targets::sampling& a, const rnd::render_targets::sampling& b)
 	{
-		return a.min == b.min && a.mag == b.mag && a.wrap == b.wrap;
+		return a.min == b.min && a.mag == b.mag && a.wrap == b.wrap && a.compare == b.compare;
 	}
 }
 
@@ -159,6 +159,7 @@ void rnd::target_pool::make(entry& e)
 	header.wrap = e.sampling.wrap;
 	header.min = e.sampling.min;
 	header.mag = e.sampling.mag;
+	header.depth_compare = e.sampling.compare;
 	e.texture = m_textures.generate(e.tag, header);
 	// generate() gives what is already there under the tag: another pool on these textures uses the same names.
 	const driver::texture_header& made = m_textures.info(e.texture);
