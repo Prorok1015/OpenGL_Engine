@@ -1122,6 +1122,14 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			return save_modeller_settings(m_res, m_modeller_settings) ? std::string{}
 				: std::string{ "The settings could not be written: they apply until the editor closes." };
 		} });
+	m_timeline_settings = load_timeline_settings(m_res);
+	const auto set_timeline_snap = [this](float step) -> std::string {
+		m_timeline_settings.snap = step;
+		return save_timeline_settings(m_res, m_timeline_settings) ? std::string{}
+			: std::string{ "The settings could not be written: they apply until the editor closes." };
+	};
+	m_asset_open->data_documents().set_timeline_snap([this] { return m_timeline_settings.snap; }, set_timeline_snap);
+	m_theme_settings->settings_panel().set_timeline(timeline_settings_port{ .get = [this] { return m_timeline_settings; }, .set_snap = set_timeline_snap });
 	install_autosave_recovery(headless);
 	if (m_asset_component) {
 		asset_component::startup_ports startup;
@@ -1322,7 +1330,9 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		.context = *m_context, .services = m_services, .level = m_state, .worlds = m_world_ctrl, .resources = m_res,
 		.input_router = m_input_router, .layer = *editor_layer, .swap_gate = m_game_layer->swap_gate(), .hierarchy = *m_panels->hierarchy(),
 		.inspector = *m_panels->inspector(), .viewport = *m_panels->viewport(), .game_view = *m_panels->game_view(),
-		.problems = *m_panels->problems(), .preflight = m_problems->play_preflight(),
+		.problems = *m_panels->problems(),
+		.before_start = [this] { if (m_asset_open) m_asset_open->data_documents().end_timeline_previews("Play started"); },
+		.preflight = m_problems->play_preflight(),
 		.project = data.has_value<prj::project_context>() ? &data.require<prj::project_context>() : nullptr,
 		.module_host = [&data]() -> core::project_module_host* {
 			return data.has_value<core::project_module_host>() ? &data.require<core::project_module_host>() : nullptr;

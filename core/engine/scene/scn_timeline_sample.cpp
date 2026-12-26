@@ -4,6 +4,7 @@
 #include <cmath>
 #include <iterator>
 #include <snk/common/engine_assert.h>
+#include "scn_timeline_sample_detail.h"
 
 namespace {
 	// One coordinate of a cubic bezier from 0 to 1 whose inner points have the coordinates p1 and p2.
@@ -101,15 +102,25 @@ std::size_t scn::find_segment(std::span<const float> times, float t, std::size_t
 	return found == 0 ? 0 : (std::min)(found - 1, last);
 }
 
-void scn::sample(const timeline_track& track, float t, std::span<float> out, std::size_t& hint)
+bool scn::detail::has_samples(const timeline_track& track)
 {
 	const std::size_t stride = stride_of(track.type);
-	const bool fits = stride != 0 && out.size() == stride && !track.times.empty() && track.values.size() == track.times.size() * stride;
+	return stride != 0 && !track.times.empty() && track.values.size() == track.times.size() * stride;
+}
+
+void scn::sample(const timeline_track& track, float t, std::span<float> out, std::size_t& hint)
+{
+	const bool fits = detail::has_samples(track) && out.size() == stride_of(track.type);
 	ASSERT_MSG(fits, "sample: a track of {} keys and {} values does not give {} numbers", track.times.size(), track.values.size(), out.size());
 	if (!fits) return;
+	hint = find_segment(track.times, t, hint);
+	detail::sample_segment(track, t, hint, out);
+}
+
+void scn::detail::sample_segment(const timeline_track& track, float t, std::size_t i, std::span<float> out)
+{
+	const std::size_t stride = out.size();
 	const std::span<const float> times{ track.times };
-	const std::size_t i = find_segment(times, t, hint);
-	hint = i;
 	const float* left = track.values.data() + i * stride;
 	const bool quat = track.type == timeline_value_type::quat;
 	if (i + 1 >= times.size() || !(t > times[i])) {
@@ -117,7 +128,7 @@ void scn::sample(const timeline_track& track, float t, std::span<float> out, std
 		if (quat) normalize(out);
 		return;
 	}
-	const timeline_interp interp = interp_of(track, i);
+	const timeline_interp& interp = interp_at(track, i);
 	if (interp.kind == timeline_interp_kind::step) {
 		copy_key(left, out);
 		if (quat) normalize(out);

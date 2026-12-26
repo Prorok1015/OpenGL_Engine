@@ -336,35 +336,58 @@ edt::timeline_edit::result edt::timeline_edit::move_keys(json::object& timeline,
 	return out;
 }
 
-edt::timeline_edit::result edt::timeline_edit::remove_key(json::object& timeline, std::size_t track, std::size_t key)
+edt::timeline_edit::result edt::timeline_edit::remove_keys(json::object& timeline, std::span<const key_ref> keys)
 {
 	if (auto refused = refused_whole(timeline)) return *refused;
-	const json::object* original = item_of(timeline, "tracks", track);
-	if (!original) return failure("no such track", "/tracks");
-	json::object edited = *original;
-	json::object* held = &edited;
-	const std::string at = std::format("/tracks/{}", track);
-	const std::vector<float> times = times_of(*held);
-	if (key >= times.size()) return failure("no such key", at + "/times");
-	if (times.size() == 1) return failure("the last key of a track: remove the track instead", at + "/times");
-	const std::optional<scn::timeline_value_type> type = type_of(*held);
-	if (!type) return failure("the type of the track is unknown", at + "/type");
-	const std::size_t per_key = scn::stride_of(*type) == 0 ? 1 : scn::stride_of(*type);
-	const std::string_view list = keys_name(*type);
-	if (!holds_keys(*held, list, times.size() * per_key)) return failure("the keys of the track do not match its times", at);
+	std::vector<key_ref> selected(keys.begin(), keys.end());
+	// From the last key on, so the indices still to be removed stay what they were.
+	std::ranges::sort(selected, [](const key_ref& a, const key_ref& b) { return std::tie(a.track, a.key) > std::tie(b.track, b.key); });
+	selected.erase(std::unique(selected.begin(), selected.end(),
+		[](const key_ref& a, const key_ref& b) { return a.track == b.track && a.key == b.key; }), selected.end());
 
-	json::array& stored_times = (*held)["times"].get_array();
-	stored_times.erase(stored_times.begin() + static_cast<std::ptrdiff_t>(key));
-	json::array& keys = (*held)[list].get_array();
-	const auto first = keys.begin() + static_cast<std::ptrdiff_t>(key * per_key);
-	keys.erase(first, first + static_cast<std::ptrdiff_t>(per_key));
-	// The two segments at the key become one, with the interpolation of the left one.
-	if (json::value* interp = held->if_contains("interp"); interp && interp->is_array() && !interp->get_array().empty()) {
-		json::array& segments = interp->get_array();
-		segments.erase(segments.begin() + static_cast<std::ptrdiff_t>(std::min(key, segments.size() - 1)));
+	std::vector<std::pair<std::size_t, json::object>> edited;
+	for (std::size_t first = 0; first < selected.size();) {
+		const std::size_t track = selected[first].track;
+		std::size_t end = first;
+		while (end < selected.size() && selected[end].track == track) ++end;
+		const json::object* original = item_of(timeline, "tracks", track);
+		if (!original) return failure("no such track", "/tracks");
+		json::object held = *original;
+		const std::string at = std::format("/tracks/{}", track);
+		const std::vector<float> times = times_of(held);
+		if (selected[first].key >= times.size()) return failure("no such key", at + "/times");
+		if (end - first >= times.size()) return failure("the last key of a track: remove the track instead", at + "/times");
+		const std::optional<scn::timeline_value_type> type = type_of(held);
+		if (!type) return failure("the type of the track is unknown", at + "/type");
+		const std::size_t per_key = scn::stride_of(*type) == 0 ? 1 : scn::stride_of(*type);
+		const std::string_view list = keys_name(*type);
+		if (!holds_keys(held, list, times.size() * per_key)) return failure("the keys of the track do not match its times", at);
+
+		json::array& stored_times = held["times"].get_array();
+		json::array& stored = held[list].get_array();
+		json::value* interp = held.if_contains("interp");
+		for (std::size_t i = first; i < end; ++i) {
+			const std::size_t key = selected[i].key;
+			stored_times.erase(stored_times.begin() + static_cast<std::ptrdiff_t>(key));
+			const auto from = stored.begin() + static_cast<std::ptrdiff_t>(key * per_key);
+			stored.erase(from, from + static_cast<std::ptrdiff_t>(per_key));
+			// The two segments at the key become one, with the interpolation of the left one.
+			if (interp && interp->is_array() && !interp->get_array().empty()) {
+				json::array& segments = interp->get_array();
+				segments.erase(segments.begin() + static_cast<std::ptrdiff_t>(std::min(key, segments.size() - 1)));
+			}
+		}
+		edited.emplace_back(track, std::move(held));
+		first = end;
 	}
-	(*list_of(timeline, "tracks"))[track] = std::move(edited);
-	return done(key);
+	for (auto& [index, track] : edited) (*list_of(timeline, "tracks"))[index] = std::move(track);
+	return done(selected.empty() ? 0 : selected.back().key);
+}
+
+edt::timeline_edit::result edt::timeline_edit::remove_key(json::object& timeline, std::size_t track, std::size_t key)
+{
+	const key_ref one{ track, key };
+	return remove_keys(timeline, { &one, 1 });
 }
 
 edt::timeline_edit::result edt::timeline_edit::set_interp(json::object& timeline, std::size_t track, std::size_t segment,

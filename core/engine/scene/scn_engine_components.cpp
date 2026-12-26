@@ -12,12 +12,18 @@
 #include <snk/scene/ui/scn_ui_style.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
+#include <snk/audio/aud_audio_source.h>
 
 // The engine's runtime components in the base catalog (HOT_RELOAD_PLAY.md section 4.3). Each schema is described next
 // to its registration, from outside the component: no member, base or virtual function is added to it. The render and
 // the animation components are in scn_engine_components_render.cpp and scn_engine_components_animation.cpp.
 // A component the engine creates on a world and does not register here fails CI (#620): the catalog test for the desc
 // spawners, tools/ci/check_engine_components.py for the sources.
+
+namespace aud
+{
+	BOOST_DESCRIBE_STRUCT(audio_source, (), (sound, playing, volume))
+}
 
 namespace scn
 {
@@ -84,6 +90,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<ui_scroll>(catalog, "scn.ui_scroll");
 	add_engine_component<ui_item>(catalog, "scn.ui_item");
 	add_engine_component<ui_style>(catalog, "scn.ui_style");
+	add_engine_component<aud::audio_source>(catalog, "aud.source");
 
 	add_engine_derived<world_transform>(catalog, "scn.world_transform");
 	add_engine_derived<depth_level>(catalog, "scn.depth_level");

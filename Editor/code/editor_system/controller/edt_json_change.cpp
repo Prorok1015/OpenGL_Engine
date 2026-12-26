@@ -45,6 +45,14 @@ edt::json_change edt::json_change::between(const json::object& before, const jso
 	return out;
 }
 
+edt::json_change::step& edt::json_change::add_step(const std::vector<token>& path)
+{
+	step& added = m_steps.emplace_back();
+	// Not a copy of the vector: GCC 15 with TSan takes its strings for uninitialized (#2010).
+	added.path.assign(path.begin(), path.end());
+	return added;
+}
+
 void edt::json_change::collect(std::vector<token>& path, const json::object& before, const json::object& after)
 {
 	const bool root = path.empty();
@@ -56,7 +64,7 @@ void edt::json_change::collect(std::vector<token>& path, const json::object& bef
 		for (const std::string& key : keys.after) {
 			if (!before.contains(key)) keys.members.push_back({ key, std::nullopt, after.at(key) });
 		}
-		m_steps.push_back({ path, std::move(keys) });
+		add_step(path).change = std::move(keys);
 	}
 	for (const auto& entry : after) {
 		if (root && entry.key() == k_guid) continue;
@@ -82,7 +90,7 @@ void edt::json_change::collect(std::vector<token>& path, const json::value& befo
 			for (std::size_t i = 0; i < was.size(); ++i) changed += same(was[i], now[i]) ? 0 : 1;
 			// Mostly changed (a clip's times scaled): the whole array once is smaller than a step per element.
 			if (changed * 2 > was.size()) {
-				m_steps.push_back({ path, value_step{ before, after } });
+				add_step(path).change = value_step{ before, after };
 				return;
 			}
 			for (std::size_t i = 0; i < was.size(); ++i) {
@@ -100,10 +108,10 @@ void edt::json_change::collect(std::vector<token>& path, const json::value& befo
 		splice_step splice{ head, was.size(), now.size(), {}, {} };
 		for (std::size_t i = head; i < was.size() - tail; ++i) splice.before.push_back(was[i]);
 		for (std::size_t i = head; i < now.size() - tail; ++i) splice.after.push_back(now[i]);
-		m_steps.push_back({ path, std::move(splice) });
+		add_step(path).change = std::move(splice);
 		return;
 	}
-	if (!same(before, after)) m_steps.push_back({ path, value_step{ before, after } });
+	if (!same(before, after)) add_step(path).change = value_step{ before, after };
 }
 
 namespace

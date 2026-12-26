@@ -82,6 +82,8 @@ namespace scn
 	// empty; without `context.owner` an owner named after the world stands in. Its `entities` is replaced. Handles
 	// come back loading: waiting for them is the caller's (HOT_RELOAD_PLAY.md section 6, step 6). False, with the
 	// world left partly built, when the snapshot is not one.
+	// It does not say that the set was restored: without context_set::restore_run_state with the last sound the short sounds of
+	// its audio_source components are heard again.
 	SNK_API bool restore_world(world_context& world, const json::object& snapshot, const component_catalog& catalog,
 		const desc::read_context& context, snapshot_report& report);
 
