@@ -157,6 +157,7 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 		data.require<rnd::render_system>().material_instances().release_instances();
 	}
 	scn::scene_term(data);
+	data.require<aud::audio_system>().log_summary();
 	data.destruct<aud::audio_system>();
 	aud::unregister_sound_support(data.require<res::resource_system>());
 	aud::unregister_sound_descs(data.require<desc::desc_system>());

@@ -1686,6 +1686,30 @@ BOOST_AUTO_TEST_CASE(APreview_TellsItsPlaceInTheFile_AlsoInTheNextRoundOfALoop)
 	BOOST_TEST(std::abs(audio->preview().position_seconds - 2.5) < 0.1);
 }
 
+BOOST_AUTO_TEST_CASE(TheEndOfAProgram_TellsWhatWasStarted_AndNothingWhenNothingWas)
+{
+	std::vector<std::string> said;
+	const auto sink = engine::add_log_sink([&said](std::string_view category, engine::log_level, std::string_view message) {
+		if (category == "audio") said.emplace_back(message);
+	});
+	entt::registry& w = world();
+	const auto clip = require_loaded<aud::clip_resource>(tag_of("short.wav"));
+	audio->play_preview(*clip.get(), {});
+	frames(3);
+	audio->log_summary();
+	BOOST_TEST(said.empty());
+
+	sound("click", "click", 0.1f, 0.1f, R"("category":"ui")");
+	aud::play(w, named("step"));
+	aud::play(w, named("step"));
+	aud::play(w, named("click"));
+	aud::play_music(w, named("hum"));
+	settle();
+	audio->log_summary();
+	BOOST_TEST_REQUIRE(said.size() == 1u);
+	BOOST_TEST(said.front() == "sounds started: 1 music, 2 sfx, 1 ui, 0 voice; through no device, lost 0 times; 0 interruptions");
+}
+
 BOOST_AUTO_TEST_CASE(APreviewOfADamagedFile_IsAmongTheDamagedOnes)
 {
 	log_capture logs;

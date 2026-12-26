@@ -604,6 +604,9 @@ jobs:
           if ! grep -q "level loaded: .*editor_level.desc" "$log"; then echo "::error::the start level did not load"; exit 1; fi
           if grep -E '\[(error|critical)\]' "$log"; then echo "::error::errors in the packed game's log"; exit 1; fi
           if grep -F "is not in the pack" "$log"; then echo "::error::the game asked for a file the pack lacks"; exit 1; fi
+          sound_check="$PWD/tools/ci/check_packed_sound.sh"
+          sound_log="$PWD/game_out/packed_sound.log"
+          (cd "$RUNNER_TEMP" && "$sound_check" "$package/SandboxGame" "$user_dir" "$sound_log")
           after=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
           if [ "$before" != "$after" ]; then echo "::error::the run changed the package folder"; echo "$after"; exit 1; fi
           # A project given by hand wins over the pack beside the executable.

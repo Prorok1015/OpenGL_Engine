@@ -1,0 +1,9 @@
+{
+    "__type" : "sound_desc",
+    "__version" : 1,
+    "clips" : [
+        "res://sounds/blip.wav"
+    ],
+    "volume_jitter" : 0.3,
+    "pitch_jitter" : 0.15
+}

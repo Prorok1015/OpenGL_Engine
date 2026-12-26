@@ -41,4 +41,11 @@ no focus:
 
     game --project projects/sandbox --set game/start_level res://levels/sound_check.desc
 
-Both sounds are computed by `tools/audio/make_sound_check.py` and hold nothing of anyone else.
+All sounds of this project are computed by `tools/audio/make_sound_check.py` and hold nothing of anyone else: they have the licence of
+the engine.
+
+## The sound level of code (`res/levels/sound_desk.desc`)
+
+What a game does with sound from its code (`code/src/sound_desk.cpp`): Space plays an effect, M changes the music with a crossfade, S
+fades it out, Up and Down move the player's music volume, which is kept. Build the module, open the level and press Play. The guide is
+`docs/guides/sound.md`.

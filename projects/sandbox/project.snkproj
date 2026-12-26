@@ -5,6 +5,7 @@
     "start_scene": "res://levels/editor_level.desc",
     "input_actions": "res://input/actions.desc",
     "content_roots": ["res"],
+    "package": { "include": ["res://levels/sound_check.desc"] },
     "modules": [
         { "name": "sandbox_ui_scene", "kind": "runtime", "optional": true }
     ]
