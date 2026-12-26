@@ -208,16 +208,32 @@ namespace
 		// A rollback out of order: what this edit left must still be there.
 		std::optional<std::string> undo_conflict() const override
 		{
-			if (m_change.holds(history_state(), false)) return std::nullopt;
+			// A save between later records may have written what this one left in another form (a path into {guid, path}):
+			// their links are taken back first.
+			json::object state = m_document.history_state();
+			const std::vector<edt::history_record>& records = m_document.history().records();
+			for (auto record = records.rbegin(); record != records.rend(); ++record) {
+				for (auto change = record->changes.rbegin(); change != record->changes.rend(); ++change) {
+					const auto* later = dynamic_cast<const data_change*>(change->get());
+					if (later && later->serial() > serial()) later->unlink(state);
+				}
+			}
+			unlink(state);
+			if (m_change.holds(state, false)) return std::nullopt;
 			return m_keys.empty() ? std::string{ "/" } : m_keys.front();
 		}
 
 	private:
+		void unlink(json::object& state) const
+		{
+			if (m_link_after && m_link_after->holds(state, false)) m_link_after->apply(state, false);
+		}
+
 		// The history's state as this record left it.
 		json::object history_state() const
 		{
 			json::object state = m_document.history_state();
-			if (m_link_after && m_link_after->holds(state, false)) m_link_after->apply(state, false);
+			unlink(state);
 			return state;
 		}
 
@@ -883,6 +899,31 @@ bool edt::data_document::edit_as(const cmd::origin& origin, std::string label, c
 	record_change(m_committed_own, m_own, std::move(label), origin);
 	commit_to_own();
 	return true;
+}
+
+std::uint64_t edt::data_document::begin_group(std::string label, const cmd::origin& origin)
+{
+	commit_pending();
+	return m_history.begin_group(std::move(label), origin);
+}
+
+edt::rollback_result edt::data_document::rollback_group(std::uint64_t group)
+{
+	commit_pending();
+	rollback_result result;
+	if (!m_open) return result;
+	try {
+		m_history.rollback_group(group, result, {});
+		m_history_problem.clear();
+	} catch (const restore_refused&) {
+		m_history.clear();
+		m_history_state = m_own;
+		report_refused("rollback");
+		result.failed = true;
+	}
+	commit_to_own();
+	if (result.rolled_back > 0) announce();
+	return result;
 }
 
 bool edt::data_document::edit_marked(const std::function<bool(json::value&, const schema_ui::field_origin&)>& draw)
