@@ -9,6 +9,7 @@
 #include "../scn_pipeline_holds.h"
 #include "../scn_redraw_observers.h"
 #include <snk/scene/scn_timeline_player.h>
+#include <snk/audio/aud_command_queue.h>
 #include <algorithm>
 #include <atomic>
 #include <utility>
@@ -40,6 +41,7 @@ scn::context_set::context_set(std::string name, std::shared_ptr<scn::hot_reload_
 	, m_event_types(event_types ? std::move(event_types) : std::make_shared<ecs::bus_registry>())
 	, m_level_switch(std::make_unique<detail::level_switch_slot>())
 	, m_embedded(std::make_unique<detail::embedded_worlds>())
+	, m_sounds(std::make_unique<aud::command_queue>(m_name))
 {
 	static std::atomic<std::uint64_t> made = 0;
 	m_serial = ++made;
@@ -101,6 +103,7 @@ void scn::context_set::update(std::chrono::duration<float> dt)
 	for (const auto& [id, context] : m_contexts) {
 		// Every frame: a restore or a rebuild may have replaced what the world's ctx held.
 		context->state().ctx().insert_or_assign(detail::level_switch_port{ this });
+		attach_sounds(*context);
 		context->begin_frame(dt);
 	}
 
@@ -153,6 +156,7 @@ void scn::context_set::set_mode(ecs::run_mode mode)
 {
 	m_mode = mode;
 	m_pending_steps = mode == ecs::run_mode::step ? 1 : 0;
+	m_sounds->set_open(mode != ecs::run_mode::edit);
 	sync_context_mode();
 }
 
@@ -291,6 +295,7 @@ scn::world_context& scn::context_set::create_context(std::string_view name, uint
 	w.state().ctx().insert_or_assign(scn::material_params_layout{ m_material_params, m_object_reads });
 	m_channel.attach(id, w.get_name(), w.state());
 	w.state().ctx().insert_or_assign(detail::level_switch_port{ this });
+	attach_sounds(w);
 	bind_events(w).set_mode(m_mode == ecs::run_mode::edit ? ecs::bus_mode::discard : ecs::bus_mode::queue);
 	w.seed(m_seed);
 	w.set_mode(m_mode);
@@ -459,6 +464,7 @@ void scn::context_set::clear()
 		}
 	}
 
+	m_sounds->drop_worlds();
 	// The embedded worlds go with the others, now: nothing is left asked for.
 	m_embedded->closing = true;
 	m_contexts.clear();
@@ -477,6 +483,17 @@ void scn::context_set::clear()
 	while (!m_kept.empty()) {
 		m_kept.pop_back();
 	}
+}
+
+aud::command_queue& scn::context_set::sounds() const
+{
+	return *m_sounds;
+}
+
+void scn::context_set::attach_sounds(world_context& context)
+{
+	if (context.state().ctx().contains<aud::sound_port>()) return;
+	context.state().ctx().emplace<aud::sound_port>(m_sounds.get(), m_sounds->next_world());
 }
 
 void scn::context_set::set_material_params(const rnd::material_params_state* state)

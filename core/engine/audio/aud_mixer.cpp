@@ -151,7 +151,8 @@ aud::mixer_voice aud::mixer::start(std::shared_ptr<const pcm_buffer> sound, cons
 	if (const ma_uint64 fade = m_impl->frames_of(options.fade_in_seconds); fade > 0) {
 		ma_sound_set_fade_in_pcm_frames(&voice->sound, 0.f, 1.f, fade);
 	}
-	ma_sound_start(&voice->sound);
+	voice->paused = options.paused;
+	if (!options.paused) ma_sound_start(&voice->sound);
 
 	const mixer_voice id = ++m_impl->last_id;
 	m_impl->voices.emplace(id, std::move(voice));
@@ -183,6 +184,12 @@ void aud::mixer::set_paused(mixer_voice id, bool paused)
 	} else {
 		ma_sound_start(&voice->sound);
 	}
+}
+
+void aud::mixer::set_volume(mixer_voice id, float volume)
+{
+	voice_state* voice = m_impl->find(id);
+	if (voice && is_gain(volume)) ma_sound_set_volume(&voice->sound, volume);
 }
 
 void aud::mixer::set_master_gain(float gain)

@@ -8,6 +8,8 @@
 #include <glm/mat4x4.hpp>
 #include <snk/application/app_module_interface.h>
 #include <snk/application/app_module_layer.h>
+#include <snk/audio/aud_audio.h>
+#include <snk/audio/aud_audio_source.h>
 #include <snk/command/cmd_types.h>
 #include <snk/common/ds/ds_store.hpp>
 #include <snk/common/ds/ds_task_system.hpp>
@@ -264,6 +266,8 @@ namespace gs
 			scn::text_render_mode,
 			scn::text_measure_request, scn::text_measure,
 			scn::text_effects_desc,
+			// aud::play takes the parameters by reference and returns the id by value (#1972).
+			aud::audio_source_desc, aud::play_params, aud::voice_id,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
 			// clip channels (animation_node and its keys; scale_key is pos_key's type), the input action entries, a world's
 			// input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:

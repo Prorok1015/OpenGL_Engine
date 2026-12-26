@@ -1,0 +1,47 @@
+#include <snk/game/gs_audio_frame_stage.h>
+#include <snk/audio/aud_audio_source.h>
+#include <snk/audio/aud_command_queue.h>
+#include <snk/common/eng_profiler.h>
+#include <snk/config/cfg_variables.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+
+CFG_VAR_DEF_INT(cfg_audio_pcm_budget_mb, "audio/pcm_budget_mb", 64);
+
+void gs::audio_frame::run(scn::context_manager& contexts, aud::audio_system& audio, float seconds)
+{
+	audio.begin_frame();
+	contexts.for_each_set([&](scn::context_set& set) {
+		if (set.mode() == ecs::run_mode::edit) return;
+		const auto state_of = [](const scn::world_context& world) {
+			const auto* port = world.state().ctx().find<aud::sound_port>();
+			return aud::world_sound_state{ port ? port->world : 0, world.time_mode() == scn::world_time_scale::unscaled };
+		};
+		m_worlds.clear();
+		set.for_each([&](const scn::world_context& world) { m_worlds.push_back(state_of(world)); });
+		audio.update_set({ .set = set.serial(), .queue = &set.sounds(), .running = set.active() && set.mode() == ecs::run_mode::play,
+			.time_stands = set.time_scale() == 0.f, .worlds = m_worlds });
+		set.for_each([&](const scn::world_context& world) {
+			const aud::world_sound_state state = state_of(world);
+			for (const auto [entity, source] : world.state().view<const aud::audio_source>().each()) {
+				audio.update_source(state, entity, source);
+			}
+		});
+	});
+	audio.end_frame(seconds);
+}
+
+void gs::register_audio_frame_stage(app::frame_stage_registry& registry)
+{
+	registry.add_stage("audio", app::builtin_stage::update, app::stage_side::after,
+		[frame = std::make_shared<audio_frame>()](app::stage_context& c) {
+			if (!c.storage.has_value<aud::audio_system>()) return;
+			PROFILE_SCOPE("Audio");
+			auto& audio = c.storage.require<aud::audio_system>();
+			constexpr int k_most_mb = 1024;
+			audio.set_pcm_budget(static_cast<std::size_t>(std::clamp<int>(cfg_audio_pcm_budget_mb, 1, k_most_mb)) << 20);
+			frame->run(c.storage.require<scn::context_manager>(), audio, c.dt.count());
+		});
+}
