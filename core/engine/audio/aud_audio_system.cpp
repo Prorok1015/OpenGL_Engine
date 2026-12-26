@@ -63,7 +63,6 @@ namespace
 		bool unscaled = false;
 		bool held = false;
 		bool ending = false;
-		float end_fade = 0.f;
 	};
 
 	// One start of a sound, kept while it waits, so that it does not choose its file again.
@@ -81,6 +80,8 @@ namespace
 	{
 		start_request start;
 		float seconds = 0.f;
+		// It is or may be a loop that takes the next free place: sources leave it one.
+		bool takes_place = false;
 	};
 
 	struct waiting_preload
@@ -112,6 +113,8 @@ namespace
 		started,
 		// It loads or is decoded, or is a loop without a free place.
 		wait,
+		// Loaded, but its sources already play it max_instances times.
+		no_instance,
 		// Its decoded file does not fit into the budget now.
 		no_room,
 		// Without a loop, and no voice for it: too late when there is one.
@@ -167,12 +170,9 @@ struct aud::audio_system::impl
 
 	void end_voice(voice& which, float fade_seconds)
 	{
-		if (which.ending && fade_seconds >= which.end_fade) return;
 		const auto fading = static_cast<std::size_t>(std::ranges::count(voices, true, &voice::ending));
-		output_mixer->stop(which.sound, fading < k_max_voices ? fade_seconds : 0.f);
-		if (!which.ending && which.loop) --live_loops;
+		output_mixer->stop(which.sound, which.ending || fading < k_max_voices ? fade_seconds : 0.f);
 		which.ending = true;
-		which.end_fade = fade_seconds;
 	}
 
 	void end_voice(mixer_voice id, float fade_seconds)
@@ -191,37 +191,45 @@ struct aud::audio_system::impl
 
 	std::size_t live_voices() const { return static_cast<std::size_t>(std::ranges::count(voices, false, &voice::ending)); }
 
+	std::size_t live_loops() const
+	{
+		return static_cast<std::size_t>(std::ranges::count_if(voices, [](const voice& other) { return other.loop && !other.ending; }));
+	}
+
+	// Of the loops a request may find in the way.
+	std::size_t loops_before(const start_request& start) const { return live_loops() + (start.id ? 0 : places_taken); }
+
 	void say_full(std::uint64_t of_set)
 	{
 		set_record* set = find_set(of_set);
 		if (!set || std::exchange(set->full_said, true)) return;
 		egLOG_WARN("audio", "set '{}': no free voice, {} sounds play, {} of them loops (at most {} voices, {} loops): the oldest short ones end early, a loop waits",
-			set->name, live_voices(), live_loops, k_max_voices, k_max_loops);
+			set->name, live_voices(), live_loops(), k_max_voices, k_max_loops);
 	}
 
-	// Ends what must give way, once it is sure that this is enough.
-	bool make_room(const start_request& start, const sound_desc& settings)
+	// Ends what must give way, once it is sure that this is enough. `started`: there is room.
+	start_outcome make_room(const start_request& start, const sound_desc& settings)
 	{
 		const auto same = [&](const voice& other) { return !other.ending && other.set == start.set && other.from == start.sound; };
 		voice* pushed = nullptr;
 		if (std::ranges::count_if(voices, same) >= settings.max_instances) {
 			// A source never pushes another out: a level with more of them than voices would swap them every frame.
 			if (start.id) pushed = oldest([&](const voice& other) { return other.id && same(other); });
-			if (!pushed) return false;
+			if (!pushed) return settings.loop ? start_outcome::no_instance : start_outcome::no_voice;
 		}
-		if (settings.loop && live_loops - (pushed && pushed->loop ? 1 : 0) >= k_max_loops) {
+		if (settings.loop && loops_before(start) - (pushed && pushed->loop ? 1 : 0) >= k_max_loops) {
 			say_full(start.set);
-			return false;
+			return start_outcome::wait;
 		}
 		voice* cut = nullptr;
 		if (live_voices() - (pushed ? 1 : 0) >= k_max_voices) {
 			say_full(start.set);
 			cut = oldest([&](const voice& other) { return !other.loop && &other != pushed; });
-			if (!cut) return false;
+			if (!cut) return settings.loop ? start_outcome::wait : start_outcome::no_voice;
 		}
 		if (pushed) end_voice(*pushed, k_cut_fade_seconds);
 		if (cut) end_voice(*cut, k_cut_fade_seconds);
-		return true;
+		return start_outcome::started;
 	}
 
 	started_voice start(start_request& request)
@@ -233,7 +241,7 @@ struct aud::audio_system::impl
 		}
 		const sound_resource& loaded = *request.sound->loaded;
 		const sound_desc& settings = loaded.settings();
-		if (settings.loop && !request.id && live_loops >= k_max_loops) {
+		if (settings.loop && !request.id && loops_before(request) >= k_max_loops) {
 			say_full(request.set);
 			return { .outcome = start_outcome::wait };
 		}
@@ -245,7 +253,7 @@ struct aud::audio_system::impl
 		if (decoded.status == sound_bank::pcm_state::decoding) return { .outcome = start_outcome::wait };
 		if (decoded.status == sound_bank::pcm_state::no_room) return { .outcome = start_outcome::no_room };
 		if (decoded.status == sound_bank::pcm_state::failed) return {};
-		if (!make_room(request, settings)) return { .outcome = settings.loop ? start_outcome::wait : start_outcome::no_voice };
+		if (const start_outcome room = make_room(request, settings); room != start_outcome::started) return { .outcome = room };
 
 		const set_record* set = find_set(request.set);
 		voice made{ .set = request.set, .id = request.id, .from = request.sound, .group = settings.category, .loop = settings.loop,
@@ -257,7 +265,6 @@ struct aud::audio_system::impl
 			.pitch = pitch * request.params.pitch, .loop = settings.loop, .fade_in_seconds = request.params.fade_in_seconds, .paused = made.held });
 		if (made.sound == 0) return {};
 		voices.push_back(made);
-		if (made.loop) ++live_loops;
 		return { start_outcome::started, made.sound, gain };
 	}
 
@@ -320,18 +327,26 @@ struct aud::audio_system::impl
 			play.seconds += frame_seconds;
 		}
 		const start_outcome outcome = start(play.start).outcome;
-		return outcome == start_outcome::wait || outcome == start_outcome::no_room;
+		play.takes_place = outcome == start_outcome::wait
+			&& (play.start.sound->status != sound_bank::state::ready || play.start.sound->loaded->settings().loop);
+		return outcome == start_outcome::wait || outcome == start_outcome::no_room || outcome == start_outcome::no_instance;
 	}
 
-	void start_waiting()
+	// Before the sources of the set: a loop play() asks for, the new music after the old one, would lose every place to them.
+	void start_waiting(std::uint64_t set)
 	{
 		std::size_t kept = 0;
 		for (std::size_t i = 0; i < waiting.size(); ++i) {
-			if (!still_waits(waiting[i])) continue;
+			if (waiting[i].start.set == set && !still_waits(waiting[i])) continue;
 			if (kept != i) waiting[kept] = std::move(waiting[i]);
 			++kept;
 		}
 		waiting.resize(kept);
+		places_taken = static_cast<std::size_t>(std::ranges::count(waiting, true, &waiting_play::takes_place));
+	}
+
+	void start_preloads()
+	{
 		std::erase_if(preloads, [&](const waiting_preload& preload) {
 			const sound_bank::state loaded = bank.poll(*preload.sound);
 			if (loaded == sound_bank::state::loading) return false;
@@ -382,7 +397,7 @@ struct aud::audio_system::impl
 	// Its own, so that sounds never move the random numbers of the game (EPIC-75 section 9).
 	std::minstd_rand rng;
 	std::uint64_t frame = 0;
-	std::size_t live_loops = 0;
+	std::size_t places_taken = 0;
 	// The time of the last frame, as far as it counts.
 	float frame_seconds = 0.f;
 	bool waiting_said = false;
@@ -439,6 +454,7 @@ void aud::audio_system::update_set(const set_sound_state& state)
 	set->seen = true;
 	self.current_set = state.set;
 	for (const sound_command& command : self.commands) self.run(command, state);
+	self.start_waiting(state.set);
 }
 
 void aud::audio_system::update_source(const world_sound_state& world, entt::entity entity, const audio_source& source)
@@ -494,6 +510,7 @@ void aud::audio_system::update_source(const world_sound_state& world, entt::enti
 		if (record.no_room_seconds > k_latest_start_seconds) record.now = source_record::phase::ended;
 		return;
 	case start_outcome::wait:
+	case start_outcome::no_instance:
 	case start_outcome::broken:
 		return;
 	}
@@ -509,7 +526,8 @@ void aud::audio_system::end_frame(float seconds)
 		return !set.seen;
 	});
 	self.end_gone_sources();
-	self.start_waiting();
+	self.start_preloads();
+	self.bank.finish_decoded();
 	self.hold_voices();
 	if (!self.voices.empty()) {
 		self.output->advance(*self.output_mixer, seconds);

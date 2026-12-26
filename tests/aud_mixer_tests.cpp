@@ -250,6 +250,16 @@ BOOST_AUTO_TEST_CASE(AShorterStop_CutsALongFadeShort_ALongerOneDoesNotStretchIt)
 	BOOST_TEST(ears.frames_until_ended(voice, 9600) <= 960u);
 }
 
+BOOST_AUTO_TEST_CASE(AStopThatWouldEndLater_ChangesNothing)
+{
+	listener ears;
+	const aud::mixer_voice voice = ears.mixer.start(constant(0.5f, 4800), looped());
+	ears.mixer.stop(voice, 1.f);
+	ears.left_after(k_rate * 9 / 10);
+	ears.mixer.stop(voice, 0.5f);
+	BOOST_TEST(ears.frames_until_ended(voice, k_rate) <= k_rate / 10 + 960);
+}
+
 BOOST_AUTO_TEST_CASE(AVoicesVolume_ChangesWhileItPlays)
 {
 	listener ears;

@@ -35,7 +35,8 @@ namespace
 		ma_sound sound{};
 		bool initialized = false;
 		bool stopping = false;
-		ma_uint64 stop_fade = 0;
+		// On the clock of the engine.
+		ma_uint64 stops_at = 0;
 		bool paused = false;
 	};
 
@@ -165,9 +166,10 @@ void aud::mixer::stop(mixer_voice id, float fade_seconds)
 	voice_state* voice = m_impl->find(id);
 	if (!voice) return;
 	const ma_uint64 fade = m_impl->frames_of(fade_seconds);
-	if (voice->stopping && fade >= voice->stop_fade) return;
+	const ma_uint64 stops_at = ma_engine_get_time_in_pcm_frames(&m_impl->engine) + fade;
+	if (voice->stopping && stops_at >= voice->stops_at) return;
 	voice->stopping = true;
-	voice->stop_fade = fade;
+	voice->stops_at = stops_at;
 	if (voice->paused || fade == 0) {
 		ma_sound_stop(&voice->sound);
 	} else {

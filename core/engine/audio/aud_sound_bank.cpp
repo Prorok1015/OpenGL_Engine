@@ -80,6 +80,13 @@ aud::sound_bank::pcm_result aud::sound_bank::pcm_of(const std::shared_ptr<const 
 	return { file.status, file.pcm };
 }
 
+void aud::sound_bank::finish_decoded()
+{
+	for (auto& [clip, file] : m_decoded) {
+		if (file.status == pcm_state::decoding && file.task.done()) finish(file);
+	}
+}
+
 void aud::sound_bank::finish(decoded& file)
 {
 	std::string error;
@@ -125,8 +132,8 @@ void aud::sound_bank::remove_bytes(std::size_t bytes)
 
 bool aud::sound_bank::make_room(std::size_t bytes)
 {
+	finish_decoded();
 	for (auto file = m_decoded.begin(); file != m_decoded.end();) {
-		if (file->second.status == pcm_state::decoding && file->second.task.done()) finish(file->second);
 		file = file->first.expired() && !held(file->second) ? drop(file) : std::next(file);
 	}
 	std::erase_if(m_no_room, [](const auto& entry) { return entry.first.expired(); });

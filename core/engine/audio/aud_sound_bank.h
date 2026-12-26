@@ -52,6 +52,9 @@ namespace aud
 		// A voice let go of its file: one that found no room may find it now.
 		void voice_gone() { ++m_room_changes; }
 
+		// Once a frame: takes in what was decoded. Nobody may ask for a preloaded file again, and until then it holds its room.
+		void finish_decoded();
+
 		// Starts the load the first time.
 		sound& get(const res::tag& tag);
 		// A failed sound says so once, until a change of its files loads it again.

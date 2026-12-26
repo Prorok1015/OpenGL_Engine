@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "aud_test_wav.hpp"
 #include "heap_allocation_counter.hpp"
 #include "test_scene_env.hpp"
 #include <snk/audio/aud_audio.h>
@@ -59,39 +60,12 @@ void gamble(entt::registry& reg)
 	if (me.luck % 5 == 0) aud::stop(reg, { me.voice });
 }
 
-constexpr std::uint32_t k_rate = 48000;
 constexpr float k_frame = 0.02f;
 constexpr float k_quiet = 0.001f;
 
 bool near(float heard, float expected) { return std::abs(heard - expected) < 0.01f; }
 
-std::vector<std::byte> wav_of(float level, float seconds)
-{
-	std::vector<std::byte> out;
-	const auto put = [&out](std::uint32_t value, int size) {
-		for (int i = 0; i < size; ++i) out.push_back(static_cast<std::byte>((value >> (8 * i)) & 0xFFu));
-	};
-	const auto text = [&out](std::string_view name) {
-		for (const char c : name) out.push_back(static_cast<std::byte>(c));
-	};
-	const auto frames = static_cast<std::uint32_t>(std::lround(seconds * static_cast<float>(k_rate)));
-	const std::uint32_t bytes = frames * 2;
-	text("RIFF");
-	put(36 + bytes, 4);
-	text("WAVEfmt ");
-	put(16, 4);
-	put(1, 2);
-	put(1, 2);
-	put(k_rate, 4);
-	put(k_rate * 2, 4);
-	put(2, 2);
-	put(16, 2);
-	text("data");
-	put(bytes, 4);
-	const auto sample = static_cast<std::uint32_t>(std::lround(level * 32768.f));
-	for (std::uint32_t i = 0; i < frames; ++i) put(sample, 2);
-	return out;
-}
+using test_util::wav_of;
 
 std::vector<std::byte> fixture_file(std::string_view name)
 {
@@ -541,6 +515,39 @@ BOOST_AUTO_TEST_CASE(WhatCannotFitAnyway_TakesNothingOut)
 	aud::play(w, named("big"));
 	settle();
 	BOOST_TEST(audio->stats().pcm_bytes == 96'000u);
+}
+
+BOOST_AUTO_TEST_CASE(ALoopRefusedWhileAFileIsDecoded_PlaysOnceThatFileCanGo)
+{
+	entt::registry& w = world();
+	audio->set_pcm_budget(100'000);
+	sound("a", "a", 0.1f, 0.5f);
+	sound("big", "big", 0.2f, 1.f, R"("loop":true)");
+	aud::stop(w, aud::play(w, named("big")));
+	frames(2);
+	aud::preload(w, named("a"));
+	frames(2);
+	BOOST_TEST_REQUIRE(audio->stats().pcm_bytes == 48'000u);
+	BOOST_TEST_REQUIRE(tasks.load(ds::lane::compute).queued == 1u);
+	aud::play(w, named("big"));
+	frame.run(*mgr, audio.get(), k_frame);
+	BOOST_TEST(audio->stats().waiting == 1u);
+	BOOST_TEST(audio->stats().pcm_bytes == 48'000u);
+	BOOST_TEST(near(frames(6), 0.2f));
+}
+
+BOOST_AUTO_TEST_CASE(NewMusicAfterTheOld_IsNotKeptOutByTheSourcesThatWait)
+{
+	entt::registry& w = world();
+	sound("fire", "fire", 0.001f, 0.5f, R"("loop":true,"max_instances":64)");
+	sound("night", "night", 0.125f, 1.f, R"("loop":true)");
+	for (int i = 0; i < 60; ++i) source(w, named("fire"));
+	const aud::voice_id old = aud::play(w, named("hum"));
+	BOOST_TEST(near(settle(), 0.297f));
+	aud::stop(w, old);
+	aud::play(w, named("night"));
+	BOOST_TEST(near(settle(), 0.172f));
+	BOOST_TEST(voices() == aud::audio_system::k_max_loops);
 }
 
 BOOST_AUTO_TEST_CASE(PastTheCommandsOfOneFrame_TheRestAreDropped_WithOneWarning_AndTheNumbersGoOn)

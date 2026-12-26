@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "../aud_test_wav.hpp"
 #include "../test_module_env.hpp"
 #include "../test_quad_geometry.hpp"
 #include "test_dll_project.hpp"
@@ -11,7 +12,10 @@
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
 #include "edt_world_controller.h"
+#include <snk/audio/aud_audio_system.h>
 #include <snk/audio/aud_command_queue.h>
+#include <snk/audio/aud_sound_resource.h>
+#include <snk/game/gs_audio_frame_stage.h>
 #include <snk/core/core_project_modules.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
@@ -625,6 +629,47 @@ BOOST_AUTO_TEST_CASE(the_numbers_of_sounds_go_on_across_a_reload_in_play)
 	for (auto&& [e, component] : play_world()->state().view<dll_game::dll_component>().each()) numbers.push_back(component.value);
 	std::ranges::sort(numbers);
 	BOOST_TEST(numbers == (std::vector<int>{ 1, 2, 3 }), boost::test_tools::per_element());
+}
+
+// #1972: after a reload in Play the loops of the level start again, a short sound that was playing does not.
+BOOST_AUTO_TEST_CASE(a_short_sound_of_the_level_is_not_heard_again_after_a_reload_in_play)
+{
+	aud::register_sound_descs(*descs);
+	aud::register_sound_support(*rs, *descs);
+	rs->store(tag_of("tone.wav"), test_util::wav_of(0.1f, 5.f));
+	put("shout.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/tone.wav"]})");
+	put("wind.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/tone.wav"],"loop":true})");
+	aud::audio_system audio(*rs, tasks);
+	gs::audio_frame sounds;
+	const auto frames = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			run_frame();
+			pump();
+			sounds.run(contexts(), &audio, 0.016f);
+		}
+	};
+
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level(R"json({"__type":"level_desc","name":"lv","worlds":[{"__type":"world_desc","__version":5,"name":"w0","systems":["dll::move"],"children":[
+		{"__id":"00000000000000d1","name":"shout","components":{"sound":{"__type":"audio_source_desc","sound":"memory://t/shout.sound.desc"}}},
+		{"__id":"00000000000000d2","name":"wind","components":{"sound":{"__type":"audio_source_desc","sound":"memory://t/wind.sound.desc"}}}]}]})json");
+	frames(4);
+	BOOST_TEST(audio.stats().voices == 0u); // Edit
+	BOOST_REQUIRE(play.start());
+	frames(5);
+	BOOST_TEST(audio.stats().voices == 2u);
+
+	project.rebuild(g_v2_path);
+	const core::reload_report report = reload_play();
+	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
+	BOOST_REQUIRE((play.state() == edt::play_state::playing));
+	frames(20);
+	BOOST_TEST(audio.stats().sources == 2u);
+	BOOST_TEST(audio.stats().voices == 1u);
+	play.stop();
+	frames(2);
+	BOOST_TEST(audio.stats().voices == 0u);
 }
 
 BOOST_AUTO_TEST_CASE(play_keeps_its_world_when_the_reload_rolls_back_to_the_previous_build)
