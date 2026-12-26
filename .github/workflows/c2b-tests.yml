@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  TEST_SHA: 2819a9915930987721cd3bb5377981d06971ba0d
+  TEST_SHA: 4b48afb7fb62c55b903d5bac880617b97f313f63
 
 jobs:
   tests:
