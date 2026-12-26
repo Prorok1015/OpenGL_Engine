@@ -55,10 +55,12 @@ struct mesh_visible_fixture : test_util::null_engine_fixture
 	{
 		const res::tag tag{ res::tag::memory, "fixture_pipelines/casters.pipeline.desc" };
 		const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"targets":{)"
-			R"("shadow":{"format":"D32F","size":"fixed","resolution":64,"sampler":{"filter":"linear","compare":true}}},"passes":[)"
+			R"("shadow":{"format":"D32F","size":"fixed","resolution":64,"sampler":{"filter":"linear","compare":true}},)"
+			R"("depth":{"format":"D32","size":"view","camera":"depth_target"}},"passes":[)"
 			R"({"name":"map","__parent":"engine://passes/depth_prepass.pass.desc","filter":{"queue":"shadow"},)"
 			R"("targets":{"depth":{"name":"shadow","load":"clear"}}},)"
 			R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","when":{"view":{"target_is_texture":false}}},)"
+			R"({"name":"texture_depth","__parent":"engine://passes/depth_prepass.pass.desc","when":{"view":{"target_is_texture":true}}},)"
 			R"({"name":"texture","__parent":"engine://passes/opaque_texture.pass.desc","when":{"view":{"target_is_texture":true}}}]})";
 		const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
 		BOOST_REQUIRE(storage.require<res::resource_system>().store(tag, { bytes, bytes + text.size() }));
