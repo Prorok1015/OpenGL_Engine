@@ -4,6 +4,7 @@
 #include <snk/audio/aud_device_output.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -245,6 +246,10 @@ BOOST_AUTO_TEST_CASE(ADeviceThatAsksForNoSound_IsLost_AndOpenedAnew)
 {
 	voices.start(constant(0.25f, 4800), { .loop = true });
 	BOOST_TEST_REQUIRE(plays_soon());
+	// Bluetooth takes its time for the first block.
+	frames(95, 10.f);
+	BOOST_TEST(output->status().losses == 0u);
+	BOOST_TEST(voices.frames_mixed() == 0u);
 	card->play();
 	frames(29, 10.f);
 	BOOST_TEST(output->status().losses == 0u);
@@ -297,6 +302,74 @@ BOOST_AUTO_TEST_CASE(AfterHalfAMinuteOfSilence_TheDeviceStops_AndTheNextSoundSta
 	BOOST_TEST_REQUIRE(reaches(device_state::missing));
 	card->set(&sound_card::there, true);
 	BOOST_TEST_REQUIRE(plays_soon());
+}
+
+BOOST_AUTO_TEST_CASE(ADeviceThatNeverAsksForItsFirstBlock_IsLostToo)
+{
+	voices.start(constant(0.25f, 4800), { .loop = true });
+	BOOST_TEST_REQUIRE(plays_soon());
+	frames(105, 10.f);
+	BOOST_TEST_REQUIRE(until([&] { return output->status().losses == 1u; }));
+	BOOST_TEST(voices.frames_mixed() > 0u);
+	BOOST_TEST_REQUIRE(plays_soon());
+}
+
+BOOST_AUTO_TEST_CASE(WhileASoundIsExpected_TheDeviceStaysReady)
+{
+	output->expect_sound(true);
+	BOOST_TEST_REQUIRE(plays_soon());
+	for (int i = 0; i < 400; ++i) {
+		card->play();
+		frames(1, 0.1f);
+	}
+	BOOST_TEST(card->plays());
+	BOOST_TEST(card->get(&sound_card::stopped) == 0);
+	const std::uint64_t before = voices.frames_mixed();
+	const aud::mixer_voice click = voices.start(constant(0.25f, 48000));
+	BOOST_TEST(std::abs(card->play().front() - 0.25f) < 0.01f);
+	BOOST_TEST(voices.frames_mixed() == before + 480u);
+
+	voices.stop(click);
+	output->expect_sound(false);
+	for (int i = 0; i < 310; ++i) {
+		card->play();
+		frames(1, 0.1f);
+	}
+	BOOST_TEST_REQUIRE(reaches(device_state::resting));
+}
+
+BOOST_AUTO_TEST_CASE(BlocksShorterThanTheRamp_RiseAndFallWithoutAStep)
+{
+	aud::device_feed feed;
+	std::vector<float> heard;
+	const auto play = [&](int blocks) {
+		for (int i = 0; i < blocks; ++i) {
+			std::vector<float> block(64 * aud::mixer::k_channels);
+			feed.fill(block);
+			heard.insert(heard.end(), block.begin(), block.end());
+		}
+	};
+	voices.start(constant(0.5f, 48000), { .loop = true });
+	feed.open(voices);
+	play(2);
+	BOOST_TEST(heard.back() < 0.5f * 128.f / 240.f);
+	play(3);
+	BOOST_TEST(std::abs(heard.back() - 0.5f) < 0.01f);
+
+	std::atomic<bool> ended = false;
+	std::jthread end([&feed, &ended] {
+		feed.fade_out(30s);
+		ended = true;
+	});
+	while (!ended) {
+		play(1);
+		std::this_thread::sleep_for(100us);
+	}
+	end.join();
+	BOOST_TEST(heard.back() == 0.f);
+	float steepest = 0.f;
+	for (std::size_t i = 2; i < heard.size(); ++i) steepest = std::max(steepest, std::abs(heard[i] - heard[i - 2]));
+	BOOST_TEST(steepest < 0.005f);
 }
 
 BOOST_AUTO_TEST_CASE(TheFirstSound_WaitsForTheDevice_ButNotForLong)

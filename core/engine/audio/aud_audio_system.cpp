@@ -53,6 +53,8 @@ namespace
 		bool restored = false;
 		bool full_said = false;
 		bool streams_said = false;
+		// It has sources, or asked for a sound or a preload.
+		bool uses_sound = false;
 	};
 
 	struct voice
@@ -159,6 +161,8 @@ namespace
 }
 
 aud::sound_output::~sound_output() = default;
+
+void aud::sound_output::expect_sound(bool) {}
 
 aud::device_status aud::sound_output::status() const
 {
@@ -545,6 +549,9 @@ struct aud::audio_system::impl
 	float frame_seconds = 0.f;
 	bool waiting_said = false;
 	bool muted = false;
+	bool focused = true;
+	// Of the current set: its uses_sound is known to be on.
+	bool set_uses_sound = false;
 	// After the rest, so that its thread stops first.
 	stream_feeder feeder;
 	music_places music;
@@ -570,6 +577,11 @@ void aud::audio_system::set_output(std::unique_ptr<sound_output> output)
 void aud::audio_system::set_muted(bool muted)
 {
 	if (std::exchange(m_impl->muted, muted) != muted && m_impl->output_mixer) m_impl->output_mixer->set_master_gain(muted ? 0.f : 1.f);
+}
+
+void aud::audio_system::set_focused(bool focused)
+{
+	m_impl->focused = focused;
 }
 
 void aud::audio_system::set_pcm_budget(std::size_t bytes)
@@ -606,6 +618,7 @@ void aud::audio_system::update_set(const set_sound_state& state)
 		set->epoch = state.queue->worlds_epoch();
 		set->full_said = false;
 		set->streams_said = false;
+		set->uses_sound = false;
 	}
 	set->restored = state.queue->take_restored();
 	set->running = state.running;
@@ -613,6 +626,10 @@ void aud::audio_system::update_set(const set_sound_state& state)
 	set->seen = true;
 	self.current_set = state.set;
 	self.music.update_set(state.set, state.queue->music_ticket(), state.running);
+	set->uses_sound = set->uses_sound || std::ranges::any_of(self.commands, [](const sound_command& command) {
+		return command.what != sound_command::kind::stop && command.what != sound_command::kind::stop_music;
+	});
+	self.set_uses_sound = set->uses_sound;
 	for (const sound_command& command : self.commands) self.run(command, state);
 	self.start_waiting(state.set);
 }
@@ -621,7 +638,9 @@ void aud::audio_system::update_source(const world_sound_state& world, entt::enti
 {
 	impl& self = *m_impl;
 	if (!self.output_mixer || !self.current_set) return;
-	if (!source.playing || !source.sound.is_valid()) return;
+	if (!source.sound.is_valid()) return;
+	if (!std::exchange(self.set_uses_sound, true)) self.find_set(*self.current_set)->uses_sound = true;
+	if (!source.playing) return;
 
 	auto [it, added] = self.sources.try_emplace({ *self.current_set, world.world, entity });
 	source_record& record = it->second;
@@ -685,6 +704,9 @@ void aud::audio_system::end_frame(float seconds)
 	self.hold_voices();
 	self.music.end_frame(*self.output_mixer);
 	self.feeder.feed();
+	self.output->expect_sound(self.focused && std::ranges::any_of(self.sets, [](const set_record& set) {
+		return set.running && !set.time_stands && set.uses_sound;
+	}));
 	self.output->advance(*self.output_mixer, seconds);
 	if (self.output_mixer->voice_count() > 0) {
 		self.output_mixer->collect();

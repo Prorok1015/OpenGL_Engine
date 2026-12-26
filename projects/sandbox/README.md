@@ -41,4 +41,4 @@ no focus:
 
     game --project projects/sandbox --set game/start_level res://levels/sound_check.desc
 
-Both sounds were computed for this project by a script and hold nothing of anyone else.
+Both sounds are computed by `tools/audio/make_sound_check.py` and hold nothing of anyone else.

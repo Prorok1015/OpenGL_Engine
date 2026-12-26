@@ -86,7 +86,6 @@ struct aud::device_output::shared
 		++losses;
 		told.push_back({ .what = news::kind::lost, .device = { .name = std::exchange(name, {}) } });
 		if (clock_type::now() - started >= times.steady) {
-			pause = times.first_retry;
 			next_try = clock_type::now();
 		} else {
 			back_off();
@@ -113,6 +112,7 @@ struct aud::device_output::shared
 		if (plays) {
 			opened = true;
 			started = clock_type::now();
+			pause = times.first_retry;
 			state = device_state::playing;
 			if (rested) return;
 			name = found.name;
@@ -239,7 +239,7 @@ void aud::device_output::say_news()
 			break;
 		case news::kind::failed:
 			if (std::exchange(m_failure_said, true)) break;
-			egLOG_WARN("audio", "no sound device, the game goes on without: {}. It is looked for while something sounds",
+			egLOG_WARN("audio", "no sound device, the game goes on without: {}. It is looked for while the game has sounds",
 				text_escape::escaped_text(one.reason, k_longest_reason));
 			break;
 		}
@@ -249,7 +249,8 @@ void aud::device_output::say_news()
 void aud::device_output::advance(mixer& voices, float seconds)
 {
 	const float passed = std::clamp(seconds, 0.f, null_output::k_longest_seconds);
-	m_silence = voices.is_sounding() ? 0.f : std::min(m_silence + passed, m_times.idle_seconds);
+	const bool sounds = voices.is_sounding();
+	m_silence = sounds || m_expected ? 0.f : std::min(m_silence + passed, m_times.idle_seconds);
 	ask_for(m_silence < m_times.idle_seconds, voices.sample_rate());
 	say_news();
 
@@ -264,11 +265,17 @@ void aud::device_output::advance(mixer& voices, float seconds)
 			feed.open(voices);
 			m_stalled = 0.f;
 			m_blocks = feed.blocks();
+			m_waits_for_first_block = true;
 			return;
 		}
 		const std::uint32_t before = std::exchange(m_blocks, feed.blocks());
-		m_stalled = before == m_blocks ? m_stalled + passed : 0.f;
-		if (m_stalled < m_times.stalled_seconds) return;
+		if (before != m_blocks) {
+			m_stalled = 0.f;
+			m_waits_for_first_block = false;
+			return;
+		}
+		m_stalled += passed;
+		if (m_stalled < (m_waits_for_first_block ? m_times.first_block_seconds : m_times.stalled_seconds)) return;
 		lock.lock();
 		m_shared->stalled = true;
 		m_shared->wake.notify_all();
@@ -276,7 +283,7 @@ void aud::device_output::advance(mixer& voices, float seconds)
 	}
 	if (feed.is_open()) feed.shut();
 	if (m_asked && now != device_state::missing && m_patience > 0.f) {
-		m_patience -= std::max(passed, k_shortest_frame);
+		if (sounds) m_patience -= std::max(passed, k_shortest_frame);
 		return;
 	}
 	m_without.advance(voices, seconds);

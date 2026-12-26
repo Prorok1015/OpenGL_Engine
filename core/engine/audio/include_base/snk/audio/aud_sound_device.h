@@ -36,8 +36,10 @@ namespace aud
 
 		// Written while the state is closed and no block is mixed.
 		mixer* m_mixer = nullptr;
+		// How far it is up from silence, in frames; it goes on over blocks shorter than the way.
+		std::uint32_t m_level = 0;
 		std::atomic<state> m_state = state::closed;
-		std::atomic<bool> m_inside = false;
+		std::atomic<std::uint32_t> m_inside = 0;
 		std::atomic<std::uint32_t> m_blocks = 0;
 	};
 

@@ -1394,6 +1394,78 @@ BOOST_AUTO_TEST_CASE(ADeviceThatPlaysIsLostAndMuted_ChangesNothingInTheGame)
 	audio.reset();
 }
 
+BOOST_AUTO_TEST_CASE(AnotherOutputTakesTheSounds_WhereTheyAre)
+{
+	const auto card = std::make_shared<test_util::sound_card>();
+	aud::device_times times;
+	times.fade_out = std::chrono::milliseconds(5);
+	times.close = std::chrono::seconds(30);
+	entt::registry& w = world();
+	aud::play_music(w, climb("theme", "memory"), 0.f);
+	frames(10);
+	const long first = stair();
+	BOOST_TEST(first >= 1);
+
+	audio->set_output(std::make_unique<aud::device_output>(std::make_unique<test_util::card_device>(card), times));
+	const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (!card->plays() && std::chrono::steady_clock::now() < limit) {
+		frames(1, 0.f);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	BOOST_TEST_REQUIRE(card->plays());
+	frames(1, 0.f);
+	const std::vector<float> on_card = card->play(4800);
+	BOOST_TEST(std::lround(on_card.back() / k_stair) == first + 1);
+
+	audio->set_output(std::make_unique<ear>(heard));
+	BOOST_TEST(card->get(&test_util::sound_card::let_go));
+	frames(5);
+	BOOST_TEST(stair() == first + 2);
+	BOOST_TEST(audio->stats().music == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(ASoundIsExpected_WhileAWorldWithSoundsRuns_AndThePersonIsThere)
+{
+	struct listener final : aud::sound_output
+	{
+		explicit listener(bool& where) : expected(where) {}
+		void advance(aud::mixer&, float) override {}
+		void expect_sound(bool is_expected) override { expected = is_expected; }
+		bool& expected;
+	};
+	bool expected = false;
+	audio->set_output(std::make_unique<listener>(expected));
+	const auto expects = [&] {
+		frames(1);
+		return expected;
+	};
+	entt::registry& w = world();
+	BOOST_TEST(!expects());
+	aud::stop_music(w);
+	BOOST_TEST(!expects());
+	aud::preload(w, named("step"));
+	BOOST_TEST(expects());
+	BOOST_TEST(expects());
+	audio->set_focused(false);
+	BOOST_TEST(!expects());
+	audio->set_focused(true);
+	BOOST_TEST(expects());
+	play_set().set_time_scale(0.f);
+	BOOST_TEST(!expects());
+	play_set().set_time_scale(1.f);
+	play_set().set_mode(ecs::run_mode::pause);
+	BOOST_TEST(!expects());
+	play_set().set_mode(ecs::run_mode::play);
+	BOOST_TEST(expects());
+	play_set().set_mode(ecs::run_mode::edit);
+	BOOST_TEST(!expects());
+
+	entt::registry& other = world("w", "other");
+	const entt::entity lamp = source(other, named("hum"));
+	other.get<aud::audio_source>(lamp).playing = false;
+	BOOST_TEST(expects());
+}
+
 BOOST_AUTO_TEST_CASE(MutedSounds_GoOnUnheard)
 {
 	entt::registry& w = world();

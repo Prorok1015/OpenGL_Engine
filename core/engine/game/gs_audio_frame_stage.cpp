@@ -22,6 +22,14 @@ CFG_VAR_DEF_INT(cfg_audio_max_streams, "audio/max_streams", 8);
 CFG_VAR_DEF_STRING(cfg_audio_backend, "audio/backend", "auto");
 CFG_VAR_DEF_BOOL(cfg_audio_mute_in_background, "audio/mute_in_background", true);
 
+namespace
+{
+	bool has_focus(ds::app_data_storage& data)
+	{
+		return !data.has_value<inp::input_system>() || data.require<inp::input_system>().get_focused_window() != nullptr;
+	}
+}
+
 void gs::audio_frame::run(scn::context_manager& contexts, aud::audio_system* audio, float seconds)
 {
 	if (!audio) {
@@ -59,6 +67,7 @@ void gs::register_audio_frame_stage(app::frame_stage_registry& registry)
 				constexpr int k_most_mb = 1024;
 				audio->set_pcm_budget(static_cast<std::size_t>(std::clamp<int>(cfg_audio_pcm_budget_mb, 1, k_most_mb)) << 20);
 				constexpr int k_most_streams = 32;
+				audio->set_focused(has_focus(c.storage));
 				audio->set_max_streams(static_cast<std::size_t>(std::clamp<int>(cfg_audio_max_streams, 1, k_most_streams)));
 			}
 			frame->run(c.storage.require<scn::context_manager>(), audio, c.dt.count());
@@ -83,8 +92,7 @@ void gs::choose_sound_output(ds::app_data_storage& data)
 void gs::register_mute_in_background_stage(app::frame_stage_registry& registry)
 {
 	registry.add_stage("mute_in_background", app::builtin_stage::update, app::stage_side::before, [](app::stage_context& c) {
-		if (!c.storage.has_value<aud::audio_system>() || !c.storage.has_value<inp::input_system>()) return;
-		const bool focused = c.storage.require<inp::input_system>().get_focused_window() != nullptr;
-		c.storage.require<aud::audio_system>().set_muted(cfg_audio_mute_in_background && !focused);
+		if (!c.storage.has_value<aud::audio_system>()) return;
+		c.storage.require<aud::audio_system>().set_muted(cfg_audio_mute_in_background && !has_focus(c.storage));
 	});
 }

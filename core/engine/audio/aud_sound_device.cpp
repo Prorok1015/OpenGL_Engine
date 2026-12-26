@@ -7,19 +7,20 @@
 
 namespace
 {
-	constexpr std::size_t k_ramp_frames = 240;
+	constexpr std::uint32_t k_ramp_frames = 240;
 	// A device keeps up to three blocks ready.
 	constexpr std::uint32_t k_blocks_ahead = 3;
 
-	void ramp(std::span<float> block, bool up)
+	// The level after the block.
+	std::uint32_t ramp(std::span<float> block, std::uint32_t level, bool up)
 	{
 		constexpr std::size_t k_channels = aud::mixer::k_channels;
-		const std::size_t frames = block.size() / k_channels;
-		const std::size_t length = std::min(frames, k_ramp_frames);
-		for (std::size_t frame = 0; frame < frames; ++frame) {
-			const float along = frame < length ? static_cast<float>(frame) / static_cast<float>(length) : 1.f;
-			for (float& sample : block.subspan(frame * k_channels, k_channels)) sample *= up ? along : 1.f - along;
+		for (std::size_t at = 0; at + k_channels <= block.size(); at += k_channels) {
+			for (float& sample : block.subspan(at, k_channels)) sample *= static_cast<float>(level) / static_cast<float>(k_ramp_frames);
+			if (up && level < k_ramp_frames) ++level;
+			if (!up && level > 0) --level;
 		}
+		return level;
 	}
 }
 
@@ -28,33 +29,35 @@ aud::sound_device::~sound_device() = default;
 void aud::device_feed::fill(std::span<float> out) noexcept
 {
 	// Both sequentially consistent, as in shut(): either it sees this block, or the block sees that the feed is closed.
-	m_inside.store(true);
+	m_inside.fetch_add(1);
 	const state now = m_state.load();
 	if (now == state::closed) {
 		std::ranges::fill(out, 0.f);
 	} else {
 		m_mixer->render(out);
 		if (now != state::open) {
-			ramp(out, now == state::rising);
+			const bool up = now == state::rising;
+			m_level = ramp(out, m_level, up);
 			state expected = now;
-			m_state.compare_exchange_strong(expected, now == state::rising ? state::open : state::closed);
+			if (m_level == (up ? k_ramp_frames : 0)) m_state.compare_exchange_strong(expected, up ? state::open : state::closed);
 		}
 	}
 	m_blocks.fetch_add(1, std::memory_order_release);
-	m_inside.store(false);
+	m_inside.fetch_sub(1);
 }
 
 void aud::device_feed::open(mixer& voices)
 {
 	shut();
 	m_mixer = &voices;
+	m_level = 0;
 	m_state.store(state::rising);
 }
 
 void aud::device_feed::shut()
 {
 	m_state.store(state::closed);
-	while (m_inside.load()) std::this_thread::yield();
+	while (m_inside.load() != 0) std::this_thread::yield();
 	m_mixer = nullptr;
 }
 

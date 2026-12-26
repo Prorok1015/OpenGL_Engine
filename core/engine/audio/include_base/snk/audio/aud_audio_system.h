@@ -32,7 +32,7 @@ namespace aud
 	struct device_status
 	{
 		device_state state = device_state::none;
-		// Of the device that plays or rests.
+		// Of the device that plays or rests, as the system gave it: shown to a person only through text_escape::escaped_text.
 		std::string name;
 		std::uint32_t losses = 0;
 	};
@@ -44,6 +44,8 @@ namespace aud
 		virtual ~sound_output();
 		// The time of one frame passed; called every frame, also without voices. Destroyed before the mixer.
 		virtual void advance(mixer& voices, float seconds) = 0;
+		// Every frame before advance(): whether the game may ask for a sound at any moment, so that none has to wait for the device.
+		virtual void expect_sound(bool expected);
 		virtual device_status status() const;
 	};
 
@@ -127,6 +129,8 @@ namespace aud
 		void set_output(std::unique_ptr<sound_output> output);
 		// Everything goes on unheard; a change is spread over 20 ms.
 		void set_muted(bool muted);
+		// Whether the person is at the program's window. Without them no sound is expected, and the device stops after silence.
+		void set_focused(bool focused);
 		// Of all decoded sound together. Sounds that do not play go first; one that still does not fit is decoded while it
 		// plays.
 		void set_pcm_budget(std::size_t bytes);
