@@ -22,6 +22,13 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Checkout of main to compare with
+        uses: actions/checkout@v4
+        with:
+          ref: 990b770fe0ebadf84794337041ae37b9dc8b25f7
+          path: base_src
+          submodules: recursive
+
       - name: Install Linux packages
         uses: ./.github/actions/apt-install
         with:
@@ -47,16 +54,25 @@ jobs:
       - name: Build unit_tests
         run: cmake --build build/ci-linux-gcc-release --target unit_tests --parallel
 
-      # One run tells little on a shared runner.
-      - name: Benchmark, seven runs
-        working-directory: build/ci-linux-gcc-release
+      - name: Build unit_tests of main
+        working-directory: base_src
+        run: |
+          cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=$RUNNER_TEMP/fc_base"
+          cmake --build build/ci-linux-gcc-release --target unit_tests --parallel
+
+      # One run tells little on a shared runner; the two builds take turns, so a slow spell hits both.
+      - name: Benchmark, seven runs of each
         run: |
           mkdir -p "$OUT"
           lscpu | tee "$OUT/cpu.txt"
           for i in 1 2 3 4 5 6 7; do
-            SNK_BENCH_JSON="$OUT/bench_$i.json" ./unit_tests $TEST > "$OUT/bench_$i.log" 2>&1
+            (cd base_src/build/ci-linux-gcc-release && SNK_BENCH_JSON="$OUT/base_$i.json" ./unit_tests $TEST > "$OUT/base_$i.log" 2>&1)
+            (cd build/ci-linux-gcc-release && SNK_BENCH_JSON="$OUT/bench_$i.json" ./unit_tests $TEST > "$OUT/bench_$i.log" 2>&1)
           done
-          jq -c '[.frame_ms.p50, .timeline.frame_ms.p50, .first_frame_ms.p50, .timeline.first_frame_ms.p50]' "$OUT"/bench_*.json
+          for build in base bench; do
+            echo "$build: controller frame, timeline frame, controller first, timeline first"
+            jq -c '[.frame_ms.p50, .timeline.frame_ms.p50, .first_frame_ms.p50, .timeline.first_frame_ms.p50]' "$OUT/$build"_*.json
+          done
 
       - name: Callgrind over the frames
         continue-on-error: true
