@@ -15,6 +15,26 @@
 #
 # Give each host its own OBJECT library and never link that library into a game.dll as well: built for the host, its
 # objects export no module entry. A second snk_add_game_host on the same library fails.
+# The process works in UTF-8 on Windows 10 1903 and later (#2023): path::string(), argv and fopen of a name outside the
+# machine's code page fail or come out garbled without it. Merged into the manifest the linker writes; a DLL of the
+# process gets the code page of its executable. The unit tests do not have it: they check the code without it.
+function(snk_utf8_code_page target)
+	if(NOT MSVC)
+		return()
+	endif()
+	set(_manifest "${CMAKE_CURRENT_BINARY_DIR}/${target}_utf8.manifest")
+	file(GENERATE OUTPUT "${_manifest}" CONTENT "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>
+<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\">
+  <application xmlns=\"urn:schemas-microsoft-com:asm.v3\">
+    <windowsSettings>
+      <activeCodePage xmlns=\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>
+")
+	target_sources(${target} PRIVATE "${_manifest}")
+endfunction()
+
 function(_snk_shipping_executable target module)
 	if(MSVC)
 		set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE)
@@ -103,6 +123,7 @@ int main(int argc, char* argv[])
 	if(TARGET snk::sanitizers)
 		target_link_libraries(${target} PRIVATE snk::sanitizers)
 	endif()
+	snk_utf8_code_page(${target})
 	if(_arg_SHIPPING)
 		_snk_shipping_executable(${target} ${_arg_MODULE})
 	endif()
