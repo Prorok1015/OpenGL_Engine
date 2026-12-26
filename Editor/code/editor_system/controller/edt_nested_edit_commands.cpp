@@ -694,11 +694,11 @@ edt::open_decision edt::decide_agent_open(const res::tag& source, std::string_vi
 	if (kind_id == "prefab") return opens_by(agent_open_route::prefab);
 	if (kind_id == "poly" || kind_id == "mesh") return opens_by(agent_open_route::mesh);
 	if (kind_id.starts_with(k_shader_source_kind_prefix)) return opens_by(agent_open_route::shader_source);
-	if (kind_id.starts_with("picture.") || (kind_id == "texture_2d_desc" && lower_layer)) {
+	if (kind_id.starts_with("picture.") || kind_id.starts_with("sound.") || (kind_id == "texture_2d_desc" && lower_layer)) {
 		return refused("only a viewer opens this file for a person: it is no document");
 	}
 	const bool data_kind = kind_id.empty() || kind_id == "material_desc" || kind_id == "shader_desc"
-		|| kind_id == "texture_2d_desc";
+		|| kind_id == "texture_2d_desc" || kind_id == "sound_desc";
 	if (!data_kind) {
 		return refused("this kind of file opens in a module's window, and a module has no way to open it quietly");
 	}

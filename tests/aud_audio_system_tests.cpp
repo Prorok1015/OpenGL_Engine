@@ -1637,6 +1637,71 @@ BOOST_AUTO_TEST_CASE(TheFrameStage_TakesTheVolumes_AndSaysOnceThatTheSoundIsOff)
 	cfg::reset_layers_for_tests();
 }
 
+BOOST_AUTO_TEST_CASE(APreview_IsHeardWhateverThePlayerChose_AndTheGameKnowsNothingOfIt)
+{
+	entt::registry& w = world();
+	aud::play(w, named("hum"));
+	settle();
+	const aud::audio_stats before = audio->stats();
+	audio->set_volumes({ .master = 0.f });
+	audio->set_muted(true);
+	frames(3);
+	BOOST_TEST(std::abs(heard) < k_quiet);
+
+	const auto clip = require_loaded<aud::clip_resource>(tag_of("short.wav"));
+	audio->play_preview(*clip.get(), {});
+	BOOST_TEST((audio->preview().state == aud::preview_state::loading));
+	BOOST_TEST(near(frames(2), 0.5f));
+	BOOST_TEST((audio->preview().state == aud::preview_state::playing));
+	const aud::audio_stats during = audio->stats();
+	BOOST_TEST(during.voices == before.voices);
+	BOOST_TEST(during.streams == before.streams);
+	BOOST_TEST(during.pcm_bytes == before.pcm_bytes);
+	BOOST_TEST(during.music == before.music);
+
+	BOOST_TEST(std::abs(frames(10)) < k_quiet);
+	BOOST_TEST((audio->preview().state == aud::preview_state::none));
+}
+
+BOOST_AUTO_TEST_CASE(APreview_TellsItsPlaceInTheFile_AlsoInTheNextRoundOfALoop)
+{
+	rs->store(tag_of("climb.wav"), stairs());
+	const auto clip = require_loaded<aud::clip_resource>(tag_of("climb.wav"));
+	audio->play_preview(*clip.get(), { .loop = true });
+	frames(50);
+	aud::preview_status now = audio->preview();
+	BOOST_TEST(now.length_seconds == 4.0, boost::test_tools::tolerance(1e-6));
+	BOOST_TEST(std::abs(now.position_seconds - 1.0) < 0.05);
+	BOOST_TEST(std::abs(stair() - 10) <= 1);
+	frames(200);
+	now = audio->preview();
+	BOOST_TEST((now.state == aud::preview_state::playing));
+	BOOST_TEST(std::abs(now.position_seconds - 1.0) < 0.05);
+
+	audio->play_preview(*clip.get(), { .pitch = 2.f });
+	frames(50);
+	BOOST_TEST(std::abs(audio->preview().position_seconds - 2.0) < 0.1);
+	audio->change_preview(1.f, 0.5f);
+	frames(50);
+	BOOST_TEST(std::abs(audio->preview().position_seconds - 2.5) < 0.1);
+}
+
+BOOST_AUTO_TEST_CASE(ANewPreviewEndsTheOldOne_AndNoVolumeMakesItLouderThanTheFile)
+{
+	const auto hum = require_loaded<aud::clip_resource>(tag_of("hum.wav"));
+	const auto step = require_loaded<aud::clip_resource>(tag_of("short.wav"));
+	audio->play_preview(*step.get(), { .loop = true });
+	frames(3);
+	audio->play_preview(*hum.get(), { .volume = 4.f, .loop = true });
+	BOOST_TEST(near(frames(3), 0.25f));
+	audio->change_preview(0.5f, 1.f);
+	BOOST_TEST(near(frames(3), 0.125f));
+	audio->change_preview(std::numeric_limits<float>::quiet_NaN(), 1.f);
+	BOOST_TEST(std::abs(frames(3)) < k_quiet);
+	audio->stop_preview();
+	BOOST_TEST((audio->preview().state == aud::preview_state::none));
+}
+
 BOOST_AUTO_TEST_CASE(NoDeviceIsOpened_WithoutAWindow_InFixedTime_AndWhenTheConfigurationSaysSo)
 {
 	log_capture logs;

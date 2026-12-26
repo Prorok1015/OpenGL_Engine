@@ -108,6 +108,7 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 	asset_hooks.open_desc = [this](const res::tag& tag) { m_open_refused = !m_data_documents->open(tag, m_open_quiet); };
 	asset_hooks.open_texture = [this](const res::tag& tag) { open_texture(tag); };
 	asset_hooks.open_picture = [this](const res::tag& tag) { m_texture_viewers->open_picture(tag); };
+	asset_hooks.open_sound = m_ports.open_sound_file;
 	for (auto& kind : register_builtin_asset_kinds(m_ports.context.asset_kinds(), std::move(asset_hooks))) out.push_back(std::move(kind));
 	register_nested_edit_commands(m_ports.context.actions().commands(),
 		nested_edit_ports{ .documents = m_ports.context.documents(),

@@ -60,7 +60,7 @@ aud::sound_bank::pcm_result aud::sound_bank::pcm_of(const std::shared_ptr<const 
 {
 	auto found = m_decoded.find(clip);
 	if (found == m_decoded.end()) {
-		const std::size_t bytes = pcm_bytes_of(*clip);
+		const std::size_t bytes = decoded_bytes(clip->info());
 		if (!make_room(bytes)) {
 			if (m_no_room_said.insert(clip->get_tag()).second) {
 				egLOG_WARN("audio", "'{}' is decoded while it plays: whole it takes {} KB, and the sounds that play leave no room in the {} KB of audio/pcm_budget_mb",
@@ -118,18 +118,18 @@ aud::sound_bank::decoded_files::iterator aud::sound_bank::drop(decoded_files::it
 	return m_decoded.erase(file);
 }
 
-std::size_t aud::sound_bank::pcm_bytes_of(const clip_resource& clip)
+std::size_t aud::decoded_bytes(const sound_info& info)
 {
-	const std::uint64_t bytes = clip.info().frames * clip.info().channels * sizeof(std::int16_t);
+	const std::uint64_t bytes = info.frames * info.channels * sizeof(std::int16_t);
 	return static_cast<std::size_t>(std::min<std::uint64_t>(bytes, std::numeric_limits<std::size_t>::max()));
 }
 
-bool aud::sound_bank::is_streamed(const sound_desc& settings, const clip_resource& clip)
+bool aud::is_streamed(const sound_desc& settings, const sound_info& info)
 {
 	// Such a loop would be decoded over and over, and in memory it is smaller than the ring of a stream.
-	const double seconds = static_cast<double>(clip.info().frames) / clip.info().sample_rate;
+	const double seconds = static_cast<double>(info.frames) / info.sample_rate;
 	if (settings.loop && seconds < pcm_stream::k_buffered_seconds) return false;
-	return settings.load == sound_load::stream || (settings.load == sound_load::automatic && pcm_bytes_of(clip) > k_longest_in_memory);
+	return settings.load == sound_load::stream || (settings.load == sound_load::automatic && decoded_bytes(info) > k_longest_in_memory);
 }
 
 void aud::sound_bank::say_damaged(const res::tag& file)
@@ -151,7 +151,7 @@ std::size_t aud::sound_bank::bytes_in_use() const
 bool aud::sound_bank::fits(const std::shared_ptr<const clip_resource>& clip)
 {
 	if (m_decoded.contains(clip)) return true;
-	const std::size_t bytes = pcm_bytes_of(*clip);
+	const std::size_t bytes = decoded_bytes(clip->info());
 	return bytes <= m_budget && bytes_in_use() <= m_budget - bytes;
 }
 

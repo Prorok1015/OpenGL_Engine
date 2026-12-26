@@ -4,7 +4,11 @@
 #include <snk/desc/desc_system.h>
 #include "edt_override_edit.h"
 #include "edt_schema_inspector.h"
+#include "../audio/edt_sound_player_ui.h"
+#include "../audio/edt_sound_preview.h"
 #include "edt_ui_fonts.h"
+#include <snk/audio/aud_audio_source.h>
+#include <snk/model_codec/res_reference.h>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_directional_light_desc.h>
 #include <snk/scene/scn_mesh_node_desc.h>
@@ -162,8 +166,28 @@ namespace edt
 				if (schema.name == "text_desc" && m_font_status) {
 					draw_font_status(shown);
 				}
+				if (schema.name == aud::audio_source_desc::__type) draw_sound_button(key, shown);
 				return changed;
 			});
+	}
+
+	void inspector_panel::draw_sound_button(const std::string& key, const boost::json::value& shown)
+	{
+		const boost::json::object* object = shown.if_object();
+		if (!m_sound_preview || !object) return;
+		const boost::json::value* named = object->if_contains("sound");
+		const std::optional<res::reference> reference = named ? res::reference_from_json(*named) : std::nullopt;
+		const res::tag sound = reference ? descs()->resolve_reference(*reference) : res::tag{};
+		const boost::json::value* volume = object->if_contains("volume");
+		// Another sound is another owner: the old one stops.
+		const std::string owner = std::format("inspector:{}:{}", key, sound.view());
+		const std::string refusal = sound.is_valid() ? m_sound_preview->refusal() : "No sound is chosen.";
+		if (!draw_sound_player(m_sound_preview->status_of(owner), refusal, colors(), m_sound_preview->probe(), "inspector")) return;
+		if (m_sound_preview->status_of(owner).active()) {
+			m_sound_preview->stop(owner);
+		} else {
+			m_sound_preview->play_sound(owner, sound, volume && volume->is_number() ? volume->to_number<float>() : 1.f);
+		}
 	}
 
 	void inspector_panel::draw_font_status(const boost::json::value& shown)
@@ -208,7 +232,9 @@ namespace edt
 				m_open_material_error_key = key;
 			};
 		}
-		if (!schema_ui::draw_fields(schema, after, ctx))
+		const bool changed = schema_ui::draw_fields(schema, after, ctx);
+		if (schema.name == aud::audio_source_desc::__type) draw_sound_button(key, after);
+		if (!changed)
 			return false;
 		return schema_ui::apply_edit(scratch.overrides, schema, registry, base, before, after) > 0;
 	}

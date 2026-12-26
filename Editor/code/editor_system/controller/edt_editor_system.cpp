@@ -29,6 +29,7 @@
 #include <snk/editor/edt_search_sources.h>
 #include "edt_asset_search.h"
 #include "edt_scene_search.h"
+#include <snk/audio/aud_audio_system.h>
 #include <snk/common/eng_frame_metrics.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
@@ -114,6 +115,7 @@
 #include "edt_agent_server_settings.h"
 #include "edt_agent_component.h"
 #include "edt_agent_ui_component.h"
+#include "../audio/edt_audio_component.h"
 #include "../settings/edt_theme_settings_component.h"
 #include "../search/edt_reveal_highlight.h"
 #include <snk/gui/gui_theme.h>
@@ -295,6 +297,7 @@ edt::editor_system::~editor_system()
 		// A clean exit: no autosave is left to recover. Before the documents go, after the writes stopped.
 		if (m_autosave) m_autosave->shutdown();
 		if (m_asset_open) m_asset_open->shutdown_windows();
+		if (m_audio) m_audio->shutdown();
 		context->documents().shutdown();
 	}
 	// Its "prefab" listener of document_closed reaches the problems component, which is declared before it and goes after it.
@@ -501,6 +504,11 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		m_context->problems().set(k_project_problem_source, code_link_problems(data.require<prj::project_context>()));
 	}
 
+	m_audio = std::make_unique<audio_component>(audio_component::ports{ .context = *m_context, .resources = m_res,
+		.audio = [held = std::weak_ptr<aud::audio_system>(data.require_shared<aud::audio_system>())] { return held.lock().get(); },
+		.play_active = [this] { return m_play && m_play->active(); },
+		.log_filter = agent_filter });
+
 	const auto asset_catalog = [this]() -> const picker::catalog* { return m_asset_component ? &m_asset_component->catalog() : nullptr; };
 	// Create panels
 	m_panels = std::make_unique<panels_component>(panels_component::ports{ .context = *m_context, .services = m_services, .state = m_state,
@@ -601,6 +609,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.open_is_quiet = [this] { return m_asset_open && m_asset_open->open_is_quiet(); },
 		.check_source = [this](const res::tag& source) { return check_shader_source_now(source); } });
 
+	m_audio->preview().set_ui_probe(m_panels->probe());
+	m_panels->inspector()->set_sound_preview(&m_audio->preview());
 	m_panels->inspector()->set_font_status_source([&data](std::string_view font_tag) { return font_status_of(data, font_tag); });
 	m_panels->inspector()->set_instance_hooks(instance_overrides_hooks{
 		.open_prefab = [this](const res::tag& tag) { m_prefab->open(tag); },
@@ -646,12 +656,14 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			if (!m_asset_component) return std::nullopt;
 			const usage_answer answer = m_asset_component->usages_of(asset);
 			return answer.ready ? std::optional<std::size_t>(answer.count) : std::nullopt;
-		} };
+		},
+		.open_sound_file = [this](const res::tag& file) { m_audio->open_file(file); } };
 	m_asset_open = std::make_unique<asset_open_component>(std::move(open_ports));
 	m_asset_open->install(m_registrations);
 	m_asset_open->data_documents().set_text_services([&data]() -> const rnd::text_services* {
 		return data.has_value<rnd::text_services>() ? &data.require<rnd::text_services>() : nullptr;
 	});
+	m_asset_open->data_documents().set_sound_preview(&m_audio->preview());
 	m_asset_open->data_documents().set_shown_prefab([this] {
 		const prefab_document* shown = m_prefab ? m_prefab->shown_prefab() : nullptr;
 		return shown ? shown->id() : document_id{};
@@ -1375,6 +1387,9 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		},
 		.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr });
 	m_play_component->install(m_registrations);
+	m_audio->install(m_registrations);
+	m_panels->game_view()->set_sound_button({ .is_muted = [this] { return m_audio->game_sound().is_muted(); },
+		.set_muted = [this](bool muted) { m_audio->game_sound().set_muted(muted); } });
 	m_panels->add(m_registrations, std::make_shared<play_breaks_panel>([this] { return m_play_component ? m_play_component->play() : nullptr; }),
 		dock_slot::floating, false);
 	m_play = m_play_component->play();
@@ -1398,6 +1413,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			m_asset_open->data_documents().follow_parents();
 			m_asset_open->data_documents().tick();
 		}
+		m_audio->tick();
 		if (m_context) m_problems->follow_shaders();
 		if (m_context) m_problems->follow_pipelines();
 		if (m_context) m_problems->follow_timelines();
