@@ -32,5 +32,6 @@
             "name" : "diffuse",
             "label" : "Diffuse"
         }
-    ]
+    ],
+    "culling" : "bounds"
 }
