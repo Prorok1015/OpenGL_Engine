@@ -502,6 +502,34 @@ BOOST_AUTO_TEST_CASE(ASoundBringsItsFiles_AsTheyAre)
 	BOOST_TEST((std::string{ reinterpret_cast<const char*>(bytes.data()), bytes.size() } == "first file"));
 }
 
+// #1474: the clips of a model are files of their own. One that is left out is a model that stands still in the built game.
+BOOST_AUTO_TEST_CASE(AModelBringsTheFilesOfItsClips_AlsoThoseItsInstancesName)
+{
+	const auto clip = [this](const std::string& name) {
+		asset(name, desc_text("timeline_desc", R"("duration": 1.0, "tracks": [])"));
+	};
+	for (const char* name : { "models/robot.Idle.anim.desc", "models/robot.Run.anim.desc", "anim/own.anim.desc", "anim/chosen.anim.desc", "anim/unused.anim.desc" }) clip(name);
+	asset("models/robot.prefab.desc", desc_text("prefab_desc", std::format(R"("components": {{ "animation_collection_desc": {{
+		"__type": "animation_collection_desc", "__version": {}, "clips": [{{ "name": "Idle", "timeline": "res://models/robot.Idle.anim.desc" }},
+			{{ "name": "Run", "timeline": {{ "guid": "{}", "path": "res://models/robot.Run.anim.desc" }} }}] }},
+		"timeline_player_desc": {{ "__type": "timeline_player_desc", "clip": "res://models/robot.Idle.anim.desc" }} }})",
+		descs->current_version("animation_collection_desc"), id_of("project/res/models/robot.Run.anim.desc"))));
+	const auto instance = [this](std::string_view id, std::string_view more) {
+		return std::format(R"({{ "__id": "{}", "name": "robot", "components": {{ "model": {{ "__type": "prefab_desc", "__version": {},
+			"__parent": "res://models/robot.prefab.desc" }}{} }})", id, descs->current_version("prefab_desc"), more);
+	};
+	scene_leads_to("prefabs/crowd.prefab.desc", "prefab_desc", std::format(R"("children": [{}, {}])",
+		instance("00000000000000c1", R"(, "timeline_player_desc": { "__type": "timeline_player_desc", "clip": "res://anim/own.anim.desc" } })"),
+		instance("00000000000000c2", R"( }, "overrides": [{ "target": [], "component": "timeline_player_desc", "path": "/clip",
+			"value": "res://anim/chosen.anim.desc", "version": 1 }])")));
+	const gck::cook_report report = cook();
+	check_ok(report);
+	for (const char* name : { "res://models/robot.Idle.anim.desc", "res://models/robot.Run.anim.desc", "res://anim/own.anim.desc", "res://anim/chosen.anim.desc" }) {
+		BOOST_TEST(packed(report, name), name);
+	}
+	BOOST_TEST(!packed(report, "res://anim/unused.anim.desc"));
+}
+
 BOOST_AUTO_TEST_CASE(AFieldThatTakesAReferenceTakesNothingElse)
 {
 	for (const std::string_view source : { "fonts/a.ttf", "/fonts/a.ttf", "C:/fonts/a.ttf", "user://a.ttf", "edt://a.ttf" }) {
