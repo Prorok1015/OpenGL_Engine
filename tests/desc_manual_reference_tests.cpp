@@ -60,7 +60,8 @@ BOOST_AUTO_TEST_CASE(AnimationCollection_ClipsTakeAGuidAndAPath)
 {
 	scn::animation_collection_desc collection;
 	json::array clips;
-	for (const json::value& reference : json::parse(references()).as_array()) {
+	const json::value listed = json::parse(references());
+	for (const json::value& reference : listed.as_array()) {
 		clips.push_back(json::object{ { "name", "clip" }, { "timeline", reference } });
 	}
 	collection.deserialize(*descs, json::object{ { "clips", std::move(clips) } });
