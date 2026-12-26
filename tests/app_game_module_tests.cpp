@@ -570,7 +570,10 @@ BOOST_AUTO_TEST_CASE(the_settings_of_a_loaded_module_are_listed_in_the_registry_
 	loader.load(std::make_unique<settings_game_module>(), root);
 	BOOST_REQUIRE(g_module_volume.valid());
 	BOOST_TEST(registry.find("settings_game") == g_module_settings);
-	BOOST_TEST(g_module_settings->count() >= 1u);
+	// Its own, and those the engine declares for the sound once the module has registered (#1975).
+	BOOST_TEST(g_module_volume.id == 1u);
+	BOOST_TEST(g_module_settings->count() == 7u);
+	BOOST_TEST(gs::find_setting(*g_module_settings, "audio/master") > 1u);
 	BOOST_TEST((registry.modules() == std::vector<std::string>{ "settings_game" }));
 
 	loader.unload("settings_game", root);

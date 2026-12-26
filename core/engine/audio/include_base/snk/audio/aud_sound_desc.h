@@ -40,9 +40,17 @@ namespace aud
 
 namespace desc
 {
+	// Without a name the editor and the schema of the agents do not know the values.
+	template<>
+	struct enum_names<aud::category>
+	{
+		static constexpr std::string_view name = "sound_category";
+	};
+
 	template<>
 	struct enum_names<aud::sound_load>
 	{
+		static constexpr std::string_view name = "sound_load";
 		static constexpr std::array<std::pair<aud::sound_load, std::string_view>, 1> overrides{ { { aud::sound_load::automatic, "auto" } } };
 	};
 

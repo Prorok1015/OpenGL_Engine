@@ -4,8 +4,11 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/gui/gui_system.h>
 #include <snk/gui/gui_theme.h>
+#include <snk/gui/gui_ui_font.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <imgui.h>
+#include <format>
+#include <string>
 #include <utility>
 
 namespace edt
@@ -86,6 +89,22 @@ namespace edt
 		return true;
 	}
 
+	void game_view_panel::draw_sound_button()
+	{
+		if (!m_sound.is_muted || !m_sound.set_muted) return;
+		const bool muted = m_sound.is_muted();
+		const char* icon = muted ? gui::icon::sound_off : gui::icon::sound_on;
+		const char* text = muted ? "Sound off" : "Sound on";
+		ImGui::SameLine();
+		if (muted) ImGui::PushStyleColor(ImGuiCol_Text, colors().warning);
+		const std::string label = std::format("{}###game_sound", gui::ui_font_has_icons() ? icon : text);
+		if (ImGui::Button(label.c_str())) m_sound.set_muted(!muted);
+		if (muted) ImGui::PopStyleColor();
+		if (ImGui::IsItemHovered()) {
+			ImGui::SetTooltip("%s", muted ? "The game plays without sound. Click to hear it." : "Click to play the game without sound.");
+		}
+	}
+
 	void game_view_panel::on_render()
 	{
 		m_target.reset();
@@ -114,6 +133,7 @@ namespace edt
 			}
 			ImGui::EndCombo();
 		}
+		draw_sound_button();
 		ImGui::Separator();
 
 		const ImVec2 avail = ImGui::GetContentRegionAvail();

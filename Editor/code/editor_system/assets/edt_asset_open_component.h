@@ -77,6 +77,8 @@ namespace edt
 			// How many files use an asset (asset.usages); nullopt while it is not counted. Null: unknown. For what an agent is asked before
 			// `editor.save_to_asset`.
 			std::function<std::optional<std::size_t>(const res::tag&)> asset_users{};
+			// The window of a .wav or .ogg (#1976). Unset: a double click on one does nothing.
+			std::function<void(const res::tag&)> open_sound_file{};
 		};
 
 		explicit asset_open_component(ports from);
