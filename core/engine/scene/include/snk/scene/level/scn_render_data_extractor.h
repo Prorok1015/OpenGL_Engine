@@ -45,5 +45,6 @@ namespace scn {
 		std::unique_ptr<detail::own_targets> m_own_targets;
 		std::unique_ptr<detail::view_refresh> m_view_refresh;
 		std::unique_ptr<detail::mesh_culler> m_culler;
+		bool m_told_shadow_limit = false;
 	};
 }

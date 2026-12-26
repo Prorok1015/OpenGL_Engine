@@ -47,6 +47,7 @@
 #include <snk/scene/level/scn_mesh_culling.h>
 #include <snk/scene/level/scn_shadow_fit.h>
 #include <snk/common/ds/ds_intersect.hpp>
+#include <snk/config/cfg_variables.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -59,6 +60,9 @@
 #include <snk/common/mem_allocator.h>
 
 namespace {
+
+// Each camera with shadows draws the casters again into a map of its own.
+CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
     // Whether an object drawn later will have this material: one that did not load will not.
     bool is_loading(const res::res_handle<scn::material_desc>& material)
     {
@@ -663,6 +667,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     });
     packet_cameras.reserve(cameras);
 
+    std::size_t shadow_maps = 0;
+    const auto max_shadow_maps = static_cast<std::size_t>((std::max)(0, static_cast<int>(*cfg_max_shadow_maps)));
     const auto extract_world = [&](const scn::context_set& set, scn::world_context& w) {
         if (!w.extract() || is_idle_world(w)) return;
         auto& reg = w.state();
@@ -778,7 +784,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             };
             m_culler->set_view(packet.camera.projection_matrix * packet.camera.view_matrix);
             std::optional<detail::shadow_fit> fit;
-            if (casting) {
+            if (casting && shadow_maps >= max_shadow_maps) {
+                if (!std::exchange(m_told_shadow_limit, true)) {
+                    egLOG_WARN("scene", "more than {} cameras have shadows in one frame: the rest draw without them (render/max_shadow_maps)",
+                        max_shadow_maps);
+                }
+            } else if (casting) {
                 fit = detail::fit_shadow(packet.camera.view_matrix, packet.camera.projection_matrix, casting->direction, casting->distance);
             }
             // Open towards the light: what casts from anywhere between it and the covered part.
@@ -787,6 +798,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             if (fit) {
                 cast_volume = ds::frustum_from(fit->projection(fit->centre.z + fit->radius + 1.0e5f) * fit->view);
                 packet.shadow.emplace();
+                ++shadow_maps;
                 packet.shadow_draws.reserve(mesh_count);
             }
             const auto* holds = reg.ctx().find<scn::geometry_holds>();

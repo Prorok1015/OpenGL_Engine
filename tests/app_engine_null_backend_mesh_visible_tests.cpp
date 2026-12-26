@@ -3,6 +3,7 @@
 #include <snk/render/rnd_frame_context.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/scene/level/scn_world.h>
+#include <snk/config/cfg_variables.h>
 #include <snk/scene/scn_model.h>
 #include <functional>
 #include <vector>
@@ -138,6 +139,30 @@ BOOST_AUTO_TEST_CASE(ACastingLight_ListsTheCasters_AndAnyOtherListsNone)
 	BOOST_REQUIRE(casters.size() == 2u);
 	BOOST_TEST(casters[0] == 0u);
 	BOOST_TEST(casters[1] > 0u);
+}
+
+BOOST_AUTO_TEST_CASE(PastTheLimitOfMaps_ACameraDrawsWithoutShadows)
+{
+	load_quads_level();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const auto lit = mesh.reg->create();
+	auto& light = mesh.reg->emplace<scn::directional_light>(lit);
+	light.direction = { 0.f, -1.f, -1.f, 0.f };
+	light.cast_shadows = true;
+	cfg::set_variable("render/max_shadow_maps", "0");
+	std::size_t with_shadow = 1;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("shadow_maps", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		with_shadow = 0;
+		for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+			with_shadow += packet.shadow ? 1 : 0;
+		}
+	});
+	BOOST_REQUIRE(run_frames(1) == 1);
+	stages.remove_stage("shadow_maps");
+	cfg::clear_layer_value(cfg::value_layer::cli, "render/max_shadow_maps");
+	BOOST_TEST(with_shadow == 0u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
