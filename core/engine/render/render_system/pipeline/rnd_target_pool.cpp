@@ -10,7 +10,8 @@ namespace
 {
 	bool same_sampling(const rnd::render_targets::sampling& a, const rnd::render_targets::sampling& b)
 	{
-		return a.min == b.min && a.mag == b.mag && a.wrap == b.wrap;
+		return a.min == b.min && a.mag == b.mag && a.wrap == b.wrap && a.compare == b.compare
+			&& a.fixed_extent == b.fixed_extent;
 	}
 }
 
@@ -159,11 +160,14 @@ void rnd::target_pool::make(entry& e)
 	header.wrap = e.sampling.wrap;
 	header.min = e.sampling.min;
 	header.mag = e.sampling.mag;
+	header.depth_compare = e.sampling.compare;
+	header.fixed_extent = e.sampling.fixed_extent;
 	e.texture = m_textures.generate(e.tag, header);
 	// generate() gives what is already there under the tag: another pool on these textures uses the same names.
 	const driver::texture_header& made = m_textures.info(e.texture);
 	e.alive = m_textures.is_ready(e.texture) && made.data.format == e.format && made.usage == e.usage
-		&& made.data.extent.width == header.data.extent.width && made.data.extent.height == header.data.extent.height;
+		&& made.data.extent.width == header.data.extent.width && made.data.extent.height == header.data.extent.height
+		&& made.depth_compare == header.depth_compare && made.fixed_extent == header.fixed_extent;
 	e.last_written = never;
 }
 

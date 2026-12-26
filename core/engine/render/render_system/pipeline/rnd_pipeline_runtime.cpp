@@ -135,7 +135,9 @@ namespace rnd
 			}
 			if (sized && !out.backbuffer) {
 				const auto& extent = m_driver.info(sized).data.extent;
-				m_area = view_rect_in({ static_cast<int>(extent.width), static_cast<int>(extent.height) }, camera.viewport);
+				const glm::ivec2 size{ static_cast<int>(extent.width), static_cast<int>(extent.height) };
+				// A fixed target is drawn whole: the view's rectangle is one of its own targets.
+				m_area = has_fixed_attachment(targets) ? glm::ivec4{ 0, 0, size } : view_rect_in(size, camera.viewport);
 			}
 			if (clears) {
 				out.render_area = m_area;
@@ -169,6 +171,21 @@ namespace rnd
 	private:
 		using view_target = pipeline_runtime::view_target;
 
+		bool has_fixed_attachment(const pass_targets_desc& targets) const
+		{
+			const auto fixed = [this](std::string_view name) {
+				const auto* target = named_target(name);
+				return target && target->side > 0;
+			};
+			return (targets.depth && targets.depth->name && fixed(*targets.depth->name))
+				|| (targets.color && std::ranges::any_of(*targets.color, fixed, &pass_color_target_desc::name));
+		}
+
+		glm::ivec2 size_of(const pipeline_runtime::target& target) const
+		{
+			return target.side > 0 ? glm::ivec2{ target.side } : m_target_size;
+		}
+
 		view_target& state_of(const pipeline_runtime::target& target) const
 		{
 			return m_targets[static_cast<std::size_t>(&target - m_runtime.m_targets.data())];
@@ -187,10 +204,10 @@ namespace rnd
 			}
 			if (const res::tag* own = own_target_of(target.camera, m_packet.camera)) {
 				return op == pass_load_op::load ? m_context.find_texture(*own)
-					: m_context.ensure_render_target(*own, m_target_size, target.format, target.usage, target.sampling);
+					: m_context.ensure_render_target(*own, size_of(target), target.format, target.usage, target.sampling);
 			}
 			if (state.pooled == target_pool::none) {
-				state.pooled = m_pool.take({ .name = target.name, .format = target.format, .usage = target.usage, .size = m_target_size,
+				state.pooled = m_pool.take({ .name = target.name, .format = target.format, .usage = target.usage, .size = size_of(target),
 					.sampling = target.sampling, .output = &output(), .rect = m_packet.camera.viewport });
 			}
 			return state.pooled == target_pool::none ? driver::texture_handle{} : m_pool.texture(state.pooled);
@@ -281,9 +298,14 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 		t.name = name;
 		t.camera = desc.camera;
 		t.format = to_driver_format(desc.format);
-		t.usage = is_depth_target_format(desc.format) ? driver::texture_usage::depth_target
-			: driver::texture_usage::color_target | driver::texture_usage::sampled;
+		const bool read = desc.sampler.has_value() || std::ranges::any_of(m_pipeline.passes, [&name](const compiled_pipeline_pass& pass) {
+			return pass.pass.inputs && std::ranges::find(*pass.pass.inputs, name, &pass_input_desc::name) != pass.pass.inputs->end();
+		});
+		t.usage = !is_depth_target_format(desc.format) ? driver::texture_usage::color_target | driver::texture_usage::sampled
+			: read ? driver::texture_usage::depth_target | driver::texture_usage::sampled : driver::texture_usage::depth_target;
 		t.sampling = desc.sampler.value_or(pipeline_sampler_desc{}).to_sampling();
+		t.side = desc.size == pipeline_target_size_mode::fixed ? static_cast<int>(desc.resolution) : 0;
+		t.sampling.fixed_extent = t.side > 0;
 	}
 
 	m_view_targets.resize(m_targets.size());

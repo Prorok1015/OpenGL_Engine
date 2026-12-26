@@ -62,6 +62,14 @@ namespace
 		return params;
 	}
 
+	rnd::global_params light_params(const rnd::shadow_view_t& shadow, const rnd::camera_render_data_t& camera, int side)
+	{
+		rnd::global_params params = view_params(camera);
+		params.view = shadow.view;
+		params.projection = shadow.projection_on(static_cast<std::uint32_t>(side));
+		return params;
+	}
+
 	class draw_pass final : public rnd::pass_instance
 	{
 	public:
@@ -97,7 +105,10 @@ namespace
 			const rnd::render_packet_t& packet = view.packet();
 			rnd::render_context& context = view.renderer();
 			// The view's lights go to set 0 for a material's own shaders, also when the pass is left out; the sky reads none.
-			if (m_from_material && m_queue != rnd::pass_filter_queue::sky) {
+			const bool casts = m_queue == rnd::pass_filter_queue::shadow;
+			// Without a light that casts the pass does not run at all; with one it clears its map also when nothing casts.
+			if (casts && !packet.shadow) return;
+			if (m_from_material && m_queue != rnd::pass_filter_queue::sky && !casts) {
 				context.write_lights(packet.lights.to_gpu_params());
 			}
 			if (m_queue == rnd::pass_filter_queue::sky) {
@@ -114,13 +125,18 @@ namespace
 			state.polygon = m_polygon == rnd::pass_polygon_mode::camera ? rnd::scene_polygon(packet.camera)
 				: m_polygon == rnd::pass_polygon_mode::line ? rnd::driver::polygon_mode::LINE : rnd::driver::polygon_mode::FILL;
 			rnd::driver::set_target_formats(drv, state, pass);
-			const bool clips = m_queue != rnd::pass_filter_queue::sky
+			// The rects of clipped draws are pixels of the view: a target of its own size has none of them.
+			const auto fixed = [&drv](const rnd::driver::attachment_desc& attachment) {
+				return attachment.texture && drv.info(attachment.texture).fixed_extent;
+			};
+			const bool whole_target = std::ranges::any_of(pass.colors, fixed) || (pass.depth_stencil && fixed(*pass.depth_stencil));
+			const bool clips = m_queue != rnd::pass_filter_queue::sky && !casts && !whole_target
 				&& std::ranges::any_of(packet.per_draw, [](const rnd::per_draw_params& own) { return own.clipped != 0; });
 			state.scissor_test = clips;
 			state.set_layouts = m_queue == rnd::pass_filter_queue::sky ? context.layouts().skybox() : context.layouts().scene();
 			rnd::pass_pipelines pipelines(drv, context, state);
 
-			context.write_view(view_params(packet.camera));
+			context.write_view(casts ? light_params(*packet.shadow, packet.camera, view.render_area().z) : view_params(packet.camera));
 			context.bind_frame();
 			drv.set_viewport(view.render_area());
 
@@ -133,8 +149,15 @@ namespace
 		}
 
 	private:
+		// Where the object of the i-th draw of opaque_draws() lies in the frame's ring.
+		std::uint32_t opaque_object(const rnd::render_packet_t& packet, std::size_t i) const
+		{
+			return m_queue == rnd::pass_filter_queue::shadow ? packet.shadow_object(i) : packet.opaque_object(i);
+		}
+
 		std::span<const rnd::draw_call_t> opaque_draws(const rnd::render_packet_t& packet) const
 		{
+			if (m_queue == rnd::pass_filter_queue::shadow) return packet.shadow_draws;
 			const bool wanted = m_queue == rnd::pass_filter_queue::opaque || m_queue == rnd::pass_filter_queue::all;
 			return wanted ? std::span<const rnd::draw_call_t>(packet.opaque_draws) : std::span<const rnd::draw_call_t>{};
 		}
@@ -221,7 +244,7 @@ namespace
 				draw_sorted(packet, opaque, transparent, draw);
 				return;
 			}
-			for (std::size_t i = 0; i < opaque.size(); ++i) draw(opaque[i], packet.opaque_object(i), true);
+			for (std::size_t i = 0; i < opaque.size(); ++i) draw(opaque[i], opaque_object(packet, i), true);
 			for (std::size_t i = 0; i < transparent.size(); ++i) draw(transparent[i], packet.transparent_object(i), false);
 		}
 
@@ -252,7 +275,7 @@ namespace
 			std::pmr::vector<queued> draws(ds::frame_allocator());
 			draws.reserve(opaque.size() + transparent.size());
 			for (std::size_t i = 0; i < opaque.size(); ++i) {
-				draws.push_back({ order_of(opaque[i]), packet.opaque_object(i), &opaque[i], true });
+				draws.push_back({ order_of(opaque[i]), opaque_object(packet, i), &opaque[i], true });
 			}
 			for (std::size_t i = 0; i < transparent.size(); ++i) {
 				draws.push_back({ order_of(transparent[i]), packet.transparent_object(i), &transparent[i], false });

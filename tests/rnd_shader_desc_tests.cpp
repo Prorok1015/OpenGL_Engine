@@ -383,6 +383,25 @@ BOOST_AUTO_TEST_CASE(AnInlineProgramInAMaterial_RefusesTheLoad)
 	BOOST_TEST(refused->reason.find("inline shader_desc") != std::string::npos);
 }
 
+// #2047: what a parent promises of its vertex stage is no promise of another one.
+BOOST_AUTO_TEST_CASE(AVertexStageOfItsOwn_DoesNotInheritTheCullingOfItsParent)
+{
+	put("parent.shader.desc", R"({"__type":"shader_desc","vertex":"res://a.vert","fragment":"res://a.frag","culling":"bounds"})");
+	put("child.shader.desc", R"({"__type":"shader_desc","__parent":"memory://t/parent.shader.desc","fragment":"res://b.frag"})");
+	put("moved.shader.desc", R"({"__type":"shader_desc","__parent":"memory://t/parent.shader.desc","vertex":"res://wave.vert"})");
+	put("promised.shader.desc", R"({"__type":"shader_desc","__parent":"memory://t/parent.shader.desc","vertex":"res://c.vert",
+		"culling":"bounds"})");
+	const auto culling_of = [&](const char* name) {
+		const auto desc = load<rnd::shader_desc>(tag_of(name));
+		BOOST_REQUIRE(desc);
+		return desc->culling;
+	};
+	BOOST_TEST((culling_of("parent.shader.desc") == rnd::shader_culling::bounds));
+	BOOST_TEST((culling_of("child.shader.desc") == rnd::shader_culling::bounds));
+	BOOST_TEST((culling_of("moved.shader.desc") == rnd::shader_culling::none));
+	BOOST_TEST((culling_of("promised.shader.desc") == rnd::shader_culling::bounds));
+}
+
 // #1623: refused, not cut: a save would lose the rects past the samplers for good.
 BOOST_AUTO_TEST_CASE(MoreUvRectsThanSamplers_RefuseTheLoad_AlsoAParentsOverAShorterList)
 {

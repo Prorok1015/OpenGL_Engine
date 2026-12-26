@@ -4,9 +4,13 @@
 #include "shader/rnd_engine_material_compiler.h"
 #include <snk/resource/res_system.h>
 #include <snk/common/engine_assert.h>
+#include <snk/common/fs_paths.h>
+#include <snk/render/shader/rnd_shader_includes.h>
+#include <snk/resource/resources/res_resource_text.h>
 #include <snk/common/logger/engine_log.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <iterator>
 #include <format>
 #include <string>
@@ -15,6 +19,33 @@
 
 namespace
 {
+	// A stage file of one layer put over by another layer's: what a desc promised of the file it was written for is not
+	// known of this one. Layers of a pack cannot be told apart and count as one.
+	bool is_put_over(const res::resource_system& resources, const res::tag& file)
+	{
+		if (!file.is_valid() || file.protocol() != res::tag::default_protocol()) return false;
+		const std::filesystem::path relative = fs_paths::path_from_utf8(file.relative());
+		int found = 0;
+		for (const std::filesystem::path& layer : resources.get_resource_layers()) {
+			std::error_code ec;
+			if (std::filesystem::exists(layer / relative, ec)) ++found;
+		}
+		return found > 1;
+	}
+
+	bool is_stage_put_over(res::resource_system& resources, const res::tag& stage)
+	{
+		if (is_put_over(resources, stage)) return true;
+		if (!resources.exists(stage)) return false;
+		const res::res_handle<res::text_resource> text = resources.require_sync<res::text_resource>(stage);
+		if (!text.is_ready() || text.has_error()) return false;
+		std::string source = text.get()->str();
+		std::vector<res::tag> included;
+		rnd::expand_includes(source, stage, resources, &included);
+		return std::ranges::any_of(included, [&](const res::tag& file) { return is_put_over(resources, file); });
+	}
+
+
 	constexpr std::string_view k_load_code = "shader/load";
 
 	rnd::material_shader_state read_shader(const res::res_handle<rnd::shader_desc>& shader)
@@ -79,6 +110,30 @@ void rnd::material_instance_cache::invalidate_compiled() noexcept
 	++m_compiler_epoch;
 }
 
+bool rnd::material_instance_cache::moves_by_a_put_over_file(const shader_desc& desc)
+{
+	// One layer, or a pack with none: nothing is put over anything, and no source is read to say so.
+	if (m_resources->get_resource_layers().size() < 2) return false;
+	const auto put_over = [this](const res::tag& stage) {
+		if (!stage.is_valid() || stage.protocol() != res::tag::default_protocol()) return false;
+		const auto [found, added] = m_put_over_stages.try_emplace(stage, false);
+		if (added) found->second = is_stage_put_over(*m_resources, stage);
+		return found->second;
+	};
+	return put_over(desc.vertex) || put_over(desc.geometry);
+}
+
+void rnd::material_instance_cache::recheck_culling()
+{
+	if (!m_resources) return;
+	m_put_over_stages.clear();
+	for (const auto& entry : m_by_key) {
+		slot& s = m_slots[entry.second];
+		if (!s.engine_compiled || !s.compiled_shader || s.compiled_shader->culling != shader_culling::bounds) continue;
+		s.material->culled_by_bounds = !moves_by_a_put_over_file(*s.compiled_shader);
+	}
+}
+
 void rnd::material_instance_cache::begin_frame(material_compiler_interface* compiler)
 {
 	if (compiler != m_compiler) {
@@ -93,6 +148,8 @@ void rnd::material_instance_cache::begin_frame(material_compiler_interface* comp
 void rnd::material_instance_cache::release_instances()
 {
 	drop_instances([](const slot&) { return true; });
+	// The layers may be others after this.
+	m_put_over_stages.clear();
 }
 
 template<class Pred>
@@ -146,6 +203,9 @@ void rnd::material_instance_cache::compile(slot& s, const std::shared_ptr<materi
 	const material_shader_state shader = read_shader(s.shader);
 	// The compiler resolves the maps (texture_manager::require, which gives the id): the only place a material asks for a texture.
 	s.material = build_compiled_material(*m_compiler, m_variants, m_textures, desc, skinned, shader);
+	if (s.material->culled_by_bounds && m_resources && moves_by_a_put_over_file(*shader.desc)) {
+		s.material->culled_by_bounds = false;
+	}
 	s.texture_generations.clear();
 	for (const texture_id sampler : s.material->runtime.samplers) {
 		s.texture_generations.push_back(m_textures.generation_of(sampler));
