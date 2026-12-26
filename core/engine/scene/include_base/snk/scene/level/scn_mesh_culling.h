@@ -24,6 +24,9 @@ namespace scn::detail
 		// `view_projection` is any OpenGL clip matrix: a camera's, a light's. One that gives no frustum culls nothing.
 		void set_view(const glm::mat4& view_projection);
 		bool outside(const std::shared_ptr<rnd::geometry_desc>& geometry, const scn::mesh_view& range, const glm::mat4& world);
+		// The box of the range in the world; nothing when it has none.
+		std::optional<ds::aabb3> world_box(const std::shared_ptr<rnd::geometry_desc>& geometry, const scn::mesh_view& range,
+			const glm::mat4& world);
 
 		// The local box of the range; nothing when the geometry has no float3 "position" or the range names no vertex.
 		static std::optional<ds::aabb3> box_of(const rnd::geometry_desc& geometry, const scn::mesh_view& range);

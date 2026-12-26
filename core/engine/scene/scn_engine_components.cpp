@@ -37,7 +37,7 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(scene_anchor_component, (), ())
 	BOOST_DESCRIBE_STRUCT(world_root_component, (), ())
 	BOOST_DESCRIBE_STRUCT(spawned_root_component, (), ())
-	BOOST_DESCRIBE_STRUCT(directional_light, (), (direction, diffuse, ambient, specular))
+	BOOST_DESCRIBE_STRUCT(directional_light, (), (direction, diffuse, ambient, specular, cast_shadows, shadow_distance))
 	BOOST_DESCRIBE_STRUCT(mouse_controller_component, (), (movement_speed, rotating_speed, distance, rotation, position,
 		last_mouse_pos, is_moving, is_rotating, input_enabled))
 	BOOST_DESCRIBE_STRUCT(screen_anchor_component, (), (target, offset))

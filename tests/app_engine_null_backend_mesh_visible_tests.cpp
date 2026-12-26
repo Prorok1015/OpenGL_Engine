@@ -113,4 +113,31 @@ BOOST_AUTO_TEST_CASE(AMeshOutOfTheCamerasView_IsNotInTheRenderData)
 	BOOST_TEST(draws[2] == draws[0]);
 }
 
+// #2038: what casts is drawn into the shadow list, and nothing is while no light casts.
+BOOST_AUTO_TEST_CASE(ACastingLight_ListsTheCasters_AndAnyOtherListsNone)
+{
+	load_quads_level();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	std::vector<std::size_t> casters;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("shadow_casters", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		std::size_t count = 0;
+		for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+			count += packet.shadow_draws.size();
+		}
+		casters.push_back(count);
+	});
+	BOOST_REQUIRE(run_frames(1) == 1);
+	const auto lit = mesh.reg->create();
+	auto& light = mesh.reg->emplace<scn::directional_light>(lit);
+	light.direction = { 0.f, -1.f, -1.f, 0.f };
+	light.cast_shadows = true;
+	BOOST_REQUIRE(run_frames(1) == 1);
+	stages.remove_stage("shadow_casters");
+	BOOST_REQUIRE(casters.size() == 2u);
+	BOOST_TEST(casters[0] == 0u);
+	BOOST_TEST(casters[1] > 0u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -51,17 +51,25 @@ void scn::detail::mesh_culler::set_view(const glm::mat4& view_projection)
 bool scn::detail::mesh_culler::outside(const std::shared_ptr<rnd::geometry_desc>& geometry, const scn::mesh_view& range,
 	const glm::mat4& world)
 {
-	if (!m_usable || !geometry) return false;
+	if (!m_usable) return false;
+	const std::optional<ds::aabb3> box = world_box(geometry, range, world);
+	return box && ds::test_frustum(m_view, *box) == ds::frustum_test::outside;
+}
+
+std::optional<ds::aabb3> scn::detail::mesh_culler::world_box(const std::shared_ptr<rnd::geometry_desc>& geometry,
+	const scn::mesh_view& range, const glm::mat4& world)
+{
+	if (!geometry) return std::nullopt;
 	const key of{ geometry.get(), range.vx_begin, range.ind_begin, range.ind_end };
 	auto found = m_boxes.find(of);
 	if (found == m_boxes.end() || found->second.geometry.lock() != geometry) {
 		if (m_boxes.size() >= m_sweep_at) forget_the_gone();
 		found = m_boxes.insert_or_assign(of, entry{ geometry, box_of(*geometry, range) }).first;
 	}
-	if (!found->second.box) return false;
+	if (!found->second.box) return std::nullopt;
 	const ds::aabb3 box = ds::transformed(*found->second.box, world);
-	if (!std::isfinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z)) return false;
-	return ds::test_frustum(m_view, box) == ds::frustum_test::outside;
+	if (!std::isfinite(box.min.x + box.min.y + box.min.z + box.max.x + box.max.y + box.max.z)) return std::nullopt;
+	return box;
 }
 
 void scn::detail::mesh_culler::forget_the_gone()

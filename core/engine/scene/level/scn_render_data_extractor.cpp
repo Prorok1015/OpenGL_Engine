@@ -45,6 +45,8 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_geometry_holds.h>
 #include <snk/scene/level/scn_mesh_culling.h>
+#include <snk/scene/level/scn_shadow_fit.h>
+#include <snk/common/ds/ds_intersect.hpp>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -675,6 +677,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
         // Collect per-world lights
         rnd::scene_lights_t world_lights;
+        struct casting_light { glm::vec3 direction; float distance; };
+        std::optional<casting_light> casting;
         for (auto [l_ent, light] : reg.view<scn::directional_light>().each()) {
             rnd::scene_lights_t::directional_light_t dl;
             dl.direction = light.direction;
@@ -682,6 +686,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             dl.ambient   = light.ambient;
             dl.specular  = light.specular;
             world_lights.directional.push_back(dl);
+            if (light.cast_shadows && !casting) casting = casting_light{ glm::vec3(dl.direction), light.shadow_distance };
         }
 
         std::pmr::vector<rnd::debug_glyph_t> debug_glyphs(ds::frame_allocator());
@@ -772,6 +777,18 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 return it->second;
             };
             m_culler->set_view(packet.camera.projection_matrix * packet.camera.view_matrix);
+            std::optional<detail::shadow_fit> fit;
+            if (casting) {
+                fit = detail::fit_shadow(packet.camera.view_matrix, packet.camera.projection_matrix, casting->direction, casting->distance);
+            }
+            // Open towards the light: what casts from anywhere between it and the covered part.
+            ds::frustum cast_volume{};
+            float highest_caster = std::numeric_limits<float>::lowest();
+            if (fit) {
+                cast_volume = ds::frustum_from(fit->projection(fit->centre.z + fit->radius + 1.0e5f) * fit->view);
+                packet.shadow.emplace();
+                packet.shadow_draws.reserve(mesh_count);
+            }
             const auto* holds = reg.ctx().find<scn::geometry_holds>();
             for (auto&& [m_ent, name, mesh, geom, mat, m_trans] : meshes_view.each()) {
 
@@ -869,6 +886,16 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     mat.dirty = false;
                     material = &context.materials->get(dc.material);
                 }
+                if (fit && (queue == scn::pass_queue::OPAQUE || queue == scn::pass_queue::MIX)) {
+                    const auto* held = holds ? holds->find(m_ent) : nullptr;
+                    const auto box = held ? m_culler->world_box(held->get(), mesh.mesh, m_trans.world) : std::nullopt;
+                    if (!box || has_skinning || !material->culled_by_bounds || ds::test_frustum(cast_volume, *box) != ds::frustum_test::outside) {
+                        rnd::draw_call_t caster = dc;
+                        caster.variant = material->opaque;
+                        packet.shadow_draws.push_back(std::move(caster));
+                        if (box) highest_caster = (std::max)(highest_caster, ds::transformed(*box, fit->view).max.z);
+                    }
+                }
                 // A skeleton moves vertices out of the box of the bind pose.
                 if (material->culled_by_bounds && !has_skinning && holds) {
                     const auto* held = holds->find(m_ent);
@@ -897,6 +924,11 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                         packet.transparent_draws.push_back(std::move(dc));
                     }
                 }
+            }
+
+            if (fit) {
+                packet.shadow->view = fit->view;
+                packet.shadow->projection = fit->projection(highest_caster);
             }
 
             if (images != 0 && m_ui_images && context.textures) {
