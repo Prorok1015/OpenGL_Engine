@@ -85,7 +85,7 @@ namespace edt
 		};
 
 		bool take_version(std::uint64_t owner, preview& into, const std::vector<std::byte>& clip);
-		void apply(preview& shown, float time);
+		void apply(preview& shown, double time, bool clamp);
 		void count_unbound(preview& shown) const;
 		void end(preview& shown, std::string_view reason);
 		void erase(const res::tag& tag) const;

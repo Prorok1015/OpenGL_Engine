@@ -139,7 +139,8 @@ void edt::timeline_window_panel::draw_body()
 	const float panel_width = side ? em(18.0f) : 0.0f;
 	const float panel_height = side ? 0.0f : ImGui::GetFrameHeightWithSpacing() * 6.0f;
 	const ImVec2 size{ side ? available - panel_width - ImGui::GetStyle().ItemSpacing.x : 0.0f, side ? 0.0f : -panel_height };
-	if (ImGui::BeginChild("##timeline", size, ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar)) {
+	if (ImGui::BeginChild("##timeline", size, ImGuiChildFlags_Borders,
+			ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNavInputs)) {
 		const float names_width = std::min(em(14.0f), ImGui::GetContentRegionAvail().x * 0.45f);
 		const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x - names_width);
 		if (m_fit) {
@@ -153,7 +154,7 @@ void edt::timeline_window_panel::draw_body()
 	handle_keys(read_only);
 	follow_preview();
 	if (side) ImGui::SameLine();
-	if (ImGui::BeginChild("##key", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders)) draw_key_panel(read_only);
+	if (ImGui::BeginChild("##key", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNavInputs)) draw_key_panel(read_only);
 	ImGui::EndChild();
 }
 
@@ -279,7 +280,8 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 	m_lanes.clear();
 	m_marks.clear();
 	m_rows.clear();
-	if (ImGui::BeginChild("##rows", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollWithMouse)) {
+	if (ImGui::BeginChild("##rows", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None,
+			ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoNavInputs)) {
 		const scn::timeline_desc& clip = m_model.clip();
 		const float row = ImGui::GetFrameHeight();
 		const float radius = em(0.35f);

@@ -34,6 +34,7 @@
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_timeline_player_desc.h>
 #include <boost/json.hpp>
+#include <snk/common/eng_transform_3d.hpp>
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -405,6 +406,7 @@ BOOST_AUTO_TEST_CASE(ATimeEqualToTheDurationOfAOnceClip_HoldsItsEnd_AndNeverFini
 BOOST_AUTO_TEST_CASE(ATimePastALoopClip_HoldsItsEndPose_NotAWrappedOne)
 {
 	open_level();
+	use_clip(k_card, "marked.anim.desc");
 	BOOST_REQUIRE(preview_at(k_card, 3.5).ok);
 	frame();
 	frame();
@@ -446,6 +448,7 @@ BOOST_AUTO_TEST_CASE(ASecondPreviewAtAnotherTime_HoldsTheNewPose)
 BOOST_AUTO_TEST_CASE(AHeldPreview_SendsNoMarkerEvent)
 {
 	open_level();
+	use_clip(k_card, "marked.anim.desc");
 	for (const double time : { 0.0, 0.5, 0.75, 0.25, 1.0 }) {
 		BOOST_REQUIRE(preview_at(k_card, time).ok);
 		for (int i = 0; i < 3; ++i) {
@@ -783,6 +786,9 @@ BOOST_AUTO_TEST_CASE(TracksTheNodeHasNothingFor_AreCounted_AndTheOthersPlay)
 	BOOST_TEST(live.start(1, k_on_card, clip_bytes(8.0, missing), 0.5f) == "");
 	frame(0.0f);
 	BOOST_TEST(held_x(k_card) == 4.0f);
+	// Counted on the second tick, once the player is bound.
+	live.tick();
+	live.tick();
 	BOOST_TEST(live.status_of(1).unbound == 1u);
 }
 
@@ -843,6 +849,8 @@ BOOST_AUTO_TEST_CASE(ALargeClip_ReportsTheCostOfANewVersion)
 	edt::timeline_node_preview live(services, {});
 	BOOST_REQUIRE(live.start(1, k_on_card, bytes, 0.5f) == "");
 	frame(0.0f);
+	live.tick();
+	live.tick();
 	BOOST_TEST(live.status_of(1).unbound == 0u);
 	const auto before = std::chrono::steady_clock::now();
 	for (int i = 0; i < 10; ++i) {
@@ -890,10 +898,14 @@ BOOST_AUTO_TEST_CASE(TakingAGizmoHandle_EndsThePreviewBeforeTheDrag)
 {
 	open_level();
 	edt::timeline_node_preview live(services, {});
-	BOOST_REQUIRE(live.start(1, k_on_card, clip_bytes(8.0), 0.5f) == "");
+	BOOST_REQUIRE(live.start(1, k_on_card, clip_bytes(0.5), 0.5f) == "");
 	frame(0.0f);
-
 	const entt::entity card = entity(k_card);
+	// The transform phase writes the pose into local_transform, what the gizmo reads and commits.
+	ecs::event<scn::transform_updated> updated;
+	scn::finish_transforms(world(), updated);
+	BOOST_REQUIRE(world().get<scn::local_transform>(card).local[3].x == 0.25f);
+
 	const glm::mat4 identity(1.f);
 	glm::mat4 at = world().get<scn::local_transform>(card).local;
 	if (const auto* placed = world().try_get<scn::world_transform>(card)) at = placed->world;
@@ -921,6 +933,15 @@ BOOST_AUTO_TEST_CASE(TakingAGizmoHandle_EndsThePreviewBeforeTheDrag)
 	gizmo_frame();
 	BOOST_TEST(!world().get<scn::timeline_player>(card).preview);
 	BOOST_TEST(!world().all_of<scn::animated_trs>(card));
+	ImGui::GetIO().AddMouseButtonEvent(0, false);
+	gizmo_frame();
+
+	// What the viewport commits when the handle is let go.
+	const eng::transform3d held{ world().get<scn::local_transform>(card).local };
+	const std::uint64_t path[]{ k_card };
+	scene_ed.on_transform_committed(path, held.get_pos(), held.get_angles_degrees(), held.get_scale());
+	BOOST_REQUIRE(state.save().saved);
+	BOOST_TEST(state.world_descs[0].get_root().children[1].position.x == 0.0f);
 }
 
 BOOST_AUTO_TEST_CASE(APlayerOfTheLevelThatTookTheTemporaryOnesPlace_IsNotRemoved)
@@ -989,6 +1010,30 @@ BOOST_AUTO_TEST_CASE(AnAgentsPreviewOfAnotherClip_TakesTheNode)
 	BOOST_TEST(world().get<scn::timeline_player>(entity(k_card)).preview);
 }
 
+BOOST_AUTO_TEST_CASE(AnAgentsPreviewIsRefused_WhileAPersonHoldsAGesture)
+{
+	open_level();
+	bool held = true;
+	registrations.clear();
+	registrations = edt::register_scene_commands(commands, { documents, selection, services, [&held] { return held; } });
+	BOOST_TEST(preview(k_card, true).code == cmd::codes::busy);
+	held = false;
+	BOOST_TEST(preview(k_card, true).ok);
+}
+
+BOOST_AUTO_TEST_CASE(AnAgentsClipOnTheTemporaryPlayer_GoesOnWhenTheWindowStops)
+{
+	open_level();
+	edt::timeline_node_preview live(services, {});
+	BOOST_REQUIRE(live.start(1, k_on_crate, clip_bytes(8.0), 0.5f) == "");
+	BOOST_REQUIRE(preview_clip(k_crate, "res://marked.anim.desc").ok);
+	live.stop(1);
+	BOOST_REQUIRE(world().all_of<scn::timeline_player>(entity(k_crate)));
+	BOOST_TEST(world().get<scn::timeline_player>(entity(k_crate)).preview);
+	BOOST_REQUIRE(preview(k_crate, false).ok);
+	BOOST_TEST(!world().all_of<scn::timeline_player>(entity(k_crate)));
+}
+
 BOOST_AUTO_TEST_CASE(ANodeThatIsGone_EndsItsPreview_AndASaveRightAfterStopIsTheLevel)
 {
 	open_level();
@@ -996,6 +1041,9 @@ BOOST_AUTO_TEST_CASE(ANodeThatIsGone_EndsItsPreview_AndASaveRightAfterStopIsTheL
 	edt::timeline_node_preview live(services, {});
 	BOOST_REQUIRE(live.start(1, k_on_card, clip_bytes(8.0), 0.5f) == "");
 	frame(0.0f);
+	ecs::event<scn::transform_updated> updated;
+	scn::finish_transforms(world(), updated);
+	BOOST_REQUIRE(world().get<scn::local_transform>(entity(k_card)).local[3].x == 4.0f);
 	live.stop(1);
 	BOOST_TEST(save_again() == before);
 

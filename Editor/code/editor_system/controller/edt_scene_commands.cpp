@@ -1274,6 +1274,10 @@ namespace {
 		if (scene.edits_locked()) {
 			return failure(cmd::codes::busy, "the scene is playing: timeline.preview works in Edit only, stop play first");
 		}
+		// A pose put under a drag in progress would be written into the level when it is let go.
+		if (call.from.kind == cmd::origin_kind::agent && ctx.sources.gesture_active && ctx.sources.gesture_active()) {
+			return failure(cmd::codes::busy, "a person is in the middle of an edit; call again when it ends");
+		}
 		edt::scene_ref::location<const prefab_node> at;
 		cmd::result error;
 		if (!edt::scene_ref::locate(std::as_const(scene), args.at("ref"), at, error)) return error;

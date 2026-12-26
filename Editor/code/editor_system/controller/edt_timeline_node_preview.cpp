@@ -86,7 +86,7 @@ bool edt::timeline_node_preview::take_version(std::uint64_t owner, preview& into
 	return true;
 }
 
-void edt::timeline_node_preview::apply(preview& shown, float time)
+void edt::timeline_node_preview::apply(preview& shown, double time, bool clamp)
 {
 	const live_node node = find_node(m_services, shown.node);
 	if (!node.registry) return;
@@ -95,9 +95,10 @@ void edt::timeline_node_preview::apply(preview& shown, float time)
 		reg.emplace<scn::timeline_player>(node.entity);
 		reg.emplace_or_replace<preview_temporary_player>(node.entity);
 	}
-	if (const std::shared_ptr<scn::timeline_desc> clip = shown.held.get()) {
+	// A version published goes on from the player's own clock: wrapped, a ping-pong on its way back would turn round.
+	if (const std::shared_ptr<scn::timeline_desc> clip = shown.held.get(); clip && clamp) {
 		const auto wrap = scn::wrap_of(reg.get<scn::timeline_player>(node.entity).wrap, clip->wrap);
-		time = static_cast<float>(held_time(wrap, clip->duration, time));
+		time = held_time(wrap, clip->duration, time);
 	}
 	reg.patch<scn::timeline_player>(node.entity, [&](scn::timeline_player& player) {
 		player.preview = true;
@@ -130,7 +131,7 @@ std::string edt::timeline_node_preview::start(std::uint64_t owner, const target&
 	}
 	made.active = true;
 	preview& placed = m_previews[owner] = std::move(made);
-	apply(placed, time);
+	apply(placed, time, true);
 	return {};
 }
 
@@ -150,9 +151,10 @@ void edt::timeline_node_preview::publish(std::uint64_t owner, const std::vector<
 	const auto found = m_previews.find(owner);
 	if (found == m_previews.end() || !found->second.active) return;
 	preview& shown = found->second;
-	if (!shown_player(find_node(m_services, shown.node), shown.clip)) return;
-	const float time = status_of(owner).time;
-	if (take_version(owner, shown, clip)) apply(shown, time);
+	const scn::timeline_player* player = shown_player(find_node(m_services, shown.node), shown.clip);
+	if (!player) return;
+	const double time = player->time;
+	if (take_version(owner, shown, clip)) apply(shown, time, false);
 }
 
 void edt::timeline_node_preview::seek(std::uint64_t owner, float time)
@@ -195,8 +197,9 @@ void edt::timeline_node_preview::end(preview& shown, std::string_view reason)
 	if (const live_node node = find_node(m_services, shown.node); node.registry) {
 		entt::registry& reg = *node.registry;
 		if (const auto* player = reg.try_get<scn::timeline_player>(node.entity)) {
-			// Another preview (an agent's) may have taken a player of the level since: that one is left alone.
-			if (player->clip == shown.clip || !player->preview || reg.all_of<preview_temporary_player>(node.entity)) {
+			// Another preview (an agent's) may have taken the player since: it is left alone, a temporary one with its
+			// mark, so whoever ends that preview removes it.
+			if (player->clip == shown.clip || !player->preview) {
 				reg.patch<scn::timeline_player>(node.entity, [&](scn::timeline_player& held) {
 					held.preview = false;
 					put_own_clip_back(reg, node.entity, held);
