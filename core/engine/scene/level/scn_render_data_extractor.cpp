@@ -43,7 +43,12 @@
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_geometry_holds.h>
 #include <snk/scene/scn_light_direction.h>
+#include <snk/scene/level/scn_mesh_culling.h>
+#include <snk/scene/level/scn_shadow_fit.h>
+#include <snk/common/ds/ds_intersect.hpp>
+#include <snk/config/cfg_variables.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
@@ -57,6 +62,9 @@
 #include <snk/common/mem_allocator.h>
 
 namespace {
+
+// Each camera with shadows draws the casters again into a map of its own.
+CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
     // Whether an object drawn later will have this material: one that did not load will not.
     bool is_loading(const res::res_handle<scn::material_desc>& material)
     {
@@ -257,6 +265,72 @@ namespace {
                 }
             }
         });
+    }
+
+    bool draws_shadows(const rnd::frame_context& context, const res::tag& pipeline)
+    {
+        const rnd::compiled_pipeline* built = context.built_pipeline ? context.built_pipeline(pipeline) : nullptr;
+        return built && std::ranges::any_of(built->passes, [](const rnd::compiled_pipeline_pass& pass) {
+            return pass.enabled && pass.pass.filter && pass.pass.filter->queue == rnd::pass_filter_queue::shadow;
+        });
+    }
+
+    struct shadowed_camera
+    {
+        std::size_t packet;
+        scn::world_context* world;
+        entt::entity camera;
+        bool on_request;
+        bool of_window;
+    };
+
+    // In a registry's ctx: the cameras drawn on request that were past the limit and still keep a picture without shadows.
+    struct left_without_shadows
+    {
+        std::vector<entt::entity> cameras;
+    };
+
+    // Whether a camera was left without its map.
+    bool limit_shadow_maps(scn::context_manager& contexts, std::pmr::vector<rnd::render_packet_t>& packets,
+        std::pmr::vector<shadowed_camera>& shadowed, std::size_t max_maps)
+    {
+        std::ranges::stable_partition(shadowed, &shadowed_camera::of_window);
+        for (std::size_t i = 0; i < shadowed.size(); ++i) {
+            const shadowed_camera& each = shadowed[i];
+            auto& reg = each.world->state();
+            if (i < max_maps) {
+                if (auto* left = reg.ctx().find<left_without_shadows>()) std::erase(left->cameras, each.camera);
+                continue;
+            }
+            packets[each.packet].shadow.reset();
+            packets[each.packet].shadow_draws.clear();
+            if (each.on_request) {
+                auto& left = reg.ctx().emplace<left_without_shadows>().cameras;
+                if (std::ranges::find(left, each.camera) == left.end()) left.push_back(each.camera);
+            }
+        }
+
+        // Woken only while the cameras drawn every frame leave a map: else such a camera would draw every frame and get none.
+        // Those woken past the free maps are listed again and woken next frame, when the ones before them have theirs.
+        const auto every_frame = static_cast<std::size_t>(std::ranges::count(shadowed, false, &shadowed_camera::on_request));
+        std::size_t waiting = 0;
+        contexts.for_each([&](scn::world_context& world) {
+            auto& reg = world.state();
+            if (auto* left = reg.ctx().find<left_without_shadows>()) {
+                std::erase_if(left->cameras, [&](entt::entity camera) { return !reg.valid(camera) || !reg.all_of<scn::camera_pipeline>(camera); });
+                waiting += left->cameras.size();
+            }
+        });
+        if (waiting != 0 && every_frame < max_maps) {
+            contexts.for_each([](scn::world_context& world) {
+                auto& reg = world.state();
+                if (auto* left = reg.ctx().find<left_without_shadows>()) {
+                    for (const entt::entity camera : left->cameras) reg.get<scn::camera_pipeline>(camera).redraw = true;
+                    left->cameras.clear();
+                }
+            });
+        }
+        return shadowed.size() > max_maps;
     }
 
     bool draws_by_hierarchy(const rnd::frame_context& context, const res::tag& pipeline)
@@ -624,10 +698,11 @@ struct scn::render_data_extractor::ui_image_files
     rnd::engine_material premultiplied;
 };
 
-scn::render_data_extractor::render_data_extractor(context_manager& contexts, rnd::text_services* text, res::resource_system* resources)
+scn::render_data_extractor::render_data_extractor(context_manager& contexts, rnd::text_services* text, res::resource_system* resources, ds::task_system* tasks)
     : m_contexts(contexts)
     , m_text(text)
     , m_resources(resources)
+    , m_tasks(tasks)
     , m_own_targets(std::make_unique<detail::own_targets>())
 {}
 
@@ -667,6 +742,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             *m_display_shaders, view_rows);
     }
     if (!m_view_refresh) m_view_refresh = std::make_unique<detail::view_refresh>();
+    if (!m_culler) m_culler = std::make_unique<detail::mesh_culler>(m_tasks);
     m_view_refresh->begin_frame(texture_views, shown_textures, *m_own_targets, m_text ? m_text->font_changes() : 0, context);
     // A world all of whose cameras keep their last picture.
     const auto is_idle_world = [&](scn::world_context& w) {
@@ -687,6 +763,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     });
     packet_cameras.reserve(cameras);
 
+    std::pmr::vector<shadowed_camera> shadowed(ds::frame_allocator());
+    shadowed.reserve(cameras);
     const auto extract_world = [&](const scn::context_set& set, scn::world_context& w) {
         if (!w.extract() || is_idle_world(w)) return;
         auto& reg = w.state();
@@ -703,6 +781,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
         // Collect per-world lights
         rnd::scene_lights_t world_lights;
+        struct casting_light { glm::vec3 direction; float distance; };
+        std::optional<casting_light> casting;
         for (auto [l_ent, light] : reg.view<scn::directional_light>().each()) {
             rnd::scene_lights_t::directional_light_t dl;
             const auto* node = reg.try_get<scn::world_transform>(l_ent);
@@ -711,6 +791,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             dl.ambient   = light.ambient;
             dl.specular  = light.specular;
             world_lights.directional.push_back(dl);
+            if (light.cast_shadows && !casting) casting = casting_light{ glm::vec3(dl.direction), light.shadow_distance };
         }
 
         std::pmr::vector<rnd::debug_glyph_t> debug_glyphs(ds::frame_allocator());
@@ -800,6 +881,24 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 }
                 return it->second;
             };
+            m_culler->set_view(packet.camera.projection_matrix * packet.camera.view_matrix);
+            std::optional<detail::shadow_fit> fit;
+            if (casting && draws_shadows(context, packet.camera.pipeline)) {
+                fit = detail::fit_shadow(packet.camera.view_matrix, packet.camera.projection_matrix, casting->direction, casting->distance);
+            }
+            // Open towards the light: what casts from anywhere between it and the covered part.
+            ds::frustum cast_volume{};
+            float highest_caster = std::numeric_limits<float>::lowest();
+            if (fit) {
+                cast_volume = ds::frustum_from(fit->projection(fit->centre.z + fit->radius + 1.0e5f) * fit->view);
+                packet.shadow.emplace();
+                const bool of_window = packet.window_camera || rnd::targets_backbuffer(cam.color_targets);
+                // The camera of a window is drawn every frame whatever it asks, as view_refresh has it.
+                const bool on_request = !of_window && view && view->refresh == scn::camera_refresh::on_request;
+                shadowed.push_back({ packets.size(), &w, ent, on_request, of_window });
+                packet.shadow_draws.reserve(mesh_count);
+            }
+            const auto* holds = reg.ctx().find<scn::geometry_holds>();
             for (auto&& [m_ent, name, mesh, geom, mat, m_trans] : meshes_view.each()) {
 
                 const auto own_layers = layers.contains(m_ent) ? layers.get<scn::spatial_layers>(m_ent) : scn::spatial_layers{};
@@ -840,14 +939,6 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     if (places) dc.hierarchy_order = places->order(m_ent, rnd::hierarchy_place::mesh);
                     dc.layers = *visible;
                 }
-                if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0) {
-                    rnd::object_params params;
-                    params.mask = own->mask;
-                    std::copy(std::begin(own->values), std::end(own->values), std::begin(params.values));
-                    dc.params.index = static_cast<uint32_t>(packet.params.size());
-                    packet.params.push_back(params);
-                }
-
                 const auto queue = mlt.queue;
 
                 // Resolve skinning before asking for the instance: the compiler bakes USE_ANIMATION from
@@ -896,6 +987,41 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     mat.dirty = false;
                     material = &context.materials->get(dc.material);
                 }
+                const auto* held = holds ? holds->find(m_ent) : nullptr;
+                // A geom_tag written without a patch is drawn at once; the hold still has the old geometry.
+                if (held && held->get_tag() != geom.geom_tag) held = nullptr;
+
+                bool casts = fit && (queue == scn::pass_queue::OPAQUE || queue == scn::pass_queue::MIX);
+                if (casts) {
+                    const auto box = held ? m_culler->world_box(held->get(), mesh.mesh, m_trans.world) : std::nullopt;
+                    // Without a box that holds its vertices a caster may stand anywhere: the near plane is pulled all the way.
+                    const bool bounded = box && !has_skinning && material->culled_by_bounds;
+                    casts = !bounded || ds::test_frustum(cast_volume, *box) != ds::frustum_test::outside;
+                    if (casts) {
+                        highest_caster = (std::max)(highest_caster,
+                            bounded ? ds::transformed(*box, fit->view).max.z : (std::numeric_limits<float>::max)());
+                    }
+                }
+                // A skeleton moves vertices out of the box of the bind pose.
+                const bool seen = !material->culled_by_bounds || has_skinning || !held
+                    || !m_culler->outside(held->get(), mesh.mesh, m_trans.world);
+                if (!seen && !casts) continue;
+
+                if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0) {
+                    rnd::object_params params;
+                    params.mask = own->mask;
+                    std::copy(std::begin(own->values), std::end(own->values), std::begin(params.values));
+                    dc.params.index = static_cast<uint32_t>(packet.params.size());
+                    packet.params.push_back(params);
+                }
+                if (casts) {
+                    rnd::draw_call_t caster = dc;
+                    caster.variant = material->opaque;
+                    caster.sort_key = rnd::make_sort_key(rnd::draw_pass::opaque, caster.variant.value, caster.material.index, 0.0f);
+                    packet.shadow_draws.push_back(std::move(caster));
+                }
+                if (!seen) continue;
+
                 // Distance along the view axis: the transparent order, and the tie-break among equal opaque draws.
                 const glm::vec4 view_pos = packet.camera.view_matrix * glm::vec4(glm::vec3(m_trans.world[3]), 1.0f);
                 const float view_depth = -view_pos.z;
@@ -919,6 +1045,14 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                         packet.transparent_draws.push_back(std::move(dc));
                     }
                 }
+            }
+
+            if (fit) {
+                rnd::sort_draws(packet.shadow_draws);
+                // A view drawn on request keeps its picture: not one whose shadows may still change.
+                waits = waits || m_culler->waited();
+                packet.shadow->view = fit->view;
+                packet.shadow->projection = fit->projection(highest_caster);
             }
 
             if (images != 0 && m_ui_images && context.textures) {
@@ -993,6 +1127,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     m_contexts.for_each_set([&](scn::context_set& set) {
         set.for_each([&](scn::world_context& w) { extract_world(set, w); });
     });
+
+    const auto max_shadow_maps = static_cast<std::size_t>((std::max)(0, static_cast<int>(*cfg_max_shadow_maps)));
+    if (limit_shadow_maps(m_contexts, packets, shadowed, max_shadow_maps) && !std::exchange(m_told_shadow_limit, true)) {
+        egLOG_WARN("scene", "more than {} cameras have shadows in one frame: the rest draw without them (render/max_shadow_maps)",
+            max_shadow_maps);
+    }
 
     // In render order already here: render_frame sorts too, for packets that come from elsewhere, and then moves none.
     rnd::sort_packets_by_priority(packets);

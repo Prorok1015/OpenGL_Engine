@@ -95,8 +95,12 @@ namespace rnd
 	enum class pipeline_target_size_mode : std::uint8_t
 	{
 		view,
+		// A square of `resolution` pixels whatever the view is: a shadow map.
+		fixed,
 	};
-	BOOST_DESCRIBE_ENUM(pipeline_target_size_mode, view)
+	BOOST_DESCRIBE_ENUM(pipeline_target_size_mode, view, fixed)
+
+	inline constexpr std::uint32_t k_max_target_resolution = 8192;
 
 	enum class pipeline_camera_target_slot : std::uint8_t
 	{
@@ -142,16 +146,17 @@ namespace rnd
 	{
 		pipeline_sampler_filter filter = pipeline_sampler_filter::nearest;
 		pipeline_sampler_wrap wrap = pipeline_sampler_wrap::clamp_to_edge;
+		bool compare = false;
 
 		constexpr render_targets::sampling to_sampling() const noexcept
 		{
 			const auto flt = to_driver_filtering(filter);
-			return { .min = flt, .mag = flt, .wrap = to_driver_wrapping(wrap) };
+			return { .min = flt, .mag = flt, .wrap = to_driver_wrapping(wrap), .compare = compare };
 		}
 
 		bool operator==(const pipeline_sampler_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pipeline_sampler_desc, (), (filter, wrap))
+	BOOST_DESCRIBE_STRUCT(pipeline_sampler_desc, (), (filter, wrap, compare))
 
 	struct pipeline_target_desc
 	{
@@ -159,10 +164,11 @@ namespace rnd
 		pipeline_target_size_mode size = pipeline_target_size_mode::view;
 		std::optional<pipeline_camera_target_slot> camera;
 		std::optional<pipeline_sampler_desc> sampler;
+		std::uint32_t resolution = 0;
 
 		bool operator==(const pipeline_target_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pipeline_target_desc, (), (format, size, camera, sampler))
+	BOOST_DESCRIBE_STRUCT(pipeline_target_desc, (), (format, size, camera, sampler, resolution))
 
 	struct pass_view_condition_desc
 	{
@@ -332,14 +338,16 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<rnd::pipeline_sampler_desc> = attrs(
 		f("filter").tooltip("Texture filter when sampled: nearest or linear"),
-		f("wrap").tooltip("Texture address wrap mode: clamp_to_edge, clamp_to_border or repeat"));
+		f("wrap").tooltip("Texture address wrap mode: clamp_to_edge, clamp_to_border or repeat"),
+		f("compare").write_if_not_default().tooltip("Depth formats only: a comparing sampler (sampler2DShadow)"));
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pipeline_target_desc> = attrs(
 		f("format").tooltip("Render target pixel format"),
-		f("size").tooltip("Target extent policy: 'view' in Step 1"),
+		f("size").tooltip("Target extent policy: view, or fixed with a resolution"),
 		f("camera").tooltip("Optional camera_component target override slot (Step 1 compatibility)"),
-		f("sampler").ref("pipeline_sampler_desc").tooltip("Sampling parameters when read as a pass input"));
+		f("sampler").ref("pipeline_sampler_desc").tooltip("Sampling parameters when read as a pass input"),
+		f("resolution").write_if_not_default().tooltip("The side of a fixed target in pixels"));
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_view_condition_desc> = attrs(
