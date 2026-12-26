@@ -174,6 +174,13 @@ struct preview_fixture : test_util::scene_env
 		attach();
 	}
 
+	// What "+ Track" offers is read from the game layer's catalog; before open_level, whose worlds are the layer's.
+	void use_game_layer()
+	{
+		scn::register_engine_components(mgr->catalog());
+		mgr->set_game_layer(&mgr->create_layer());
+	}
+
 	void attach()
 	{
 		scn::attach_timeline_services(world(), { &*catalog, rs.get(), descs.get(), nullptr });
@@ -1165,6 +1172,7 @@ BOOST_AUTO_TEST_CASE(TheWindow_PublishesAtMostSoOftenDuringADrag_AndSpaceToggles
 // What "+ Track" offers is what a bind takes (#1991).
 BOOST_AUTO_TEST_CASE(EveryOfferedFieldOfANode_BindsAsATrack_AndATakenOneIsRefused)
 {
+	use_game_layer();
 	open_level();
 	scn::timeline_desc empty;
 	const auto nodes = edt::timeline_targets(services, "w0", { k_card }, empty);
@@ -1209,6 +1217,7 @@ BOOST_AUTO_TEST_CASE(EveryOfferedFieldOfANode_BindsAsATrack_AndATakenOneIsRefuse
 BOOST_AUTO_TEST_CASE(AColourTrackOfAMaterial_StartsFromWhatIsDrawnNow)
 {
 	std::ofstream(content / "red.desc", std::ios::binary) << R"({"__type":"material_desc","__version":2,"uniforms":{"albedo":[1,0,0,1]}})";
+	use_game_layer();
 	open_level();
 	const auto red = rs->require_sync<scn::material_desc>(res::tag::make("red.desc"));
 	BOOST_REQUIRE(red.is_ready());
@@ -1235,6 +1244,7 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 		"fragment":"res://shaders/scene.frag","parameters":[{"name":"emissive","type":"color","default":[0.5,0,0,1]}]})";
 	std::ofstream(content / "textured.desc", std::ios::binary) << R"({"__type":"material_desc","__version":2,"shader":"res://glow.shader.desc",
 		"defines":["USE_TXM_AS_DIFFUSE"],"uniforms":{"albedo":[1,0,0,1],"emissive":[0,1,0],"shininess":8}})";
+	use_game_layer();
 	open_level();
 	desc::schema_registry resolve;
 	const auto binding = desc::bind_runtime(desc::parse_type_schema(json::parse(R"json({
@@ -1370,6 +1380,7 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 
 BOOST_AUTO_TEST_CASE(TheOffer_IsOfTheObjectThatPlays_AndRefusedInPlayAndUnderAnotherPreview)
 {
+	use_game_layer();
 	open_level(true, false, R"({"__id":"00000000000000b1","name":""})");
 	bool playing = false;
 	edt::timeline_node_preview live(services, [&playing] { return playing; });
@@ -1403,6 +1414,7 @@ BOOST_AUTO_TEST_CASE(TheOffer_IsOfTheObjectThatPlays_AndRefusedInPlayAndUnderAno
 BOOST_AUTO_TEST_CASE(TheInspectorsAnimateItem_AddsTheTrack_UnlessTheClipIsReadOnly)
 {
 	std::ofstream(content / "child.anim.desc", std::ios::binary) << R"({"__type":"timeline_desc","__parent":"res://flip.anim.desc"})";
+	use_game_layer();
 	open_level();
 	edt::desc_file_layout layout;
 	layout.top_layer = [this] { return content; };
