@@ -860,8 +860,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             if (fit) {
                 cast_volume = ds::frustum_from(fit->projection(fit->centre.z + fit->radius + 1.0e5f) * fit->view);
                 packet.shadow.emplace();
-                shadowed.push_back({ packets.size(), &w, ent, view && view->refresh != scn::camera_refresh::every_frame,
-                    packet.window_camera || rnd::targets_backbuffer(cam.color_targets) });
+                const bool of_window = packet.window_camera || rnd::targets_backbuffer(cam.color_targets);
+                // The camera of a window is drawn every frame whatever it asks, as view_refresh has it.
+                const bool on_request = !of_window && view && view->refresh == scn::camera_refresh::on_request;
+                shadowed.push_back({ packets.size(), &w, ent, on_request, of_window });
                 packet.shadow_draws.reserve(mesh_count);
             }
             const auto* holds = reg.ctx().find<scn::geometry_holds>();

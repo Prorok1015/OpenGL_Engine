@@ -58,7 +58,8 @@ struct mesh_visible_fixture : test_util::null_engine_fixture
 			R"("shadow":{"format":"D32F","size":"fixed","resolution":64,"sampler":{"filter":"linear","compare":true}}},"passes":[)"
 			R"({"name":"map","__parent":"engine://passes/depth_prepass.pass.desc","filter":{"queue":"shadow"},)"
 			R"("targets":{"depth":{"name":"shadow","load":"clear"}}},)"
-			R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","when":{"view":{"target_is_texture":false}}}]})";
+			R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","when":{"view":{"target_is_texture":false}}},)"
+			R"({"name":"texture","__parent":"engine://passes/opaque_texture.pass.desc","when":{"view":{"target_is_texture":true}}}]})";
 		const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
 		BOOST_REQUIRE(storage.require<res::resource_system>().store(tag, { bytes, bytes + text.size() }));
 		storage.require<rnd::render_system>().set_default_pipeline(tag);
@@ -200,11 +201,17 @@ BOOST_AUTO_TEST_CASE(ACameraOnRequestPastTheLimit_WaitsForAMap_WithoutDrawingEve
 	auto& light = mesh.reg->emplace<scn::directional_light>(lit);
 	light.direction = { 0.f, -1.f, -1.f, 0.f };
 	light.cast_shadows = true;
+	// Only a camera that draws into a texture waits for a request: that of a window is drawn every frame.
 	for (const entt::entity camera : mesh.reg->view<scn::camera_component>()) {
+		auto& component = mesh.reg->get<scn::camera_component>(camera);
+		component.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, 64, 64 } };
+		component.color_targets.clear();
+		component.color_targets.push_back(res::tag{ res::tag::memory, "casters/colour" });
+		component.depth_target = res::tag{ res::tag::memory, "casters/depth" };
 		mesh.reg->get_or_emplace<scn::camera_pipeline>(camera).refresh = scn::camera_refresh::on_request;
 	}
 	cfg::set_variable("render/max_shadow_maps", "0");
-	BOOST_REQUIRE(run_frames(3) == 3);
+	BOOST_REQUIRE(run_frames(12) == 12);
 
 	std::size_t drawn = 0;
 	std::size_t with_shadow = 0;
