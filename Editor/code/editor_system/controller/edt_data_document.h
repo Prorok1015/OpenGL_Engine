@@ -208,12 +208,17 @@ namespace edt
 		// of the fields, and a reset or an unset the person asks for goes into the same edit (one record of the history). An edit
 		// still pending when a reset is asked for is recorded first, so the reset is a record of its own.
 		bool edit_marked(const std::function<bool(boost::json::value& shown, const schema_ui::field_origin& origin)>& draw);
-		// Puts a snapshot of `own` back (the history's undo and redo); the document is dirty when it differs from the saved
-		// one. False, and nothing changed, for a snapshot of another __type or __parent: what the document inherits would
+		// Puts a state of `own` back (the history's undo and redo); the document is dirty when it differs from the saved
+		// one. False, and nothing changed, for an `own` of another __type or __parent: what the document inherits would
 		// not follow it.
 		bool restore_own(boost::json::object own);
 
-		// Undo history (S56-5): the snapshots of `own` before and after each edit, one record per edit of the person. An edit
+		// For the history's changes: the state their patches apply to, and `own` becoming what a change reached (throws
+		// when restore_own refuses it).
+		const boost::json::object& history_state() const { return m_history_state; }
+		void put_history_state(boost::json::object state);
+
+		// Undo history (S56-5): what each edit changed of `own`, one record per edit of the person. An edit
 		// is applied at once, and recorded when the window says no widget is active any more (commit_pending), so dragging
 		// a value is one record. next_undo_entry/undo/redo, save, a reload and the loss of the window's focus all commit what
 		// is pending first: an edit in the middle of a drag is neither lost nor folded into the next one. A load of the file
@@ -229,12 +234,17 @@ namespace edt
 		// `own` differs from the last record (an edit the history has not taken yet).
 		bool has_pending_edit() const;
 		const document_history& history() const { return m_history; }
+		// Why the last undo or redo could not be applied; empty: it could.
+		const std::string& history_problem() const { return m_history_problem; }
 
 	private:
 		friend struct data_document_test_access;
 
 		// Records the step from `before` to `after` (what commit_pending does with the pending edit).
-		void record_change(const boost::json::object& before, const boost::json::object& after, std::string label = {});
+		void record_change(const boost::json::object& before, const boost::json::object& after, std::string label = {},
+			const cmd::origin& origin = cmd::origin::ui());
+
+		void report_refused(std::string_view step);
 
 		struct loaded
 		{
@@ -287,6 +297,9 @@ namespace edt
 		boost::json::object m_saved_own;
 		// `own` as of the last history record (or the load): what the next record's `before` is.
 		boost::json::object m_committed_own;
+		// `own` as the history's records left it: what their patches apply to. A save does not change it.
+		boost::json::object m_history_state;
+		std::string m_history_problem;
 		document_history m_history;
 		boost::json::object m_inherited;
 		// code_version_of the bytes `own` was read from or last written as: a save refuses a file that is not this.
