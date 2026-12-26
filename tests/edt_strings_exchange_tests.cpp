@@ -126,9 +126,9 @@ namespace
 			write_text(dir.path() / "ru.csv", csv_of({ { "play", "", "", "Play", "Пуск" }, { "quit", "", "", "=Quit", "Выход" } }));
 		}
 
-		cmd::result import_after_dry_run()
+		cmd::result import_after_check()
 		{
-			const cmd::result dry = call("localization.import", json::object{ { "path", "ru.csv" }, { "dry_run", true } });
+			const cmd::result dry = call("localization.import_check", json::object{ { "path", "ru.csv" } });
 			BOOST_REQUIRE_MESSAGE(dry.ok, dry.error);
 			return call("localization.import", json::object{ { "path", "ru.csv" }, { "version", dry.value.at("version") } });
 		}
@@ -299,12 +299,29 @@ BOOST_AUTO_TEST_CASE(ATableOfTwoLanguages_AnInheritingOne_AndATooLargeOneAreRefu
 	BOOST_CHECK(edt::strings_exchange::plan_import(broken, row).error.empty());
 }
 
+BOOST_AUTO_TEST_CASE(WhatATableAlreadySaysIsNoError_AndARefusedRowLeavesItsKeyFree)
+{
+	project_tables tables = project();
+	tables.tables[0].text = table("en", R"({"play": "#1!"})");
+	const import_plan plan = edt::strings_exchange::plan_import(tables, csv_of({
+		{ "play", "", "", "#1!", "#DEĞER!" },
+		{ "play", "", "", "#1!", "#1!" },
+	}));
+	BOOST_REQUIRE(plan.error.empty());
+	BOOST_CHECK(kinds(plan) == std::vector<std::string>{ "excel_error" });
+	BOOST_CHECK_EQUAL(plan.changed_keys, 1u);
+
+	tables.tables[2].error = "no file 'res://locale/ui.ru.strings.desc'";
+	const import_plan unread = edt::strings_exchange::plan_import(tables, csv_of({}));
+	BOOST_CHECK(unread.error.find("no file") != std::string::npos);
+}
+
 BOOST_FIXTURE_TEST_CASE(TheImportCommandWritesOnlyWhatTheDryRunSaw, command_fixture)
 {
 	write_translations();
 	const std::string before = russian_table("ui.ru.strings.desc");
 
-	const cmd::result dry = call("localization.import", json::object{ { "path", "ru.csv" }, { "dry_run", true } });
+	const cmd::result dry = call("localization.import_check", json::object{ { "path", "ru.csv" } });
 	BOOST_REQUIRE_MESSAGE(dry.ok, dry.error);
 	BOOST_CHECK(russian_table("ui.ru.strings.desc") == before);
 	BOOST_CHECK(!call("localization.import", json::object{ { "path", "ru.csv" } }).ok);
@@ -315,9 +332,9 @@ BOOST_FIXTURE_TEST_CASE(TheImportCommandWritesOnlyWhatTheDryRunSaw, command_fixt
 	BOOST_CHECK(russian_table("ui.ru.strings.desc") == before);
 
 	unsaved = res::tag{ "res://locale/ui.ru.strings.desc" };
-	BOOST_CHECK(call("localization.import", json::object{ { "path", "ru.csv" }, { "dry_run", true } }).code == cmd::codes::busy);
+	BOOST_CHECK(call("localization.import_check", json::object{ { "path", "ru.csv" } }).code == cmd::codes::busy);
 	unsaved = res::tag{};
-	BOOST_REQUIRE(import_after_dry_run().ok);
+	BOOST_REQUIRE(import_after_check().ok);
 	BOOST_CHECK(russian_table("ui.ru.strings.desc").find("Старт") != std::string::npos);
 }
 
@@ -326,7 +343,7 @@ BOOST_FIXTURE_TEST_CASE(ASecondTableThatCannotBeWrittenLeavesBothAsTheyWere, com
 	write_translations();
 	const std::string first = russian_table("ui.ru.strings.desc");
 	mount({ "res://**", "!res://locale/menu.ru.strings.desc" });
-	const cmd::result refused = import_after_dry_run();
+	const cmd::result refused = import_after_check();
 	BOOST_CHECK(!refused.ok);
 	BOOST_CHECK(refused.error.find("nothing is changed") != std::string::npos);
 	BOOST_CHECK(strings_of(russian_table("ui.ru.strings.desc")) == strings_of(first));
@@ -352,7 +369,7 @@ BOOST_FIXTURE_TEST_CASE(TheExportCommandDoesNotReplaceAFileUnasked_AndKeepsTheAg
 	std::filesystem::create_symlink(outside.path() / "theirs.csv", dir.path() / "link.csv", no_links);
 	if (!no_links) {
 		BOOST_CHECK(!call("localization.export", json::object{ { "language", "ru" }, { "path", "link.csv" }, { "overwrite", true } }).ok);
-		BOOST_CHECK(!call("localization.import", json::object{ { "path", "link.csv" }, { "dry_run", true } }).ok);
+		BOOST_CHECK(!call("localization.import_check", json::object{ { "path", "link.csv" } }).ok);
 		BOOST_CHECK(read_text(outside.path() / "theirs.csv") == "theirs");
 	}
 }

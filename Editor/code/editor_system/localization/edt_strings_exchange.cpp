@@ -43,14 +43,14 @@ namespace
 	bool is_error_letter(char32_t code)
 	{
 		return (code >= U'A' && code <= U'Z') || (code >= U'0' && code <= U'9') || code == U'/' || code == U'_'
-			|| (code >= 0x400 && code <= 0x42F) || (code >= 0xC0 && code <= 0xDE) || code == 0xA1 || code == 0xBF;
+			|| (code >= 0x400 && code <= 0x42F) || (code >= 0xC0 && code <= 0x17F) || code == 0xA1 || code == 0xBF;
 	}
 
 	// What a cell that began like a formula comes back as, in whatever language of Excel or Google Sheets: "#NAME?",
 	// "#ERROR!", "#BEZUG!", "#ИМЯ?". The cells are UTF-8 already.
 	bool is_spreadsheet_error(std::string_view cell)
 	{
-		if (cell == "#N/A" || cell == "#Н/Д" || cell == "#NV") return true;
+		if (cell == "#N/A" || cell == "#Н/Д" || cell == "#NV" || cell == "#N/D") return true;
 		if (cell.size() < 3 || cell.front() != '#' || (cell.back() != '!' && cell.back() != '?')) return false;
 		const std::string_view inner = cell.substr(1, cell.size() - 2);
 		for (std::size_t i = 0; i < inner.size(); ++i) {
@@ -108,6 +108,7 @@ namespace
 				return std::format("{} is named more than once by the manifest: a table is of one language",
 					shown(file.file.string()));
 			}
+			if (!file.error.empty()) return shown(file.error);
 			boost::system::error_code ec;
 			json::value root = json::parse(file.text, ec);
 			if (ec || !root.is_object()) return std::format("{} is not a JSON object", shown(file.file.string()));
@@ -291,6 +292,10 @@ edt::strings_exchange::import_plan edt::strings_exchange::plan_import(const proj
 	if (!read.rows.empty()) {
 		while (!read.rows.front().empty() && read.rows.front().back().empty()) read.rows.front().pop_back();
 	}
+	if (!read.rows.empty() && read.rows.front().size() > 5) {
+		plan.error = std::format("the first row has an extra column '{}'", shown(read.rows.front()[5]));
+		return plan;
+	}
 	if (read.rows.empty() || read.rows.front().size() != 5 || read.rows.front()[0] != "key" || read.rows.front()[1] != "form"
 		|| read.rows.front()[2] != "note") {
 		plan.error = "the first row is not 'key, form, note, <base>, <language>'";
@@ -320,21 +325,13 @@ edt::strings_exchange::import_plan edt::strings_exchange::plan_import(const proj
 		const std::string& key = cells[0];
 		const std::string& form_name = cells[1];
 		const std::string& value = cells[4];
-		const auto report = [&](std::string_view what) { plan.issues.push_back({ std::string(what), key, form_name, i + 1 }); };
+		const auto report = [&](std::string_view what) { plan.issues.push_back({ std::string(what), key, form_name, i + 1 + read.skipped_lines }); };
 
 		if (std::any_of(cells.begin() + 5, cells.end(), [](const std::string& cell) { return !cell.empty(); })) {
 			report("extra_cells");
 			continue;
 		}
 		if (value.empty()) continue;
-		if (!seen.emplace(key, form_name.empty() ? std::string(k_form_names[k_other]) : form_name).second) {
-			report("duplicate_row");
-			continue;
-		}
-		if (is_spreadsheet_error(value)) {
-			report("excel_error");
-			continue;
-		}
 		const loc::string_entry* source = entry_of(tables, project.base, key);
 		if (!source) {
 			report("unknown_key");
@@ -352,6 +349,16 @@ edt::strings_exchange::import_plan edt::strings_exchange::plan_import(const proj
 		table* into = table_for(tables, project.base, plan.language, key);
 		if (into->strings.unreadable.contains(key)) {
 			report("unreadable_entry");
+			continue;
+		}
+		// "#1!" may be a real string: what looks like an error is taken when a table already says it.
+		const loc::string_entry* translated = entry_of(tables, plan.language, key);
+		if (is_spreadsheet_error(value) && value != text_of(translated, form) && value != base_text(*source, form)) {
+			report("excel_error");
+			continue;
+		}
+		if (!seen.emplace(key, std::string(k_form_names[form])).second) {
+			report("duplicate_row");
 			continue;
 		}
 		if (!cells[3].empty() && cells[3] != base_text(*source, form)) report("base_changed");

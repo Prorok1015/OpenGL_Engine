@@ -18,6 +18,8 @@ namespace edt
 	struct parsed_csv
 	{
 		csv_rows rows;
+		// The lines before the first row ("sep="): a row's number in the file is its index, plus one, plus this.
+		std::size_t skipped_lines = 0;
 		// Not empty: the text was not read.
 		std::string error;
 	};

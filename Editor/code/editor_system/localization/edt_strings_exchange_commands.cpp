@@ -36,6 +36,7 @@ namespace
 	constexpr std::size_t k_shown_lines = 15;
 	constexpr std::size_t k_shown_bytes = 120;
 	constexpr std::size_t k_refusal_bytes = 1024;
+	constexpr std::size_t k_key_bytes = 256;
 	constexpr std::size_t k_report_names = 100;
 
 	std::string utf8_of(const fs::path& path)
@@ -65,7 +66,7 @@ namespace
 				const edt::desc_file_read read = edt::read_desc_file(deps.resources, deps.descs, layout, tag);
 				if (!read.top_layer || read.in_open_level) not_writable.push_back(tag);
 				out.tables.push_back({ language.code, tag,
-					std::string(reinterpret_cast<const char*>(read.bytes.data()), read.bytes.size()) });
+					std::string(reinterpret_cast<const char*>(read.bytes.data()), read.bytes.size()), read.error });
 			}
 		}
 		return {};
@@ -88,7 +89,11 @@ namespace
 		std::random_device random;
 		fs::path partial = path;
 		partial += std::format(".{:08x}{:08x}.partial", random(), random());
-		if (std::string why = edt::write_new_file(partial, text); !why.empty()) return std::format("{}: {}", name, why);
+		// The reason names the absolute path, which an agent is not told.
+		if (const std::string why = edt::write_new_file(partial, text); !why.empty()) {
+			egLOG_WARN("editor", "localization: {}", text_escape::escaped_text(why, k_refusal_bytes));
+			return std::format("{} could not be written: the console has the cause", name);
+		}
 		std::error_code ec;
 		fs::rename(partial, path, ec);
 		if (!ec) return {};
@@ -185,8 +190,11 @@ namespace
 		}
 		std::string read_bytes = csv;
 		for (const exchange::table_file& table : project.tables) {
-			read_bytes += '\0';
-			read_bytes += table.text;
+			for (const std::string_view part : { std::string_view{ table.language }, std::string_view{ table.file.view() },
+				std::string_view{ table.text } }) {
+				read_bytes += '\0';
+				read_bytes += part;
+			}
 		}
 		out.version = edt::code_version_of(std::as_bytes(std::span(read_bytes)));
 		out.plan = exchange::plan_import(project, csv);
@@ -211,7 +219,7 @@ namespace
 		json::array issues;
 		for (std::size_t i = 0; i < plan.issues.size() && i < k_max_reported; ++i) {
 			const exchange::issue& found = plan.issues[i];
-			issues.push_back(json::object{ { "what", found.what }, { "key", found.key }, { "form", found.form }, { "row", found.row } });
+			issues.push_back(json::object{ { "what", found.what }, { "key", text_escape::escaped_text(found.key, k_key_bytes) }, { "form", found.form }, { "row", found.row } });
 		}
 		return { { "language", plan.language }, { "changed_keys", plan.changed_keys }, { "files", std::move(files) },
 			{ "issues", std::move(issues) }, { "issue_count", plan.issues.size() }, { "written", written }, { "version", version } };
@@ -221,11 +229,8 @@ namespace
 	{
 		const read_import read = plan_of(deps, call);
 		if (!read.refusal.ok) return read.refusal;
-		if (flag_arg(call, "dry_run")) return cmd::result::success(report_of(read.plan, read.version, false));
-		const std::string asked = text_arg(call, "version");
-		if (asked.empty()) return refusal(cmd::codes::invalid_args, "version is required: call with dry_run first and pass its version");
-		if (asked != read.version) {
-			return refusal(cmd::codes::stale, "the .csv or a string table changed since that version: call with dry_run again");
+		if (text_arg(call, "version") != read.version) {
+			return refusal(cmd::codes::stale, "the .csv or a string table changed since that version: call localization.import_check again");
 		}
 		if (read.plan.files.empty()) return cmd::result::success(report_of(read.plan, read.version, false));
 		if (const auto blocker = deps.layout().write_blocker) {
@@ -245,11 +250,16 @@ namespace
 		return cmd::result::success(report_of(read.plan, read.version, true));
 	}
 
+	cmd::result check_import(const edt::strings_exchange_deps& deps, const cmd::call& call)
+	{
+		const read_import read = plan_of(deps, call);
+		return read.refusal.ok ? cmd::result::success(report_of(read.plan, read.version, false)) : read.refusal;
+	}
+
 	std::optional<std::string> describe_import(const edt::strings_exchange_deps& deps, const cmd::call& call)
 	{
 		const read_import read = plan_of(deps, call);
 		if (!read.refusal.ok) return "This request will be refused: " + text_escape::escaped_text(read.refusal.error, k_refusal_bytes);
-		if (flag_arg(call, "dry_run")) return std::string{ "Only a report: nothing is written." };
 		if (text_arg(call, "version") != read.version) return std::string{ "This request will be refused: the version is not the current one" };
 		return std::format("Write {} strings of '{}' from a CSV into {} string tables of the project. The old strings are not kept.",
 			read.plan.changed_keys, text_escape::escaped_text(read.plan.language, k_shown_bytes), read.plan.files.size());
@@ -301,7 +311,9 @@ namespace
 			m_deps.dialogs.ask_path("Export Translation CSV", "Save the .csv as:", initial,
 				[self = shared_from_this(), language](const std::string& path) {
 					std::error_code ec;
-					if (!fs::exists(path_of(path), ec)) return self->run_export(language, path, false);
+					std::string refused;
+					const fs::path named = edt::csv_path(path, self->m_deps.project_root(), false, refused);
+					if (!refused.empty() || !fs::exists(named, ec)) return self->run_export(language, path, false);
 					self->m_deps.dialogs.choose("Export Translation CSV", path + " exists.", { "Overwrite" },
 						[self, language, path](std::optional<std::size_t> index) {
 							if (index) self->run_export(language, path, true);
@@ -338,10 +350,13 @@ namespace
 			call.args = json::object{ { "path", path } };
 			const read_import read = plan_of(m_deps, call);
 			if (!read.refusal.ok) return tell_error(read.refusal.error);
-			const std::string report = edt::import_report_text(read.plan, k_shown_lines);
+			std::string report = edt::import_report_text(read.plan, k_shown_lines);
 			if (read.plan.files.empty()) {
-				m_deps.dialogs.message(edt::message_level::info, "Nothing to change." + report + save_report(path, read.plan));
+				m_deps.dialogs.message(edt::message_level::info, "Nothing to change." + report);
 				return;
+			}
+			if (const std::string whole = report_file(path); read.plan.issues.size() > k_shown_lines && !whole.empty()) {
+				report += "\nThe whole list will be in " + whole;
 			}
 			m_deps.dialogs.choose("Import Translation CSV",
 				std::format("{} strings of '{}' change.{}", read.plan.changed_keys, text_escape::escaped_text(read.plan.language, k_shown_bytes),
@@ -356,19 +371,27 @@ namespace
 				});
 		}
 
+		// A name beside the .csv that no file has yet; empty when there is none.
+		std::string report_file(const std::string& csv) const
+		{
+			std::string refused;
+			const std::string beside = utf8_of(edt::csv_path(csv, m_deps.project_root(), false, refused));
+			for (std::size_t i = 1; refused.empty() && i <= k_report_names; ++i) {
+				const std::string name = i == 1 ? beside + ".report.txt" : std::format("{}.report-{}.txt", beside, i);
+				std::error_code ec;
+				if (!fs::exists(path_of(name), ec)) return name;
+			}
+			return {};
+		}
+
 		// The whole report beside the .csv, when the dialog cannot show it all; says where, or nothing.
 		std::string save_report(const std::string& csv, const exchange::import_plan& plan) const
 		{
 			if (plan.issues.size() <= k_shown_lines) return {};
-			const std::string text = edt::import_report_text(plan, plan.issues.size());
-			for (std::size_t i = 1; i <= k_report_names; ++i) {
-				const std::string name = i == 1 ? csv + ".report.txt" : std::format("{}.report-{}.txt", csv, i);
-				std::error_code ec;
-				if (fs::exists(path_of(name), ec)) continue;
-				const std::string why = edt::write_new_file(path_of(name), text);
-				return why.empty() ? "\nThe whole report: " + name : "\nThe whole report could not be written: " + why;
-			}
-			return "\nThe whole report could not be written: too many reports lie beside the file.";
+			const std::string name = report_file(csv);
+			if (name.empty()) return "\nThe whole report could not be written: too many reports lie beside the file.";
+			const std::string why = edt::write_new_file(path_of(name), edt::import_report_text(plan, plan.issues.size()));
+			return why.empty() ? "\nThe whole report: " + name : "\nThe whole report could not be written: " + why;
 		}
 
 		edt::action_registry& m_actions;
@@ -455,16 +478,18 @@ std::vector<edt::registration> edt::register_strings_exchange(action_registry& a
 		"too_large":{"type":"boolean"}},"required":["path","rows","formula_keys","rewritten_keys","too_large"],"additionalProperties":false})");
 	to_csv.category = cmd::agent_category::scene_edit;
 	to_csv.mutates = true;
+	// With overwrite it replaces a file.
+	to_csv.destructive = true;
 	to_csv.invoke = [menu](const cmd::call& call) { return export_strings(menu->deps(), call); };
 	add_command(std::move(to_csv));
 
 	cmd::command_desc from_csv;
 	from_csv.id = "localization.import";
 	from_csv.summary = "Take the translations of a CSV that localization.export made: only the cells that differ are written, an empty "
-		"cell or a missing row changes nothing. Call with dry_run first: the report and a version; then with that version, refused as "
-		"stale when the .csv or a table changed since";
+		"cell or a missing row changes nothing. version: of localization.import_check; refused as stale when the .csv or a table "
+		"changed since";
 	from_csv.args_schema = json::parse(R"({"type":"object","properties":{"path":{"type":"string","maxLength":1024},
-		"dry_run":{"type":"boolean"},"version":{"type":"string","maxLength":128}},"required":["path"],"additionalProperties":false})");
+		"version":{"type":"string","maxLength":128}},"required":["path","version"],"additionalProperties":false})");
 	from_csv.result_schema = json::parse(R"({"type":"object","properties":{"language":{"type":"string"},"changed_keys":{"type":"integer"},
 		"files":{"type":"array","items":{"type":"string"}},"issues":{"type":"array","items":{"type":"object"}},"issue_count":{"type":"integer"},
 		"written":{"type":"boolean"},"version":{"type":"string"}},"required":["language","changed_keys","files","issues","issue_count","written","version"],
@@ -475,6 +500,16 @@ std::vector<edt::registration> edt::register_strings_exchange(action_registry& a
 	from_csv.risk = cmd::danger::confirm;
 	from_csv.describe = [menu](const cmd::call& call) { return describe_import(menu->deps(), call); };
 	from_csv.invoke = [menu](const cmd::call& call) { return import_strings(menu->deps(), call); };
+
+	cmd::command_desc check;
+	check.id = "localization.import_check";
+	check.summary = "What localization.import of a CSV would write, and what it would not take, with the version to pass to it";
+	check.args_schema = json::parse(R"({"type":"object","properties":{"path":{"type":"string","maxLength":1024}},
+		"required":["path"],"additionalProperties":false})");
+	check.result_schema = from_csv.result_schema;
+	check.category = cmd::agent_category::read;
+	check.invoke = [menu](const cmd::call& call) { return check_import(menu->deps(), call); };
+	add_command(std::move(check));
 	add_command(std::move(from_csv));
 
 	const auto add_item = [&](const char* id, const char* label, std::function<void()> ask) {

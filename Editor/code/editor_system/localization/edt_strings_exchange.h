@@ -16,6 +16,8 @@ namespace edt::strings_exchange
 		std::string language;
 		res::tag file;
 		std::string text;
+		// Not empty: why the file was not read.
+		std::string error = {};
 	};
 
 	struct project_tables
