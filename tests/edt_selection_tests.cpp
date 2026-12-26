@@ -11,6 +11,7 @@
 #include "edt_world_controller.h"
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_editor_services.h>
+#include <snk/editor/edt_document_manager.h>
 #include <snk/editor/edt_selection_service.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -730,6 +731,16 @@ BOOST_FIXTURE_TEST_CASE(ADragOfAChildOntoAnotherRow_MovesItAfterTheTreeIsDrawn, 
 	BOOST_TEST((ids_below(nodes()[1]) == std::vector<uint64_t>{ 10 }));
 	BOOST_TEST(edits == 1);
 	BOOST_TEST(edits_after_the_tree == 1);
+}
+
+// Whoever acts on the selected node of the level compares its document with the level's.
+BOOST_FIXTURE_TEST_CASE(ARowOfTheHierarchy_SelectsInTheLevelDocument, hierarchy_window_fixture)
+{
+	edt::document_manager documents{ state, events };
+	BOOST_REQUIRE(documents.scene().id() != 0u);
+	click("item hierarchy 'n10'", 0);
+	BOOST_REQUIRE(service.has_selection());
+	BOOST_TEST(service.current().document == documents.scene().id());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
