@@ -220,6 +220,18 @@ jobs:
           python3 tools/ci/check_ui_sizes.py --self-test
           python3 tools/ci/check_ui_sizes.py
 
+      # A .desc written by hand in another style fails Coverage an hour later; this takes seconds. Fields and defaults stay there.
+      - name: Check the .desc files are in the engine's style
+        run: |
+          python3 tools/ci/check_desc_format.py --self-test
+          python3 tools/ci/check_desc_format.py --repo .
+
+      # #2023: a tag's path through the code page of a Windows machine is garbled, or the call throws.
+      - name: Check no tag's path goes through the code page
+        run: |
+          python3 tools/ci/check_path_text.py --self-test
+          python3 tools/ci/check_path_text.py
+
       # #1684: a component include directory added after tools/dev/syntax_check_targets.json was regenerated is unknown
       # to syntax_check.sh, which then fails on every file that includes a header from there.
       - name: Check the syntax check table knows every include directory

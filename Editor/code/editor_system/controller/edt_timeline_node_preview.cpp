@@ -10,6 +10,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <entt/entt.hpp>
+#include <algorithm>
 #include <cstdlib>
 #include <format>
 #include <set>
@@ -296,6 +297,41 @@ std::optional<edt::timeline_node_preview::target> edt::timeline_node_preview::no
 		}
 	});
 	return out;
+}
+
+std::optional<edt::timeline_node_preview::target> edt::timeline_node_preview::previewed(std::uint64_t owner) const
+{
+	const auto found = m_previews.find(owner);
+	if (found == m_previews.end() || !found->second.active) return std::nullopt;
+	return found->second.node;
+}
+
+std::optional<edt::timeline_node_preview::target> edt::timeline_node_preview::player_above(const res::tag& clip, const target& node) const
+{
+	for (target at = node; clip.is_valid() && !at.path.empty(); at.path.pop_back()) {
+		const live_node found = find_node(m_services, at);
+		if (!found.registry) continue;
+		const auto* player = found.registry->try_get<scn::timeline_player>(found.entity);
+		if (player && own_clip_of(*found.registry, found.entity, *player) == clip) return at;
+	}
+	return std::nullopt;
+}
+
+std::string edt::timeline_node_preview::key_refusal(std::uint64_t owner, const target& node) const
+{
+	if (m_locked && m_locked()) return "Play is running: stop it first";
+	scn::context_set* level = m_services.level_set();
+	if (!level || !level->has(node.world)) return {};
+	const std::string own = std::format("{}{}-", k_timeline_mirror_prefix, owner);
+	const entt::registry& reg = level->get(node.world).state();
+	for (auto [entity, id, player] : reg.view<const scn::node_id_component, const scn::timeline_player>().each()) {
+		const std::size_t shared = std::min(id.path.size(), node.path.size());
+		const bool related = std::equal(node.path.begin(), node.path.begin() + static_cast<std::ptrdiff_t>(shared), id.path.begin());
+		if (player.preview && related && !player.clip.view().starts_with(own)) {
+			return "another preview shows this object: stop it first";
+		}
+	}
+	return {};
 }
 
 edt::timeline_node_preview::status edt::timeline_node_preview::status_of(std::uint64_t owner) const

@@ -2,6 +2,7 @@
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/platform/plt_beneath.h>
+#include <snk/platform/plt_link_check.h>
 #include <snk/project/prj_manifest.h>
 #include <cstddef>
 #include <map>
@@ -163,11 +164,8 @@ bool res::asset_entry_redirects(const fs::directory_entry& entry)
 	if (entry.is_symlink(ec) || ec) return true;
 #if defined(_WIN32)
 	WIN32_FIND_DATAW data{};
-	// The \\?\ prefix lifts MAX_PATH for an absolute path, and turns off the normalization that would make a '/' a
-	// separator: the path goes with '\' only.
-	std::wstring query = fs::path(entry.path()).make_preferred().native();
-	if (entry.path().is_absolute() && !query.starts_with(LR"(\\?\)")) query.insert(0, LR"(\\?\)");
-	const HANDLE found = ::FindFirstFileW(query.c_str(), &data);
+	// Normalized: under the \\?\ prefix Windows takes "..", as in the engine folder "config\..\res_core", for a file name.
+	const HANDLE found = ::FindFirstFileW(platform::beneath::long_path(entry.path()).c_str(), &data);
 	if (found == INVALID_HANDLE_VALUE) {
 		egLOG_WARN("assets", "{}: cannot be inspected ({}), left out of the asset walk", fs_paths::utf8_of(entry.path()),
 			std::system_category().message(static_cast<int>(::GetLastError())));

@@ -15,6 +15,7 @@
                 "scn::animation_system_node",
                 "scn::depth_system",
                 "scn::transform_system",
+                "scn::localize_text",
                 "scn::animation_system_matrix",
                 "scn::update_camera_matrix_system"
             ],

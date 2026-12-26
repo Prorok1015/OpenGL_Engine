@@ -11,6 +11,7 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_frame_stream.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/resource/res_system.h>
 #include "rnd_frame_stream_buffer.h"
@@ -331,7 +332,7 @@ struct rnd::render_system::pipeline_parts
 		if (const std::optional<res::asset_id> id = resources.asset_id_of(tag)) {
 			return res::to_text(*id);
 		}
-		return std::format("{}://{}", tag.protocol(), std::filesystem::path(tag.relative()).lexically_normal().generic_string());
+		return std::format("{}://{}", tag.protocol(), fs_paths::generic_utf8_of(fs_paths::path_from_utf8(tag.relative()).lexically_normal()));
 	}
 
 	// By the tag the copy was set with first: the file may have been renamed, deleted or given an ID since.

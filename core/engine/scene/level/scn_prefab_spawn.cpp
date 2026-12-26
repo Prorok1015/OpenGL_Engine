@@ -1,6 +1,7 @@
 #include <snk/scene/level/scn_prefab_spawn.h>
 #include "scn_hierarchy_destroy.h"
 #include "scn_prefab_spawning.h"
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_node_id.h>
 #include <snk/resource/res_system.h>
@@ -22,7 +23,7 @@ namespace {
 
 	std::string name_of(const res::tag& tag)
 	{
-		std::string name = std::filesystem::path(std::string(tag.relative())).filename().string();
+		std::string name = fs_paths::utf8_of(fs_paths::path_from_utf8(tag.relative()).filename());
 		// "enemy.prefab.desc" is the node "enemy".
 		if (const auto dot = name.find('.'); dot != std::string::npos && dot > 0) name.resize(dot);
 		return name;

@@ -16,7 +16,7 @@ namespace scn {
 namespace desc {
 	template<>
 	inline constexpr auto field_attrs<scn::directional_light_desc> = attrs(
-		f("direction").range(-1, 1, 0.01),
+		f("direction").range(-1, 1, 0.01).tooltip("Where the light goes, relative to the node: turning the node turns the light"),
 		f("diffuse").color(),
 		f("ambient").color(),
 		f("specular").color(),

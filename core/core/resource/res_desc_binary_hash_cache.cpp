@@ -7,6 +7,7 @@
 #include <utility>
 #include <boost/json.hpp>
 #include <snk/common/hash/sha256.h>
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/project/prj_json_text.h>
 #include <snk/project/prj_project.h>
@@ -130,7 +131,7 @@ void res::file_desc_binary_hash_cache::load(std::uint64_t file_limit)
 	}
 	const auto ignore = [&](std::string_view reason) {
 		egLOG_WARN("resource/desc_binary", "'{}' is ignored and will be written anew (it only spares hashing): {}",
-			(m_project_root / file_path()).generic_string(), reason);
+			fs_paths::generic_utf8_of(m_project_root / file_path()), reason);
 		m_entries.clear();
 		m_by_binary.clear();
 		m_dirty = true;

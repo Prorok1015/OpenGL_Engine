@@ -146,6 +146,7 @@
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_start_level.h>
+#include <snk/scene/scn_localization.h>
 #include <snk/project/prj_create.h>
 #include <snk/project/prj_json_text.h>
 #include <snk/project/prj_project.h>
@@ -601,6 +602,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.open_is_quiet = [this] { return m_asset_open && m_asset_open->open_is_quiet(); },
 		.check_source = [this](const res::tag& source) { return check_shader_source_now(source); } });
 
+	m_panels->inspector()->set_field_menu([this](std::string_view component, std::string_view pointer) {
+		if (m_asset_open) m_asset_open->data_documents().draw_animate_menu(component, pointer);
+	});
 	m_panels->inspector()->set_font_status_source([&data](std::string_view font_tag) { return font_status_of(data, font_tag); });
 	m_panels->inspector()->set_instance_hooks(instance_overrides_hooks{
 		.open_prefab = [this](const res::tag& tag) { m_prefab->open(tag); },
@@ -1360,6 +1364,23 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		.set_tape = [&data](std::shared_ptr<gs::input_tape> tape) {
 			if (!data.has_value<gs::input_tape_slot>()) data.construct<gs::input_tape_slot>();
 			data.require<gs::input_tape_slot>().tape = std::move(tape);
+		},
+		.shown_language = [&data] {
+			return data.has_value<loc::localization>() ? data.require<loc::localization>().language() : std::string{};
+		},
+		.replay_language = [&data](const std::optional<std::string>& code) {
+			if (!data.has_value<loc::localization>()) return;
+			auto& localization = data.require<loc::localization>();
+			if (code) localization.override_language(*code);
+			else localization.end_override();
+		},
+		.language_settled = [&data] {
+			return !data.has_value<loc::localization>() || data.require<loc::localization>().settled();
+		},
+		.has_language = [&data](const std::string& code) {
+			if (!data.has_value<loc::localization>()) return false;
+			const auto& languages = data.require<loc::localization>().languages();
+			return std::ranges::find(languages, code, &loc::language_info::code) != languages.end();
 		},
 		.unfinished = [this](const scn::context_set& play) {
 			const auto contexts = m_services.ctx_manager.lock();

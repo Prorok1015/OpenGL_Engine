@@ -32,3 +32,13 @@ What `scn::debug_draw` (`<snk/scene/scn_debug_draw.h>`) shows: the grid of a fie
 and a label with its cell. The level holds a camera and nothing else; `code/src/field_debug.cpp` draws the rest every frame. Build the
 module, open the level and press Play. Pause keeps the last picture; `Debug draw` in the toolbar of the viewport switches it off in
 every view.
+
+## The sound level (`res/levels/sound_check.desc`)
+
+A tune (`sounds/tune.ogg`, music, decoded while it plays) and a blip every second (`sounds/blip.wav`, an effect, from memory). It
+needs no module: open the level and press Play, there is nothing to see. As a game, where the sound also goes while the window has
+no focus:
+
+    game --project projects/sandbox --set game/start_level res://levels/sound_check.desc
+
+Both sounds are computed by `tools/audio/make_sound_check.py` and hold nothing of anyone else.
