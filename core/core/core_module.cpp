@@ -251,7 +251,7 @@ namespace {
 		if (action == prj::version_action::open_with_notice) {
 			egLOG_INFO("project", "{}", engine_line);
 		}
-		egLOG_INFO("project", "opened project '{}' ({})", project.data.name, project.manifest_file.string());
+		egLOG_INFO("project", "opened project '{}' ({})", project.data.name, fs_paths::utf8_of(project.manifest_file));
 		data.construct<prj::project_context>(std::move(project));
 	}
 }
