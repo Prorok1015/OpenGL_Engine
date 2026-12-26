@@ -63,7 +63,7 @@ namespace
 		const glm::mat4& m = local->local;
 		const glm::vec3 position{ m[3] };
 		const glm::vec3 scale{ glm::length(glm::vec3(m[0])), glm::length(glm::vec3(m[1])), glm::length(glm::vec3(m[2])) };
-		glm::quat rotation{ 1.0f, 0.0f, 0.0f, 0.0f };
+		glm::quat rotation = glm::identity<glm::quat>();
 		if (scale.x > 0.0f && scale.y > 0.0f && scale.z > 0.0f) {
 			rotation = glm::quat_cast(glm::mat3(glm::vec3(m[0]) / scale.x, glm::vec3(m[1]) / scale.y, glm::vec3(m[2]) / scale.z));
 		}
