@@ -472,9 +472,13 @@ BOOST_AUTO_TEST_CASE(AShaderWhoseVertexStageTheProjectReplacesIsPackedWithoutCul
 	const std::string frag = R"("fragment": "res://shaders/a.frag", "culling": "bounds")";
 	engine_file("shaders/replaced.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/a.vert", )" + frag));
 	engine_file("shaders/kept.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/b.vert", )" + frag));
+	engine_file("shaders/move.glsl", "float moved;\n");
+	engine_file("shaders/c.vert", "#version 450 core\n#include \"move.glsl\"\nvoid main() {}\n");
+	engine_file("shaders/included.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/c.vert", )" + frag));
+	asset("shaders/move.glsl", "float moved_far;\n");
 	asset("shaders/a.vert", "#version 450 core\nvoid main() {}\n");
 	asset("child.shader.desc", desc_text("shader_desc", R"("__parent": "res://shaders/replaced.shader.desc", "culling": "bounds")"));
-	level(R"("first": "res://shaders/replaced.shader.desc", "second": "res://shaders/kept.shader.desc", "third": "res://child.shader.desc")");
+	level(R"("first": "res://shaders/replaced.shader.desc", "second": "res://shaders/kept.shader.desc", "third": "res://child.shader.desc", "fourth": "res://shaders/included.shader.desc")");
 
 	const gck::cook_report report = cook();
 
@@ -491,6 +495,7 @@ BOOST_AUTO_TEST_CASE(AShaderWhoseVertexStageTheProjectReplacesIsPackedWithoutCul
 	};
 	BOOST_TEST(culling_of("res://shaders/replaced.shader.desc") == "none");
 	BOOST_TEST(culling_of("res://child.shader.desc") == "none");
+	BOOST_TEST(culling_of("res://shaders/included.shader.desc") == "none");
 	BOOST_TEST(culling_of("res://shaders/kept.shader.desc") == "bounds");
 }
 

@@ -75,6 +75,8 @@ namespace rnd
 		void begin_frame(material_compiler_interface* compiler);
 		// Every instance compiles again when it is next asked for: the compiler changed, maybe at the same address.
 		void invalidate_compiled() noexcept;
+		// A shader file changed: one may have been put over the file a material's culling promise was made for, or taken away.
+		void recheck_culling();
 		// Drops every instance now, between frames: an instance holds its material and shader for grace_frames, and
 		// those may be of a resource layer that is about to go. What is still drawn compiles again at its next acquire.
 		void release_instances();

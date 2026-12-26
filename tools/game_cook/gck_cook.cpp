@@ -567,7 +567,7 @@ namespace
 		void withdraw_culling_of_a_put_over_stage(json::value& document) const
 		{
 			json::object* desc = document.if_object();
-			if (desc && (is_put_over(stage_of(*desc, "vertex")) || is_put_over(stage_of(*desc, "geometry")))) {
+			if (desc && (is_stage_put_over(stage_of(*desc, "vertex")) || is_stage_put_over(stage_of(*desc, "geometry")))) {
 				(*desc)["culling"] = "none";
 			}
 		}
@@ -591,9 +591,28 @@ namespace
 			return {};
 		}
 
-		bool is_put_over(const std::string& stage) const
+		// The stage file itself, or one it includes.
+		bool is_stage_put_over(const std::string& stage) const
 		{
-			const res::tag tag{ stage };
+			std::vector<std::string> paths{ stage };
+			for (std::size_t at = 0; at < paths.size(); ++at) {
+				const std::string path = paths[at];
+				if (is_put_over(path)) return true;
+				const auto found = m_files->find(res::pack_path_of(res::tag{ path }));
+				const auto bytes = found ? read_file(m_files->files()[*found].file) : std::nullopt;
+				if (!bytes) continue;
+				for (const std::string& name : shader_includes(std::string{ text_of(*bytes) })) {
+					if (is_material_params(name)) continue;
+					std::string included = (res::tag{ path } + res::tag::make(name)).string();
+					if (std::ranges::find(paths, included) == paths.end()) paths.push_back(std::move(included));
+				}
+			}
+			return false;
+		}
+
+		bool is_put_over(const std::string& file) const
+		{
+			const res::tag tag{ file };
 			if (!tag.is_valid() || tag.protocol() != res::tag::default_protocol()) return false;
 			const fs::path relative = fs_paths::path_from_utf8(tag.relative());
 			const auto holds = [&](const fs::path& layer) {
