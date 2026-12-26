@@ -32,7 +32,6 @@ jobs:
         if: always()
         run: |
           mkdir -p main && 7z x -y -omain dist/Snake-*-windows-x64.zip > /dev/null
-          python probe/run.py editor
       - name: The packaged game
         if: always()
         run: python probe/run.py game

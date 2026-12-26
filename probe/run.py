@@ -153,11 +153,16 @@ def game():
     subprocess.run(["cmake", "--preset", "debuggame"], cwd=code, check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["cmake", "--build", "--preset", "debuggame"], cwd=code, check=True, stdout=subprocess.DEVNULL)
     editor_exe = os.path.join(base, "bin", "editor.exe")
-    common = [editor_exe, "--config", os.path.join(base, "config", "editor.cfg"), "--headless", "--project", project, "--trust-project"]
-    run("game_migrate", common + ["--migrate"], base, 600)
-    if run("game_package", common + ["--package"], base, 2400) != 0:
-        report = os.path.join(project, "build", "package", "report.md")
-        print(open(report, encoding="utf-8").read()[:4000])
+    tail = ["--headless", "--project", project, "--trust-project"]
+    relative = [editor_exe, "--config", "config/editor.cfg"] + tail
+    run("game_migrate", relative + ["--migrate"], base, 600)
+    # As a double click: no --config, another working directory.
+    os.makedirs("elsewhere", exist_ok=True)
+    run("game_package_as_double_click", [editor_exe] + tail + ["--package"], os.path.abspath("elsewhere"), 2400)
+    report = os.path.join(project, "build", "package", "report.md")
+    if os.path.exists(report):
+        print(open(report, encoding="utf-8").read()[:3000])
+    if run("game_package", relative + ["--package"], base, 2400) != 0:
         sys.exit(1)
     made = os.path.join(project, "build", "package", "Empty Project")
     drive = "D:\\" if os.path.isdir("D:\\") else "C:\\"
