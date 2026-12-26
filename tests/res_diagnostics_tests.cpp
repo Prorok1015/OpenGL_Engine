@@ -320,18 +320,19 @@ BOOST_AUTO_TEST_CASE(ADerivedDescInABaseTypedField_IsWhatItAsksFor)
 BOOST_AUTO_TEST_CASE(TwoFieldsSharingABlock_EachReportTheirMismatch)
 {
 	put("mat.desc", R"({"__type":"material_desc"})");
-	put("clips.desc", R"({"__type":"animation_collection_desc","clips":["memory://t/mat.desc","memory://t/mat.desc"]})");
+	put("clips.desc", R"({"__type":"animation_collection_desc","clips":[
+		{"name":"a","timeline":"memory://t/mat.desc"},{"name":"b","timeline":"memory://t/mat.desc"}]})");
 	auto collection = rs->require_sync<scn::animation_collection_desc>(tag_of("clips.desc"));
 	pump();
 	BOOST_REQUIRE(collection.is_ready());
 	const auto& clips = collection.get()->clips;
 	BOOST_REQUIRE_EQUAL(clips.size(), 2u);
-	BOOST_TEST((clips[0].get_control_block() == clips[1].get_control_block()));
+	BOOST_TEST((clips[0].clip.timeline.get_control_block() == clips[1].clip.timeline.get_control_block()));
 
 	res::diagnostics_collector collector;
 	collector.collect(collection.get_control_block());
 	const auto items = collector.items();
-	for (const std::string_view path : { "/clips/0", "/clips/1" }) {
+	for (const std::string_view path : { "/clips/0/timeline", "/clips/1/timeline" }) {
 		BOOST_TEST_MESSAGE(path);
 		BOOST_TEST(std::ranges::count_if(items, [&](const res::diagnostic& d) {
 			return d.kind == res::diagnostic_kind::type_mismatch && d.json_path == path;
@@ -436,7 +437,7 @@ BOOST_AUTO_TEST_CASE(AReloadOfTheFixedFileHasNoDiagnostics)
 BOOST_AUTO_TEST_CASE(OwnersSharingOneInlineCopy_ReportAtTheFirstOwnersFile)
 {
 	// Same file name, same inline desc: desc_system names the memory copy by both, so the two share it.
-	constexpr const char* text = R"({"__type":"animation_collection_desc","clips":[{"__type":"no_such_clip_desc","name":"x"}]})";
+	constexpr const char* text = R"({"__type":"animation_collection_desc","clips":[{"name":"x","timeline":{"__type":"no_such_clip_desc"}}]})";
 	put("first/shared.desc", text);
 	put("second/shared.desc", text);
 
@@ -454,7 +455,7 @@ BOOST_AUTO_TEST_CASE(OwnersSharingOneInlineCopy_ReportAtTheFirstOwnersFile)
 	BOOST_TEST(of_first.items()[0].resource == where("first/shared.desc"));
 	// the copy belongs to the owner that loaded it first, while that one lives
 	BOOST_TEST(of_second.items()[0].resource == where("first/shared.desc"));
-	BOOST_TEST(of_second.items()[0].json_path == "/clips/0/__type");
+	BOOST_TEST(of_second.items()[0].json_path == "/clips/0/timeline/__type");
 }
 
 BOOST_AUTO_TEST_CASE(ACachedFailureGivesTheSameDiagnosticsToTheNextRequest)
