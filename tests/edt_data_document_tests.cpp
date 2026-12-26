@@ -5,6 +5,7 @@
 #include "test_temp_dir.hpp"
 #include "edt_builtin_asset_kinds.h"
 #include "edt_data_document.h"
+#include <snk/resource/res_json_body.h>
 #include "edt_document_creator.h"
 #include "edt_material_creator.h"
 #include "edt_texture_viewer_host.h"
@@ -490,6 +491,31 @@ BOOST_AUTO_TEST_CASE(AFileOverTheLimit_IsRefusedBeforeItIsRead)
 	const edt::open_result opened = make().open(file);
 	BOOST_TEST(!opened.opened);
 	BOOST_TEST(opened.error.find("bytes") != std::string::npos);
+}
+
+// A clip the model import writes is far over the limit of desc.*: a timeline takes what its loader takes.
+BOOST_AUTO_TEST_CASE(ATimelineFileOverTheLimitOfDescCalls_OpensAndSaves)
+{
+	std::string big = R"({"__type":"test.config","goals":[)";
+	while (big.size() < edt::k_desc_file_limit + 16) big += "1,";
+	big += "1]}";
+	const res::tag file = put("big.anim.desc", big);
+	edt::data_document document = make();
+	const edt::open_result opened = document.open(file);
+	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		shown.as_object()["speed"] = 3.0;
+		return true;
+	}));
+	const edt::save_result saved = document.save();
+	BOOST_TEST(saved.saved, saved.error);
+	BOOST_TEST(text_of("big.anim.desc").size() > edt::k_desc_file_limit);
+
+	const std::size_t before = res::detail::set_json_byte_limit_for_tests(1000);
+	const edt::open_result refused = make().open(file);
+	res::detail::set_json_byte_limit_for_tests(before);
+	BOOST_TEST(!refused.opened);
+	BOOST_TEST(refused.error.find("at most 1000 are opened") != std::string::npos, refused.error);
 }
 
 BOOST_AUTO_TEST_CASE(AFileOfAnOlderVersion_IsMigratedInMemoryAndWrittenInTheCurrentOne)
