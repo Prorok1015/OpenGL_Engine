@@ -132,6 +132,7 @@ namespace edt
 		std::shared_ptr<gs::input_recorder> m_recorder;
 		std::filesystem::path m_recorded_file;
 		std::uint64_t m_recorded_frames = 0;
+		std::string m_preview_recorded;
 		bool m_problems_allowed = false;
 
 		replay_state m_state;

@@ -454,7 +454,12 @@ const std::string& loc::localization::coming_language() const
 
 void loc::localization::show_held_strings()
 {
-	m_impl->show_once = true;
+	m_impl->show_once = strings_pending();
+}
+
+bool loc::localization::change_untold() const
+{
+	return m_impl->told_generation != m_impl->generation;
 }
 
 bool loc::localization::settled() const

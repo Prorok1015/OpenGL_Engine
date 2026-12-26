@@ -52,7 +52,8 @@ namespace gs
 		virtual void end_frame() = 0;
 		// The strings changed (loc::strings_changed goes to the worlds in this frame).
 		virtual void strings_changed(std::string_view) {}
-		// Ends it without touching the worlds or the router: they are gone already.
+		// Ends it without touching the worlds or the router: they are gone already. A replay still lets go of the strings
+		// it holds.
 		virtual void abandon() noexcept = 0;
 	};
 
@@ -103,6 +104,9 @@ namespace gs
 			std::chrono::seconds patience = k_replay_patience;
 			// Null: the steady clock.
 			std::function<std::chrono::steady_clock::time_point()> clock{};
+			// The first frame waits for what is on its way here too, and the header names the language it shows. Outlives the
+			// recording. Null: the header keeps its own.
+			loc::localization* strings = nullptr;
 		};
 
 		input_recorder(scn::context_manager& contexts, inp::input_router& router, options options, recording_writer::sink out);

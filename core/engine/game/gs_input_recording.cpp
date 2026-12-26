@@ -725,7 +725,7 @@ std::string gs::recording::read_line(const json::object& line, text_line where, 
 		if (m_version < 2) return "a line that is none of a recording's";
 		if (m_frames == 0 || from.whole("strings", 0) != m_frames - 1) return "a change of strings that is not of the frame before it";
 		std::string language = from.text("language");
-		if (language.size() > k_recording_max_language) return "a change of strings to no language";
+		if (!line.contains("language") || language.size() > k_recording_max_language) return "a change of strings to no language";
 		if (!m_strings.emplace(m_frames - 1, std::move(language)).second) return "the strings change twice in one frame";
 		return bad;
 	}

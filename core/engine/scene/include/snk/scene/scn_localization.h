@@ -98,8 +98,10 @@ namespace loc
 		bool strings_ready() const;
 		// The language that is on its way; the one shown when none is.
 		const std::string& coming_language() const;
-		// The next update() shows what is loaded, held or not.
+		// The next update() shows what is on its way, held or not; nothing when none is.
 		void show_held_strings();
+		// What is shown has not been told by take_change() yet.
+		bool change_untold() const;
 		// Nothing is waiting to be read: what was set is shown.
 		bool settled() const;
 		// The project has a manifest, and its first tables are still loading.

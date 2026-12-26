@@ -249,7 +249,13 @@ gs::input_recorder::~input_recorder()
 
 bool gs::input_recorder::waits_for_rest(scn::context_set& set)
 {
-	if (!m_options.unfinished || m_options.unfinished() == 0) return false;
+	bool strings_to_come = false;
+	if (m_options.strings) {
+		// Notices a setting changed since the last update.
+		m_options.strings->update();
+		strings_to_come = m_options.strings->strings_pending() || m_options.strings->change_untold();
+	}
+	if (!strings_to_come && (!m_options.unfinished || m_options.unfinished() == 0)) return false;
 	const auto now = m_options.clock();
 	if (!m_held_since) m_held_since = now;
 	if (now - *m_held_since > m_options.patience) return false;
@@ -291,6 +297,8 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 	if (m_stage == stage::waiting) {
 		m_serial = set->serial();
 		if (waits_for_rest(*set)) return;
+		// The one the first frame is shown in: it may have been chosen right before Play or while the start waited.
+		if (m_options.strings) m_options.header.language = m_options.strings->language();
 		m_options.header.seed = set->seed();
 		m_options.header.check_every = m_options.check_every;
 		m_stage = stage::running;
@@ -476,6 +484,8 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	m_router.truncate_injected(m_options.set, m_edges_left);
 	set_views(m_left_views, m_contexts, *set);
 	if (m_left && run_state_of(*set) != *m_left) m_options.set_run(*set, *m_left);
+	// So that a setting changed by the last frame is on its way; held, it is not shown.
+	if (m_next->strings && m_options.strings) m_options.strings->update();
 	switch (ready(*set)) {
 	case readiness::wait:
 		frame.window = m_next->window;
@@ -496,6 +506,11 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 			finish(replay_status::diverged, std::format("before frame {} the recorded run showed the strings of '{}', this one of '{}'",
 				m_report.frames, text_escape::escaped_text(*m_next->strings, k_recording_max_language),
 				text_escape::escaped_text(coming, k_recording_max_language)));
+			return;
+		}
+		if (!m_options.strings->strings_pending() && !m_options.strings->change_untold()) {
+			finish(replay_status::diverged, std::format("before frame {} the recorded run got its strings anew, this one had none to show",
+				m_report.frames));
 			return;
 		}
 		m_options.strings->show_held_strings();

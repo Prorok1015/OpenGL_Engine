@@ -178,6 +178,14 @@ struct host : test_util::scene_env
 	std::function<void(const loc::strings_changed&)> on_strings;
 };
 
+// What set_language left in the configuration.
+void forget_language()
+{
+	cfg::clear_layer_value(cfg::value_layer::user, loc::k_language_setting);
+	cfg::set_variable(loc::k_language_setting, "");
+	cfg::clear_layer_value(cfg::value_layer::cli, loc::k_language_setting);
+}
+
 // A project of two languages, shown in English.
 struct two_languages
 {
@@ -193,6 +201,8 @@ struct two_languages
 		BOOST_REQUIRE_EQUAL(service.language(), "en");
 		game.strings = &service;
 	}
+
+	~two_languages() { forget_language(); }
 
 	static res::tag put(host& game)
 	{
@@ -311,7 +321,7 @@ BOOST_AUTO_TEST_CASE(TheStringsAreShownInTheRecordedFrame_HoweverLongTheyLoad)
 	const auto marks = marked_strings(*read(text));
 	BOOST_REQUIRE_EQUAL(marks.size(), 1u);
 	BOOST_TEST(marks[0].second == "ru");
-	cfg::set_variable(loc::k_language_setting, "");
+	forget_language();
 
 	host second;
 	two_languages replayed(second);
@@ -328,7 +338,6 @@ BOOST_AUTO_TEST_CASE(TheStringsAreShownInTheRecordedFrame_HoweverLongTheyLoad)
 	BOOST_TEST((tape.report().status == gs::replay_status::matched), tape.report().message);
 	BOOST_REQUIRE(changed_at.has_value());
 	BOOST_TEST(*changed_at == marks[0].first);
-	cfg::set_variable(loc::k_language_setting, "");
 }
 
 BOOST_AUTO_TEST_CASE(AReplayThatHasAnotherLanguageReady_SaysSo)
@@ -345,7 +354,7 @@ BOOST_AUTO_TEST_CASE(AReplayThatHasAnotherLanguageReady_SaysSo)
 		}
 		tape->finish("done");
 	}
-	cfg::set_variable(loc::k_language_setting, "");
+	forget_language();
 
 	host second;
 	two_languages replayed(second);
@@ -357,6 +366,153 @@ BOOST_AUTO_TEST_CASE(AReplayThatHasAnotherLanguageReady_SaysSo)
 	}
 	BOOST_TEST((tape.report().status == gs::replay_status::diverged), tape.report().message);
 	BOOST_TEST(tape.report().message.find("'ru'") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ATableReadAgainInTheRecordedRunAlone_IsNamed_NotTakenForTheChangeAfterIt)
+{
+	std::string text;
+	host first;
+	two_languages recorded(first);
+	{
+		auto tape = recorder_of(first, text);
+		for (int i = 0; i < 20; ++i) {
+			if (i == 3) first.rs->signal_changed(res::tag::make("memory://t/en.strings.desc"));
+			if (i == 10) BOOST_REQUIRE(recorded.service.set_language("ru"));
+			first.frame(0.01f, tape.get());
+			first.pump();
+		}
+		tape->finish("done");
+	}
+	const auto marks = marked_strings(*read(text));
+	BOOST_REQUIRE_EQUAL(marks.size(), 2u);
+	BOOST_TEST(marks[0].second == "en");
+	forget_language();
+
+	host second;
+	two_languages replayed(second);
+	gs::input_replayer tape(second.mgr, second.router, read(text),
+		{ .set = "level", .unfinished = second.loads(), .strings = &replayed.service });
+	for (int i = 0; i < 200 && tape.report().status == gs::replay_status::running; ++i) {
+		if (tape.report().frames == 10) replayed.service.set_language("ru");
+		second.frame(0.25f, &tape);
+		second.pump();
+	}
+	BOOST_TEST((tape.report().status == gs::replay_status::diverged), tape.report().message);
+	BOOST_TEST(tape.report().frames == marks[0].first);
+	BOOST_TEST(tape.report().message.find("none to show") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ASlowReplayOfAFastRecording_HoldsTheWorldsInTheMarkedFrame)
+{
+	std::string text;
+	host first;
+	two_languages recorded(first);
+	{
+		auto tape = recorder_of(first, text);
+		for (int i = 0; i < 10; ++i) {
+			if (i == 3) BOOST_REQUIRE(recorded.service.set_language("ru"));
+			first.frame(0.01f, tape.get());
+			first.pump();
+		}
+		tape->finish("done");
+	}
+	const auto marks = marked_strings(*read(text));
+	BOOST_REQUIRE_EQUAL(marks.size(), 1u);
+	forget_language();
+
+	host second;
+	two_languages replayed(second);
+	gs::input_replayer tape(second.mgr, second.router, read(text),
+		{ .set = "level", .unfinished = second.loads(), .strings = &replayed.service });
+	std::optional<std::uint64_t> changed_at;
+	second.on_strings = [&](const loc::strings_changed&) { changed_at = tape.report().frames; };
+	int runs = 0;
+	for (; runs < 400 && tape.report().status == gs::replay_status::running; ++runs) {
+		if (tape.report().frames == 3 && replayed.service.language() == "en") replayed.service.set_language("ru");
+		second.frame(0.25f, &tape);
+		if (runs % 7 == 6) second.pump();
+	}
+	BOOST_TEST((tape.report().status == gs::replay_status::matched), tape.report().message);
+	BOOST_TEST(runs > static_cast<int>(tape.report().frames));
+	BOOST_REQUIRE(changed_at.has_value());
+	BOOST_TEST(*changed_at == marks[0].first);
+}
+
+BOOST_AUTO_TEST_CASE(TablesThatDoNotLoad_DoNotHoldAReplay)
+{
+	std::string text;
+	host first;
+	two_languages recorded(first);
+	first.put("ru.strings.desc", "not json");
+	{
+		auto tape = recorder_of(first, text);
+		for (int i = 0; i < 10; ++i) {
+			if (i == 3) BOOST_REQUIRE(recorded.service.set_language("ru"));
+			first.frame(0.01f, tape.get());
+			first.pump();
+		}
+		tape->finish("done");
+	}
+	forget_language();
+
+	host second;
+	two_languages replayed(second);
+	second.put("ru.strings.desc", "not json");
+	gs::input_replayer tape(second.mgr, second.router, read(text),
+		{ .set = "level", .unfinished = second.loads(), .strings = &replayed.service });
+	for (int i = 0; i < 200 && tape.report().status == gs::replay_status::running; ++i) {
+		if (tape.report().frames == 3 && replayed.service.language() == "en") replayed.service.set_language("ru");
+		second.frame(0.25f, &tape);
+		second.pump();
+	}
+	BOOST_TEST((tape.report().status == gs::replay_status::matched), tape.report().message);
+	BOOST_TEST(replayed.service.language() == "ru");
+}
+
+BOOST_AUTO_TEST_CASE(ARecordingOfVersion1_HoldsNoStrings)
+{
+	std::string text;
+	host first;
+	{
+		auto tape = recorder_of(first, text);
+		for (int i = 0; i < 10; ++i) first.frame(0.01f, tape.get());
+		tape->finish("done");
+	}
+	const std::string_view version = "\"version\":2";
+	BOOST_REQUIRE(text.find(version) != std::string::npos);
+	text.replace(text.find(version), version.size(), "\"version\":1");
+
+	host second;
+	two_languages replayed(second);
+	gs::input_replayer tape(second.mgr, second.router, read(text),
+		{ .set = "level", .unfinished = second.loads(), .strings = &replayed.service });
+	BOOST_REQUIRE(replayed.service.set_language("ru"));
+	for (int i = 0; i < 5; ++i) {
+		second.frame(0.25f, &tape);
+		second.pump();
+	}
+	BOOST_TEST(replayed.service.language() == "ru");
+}
+
+BOOST_AUTO_TEST_CASE(ALanguageChosenRightBeforeTheRecording_IsTheOneOfItsHeader)
+{
+	std::string text;
+	host first;
+	two_languages recorded(first);
+	BOOST_REQUIRE(recorded.service.set_language("ru"));
+	{
+		gs::input_recorder tape(first.mgr, first.router,
+			{ .set = "level", .header = {}, .unfinished = first.loads(), .strings = &recorded.service }, into(text));
+		for (int i = 0; i < 30; ++i) {
+			first.frame(0.01f, &tape);
+			// The tables come late.
+			if (i > 8) first.pump();
+		}
+		tape.finish("done");
+	}
+	const auto recording = read(text);
+	BOOST_TEST(recording->header().language == "ru");
+	BOOST_TEST(marked_strings(*recording).empty());
 }
 
 BOOST_AUTO_TEST_CASE(AChangeOfStringsInAFileIsOfTheFrameBeforeIt_AndOnce)

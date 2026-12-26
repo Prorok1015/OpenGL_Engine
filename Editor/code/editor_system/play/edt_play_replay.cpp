@@ -5,6 +5,7 @@
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/input/inp_input_router.h>
+#include <snk/scene/scn_localization.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <algorithm>
@@ -153,9 +154,11 @@ void edt::play_replay::begin_recording()
 		}
 		return out(lines);
 	};
+	loc::localization* const strings = m_ports.strings ? m_ports.strings() : nullptr;
+	m_preview_recorded = strings ? strings->preview() : std::string{};
 	m_recorder = std::make_shared<gs::input_recorder>(*contexts, m_ports.router,
 		gs::input_recorder::options{ .set = std::string{ k_play_set }, .header = std::move(header), .unfinished = unfinished_of_play(),
-			.host_has_keyboard = m_ports.person_types },
+			.host_has_keyboard = m_ports.person_types, .strings = strings },
 		std::move(sink));
 	m_ports.set_tape(m_recorder);
 	if (m_ports.notify) m_ports.notify({});
@@ -367,6 +370,13 @@ void edt::play_replay::before_module_swap()
 bool edt::play_replay::tick()
 {
 	if (m_recorder && !m_recorder->recording()) end_recording();
+	if (m_recorder && m_ports.strings) {
+		// A replay has no preview language: what it changed of the run is named where the two part.
+		if (const loc::localization* strings = m_ports.strings(); strings && strings->preview() != m_preview_recorded) {
+			m_preview_recorded = strings->preview();
+			m_recorder->mark("the preview language was changed");
+		}
+	}
 	if (m_replayer) {
 		const gs::replay_report report = m_replayer->report();
 		switch (report.status) {
