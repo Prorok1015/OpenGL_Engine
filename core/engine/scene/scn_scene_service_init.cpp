@@ -42,6 +42,7 @@ void scn::register_engine_event_types(scn::context_manager &contexts) {
   contexts.add_event<scn::timeline_event>({}, &scn::timeline_event_json);
   contexts.add_event<scn::timeline_finished>({}, &scn::timeline_finished_json);
   contexts.add_event<scn::ui_pointer_event>({}, &scn::ui_pointer_event_json);
+  contexts.add_event<loc::strings_changed>({}, &loc::strings_changed_json);
   contexts.add_event<gs::setting_changed>({}, [](const gs::setting_changed& event) {
     return std::string{ R"({"name":")" } + event.name + R"("})";
   });
