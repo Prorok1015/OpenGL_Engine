@@ -1008,13 +1008,20 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     || !m_culler->outside(held->get(), mesh.mesh, m_trans.world);
                 if (!seen && !casts) continue;
 
-                if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0 && own->block) {
+                if (auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0 && own->block) {
                     rnd::object_params params;
                     if (own->block->layout == material->params_block->layout) {
                         params.mask = own->mask;
                         std::copy(std::begin(own->values), std::end(own->values), std::begin(params.values));
                     } else {
                         params.mask = rnd::move_object_params(*own->block, own->mask, own->values, *material->params_block, params.values);
+                        // Once for a value nobody writes any more. One this block lacks stays where it is: the object may get
+                        // back the material that has it.
+                        if (std::popcount(params.mask) == std::popcount(own->mask)) {
+                            own->block = material->params_block;
+                            own->mask = params.mask;
+                            std::copy(std::begin(params.values), std::end(params.values), std::begin(own->values));
+                        }
                     }
                     if (params.mask != 0) {
                         dc.params.index = static_cast<uint32_t>(packet.params.size());

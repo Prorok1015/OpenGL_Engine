@@ -228,6 +228,9 @@ namespace
 		if (starts_with_ignoring_case(name, "snk_")) {
 			return std::format("'{}': names that start with snk_ are the engine's", name);
 		}
+		if (name.starts_with('_')) {
+			return std::format("'{}' starts with _: param_{} would hold __, which GLSL keeps for itself", name, name);
+		}
 		if (name.starts_with(rnd::param_reader_prefix) || name.starts_with(rnd::own_param_reader_prefix)) {
 			return std::format("'{}': names that start with param_ and own_param_ are the engine's functions", name);
 		}

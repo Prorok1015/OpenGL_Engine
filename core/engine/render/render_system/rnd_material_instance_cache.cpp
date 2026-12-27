@@ -220,7 +220,7 @@ void rnd::material_instance_cache::compile(slot& s, const std::shared_ptr<materi
 	// Without its shader the block is not known yet: the values are checked once it has loaded.
 	if (shader.desc) {
 		if (m_object_params && s.shader.get_tag().is_valid()) {
-			m_object_params->remember_block(s.shader.get_tag(), shader.desc, s.material->params_block);
+			m_object_params->remember_block(desc, s.shader.get_tag(), s.material->params_block);
 		}
 		set_param_problems(desc->get_tag(), s.material_tag, material_param_problems(*desc, m_variants.resolve(s.material->base).material));
 	}

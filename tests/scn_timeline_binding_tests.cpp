@@ -2187,8 +2187,7 @@ BOOST_AUTO_TEST_CASE(AShaderReloadedWithAnotherBlock_MovesTheParameter)
 
 	const auto reloaded = std::make_shared<const rnd::material_block>(
 		rnd::layout_material_block({ { "heat", rnd::param_type::vec4 }, { "glow", rnd::param_type::f32 } }));
-	const auto reloaded_desc = std::make_shared<const rnd::shader_desc>();
-	programs.remember_block(drawn.mlt_desc.get()->shader.get_tag(), reloaded_desc, reloaded);
+	programs.remember_block(drawn.mlt_desc.get(), drawn.mlt_desc.get()->shader.get_tag(), reloaded);
 	scn::apply_timeline(*bound, ctx, 0.0f);
 	const auto& own = reg.get<scn::material_params_override>(root);
 	BOOST_TEST((own.block == reloaded));

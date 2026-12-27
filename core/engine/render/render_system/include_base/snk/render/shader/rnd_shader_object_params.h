@@ -4,6 +4,7 @@
 #include <snk/render/shader/rnd_material_params.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -63,11 +64,12 @@ namespace rnd
 		std::optional<object_param_reads> of(const shader_desc& shader) const;
 		// The per_draw_use bits of the same programs; nullopt until one was built.
 		std::optional<std::uint8_t> per_draw_of(const shader_desc& shader) const;
-		// The MaterialParams block a material was last compiled with for the shader `desc`: after a hot reload the shader_desc
-		// a material holds is still the one from before it. Written by the material cache on the main thread.
-		void remember_block(const res::tag& desc, const std::shared_ptr<const shader_desc>& from, std::shared_ptr<const material_block> block);
-		// Null: no material alive was compiled with it, so the shader_desc a material holds is no older.
-		std::shared_ptr<const material_block> block_of(const res::tag& desc) const;
+		// The MaterialParams block `material` was last compiled with, for its shader `desc`: after a hot reload the shader_desc
+		// a material holds is still the one from before it, and two materials may draw with different versions of one shader.
+		// Written by the material cache on the main thread.
+		void remember_block(const std::shared_ptr<const material_desc>& material, const res::tag& desc, std::shared_ptr<const material_block> block);
+		// Null: the material was not compiled with the shader it names now.
+		std::shared_ptr<const material_block> block_of(const material_desc& material) const;
 		// Grows with every change: a reader that found nothing, or something else, asks again.
 		std::uint64_t generation() const noexcept;
 
@@ -82,14 +84,16 @@ namespace rnd
 
 		struct drawn_block
 		{
-			// The desc the material was compiled with; it goes with the last material that draws with it.
-			std::weak_ptr<const shader_desc> from;
+			// The key is its address, which another material may get after it.
+			std::weak_ptr<const material_desc> material;
+			res::tag shader;
 			std::shared_ptr<const material_block> block;
 		};
 
 		mutable std::mutex m_lock;
 		std::unordered_map<res::tag, reads> m_by_fragment;
-		std::unordered_map<res::tag, drawn_block> m_blocks;
+		std::unordered_map<const material_desc*, drawn_block> m_blocks;
+		std::size_t m_sweep_at = 64;
 		std::atomic<std::uint64_t> m_generation{ 0 };
 	};
 

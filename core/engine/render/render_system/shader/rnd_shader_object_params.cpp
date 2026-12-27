@@ -286,24 +286,30 @@ std::optional<rnd::shader_object_params::reads> rnd::shader_object_params::reads
 	return all;
 }
 
-void rnd::shader_object_params::remember_block(const res::tag& desc, const std::shared_ptr<const shader_desc>& from,
+void rnd::shader_object_params::remember_block(const std::shared_ptr<const material_desc>& material, const res::tag& desc,
 	std::shared_ptr<const material_block> block)
 {
 	std::lock_guard guard(m_lock);
-	drawn_block& known = m_blocks[desc];
-	const bool same = known.block && !known.from.expired() && *known.block == *block;
-	known.from = from;
-	if (!same) {
-		known.block = std::move(block);
-		++m_generation;
+	if (m_blocks.size() >= m_sweep_at) {
+		std::erase_if(m_blocks, [](const auto& known) { return known.second.material.expired(); });
+		m_sweep_at = std::max<std::size_t>(64, m_blocks.size() * 2);
 	}
+	drawn_block& known = m_blocks[material.get()];
+	if (known.block && known.material.lock() == material && known.shader == desc && *known.block == *block) {
+		return;
+	}
+	known = drawn_block{ material, desc, std::move(block) };
+	++m_generation;
 }
 
-std::shared_ptr<const rnd::material_block> rnd::shader_object_params::block_of(const res::tag& desc) const
+std::shared_ptr<const rnd::material_block> rnd::shader_object_params::block_of(const material_desc& material) const
 {
 	std::lock_guard guard(m_lock);
-	const auto found = m_blocks.find(desc);
-	return found != m_blocks.end() && !found->second.from.expired() ? found->second.block : nullptr;
+	const auto found = m_blocks.find(&material);
+	if (found == m_blocks.end() || found->second.material.expired() || !(found->second.shader == material.shader.get_tag())) {
+		return nullptr;
+	}
+	return found->second.block;
 }
 
 std::uint64_t rnd::shader_object_params::generation() const noexcept

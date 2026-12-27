@@ -1471,7 +1471,7 @@ namespace
 		// Known once a program of the shader was built; until then, as while the material loads, no warning.
 		if (const auto shader = programs ? material.shader.get() : nullptr) {
 			if (const std::optional<rnd::object_param_reads> reads = programs->of(*shader); reads && !reads->reads(name)) {
-				return std::format("the material's shader '{0}' does not read an object's {1}: its fragment program names no param_{1}(), "
+				return std::format("the material's shader '{0}' does not read an object's {1}: its program names no param_{1}(), "
 					"the track changes nothing", shader->display_name(), name);
 			}
 		}
@@ -1529,7 +1529,7 @@ namespace
 	std::shared_ptr<const rnd::material_block> block_of(const material_state& state, const rnd::shader_object_params* programs)
 	{
 		if (state.shader) {
-			if (std::shared_ptr<const rnd::material_block> drawn = programs ? programs->block_of(state.shader->get_tag()) : nullptr) {
+			if (std::shared_ptr<const rnd::material_block> drawn = programs ? programs->block_of(*state.material) : nullptr) {
 				return drawn;
 			}
 			if (rnd::material_block declared = state.shader->material(); !declared.empty()) {
@@ -1696,8 +1696,8 @@ namespace
 		const rnd::shader_object_params* programs = programs_of(reg);
 		const std::uint64_t reads = programs ? programs->generation() : 0;
 		const bool same_block = known.checked && now.known == (known.block != nullptr) && reads == known.checked_reads
-			&& now.shader == known.checked_shader.lock();
-		if (same_block && !(drawn && drawn->dirty) && now.material == known.checked_material.lock()) {
+			&& now.shader == known.checked_shader.lock() && now.material == known.checked_material.lock();
+		if (same_block && !(drawn && drawn->dirty)) {
 			return;
 		}
 		known.checked = true;

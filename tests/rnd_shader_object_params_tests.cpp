@@ -136,17 +136,18 @@ BOOST_AUTO_TEST_CASE(TheTable_KeepsAProgramByItsFragment_UntilItIsForgotten)
 	table.remember(shader.backends["gl"].fragment, only({ "emissive" }));
 	BOOST_TEST((table.of(shader).value() == only({ "albedo", "emissive" })));
 
-	// The block a shader is drawn with is known while a material compiled with that desc lives.
-	const res::tag desc{ "memory://object_params/own.shader.desc" };
-	BOOST_TEST(!table.block_of(desc));
-	auto compiled_with = std::make_shared<const rnd::shader_desc>();
-	table.remember_block(desc, compiled_with, rnd::shared_phong_block());
-	BOOST_TEST((table.block_of(desc) == rnd::shared_phong_block()));
+	// The block a material is drawn with: its own, and only for the shader it names.
+	const auto material = std::make_shared<const rnd::material_desc>();
+	const auto other = std::make_shared<const rnd::material_desc>();
+	BOOST_TEST(!table.block_of(*material));
+	table.remember_block(material, material->shader.get_tag(), rnd::shared_phong_block());
+	BOOST_TEST((table.block_of(*material) == rnd::shared_phong_block()));
+	BOOST_TEST(!table.block_of(*other));
 	const std::uint64_t told = table.generation();
-	table.remember_block(desc, compiled_with, std::make_shared<const rnd::material_block>(rnd::phong_material_block()));
+	table.remember_block(material, material->shader.get_tag(), std::make_shared<const rnd::material_block>(rnd::phong_material_block()));
 	BOOST_TEST(table.generation() == told);
-	compiled_with.reset();
-	BOOST_TEST(!table.block_of(desc));
+	table.remember_block(material, res::tag{ "memory://object_params/another.shader.desc" }, rnd::shared_phong_block());
+	BOOST_TEST(!table.block_of(*material));
 
 	const std::uint64_t remembered = table.generation();
 	table.forget(shader.fragment);
