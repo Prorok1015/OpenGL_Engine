@@ -202,7 +202,7 @@ edt::decode_outcome edt::decode_runner::run(const decode_request& request, const
 	}
 	if (!result.error.empty()) {
 		outcome.confinement_failed = result.confinement_failed;
-		outcome.error = "the decoder could not run: " + result.error;
+		outcome.error = std::string(decode_could_not_run) + result.error;
 		return outcome;
 	}
 	if (result.exit_code == k_decoder_sandbox_exit_code) {
