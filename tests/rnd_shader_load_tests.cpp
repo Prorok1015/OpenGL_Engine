@@ -135,9 +135,9 @@ BOOST_AUTO_TEST_CASE(AShaderWithAMisspeltMacroIsNotLoaded)
 
 BOOST_AUTO_TEST_CASE(AMacroOutsideTheBindingTableOrMalformedIsNotLoaded)
 {
-	const auto outside = load(program_of(put("outside.vert", "#version 450 core\nSNK_UBO(0, 2) uniform M { mat4 p; };\nvoid main() {}\n"), put("outside.frag", good_fragment)));
+	const auto outside = load(program_of(put("outside.vert", "#version 450 core\nSNK_UBO(0, 3) uniform M { mat4 p; };\nvoid main() {}\n"), put("outside.frag", good_fragment)));
 	BOOST_TEST(!outside.ok());
-	BOOST_TEST(outside.error.find("SNK_UBO(0, 2) is outside the binding table") != std::string::npos);
+	BOOST_TEST(outside.error.find("SNK_UBO(0, 3) is outside the binding table") != std::string::npos);
 
 	const auto malformed = load(program_of(put("malformed.vert", "#version 450 core\nSNK_TEX uniform sampler2D t;\nvoid main() {}\n"), put("malformed.frag", good_fragment)));
 	BOOST_TEST(!malformed.ok());

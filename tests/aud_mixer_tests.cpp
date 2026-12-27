@@ -154,6 +154,21 @@ BOOST_AUTO_TEST_CASE(AGroupGain_ChangesItsOwnGroupOnly)
 	BOOST_TEST(std::abs(ears.left_after(4800) - 0.125f) < k_tolerance);
 }
 
+BOOST_AUTO_TEST_CASE(AVoicePastTheGains_IsHeardAtItsOwnVolume)
+{
+	listener ears;
+	ears.mixer.set_master_gain(0.f);
+	ears.mixer.set_group_gain(aud::category::sfx, 0.f);
+	aud::voice_options past = looped();
+	past.volume = 0.5f;
+	past.past_gains = true;
+	ears.mixer.start(constant(0.5f, 4800), looped());
+	const auto voice = ears.mixer.start(constant(0.5f, 4800), past);
+	BOOST_TEST(std::abs(ears.left_after(4800) - 0.25f) < k_tolerance);
+	ears.mixer.stop(voice);
+	BOOST_TEST(std::abs(ears.left_after(4800)) < k_tolerance);
+}
+
 BOOST_AUTO_TEST_CASE(AGainChange_IsSpreadOverTime)
 {
 	const auto largest_step = [](const std::vector<float>& heard) {
@@ -218,6 +233,17 @@ BOOST_AUTO_TEST_CASE(AnotherSampleRate_KeepsTheDuration_PitchChangesIt)
 	octave_up.pitch = 2.f;
 	const auto high = ears.mixer.start(constant(0.5f, 4800), octave_up);
 	BOOST_TEST(std::abs(static_cast<double>(ears.frames_until_ended(high, 48000)) - 2400.0) <= 192.0);
+}
+
+BOOST_AUTO_TEST_CASE(AVoicesPitch_ChangesWhileItPlays)
+{
+	listener ears;
+	const auto voice = ears.mixer.start(constant(0.5f, 9600));
+	ears.left_after(4800);
+	ears.mixer.set_pitch(voice, 2.f);
+	ears.mixer.set_pitch(voice, 0.f);
+	ears.mixer.set_pitch(voice, std::numeric_limits<float>::quiet_NaN());
+	BOOST_TEST(std::abs(static_cast<double>(ears.frames_until_ended(voice, 48000)) - 2400.0) <= 192.0);
 }
 
 BOOST_AUTO_TEST_CASE(StopWithAFade_GoesDownAndEnds)

@@ -2,6 +2,7 @@
 #include "gs_module_images.h"
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/game/gs_audio_settings.h>
 #include <snk/game/gs_game_settings_registry.h>
 #include <snk/game/gs_package_assets.h>
 #include <snk/game/gs_player_bindings.h>
@@ -71,7 +72,8 @@ namespace {
 			m_storage.construct<gs::module_context>(*m_layer, root.require_shared<cmd::command_registry>().get(), m_tasks,
 				root.has_value<inp::input_router>() ? &root.require<inp::input_router>() : nullptr, &m_contexts,
 				root.has_value<rnd::render_system>() ? &root.require<rnd::render_system>() : nullptr,
-				root.has_value<gs::package_assets>() ? &root.require<gs::package_assets>() : nullptr, module);
+				root.has_value<gs::package_assets>() ? &root.require<gs::package_assets>() : nullptr, module,
+				root.has_value<loc::localization>() ? &root.require<loc::localization>() : nullptr);
 			if (root.has_value<gs::setting_delivery>()) {
 				m_delivery = &root.require<gs::setting_delivery>();
 				m_delivery->bind(m_storage.require<gs::game_settings>(), *m_layer, m_contexts);
@@ -151,6 +153,7 @@ namespace {
 			if (m_render && m_render->material_compiler() != m_compiler_at_load) {
 				m_registered_compiler = m_render->material_compiler().get();
 			}
+			gs::audio_settings::declare(m_storage.require<gs::game_settings>());
 			// The module has registered: a value of game/ that no setting claims is a typo or belongs to a module that is not loaded.
 			cfg::warn_unused_layers();
 			m_contexts.set_game_layer(m_layer);
@@ -257,11 +260,17 @@ namespace {
 
 }
 
+loc::localization& gs::module_context::localization() const
+{
+	ASSERT_MSG(m_localization, "module_context::localization: the engine has no localization service");
+	return *m_localization;
+}
+
 gs::module_context::module_context(scn::scene_layer& layer, cmd::command_registry* commands, ds::task_system* tasks,
 	inp::input_router* input, scn::context_manager* contexts, rnd::render_system* render, gs::package_assets* assets,
-	std::string_view module)
+	std::string_view module, loc::localization* localization)
 	: m_layer(layer), m_commands(commands), m_tasks(tasks), m_input(input), m_contexts(contexts), m_render(render),
-	m_package_assets(assets), m_module(module)
+	m_package_assets(assets), m_module(module), m_localization(localization)
 {
 	if (m_input) m_layer.keep(module_input_cleanup{ m_input->liveness() });
 	if (!m_render) {

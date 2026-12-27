@@ -91,6 +91,7 @@ namespace {
 		void write_view(const rnd::global_params& view) override { m_shaders.update_global_uniform(view); }
 		void write_lights(const rnd::lights_params& lights) override { m_shaders.update_global_sun(lights); }
 		void bind_frame() override { m_shaders.bind_frame(); }
+		void write_shadow(const rnd::shadow_params& shadow, rnd::driver::texture_handle map) override { m_shaders.set_shadow(shadow, map); }
 
 		const rnd::compiled_material& material(rnd::material_instance_id id) const override { return m_instances.get(id); }
 		void bind_material(rnd::material_instance_id id) override { m_materials.bind(m_instances.get(id)); }
@@ -453,6 +454,7 @@ struct rnd::render_system::pipeline_parts
 	res::tag project;
 	pipeline_library library;
 	std::uint64_t seen_generation = 0;
+	std::uint64_t seen_shader_files = 0;
 	// Whether a built pipeline sorts its draws by hierarchy: the extractors then give each draw its place.
 	bool hierarchy_order = false;
 	std::optional<pass_times> times;
@@ -656,6 +658,10 @@ void rnd::render_system::begin_frame(frame_context& context)
 	refresh_material_params();
 	m_textures->begin_upload_frame();
 	m_textures->evict_to_budget();
+	if (m_pipeline->seen_shader_files != m_shaders->file_changes()) {
+		m_pipeline->seen_shader_files = m_shaders->file_changes();
+		m_instances->recheck_culling();
+	}
 	m_instances->begin_frame(m_material_compiler.get());
 	context.materials = m_instances.get();
 	context.hierarchy_order = m_pipeline->hierarchy_order;

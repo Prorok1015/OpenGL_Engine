@@ -15,6 +15,7 @@ namespace
 	constexpr float k_gain_smooth_seconds = 0.02f;
 
 	bool is_gain(float value) { return std::isfinite(value) && value >= 0.f; }
+	bool is_pitch(float value) { return std::isfinite(value) && value > 0.f; }
 
 	void require(ma_result result, const char* what)
 	{
@@ -137,7 +138,7 @@ struct aud::mixer::impl
 
 	mixer_voice start(std::unique_ptr<voice_state> voice, ma_result made, const voice_options& options, bool loop)
 	{
-		if (!is_gain(options.volume) || !std::isfinite(options.pitch) || options.pitch <= 0.f
+		if (!is_gain(options.volume) || !is_pitch(options.pitch)
 			|| static_cast<std::size_t>(options.group) >= k_category_count) {
 			egLOG_ERROR("audio", "a sound was not started: volume {}, pitch {}, category {}", options.volume, options.pitch,
 				static_cast<int>(options.group));
@@ -146,7 +147,8 @@ struct aud::mixer::impl
 		if (made == MA_SUCCESS) {
 			ma_sound_config config = ma_sound_config_init_2(&engine);
 			config.pDataSource = voice->stream ? static_cast<ma_data_source*>(&voice->stream_reader) : &voice->source;
-			config.pInitialAttachment = &group_of(options.group);
+			// Null: the output of the engine itself.
+			config.pInitialAttachment = options.past_gains ? nullptr : &group_of(options.group);
 			config.flags = MA_SOUND_FLAG_NO_SPATIALIZATION | (loop ? MA_SOUND_FLAG_LOOPING : 0);
 			made = ma_sound_init_ex(&engine, &config, &voice->sound);
 		}
@@ -251,6 +253,12 @@ void aud::mixer::set_volume(mixer_voice id, float volume)
 {
 	voice_state* voice = m_impl->find(id);
 	if (voice && is_gain(volume)) ma_sound_set_volume(&voice->sound, volume);
+}
+
+void aud::mixer::set_pitch(mixer_voice id, float pitch)
+{
+	voice_state* voice = m_impl->find(id);
+	if (voice && is_pitch(pitch)) ma_sound_set_pitch(&voice->sound, pitch);
 }
 
 void aud::mixer::set_master_gain(float gain)

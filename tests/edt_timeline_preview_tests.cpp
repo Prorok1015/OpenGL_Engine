@@ -10,8 +10,13 @@
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
 #include "edt_timeline_node_preview.h"
+#include "edt_timeline_targets.h"
+#include "edt_timeline_edit.h"
 #include "edt_world_controller.h"
+#include <snk/render/rnd_render_service_init.h>
+#include <snk/render/rnd_shader_desc.h>
 #include <snk/command/cmd_registry.h>
+#include <snk/desc/desc_describe_ops.h>
 #include <snk/desc/desc_node_id.h>
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_document_manager.h>
@@ -34,6 +39,12 @@
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_timeline_player_desc.h>
 #include <boost/json.hpp>
+#include <snk/desc/desc_float_text.h>
+#include <snk/scene/scn_material_desc.h>
+#include <snk/scene/scn_material_params_override.h>
+#include <snk/scene/scn_schema_components.h>
+#include <snk/scene/scn_text.h>
+#include <snk/scene/scn_timeline_fields.h>
 #include <snk/common/eng_transform_3d.hpp>
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -46,6 +57,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -59,6 +71,18 @@ namespace json = boost::json;
 
 constexpr std::uint64_t k_card = 0xa3;
 constexpr std::uint64_t k_crate = 0xa2;
+
+struct turning
+{
+	glm::quat turn = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+};
+BOOST_DESCRIBE_STRUCT(turning, (), (turn))
+
+struct world_setting
+{
+	float strength = 2.0f;
+};
+BOOST_DESCRIBE_STRUCT(world_setting, (), (strength))
 
 // The node object with this "__id" anywhere in a level file, null when there is none.
 const json::object* node_in(const json::value& value, std::string_view id)
@@ -149,7 +173,15 @@ struct preview_fixture : test_util::scene_env
 		state.commit("edit", edt::commit_mode::state_only);
 		BOOST_REQUIRE(level_ctrl.save_level_as("levels/a.desc"));
 		BOOST_REQUIRE(!state.is_dirty());
-		attach();
+		// A world of a game layer has the layer's services; attach() would swap them for the base ones.
+		if (!mgr->game_layer()) attach();
+	}
+
+	// What "+ Track" offers is read from the game layer's catalog; before open_level, whose worlds are the layer's.
+	void use_game_layer()
+	{
+		scn::register_engine_components(mgr->catalog());
+		mgr->set_game_layer(&mgr->create_layer());
 	}
 
 	void attach()
@@ -1086,7 +1118,7 @@ BOOST_AUTO_TEST_CASE(TheWindow_PublishesAtMostSoOftenDuringADrag_AndSpaceToggles
 	edt::timeline_node_preview live(services, {});
 	edt::timeline_window_panel panel(document, services, edt::document_id{ 7 });
 	const auto bytes = [&document] { return bytes_of_text(json::serialize(document.own())); };
-	panel.set_preview_port({ &live, [] { return std::optional{ k_on_card }; }, bytes });
+	panel.set_preview_port({ &live, [] { return std::optional{ k_on_card }; }, bytes, {} });
 	const auto version = [this] {
 		std::string found;
 		for (const auto& [tag, held] : ram->files) {
@@ -1138,6 +1170,379 @@ BOOST_AUTO_TEST_CASE(TheWindow_PublishesAtMostSoOftenDuringADrag_AndSpaceToggles
 	BOOST_TEST(live.status_of(7).playing);
 	ImGui::GetIO().AddKeyEvent(ImGuiKey_Space, false);
 	draw(2);
+}
+
+// What "+ Track" offers is what a bind takes (#1991).
+BOOST_AUTO_TEST_CASE(EveryOfferedFieldOfANode_BindsAsATrack_AndATakenOneIsRefused)
+{
+	use_game_layer();
+	open_level();
+	scn::timeline_desc empty;
+	const auto nodes = edt::timeline_targets(services, "w0", { k_card }, empty);
+	BOOST_REQUIRE(nodes.size() == 1u);
+	BOOST_TEST(nodes[0].target.empty());
+	const auto field = [&](std::string_view component, std::string_view path) -> const edt::timeline_target_field* {
+		for (const auto& held : nodes[0].fields) {
+			if (held.component == component && held.path == path) return &held;
+		}
+		return nullptr;
+	};
+	BOOST_REQUIRE(field("transform", "/position") != nullptr);
+	BOOST_REQUIRE(field("transform", "/rotation") != nullptr);
+
+	json::object clip = json::parse(R"({"__type":"timeline_desc","duration":1.0,"tracks":[]})").as_object();
+	std::size_t offered = 0;
+	for (const auto& held : nodes[0].fields) {
+		if (!held.refused.empty()) continue;
+		const auto added = edt::timeline_edit::add_track(clip, { nodes[0].target, held.component, held.path }, held.type, 0.0f, held.value);
+		BOOST_REQUIRE_MESSAGE(added, held.component << held.path << ": " << added.error);
+		++offered;
+	}
+	BOOST_TEST(offered >= 3u);
+
+	edt::timeline_node_preview live(services, {});
+	BOOST_REQUIRE(live.start(1, k_on_card, bytes_of_text(json::serialize(clip)), 0.0f) == "");
+	frame(0.0f);
+	for (const scn::timeline_player_problem& problem : scn::timeline_player_problems(world())) {
+		BOOST_TEST_MESSAGE(problem.pointer << ": " << problem.reason);
+		BOOST_TEST(problem.warning);
+	}
+
+	scn::timeline_desc taken;
+	taken.tracks.push_back({});
+	taken.tracks.back().component = "transform";
+	taken.tracks.back().path = "/position";
+	const auto again = edt::timeline_targets(services, "w0", { k_card }, taken);
+	BOOST_REQUIRE(again.size() == 1u);
+	BOOST_TEST(!again[0].fields.front().refused.empty());
+}
+
+BOOST_AUTO_TEST_CASE(AColourTrackOfAMaterial_StartsFromWhatIsDrawnNow)
+{
+	std::ofstream(content / "red.desc", std::ios::binary) << R"({"__type":"material_desc","__version":2,"uniforms":{"albedo":[1,0,0,1]}})";
+	use_game_layer();
+	open_level();
+	const auto red = rs->require_sync<scn::material_desc>(res::tag::make("red.desc"));
+	BOOST_REQUIRE(red.is_ready());
+	scn::material_desc_component drawn;
+	drawn.mlt_desc = red;
+	world().emplace_or_replace<scn::material_desc_component>(entity(k_card), drawn);
+
+	const auto nodes = edt::timeline_targets(services, "w0", { k_card }, scn::timeline_desc{});
+	BOOST_REQUIRE(nodes.size() == 1u);
+	const auto albedo = std::ranges::find_if(nodes[0].fields, [](const edt::timeline_target_field& held) {
+		return held.component == "material" && held.path == "/uniforms/albedo";
+	});
+	BOOST_REQUIRE(albedo != nodes[0].fields.end());
+	BOOST_REQUIRE_MESSAGE(albedo->refused.empty(), albedo->refused);
+	BOOST_TEST(json::serialize(albedo->value) == json::serialize(json::array{ desc::float_json_number(1.0f), desc::float_json_number(0.0f),
+		desc::float_json_number(0.0f), desc::float_json_number(1.0f) }));
+}
+
+// The main rule of "+ Track": a first key holds what the object shows, so a new track changes nothing on screen.
+BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
+{
+	// The shader declares no shininess, and the material's emissive is short of a color: what is drawn is not what it says.
+	std::ofstream(content / "glow.shader.desc", std::ios::binary) << R"({"__type":"shader_desc","vertex":"res://shaders/scene.vert",
+		"fragment":"res://shaders/scene.frag","parameters":[{"name":"emissive","type":"color","default":[0.5,0,0,1]}]})";
+	std::ofstream(content / "textured.desc", std::ios::binary) << R"({"__type":"material_desc","__version":2,"shader":"res://glow.shader.desc",
+		"defines":["USE_TXM_AS_DIFFUSE"],"uniforms":{"albedo":[1,0,0,1],"emissive":[0,1,0],"shininess":8}})";
+	use_game_layer();
+	// shader_desc is a render desc, which the scene environment does not register.
+	struct render_descs
+	{
+		explicit render_descs(desc::desc_system& system) : descs(system) { engine::render::register_render_descs(descs); }
+		~render_descs() { engine::render::unregister_render_descs(descs); }
+		render_descs(const render_descs&) = delete;
+		render_descs& operator=(const render_descs&) = delete;
+
+		desc::desc_system& descs;
+	};
+	const render_descs render{ *descs };
+	open_level();
+	desc::schema_registry resolve;
+	const auto binding = desc::bind_runtime(desc::parse_type_schema(json::parse(R"json({
+		"name": "mod.glow", "kind": "component",
+		"fields": [ { "name": "power", "kind": "f32", "default": 3 }, { "name": "offset", "kind": "vec3" },
+			{ "name": "turn", "kind": "quat" }, { "name": "tint", "kind": "color" }, { "name": "on", "kind": "bool", "default": true },
+			{ "name": "icon", "kind": "res_tag", "default": "res://icons/a.png" } ]
+	})json").as_object()), resolve);
+	BOOST_REQUIRE(catalog->add_schema_component("mod.glow", binding));
+	BOOST_REQUIRE(mgr->game_layer()->catalog().add_schema_component("mod.glow", binding));
+	const entt::entity card = entity(k_card);
+	const entt::id_type glow = scn::schema_component_id("mod.glow");
+	desc::dyn_blob blob = desc::make_blob(*binding);
+	const glm::quat turned = glm::angleAxis(0.7f, glm::normalize(glm::vec3(1.0f, 2.0f, 3.0f)));
+	{
+		desc::dyn_ref ref{ &blob, 0 };
+		desc::read_context context;
+		desc::deserialize(*binding, &ref, json::object{ { "turn", json::array{ turned.x, turned.y, turned.z, turned.w } },
+			{ "offset", json::array{ 1.0, 2.0, 3.0 } } }, context);
+	}
+	scn::emplace_schema_component(world(), card, glow, blob);
+	for (scn::component_catalog* into : { &*catalog, &mgr->game_layer()->catalog() }) {
+		BOOST_REQUIRE(into->add<turning>("test.turning", desc::bind_described<turning>("test.turning", 1, desc::schema_kind::component)));
+		BOOST_REQUIRE(into->add_ctx<world_setting>("test.world_setting",
+			desc::bind_described<world_setting>("test.world_setting", 1, desc::schema_kind::component)));
+	}
+	world().emplace<turning>(card, turning{ turned });
+	world().ctx().emplace<world_setting>();
+	scn::text_component text;
+	text.size = 21.0f;
+	text.font = res::tag::make("font.ttf");
+	text.color = { 0.25f, 0.5f, 0.75f, 1.0f };
+	text.align_h = scn::text_align_h::right;
+	text.box = { 30.0f, 10.0f };
+	text.wrap = scn::text_wrap::character;
+	text.pixel_snap = false;
+	world().emplace_or_replace<scn::text_component>(card, text);
+	scn::directional_light light{};
+	light.direction = glm::vec4(0.0f, -1.0f, 0.0f, 0.0f);
+	light.diffuse = glm::vec4(0.9f, 0.1f, 0.2f, 1.0f);
+	light.ambient = glm::vec4(0.1f, 0.2f, 0.3f, 1.0f);
+	light.specular = glm::vec4(0.4f, 0.5f, 0.6f, 1.0f);
+	world().emplace_or_replace<scn::directional_light>(card, light);
+	// A material does not wait for its shader, and nothing pumps here: the fields are offered once it is loaded.
+	const auto shader = rs->require_sync<rnd::shader_desc>(res::tag::make("glow.shader.desc"));
+	BOOST_REQUIRE(shader.is_ready());
+	const auto material = rs->require_sync<scn::material_desc>(res::tag::make("textured.desc"));
+	BOOST_REQUIRE(material.is_ready());
+	scn::material_desc_component drawn;
+	drawn.mlt_desc = material;
+	world().emplace_or_replace<scn::material_desc_component>(card, drawn);
+	// A mirrored and turned node: the pose a bind reads keeps the mirror.
+	const glm::mat4 mirrored = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f)) * glm::mat4_cast(turned)
+		* glm::scale(glm::mat4(1.0f), glm::vec3(-1.0f, 2.0f, 1.0f));
+	world().replace<scn::local_transform>(card, scn::local_transform{ mirrored });
+
+	const auto nodes = edt::timeline_targets(services, "w0", { k_card }, scn::timeline_desc{});
+	BOOST_REQUIRE(nodes.size() == 1u);
+	json::object made = json::parse(R"({"__type":"timeline_desc","duration":1.0,"tracks":[]})").as_object();
+	std::set<std::string> offered;
+	for (const auto& held : nodes[0].fields) {
+		// The player that shows the preview is not written by it.
+		if (!held.refused.empty() || held.component == "scn.timeline_player") continue;
+		const auto added = edt::timeline_edit::add_track(made, { nodes[0].target, held.component, held.path }, held.type, 0.0f, held.value);
+		BOOST_REQUIRE_MESSAGE(added, held.component << held.path << ": " << added.error);
+		offered.insert(held.component + held.path);
+	}
+	for (const char* name : { "transform/rotation", "mod.glow/turn", "mod.glow/tint", "mod.glow/on", "mod.glow/icon", "test.turning/turn",
+			"scn.text/size", "scn.text/color", "scn.text/align_h", "scn.text/font", "scn.text/box", "scn.text/pixel_snap",
+			"scn.directional_light/diffuse", "material/uniforms/albedo", "material/uniforms/emissive", "material/uniforms/shininess" }) {
+		BOOST_TEST(offered.contains(name), name);
+	}
+	BOOST_TEST(!offered.contains("test.world_setting/strength"));
+
+	const auto snapshot = [&] {
+		std::vector<float> out;
+		const auto put = [&out](const auto& values) {
+			for (int i = 0; i < values.length(); ++i) out.push_back(values[i]);
+		};
+		const glm::mat4& local = world().get<scn::local_transform>(card).local;
+		for (int column = 0; column < 4; ++column) put(local[column]);
+		for (std::uint8_t slot = 0; slot < 4; ++slot) {
+			for (const float value : scn::timeline_material_now(world(), card, slot)) out.push_back(value);
+		}
+		const auto& lit = world().get<scn::directional_light>(card);
+		put(lit.direction);
+		put(lit.diffuse);
+		put(lit.ambient);
+		put(lit.specular);
+		const auto& written = world().get<scn::text_component>(card);
+		put(written.color);
+		put(written.box);
+		out.insert(out.end(), { written.size, static_cast<float>(written.align_h), static_cast<float>(written.wrap),
+			written.pixel_snap ? 1.0f : 0.0f, written.font == res::tag::make("font.ttf") ? 1.0f : 0.0f });
+		const glm::quat& turn = world().get<turning>(card).turn;
+		out.insert(out.end(), { turn.x, turn.y, turn.z, turn.w });
+		return out;
+	};
+	const auto module_values = [&] {
+		desc::dyn_ref ref{ const_cast<desc::dyn_blob*>(scn::find_schema_component(world(), card, glow)), 0 };
+		json::object out;
+		desc::serialize(*binding, &ref, out);
+		return json::serialize(out);
+	};
+	const std::vector<float> before = snapshot();
+	const std::string module_before = module_values();
+
+	// Everything changes after the values were taken: only a track that writes brings them back.
+	world().replace<scn::local_transform>(card, scn::local_transform{ glm::mat4(1.0f) });
+	scn::material_params_override own;
+	own.mask = 15u;
+	for (glm::vec4& value : own.values) value = glm::vec4(0.125f);
+	world().emplace_or_replace<scn::material_params_override>(card, own);
+	world().replace<scn::directional_light>(card, scn::directional_light{});
+	world().replace<scn::text_component>(card, scn::text_component{});
+	world().replace<turning>(card);
+	scn::emplace_schema_component(world(), card, glow, desc::make_blob(*binding));
+	BOOST_TEST(module_values() != module_before);
+
+	edt::timeline_node_preview live(services, {});
+	BOOST_REQUIRE(live.start(1, k_on_card, bytes_of_text(json::serialize(made)), 0.0f) == "");
+	BOOST_REQUIRE(mgr->game_layer()->resources()
+		.require<scn::timeline_desc>(world().get<scn::timeline_player>(card).clip).is_ready());
+	frame(0.0f);
+	ecs::event<scn::transform_updated> updated;
+	scn::finish_transforms(world(), updated);
+	BOOST_REQUIRE(world().get<scn::timeline_player>(card).preview);
+	BOOST_REQUIRE(world().get<scn::timeline_player>(card).runtime);
+	for (const scn::timeline_player_problem& problem : scn::timeline_player_problems(world())) {
+		BOOST_CHECK_MESSAGE(problem.warning, problem.pointer << ": " << problem.reason);
+	}
+	const std::vector<float> after = snapshot();
+	BOOST_REQUIRE(after.size() == before.size());
+	for (std::size_t i = 0; i < after.size(); ++i) {
+		BOOST_TEST(std::abs(after[i] - before[i]) < 1e-4f, "value " << i << ": " << before[i] << " became " << after[i]);
+	}
+	BOOST_TEST(module_values() == module_before);
+}
+
+BOOST_AUTO_TEST_CASE(TheOffer_IsOfTheObjectThatPlays_AndRefusedInPlayAndUnderAnotherPreview)
+{
+	use_game_layer();
+	open_level(true, false, R"({"__id":"00000000000000b1","name":""})");
+	bool playing = false;
+	edt::timeline_node_preview live(services, [&playing] { return playing; });
+	const res::tag flip = res::tag::make("flip.anim.desc");
+	const edt::timeline_node_preview::target child{ "w0", { k_card, 0xb1 } };
+
+	const auto under = edt::timeline_offer_of(services, live, 1, flip, child, scn::timeline_desc{});
+	BOOST_REQUIRE_MESSAGE(under.refused.empty(), under.refused);
+	BOOST_REQUIRE(under.nodes.size() == 2u);
+	BOOST_TEST((under.nodes[0].path == k_on_card.path));
+	// The assembler names a nameless node itself.
+	BOOST_TEST(under.nodes[1].name == "unnamed_child");
+	BOOST_TEST(!edt::timeline_offer_of(services, live, 1, flip, k_on_crate, scn::timeline_desc{}).refused.empty());
+
+	BOOST_REQUIRE(live.start(1, k_on_crate, clip_bytes(1.0), 0.0f) == "");
+	const auto previewed = edt::timeline_offer_of(services, live, 1, flip, child, scn::timeline_desc{});
+	BOOST_REQUIRE(previewed.nodes.size() == 1u);
+	BOOST_TEST((previewed.nodes[0].path == k_on_crate.path));
+	live.stop(1);
+
+	BOOST_REQUIRE(live.start(2, k_on_card, clip_bytes(1.0), 0.0f) == "");
+	BOOST_TEST(!edt::timeline_offer_of(services, live, 1, flip, child, scn::timeline_desc{}).refused.empty());
+	live.stop(2);
+	playing = true;
+	BOOST_TEST(!edt::timeline_offer_of(services, live, 1, flip, child, scn::timeline_desc{}).refused.empty());
+
+	BOOST_TEST(edt::is_component_shown_as("scn.directional_light", "directional_light_desc"));
+	BOOST_TEST(edt::is_component_shown_as("mod.glow", "mod.glow"));
+	BOOST_TEST(!edt::is_component_shown_as("scn.text_effects", "text_desc"));
+}
+
+BOOST_AUTO_TEST_CASE(TheInspectorsAnimateItem_AddsTheTrack_UnlessTheClipIsReadOnly)
+{
+	std::ofstream(content / "child.anim.desc", std::ios::binary) << R"({"__type":"timeline_desc","__parent":"res://flip.anim.desc"})";
+	use_game_layer();
+	open_level();
+	edt::desc_file_layout layout;
+	layout.top_layer = [this] { return content; };
+	layout.layers = [this] { return std::vector<fs::path>{ content }; };
+	layout.open_level_files = [] { return std::vector<std::string>{}; };
+	edt::timeline_node_preview live(services, {});
+	world().emplace_or_replace<scn::directional_light>(entity(k_card), scn::directional_light{});
+
+	for (const bool read_only : { false, true }) {
+		edt::data_document document(services, layout);
+		BOOST_REQUIRE(document.open(res::tag::make(read_only ? "child.anim.desc" : "flip.anim.desc")).opened);
+		edt::timeline_window_panel panel(document, services, edt::document_id{ 7 });
+		const res::tag flip = res::tag::make("flip.anim.desc");
+		panel.set_preview_port({ &live, [] { return std::optional{ k_on_card }; }, {},
+			[&](const scn::timeline_desc& clip) { return edt::timeline_offer_of(services, live, 7, flip, k_on_card, clip); } });
+
+		frames_of_imgui imgui;
+		bool added = false;
+		ImVec2 item;
+		const auto draw = [&](int count) {
+			for (int i = 0; i < count; ++i) {
+				ImGui::NewFrame();
+				ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+				ImGui::Begin("menu");
+				added |= panel.draw_animate_item(k_on_card.path, "directional_light_desc", "/direction");
+				item = ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f,
+					(ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+				ImGui::End();
+				ImGui::EndFrame();
+			}
+		};
+		draw(3);
+		ImGui::GetIO().AddMousePosEvent(item.x, item.y);
+		draw(3);
+		ImGui::GetIO().AddMouseButtonEvent(0, true);
+		draw(2);
+		ImGui::GetIO().AddMouseButtonEvent(0, false);
+		draw(3);
+		BOOST_TEST(added != read_only);
+		if (!read_only) {
+			BOOST_TEST(json::serialize(document.own()).find("scn.directional_light") != std::string::npos);
+		}
+	}
+}
+
+// A preview shows the unsaved clip from memory:// only: nothing of the project is written, so no mirror can be in the
+// usage index, a package or the recent files.
+BOOST_AUTO_TEST_CASE(PreviewingAnEditedClip_WritesNoFileOfTheProject_AndClosingTheWindowFreesItsMirrors)
+{
+	open_level();
+	edt::desc_file_layout layout;
+	layout.top_layer = [this] { return content; };
+	layout.layers = [this] { return std::vector<fs::path>{ content }; };
+	layout.open_level_files = [] { return std::vector<std::string>{}; };
+	edt::data_document document(services, layout);
+	BOOST_REQUIRE(document.open(res::tag::make("flip.anim.desc")).opened);
+	edt::timeline_node_preview live(services, {});
+	edt::timeline_window_panel panel(document, services, edt::document_id{ 7 });
+	const auto bytes = [&document] { return bytes_of_text(json::serialize(document.own())); };
+	panel.set_preview_port({ &live, [] { return std::optional{ k_on_card }; }, bytes, {} });
+	const auto files = [this] {
+		std::vector<std::string> out;
+		for (const fs::directory_entry& entry : fs::recursive_directory_iterator(content)) out.push_back(entry.path().generic_string());
+		std::ranges::sort(out);
+		return out;
+	};
+	const std::vector<std::string> files_before = files();
+	const std::string clip_before = read_file(content / "flip.anim.desc");
+
+	frames_of_imgui imgui;
+	const auto draw = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			ImGui::NewFrame();
+			panel.render();
+			ImGui::EndFrame();
+		}
+	};
+	draw(2);
+	BOOST_REQUIRE(live.start(7, k_on_card, bytes(), 0.0f) == "");
+	draw(2);
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		shown.as_object()["duration"] = 2.0;
+		return true;
+	}));
+	draw(3);
+	BOOST_TEST(mirrors(*ram) >= 1u);
+
+	panel.set_open(false);
+	draw(2);
+	BOOST_TEST(!live.status_of(7).active);
+	BOOST_TEST(mirrors(*ram) == 0u);
+	BOOST_TEST((read_file(content / "flip.anim.desc") == clip_before));
+	BOOST_TEST((files() == files_before));
+}
+
+BOOST_AUTO_TEST_CASE(ProblemsOfAPreviewMirror_AreNoRows)
+{
+	open_level();
+	edt::timeline_node_preview live(services, {});
+	const std::string clip = R"({"__type":"timeline_desc","duration":1.0,"tracks":[
+		{"target":[],"component":"no.such","path":"/x","type":"float","times":[0.0],"values":[1]}]})";
+	BOOST_REQUIRE(live.start(1, k_on_card, bytes_of_text(clip), 0.0f) == "");
+	frame(0.0f);
+	std::vector<scn::timeline_player_problem> found = scn::timeline_player_problems(world());
+	BOOST_REQUIRE(!found.empty());
+	edt::drop_mirror_problems(found);
+	BOOST_TEST(found.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -1,0 +1,28 @@
+# #1976: where a sound is listened to, at --size 1920x1080 with startup_level levels/sound_check.desc. Pictures for a person, no
+# reference; what the run proves is that every button is found by its name (editor/ui_probe) and no error is logged.
+sleep 1
+click_item hierarchy tune
+sleep 1
+click_item sound_player inspector
+sleep 1
+shot headless_out/sound/1_inspector.png
+click_item asset_browser_search search
+type tune
+sleep 1
+scroll_item asset_browser bench
+sleep 1
+dclick_item asset_browser sounds
+sleep 1
+dclick_item asset_browser tune.sound.desc
+sleep 2
+click_item sound_player window
+sleep 1
+shot headless_out/sound/2_sound_window.png
+dclick_item asset_browser tune.ogg
+sleep 2
+shot headless_out/sound/3_sound_file.png
+click_item menu Play
+sleep 1
+click_item menu Mute Sound
+sleep 1
+shot headless_out/sound/4_muted.png

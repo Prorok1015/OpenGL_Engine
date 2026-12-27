@@ -346,6 +346,10 @@ BOOST_AUTO_TEST_CASE(ShadersComeOutOfThePreprocessorWithTheBindingsOfTheBackend,
 				if (code.find("uniform GlobalLights") != std::string::npos) {
 					BOOST_TEST(code.find("layout(std140, binding = 1) uniform GlobalLights") != std::string::npos);
 				}
+				if (code.find("uniform Shadows") != std::string::npos) {
+					BOOST_TEST(code.find("layout(std140, binding = 8) uniform Shadows") != std::string::npos);
+					BOOST_TEST(code.find("layout(binding = 12) uniform sampler2DShadow shadowMap") != std::string::npos);
+				}
 				// The block sits behind the vertex and fragment stage defines in the common source (#1473).
 				if ((vertex || fragment) && code.find("uniform ObjectData") != std::string::npos) {
 					BOOST_TEST(code.find("layout(std140, binding = 6) uniform ObjectData") != std::string::npos);

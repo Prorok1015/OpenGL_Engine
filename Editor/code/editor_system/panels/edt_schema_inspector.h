@@ -38,6 +38,7 @@ namespace edt::schema_ui
 		label,    // node_ref, entity, binary_ref: shown, not edited
 		json,     // custom, or a value the schema cannot draw: the generic JSON editor
 		named,    // a keyed custom field (material uniforms, #1461): a row per name, an editor by its count of numbers
+		arguments, // a keyed free JSON field (the args of a text_key): a row per name with a kind (text, integer, real)
 	};
 
 	// What a caller knows of one named value of a keyed field: a range for a number, HDR for a colour.
@@ -78,6 +79,15 @@ namespace edt::schema_ui
 	// The widget of one field from its kind and hints only. `enum_known`/`nested_known`: the enum_schema / the nested
 	// type_schema the field names is in the registry; without it the field falls back to the JSON editor.
 	widget_spec describe_widget(const desc::field_schema& field, bool enum_known, bool nested_known);
+
+	enum class argument_kind : std::uint8_t { text, integer, real };
+
+	// nullopt for what is no argument (null, a boolean, a list, an object) and for an integer a signed 64 bits cannot hold:
+	// the row shows it and does not edit it.
+	std::optional<argument_kind> argument_kind_of(const boost::json::value& value);
+
+	// The same argument as another kind: a number is written out as text, a text that is a number is read, else 0.
+	boost::json::value with_argument_kind(const boost::json::value& value, argument_kind kind);
 
 	// The longest key a map row accepts.
 	inline constexpr std::size_t k_max_map_key = 256;
@@ -278,6 +288,10 @@ namespace edt::schema_ui
 		std::function<void(std::string_view pointer)> open_reference = nullptr;
 		// The hint of a named value of a keyed field (#1461); null: none.
 		std::function<named_value_hint(std::string_view name)> named_hint = nullptr;
+		// The items of a field's right-click menu (#1991, "Animate"); null: no menu.
+		std::function<void(std::string_view pointer)> field_menu = nullptr;
+		// Set while a field is drawn whose label was right-clicked this frame: its menu opens.
+		mutable bool label_clicked = false;
 		// The field to show (a JSON pointer from the root): what holds it is opened, the deepest field drawn on the way is
 		// outlined and, while *scroll, scrolled to. `revealed` is set by that field.
 		std::string_view reveal{};
@@ -288,6 +302,10 @@ namespace edt::schema_ui
 	// Draws the visible fields of `schema` for `object` (the whole component, or a nested structure) and edits it in
 	// place. True when the user changed a value. Needs an ImGui frame.
 	bool draw_fields(const desc::type_schema& schema, boost::json::value& object, const context& ctx);
+
+	// Whether the label of the widget just drawn was right-clicked: ImGui puts a label at the right end of its item. The
+	// widget itself keeps its own right-click menu (a colour's options).
+	bool label_right_clicked(const char* label);
 
 	// A float as a file shows it: the double of its shortest text, so 0.1f is written 0.1, not 0.10000000149011612.
 	boost::json::value float_json(float value);

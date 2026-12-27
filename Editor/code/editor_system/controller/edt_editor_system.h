@@ -21,6 +21,7 @@
 #include <unordered_map>
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include "edt_agent_camera.h"
+#include "edt_preview_language.h"
 #include "edt_editor_camera.h"
 #include "edt_scene_document.h"
 #include <snk/editor/edt_editor_services.h>
@@ -82,6 +83,7 @@ namespace edt {
 	class editor_context;
 	class editor_layer;
 	class asset_open_component;
+	class audio_component;
 	class import_component;
 	class scene_hierarchy_panel;
 	class inspector_panel;
@@ -241,6 +243,9 @@ namespace edt {
 		// editor, the loads and the drop, which report into them, so it goes after them.
 		std::unique_ptr<problems_component> m_problems;
 
+		// The sound of the editor (#1976): the Inspector, the Game View and the asset windows point at it, so it goes after them.
+		std::unique_ptr<audio_component> m_audio;
+
 		// The editor's panels (#1004): made, wired to the controllers and registered by panels_component, in the View menu order.
 		// The agent's camera (#1513): editor state the panels (the viewport's camera list, the "agent" capture view) read; before m_panels, which points at it.
 		agent_camera m_agent_camera;
@@ -336,6 +341,8 @@ namespace edt {
 		connection m_play_stopped;
 		// Panels and menus in the editor_context registries; removed first, before the panels they point at.
 		std::string show_search_offer(const search_offers::offer& offer);
+		// Before m_registrations: its command holds it.
+		std::unique_ptr<preview_language> m_preview_language;
 		std::vector<registration> m_registrations;
 
 		// What the agents' search.query found, offered to the person as Show rows (#1512); read by m_agent_ui, so it is declared before it.

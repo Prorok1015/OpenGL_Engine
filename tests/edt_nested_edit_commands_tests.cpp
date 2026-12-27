@@ -840,6 +840,7 @@ BOOST_AUTO_TEST_CASE(EachKindOpensForAnAgentByItsQuietWay_ViewersAndModuleKindsD
 	BOOST_TEST(opens_by("a.shader.desc", "shader_desc", edt::agent_open_route::data));
 	BOOST_TEST(opens_by("a.thing.desc", "", edt::agent_open_route::data));
 	BOOST_TEST(opens_by("a.txm.desc", "texture_2d_desc", edt::agent_open_route::data));
+	BOOST_TEST(opens_by("a.sound.desc", "sound_desc", edt::agent_open_route::data));
 	BOOST_TEST(opens_by("a.prefab.desc", "prefab", edt::agent_open_route::prefab));
 	BOOST_TEST(opens_by("a.poly.desc", "poly", edt::agent_open_route::mesh));
 	BOOST_TEST(opens_by("a.geom.desc", "mesh", edt::agent_open_route::mesh));
@@ -851,6 +852,9 @@ BOOST_AUTO_TEST_CASE(EachKindOpensForAnAgentByItsQuietWay_ViewersAndModuleKindsD
 	const edt::open_decision picture = decide("a.png", "picture.png");
 	BOOST_TEST((picture.status == edt::open_status::not_openable));
 	BOOST_TEST(picture.why.find("viewer") != std::string::npos);
+	const edt::open_decision sound_file = decide("a.wav", "sound.wav");
+	BOOST_TEST((sound_file.status == edt::open_status::not_openable));
+	BOOST_TEST(sound_file.why.find("viewer") != std::string::npos);
 	const edt::open_decision module_kind = decide("a.custom.desc", "a_module_kind");
 	BOOST_TEST((module_kind.status == edt::open_status::not_openable));
 	BOOST_TEST(module_kind.why.find("module") != std::string::npos);

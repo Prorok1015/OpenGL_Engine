@@ -15,6 +15,13 @@
 #include <snk/resource/res_asset_walk.h>
 #include <snk/resource/res_desc_binary.h>
 #include <snk/resource/res_pack_writer.h>
+#include <snk/resource/res_system.h>
+#include <snk/scene/level/scn_level_desc.h>
+#include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/level/scn_world_desc.h>
+#include <snk/scene/scn_localization.h>
+#include <snk/scene/scn_localization_checks.h>
+#include <snk/scene/scn_text_key.h>
 #include <boost/json.hpp>
 #include <algorithm>
 #include <array>
@@ -25,6 +32,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <system_error>
 #include <utility>
@@ -218,6 +226,8 @@ namespace
 			if (!project) return;
 			const auto stopped = [this] { return m_context.stop.stop_requested(); };
 			m_files.emplace(m_request.engine_resources, project->content_roots, stopped);
+			m_layers = project->content_roots;
+			m_layers.push_back(m_request.engine_resources);
 			check_cancelled();
 			if (refuse_outdated(*project)) return;
 
@@ -233,6 +243,7 @@ namespace
 				if (m_files->files()[i].of_engine) add_source(i, std::nullopt, "engine");
 			}
 			walk();
+			check_localization();
 			list_unreached();
 			if (m_report.count(gck::severity::error) == 0) write();
 			list_files();
@@ -362,6 +373,8 @@ namespace
 			add_manifest_root("start_scene", project.data.start_scene);
 			add_manifest_root("input_actions", project.data.input_actions);
 			add_manifest_root("default_pipeline", project.default_pipeline);
+			// The manifest names its tables and fonts, so the walk takes them: no package_asset for them (EPIC-76 3.8).
+			if (const auto manifest = localization_manifest()) add_source(*manifest, std::nullopt, "localization");
 			// The engine's code and the files of the engine name these as res://, which the project's file answers.
 			for (std::size_t i = 0; i < m_files->files().size(); ++i) {
 				if (m_files->overrides_engine(i)) add_source(i, std::nullopt, "override of the engine's file");
@@ -384,6 +397,161 @@ namespace
 					continue;
 				}
 				add_declared(std::string{ view_of(tag.get_string()) }, "package.include");
+			}
+		}
+
+		std::optional<std::size_t> localization_manifest() const
+		{
+			return m_files->find(res::pack_path_of(res::tag{ loc::k_manifest }));
+		}
+
+		std::optional<json::object> read_object(std::size_t source) const
+		{
+			const auto bytes = read_file(m_files->files()[source].file);
+			if (!bytes) return std::nullopt;
+			boost::system::error_code error;
+			json::value document = json::parse(text_of(*bytes), error);
+			if (error || !document.is_object()) return std::nullopt;
+			return std::move(document.get_object());
+		}
+
+		// A tag as a file writes it: a path, or {guid, path}.
+		std::optional<std::size_t> source_of(const json::value& reference) const
+		{
+			if (reference.is_string()) return m_files->find(res::pack_path_of(res::tag{ view_of(reference.get_string()) }));
+			const json::object* object = reference.if_object();
+			if (!object) return std::nullopt;
+			if (const json::value* guid = object->if_contains("guid"); guid && guid->is_string()) {
+				if (const auto id = res::asset_id_from_text(view_of(guid->get_string()))) {
+					if (const auto found = m_files->find(*id)) return found;
+				}
+			}
+			const json::value* path = object->if_contains("path");
+			if (!path || !path->is_string()) return std::nullopt;
+			return m_files->find(res::pack_path_of(res::tag{ view_of(path->get_string()) }));
+		}
+
+		// The strings of a table as the game reads them: those of its __parent chain under its own.
+		json::object strings_of_table(std::size_t source) const
+		{
+			json::object strings;
+			std::optional<std::size_t> next = source;
+			for (int depth = 0; next && depth < 16; ++depth) {
+				const std::optional<json::object> table = read_object(*next);
+				if (!table) break;
+				if (const json::value* own = table->if_contains("strings"); own && own->is_object()) {
+					for (const auto& member : own->get_object()) strings.emplace(member.key(), member.value());
+				}
+				const json::value* parent = table->if_contains("__parent");
+				next = parent ? source_of(*parent) : std::nullopt;
+			}
+			return strings;
+		}
+
+		// Warnings only: a game with an untranslated string runs. A table that is no JSON is an error of the walk already.
+		void check_localization()
+		{
+			const std::optional<std::size_t> manifest_source = localization_manifest();
+			if (!manifest_source) return;
+			const std::optional<json::object> manifest = read_object(*manifest_source);
+			if (!manifest) return;
+			const json::value* base = manifest->if_contains("base");
+			const json::value* languages = manifest->if_contains("languages");
+			if (!base || !base->is_string() || !languages || !languages->is_array()) return;
+
+			std::deque<loc::string_table_entries> strings;
+			std::vector<loc::checked_table> tables;
+			for (const json::value& entry : languages->get_array()) {
+				const json::object* language = entry.if_object();
+				const json::value* code = language ? language->if_contains("code") : nullptr;
+				const json::value* listed = language ? language->if_contains("tables") : nullptr;
+				if (!code || !code->is_string() || !listed || !listed->is_array()) continue;
+				for (const json::value& reference : listed->get_array()) {
+					const std::optional<std::size_t> source = source_of(reference);
+					if (!source || !read_object(*source)) continue;
+					loc::string_table_entries& table = strings.emplace_back();
+					desc::json_codec<loc::string_table_entries>::from_json(table, strings_of_table(*source));
+					tables.push_back({ std::string{ view_of(code->get_string()) }, m_files->files()[*source].path(), &table });
+				}
+			}
+			report_findings(loc::check_tables(view_of(base->get_string()), tables));
+			report_findings(loc::check_keys(keys_of_the_levels(), tables));
+		}
+
+		// Whether a text_key can come out of each packed desc: it names one itself, or a file it takes does. Only those are
+		// loaded, so a level of meshes does not load them for this.
+		std::vector<bool> nodes_with_keys() const
+		{
+			std::vector<bool> with(m_nodes.size(), false);
+			for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+				with[i] = m_nodes[i].content && text_of(*m_nodes[i].content).find(scn::text_key_desc::__type) != std::string_view::npos;
+			}
+			for (bool grown = true; grown;) {
+				grown = false;
+				for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+					if (with[i] || std::ranges::none_of(m_nodes[i].dependencies, [&with](std::size_t on) { return with[on]; })) continue;
+					with[i] = grown = true;
+				}
+			}
+			return with;
+		}
+
+		// The keys the packed levels spawn, and those of the prefabs no packed one instantiates (code spawns them). A file a
+		// turn of the main thread.
+		std::vector<loc::named_key> keys_of_the_levels()
+		{
+			std::vector<loc::named_key> out;
+			const std::vector<bool> with_keys = nodes_with_keys();
+			if (std::ranges::find(with_keys, true) == with_keys.end()) return out;
+			if (!m_context.resources || !m_context.assembler) {
+				m_report.problems.push_back({ gck::severity::warning, gck::problem_kind::localization, {}, {},
+					"the keys of the text_keys were not checked: the cook has no loaded types", {} });
+				return out;
+			}
+			std::set<std::string> worlds_of_their_own;
+			for (const node& packed : m_nodes) {
+				if (packed.source && packed.type == scn::world_desc::__type) worlds_of_their_own.insert(packed.paths.front());
+			}
+			std::vector<res::tag> instantiated;
+			for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+				check_cancelled();
+				const node& packed = m_nodes[i];
+				if (!packed.source || !with_keys[i]) continue;
+				const res::tag file{ packed.paths.front() };
+				std::vector<std::string> keys;
+				const bool ran = run_on_main([&] {
+					const auto collect = [&](const auto& desc) {
+						loc::collect_text_keys(*m_context.assembler, desc->get_root(), file, keys, instantiated);
+					};
+					if (packed.type == scn::level_desc::__type) {
+						if (const auto level = m_context.resources->require_sync<scn::level_desc>(file).get_sync()) {
+							for (const auto& world : level->get_worlds()) {
+								// A world in a file of its own gives its rows there.
+								if (worlds_of_their_own.contains(world.get_tag().string())) continue;
+								if (const auto desc = world.get_sync()) collect(desc);
+							}
+						}
+					} else if (packed.type == scn::world_desc::__type) {
+						if (const auto world = m_context.resources->require_sync<scn::world_desc>(file).get_sync()) collect(world);
+					} else if (packed.type == scn::prefab_desc::__type) {
+						if (const auto prefab = m_context.resources->require_sync<scn::prefab_desc>(file).get_sync()) collect(prefab);
+					}
+				});
+				if (!ran) throw std::runtime_error("the main thread is going away");
+				for (std::string& key : keys) out.push_back({ packed.paths.front(), std::move(key) });
+			}
+			std::erase_if(out, [&instantiated](const loc::named_key& named) {
+				return std::ranges::any_of(instantiated, [&named](const res::tag& tag) { return tag.string() == named.file; });
+			});
+			return out;
+		}
+
+		void report_findings(std::vector<loc::finding> found)
+		{
+			for (loc::finding& each : found) {
+				std::string message = loc::describe(each);
+				m_report.problems.push_back({ gck::severity::warning, gck::problem_kind::localization, std::move(each.file), {},
+					std::move(message), {}, std::move(each.keys) });
 			}
 		}
 
@@ -533,6 +701,7 @@ namespace
 			if (!type.empty()) m_nodes[index].type = type;
 
 			clean_overrides(index, path, document);
+			if (type == "shader_desc") withdraw_culling_of_a_put_over_stage(document);
 
 			for (const arf::raw_reference& reference : arf::collect_raw_references(document)) follow(index, reference);
 			for (const arf::raw_reference& other : arf::collect_other_strings(document)) check_other(index, other);
@@ -549,6 +718,80 @@ namespace
 			};
 			m_context.descs.write_references_with(document, ids);
 			m_nodes[index].content = bytes_of(json::serialize(document));
+		}
+
+		// The renderer drops "culling" for a res:// stage file put over another layer's (rnd_material_instance_cache.cpp).
+		// A game reads a pack, which has no layers to tell that by: the packed desc has to say it.
+		void withdraw_culling_of_a_put_over_stage(json::value& document) const
+		{
+			json::object* desc = document.if_object();
+			if (desc && (is_stage_put_over(stage_of(*desc, "vertex")) || is_stage_put_over(stage_of(*desc, "geometry")))) {
+				(*desc)["culling"] = "none";
+			}
+		}
+
+		// The path of a reference: of the file its ID names, wherever that moved, else the one written.
+		std::string referenced_path(const json::value& reference) const
+		{
+			if (reference.is_string()) return std::string{ view_of(reference.get_string()) };
+			const json::object* object = reference.if_object();
+			if (!object) return {};
+			if (const json::value* guid = object->if_contains("guid"); guid && guid->is_string()) {
+				const std::optional<res::asset_id> id = res::asset_id_from_text(view_of(guid->get_string()));
+				if (const auto found = id ? m_files->find(*id) : std::nullopt) return m_files->files()[*found].paths.back();
+			}
+			const json::value* path = object->if_contains("path");
+			return path && path->is_string() ? std::string{ view_of(path->get_string()) } : std::string{};
+		}
+
+		// The stage file a shader desc is built with: its own, or else the one its __parent chain gives it.
+		std::string stage_of(const json::object& desc, std::string_view stage) const
+		{
+			constexpr int k_max_parents = 16;
+			json::object current = desc;
+			for (int depth = 0; depth < k_max_parents; ++depth) {
+				if (const json::value* own = current.if_contains(stage)) return referenced_path(*own);
+				const json::value* parent = current.if_contains("__parent");
+				if (!parent) break;
+				const auto found = m_files->find(res::pack_path_of(res::tag{ referenced_path(*parent) }));
+				const auto bytes = found ? read_file(m_files->files()[*found].file) : std::nullopt;
+				boost::system::error_code error;
+				json::value document = bytes ? json::parse(text_of(*bytes), error) : json::value{};
+				if (error || !document.is_object()) break;
+				current = std::move(document.get_object());
+			}
+			return {};
+		}
+
+		// The stage file itself, or one it includes.
+		bool is_stage_put_over(const std::string& stage) const
+		{
+			std::vector<std::string> paths{ stage };
+			for (std::size_t at = 0; at < paths.size(); ++at) {
+				const std::string path = paths[at];
+				if (is_put_over(path)) return true;
+				const auto found = m_files->find(res::pack_path_of(res::tag{ path }));
+				const auto bytes = found ? read_file(m_files->files()[*found].file) : std::nullopt;
+				if (!bytes) continue;
+				for (const std::string& name : shader_includes(std::string{ text_of(*bytes) })) {
+					if (is_material_params(name)) continue;
+					std::string included = (res::tag{ path } + res::tag::make(name)).string();
+					if (std::ranges::find(paths, included) == paths.end()) paths.push_back(std::move(included));
+				}
+			}
+			return false;
+		}
+
+		bool is_put_over(const std::string& file) const
+		{
+			const res::tag tag{ file };
+			if (!tag.is_valid() || tag.protocol() != res::tag::default_protocol()) return false;
+			const fs::path relative = fs_paths::path_from_utf8(tag.relative());
+			const auto holds = [&](const fs::path& layer) {
+				std::error_code error;
+				return fs::exists(layer / relative, error);
+			};
+			return std::ranges::count_if(m_layers, holds) > 1;
 		}
 
 		bool check_class(std::size_t index, const prj::migration::scanned_file& scanned)
@@ -842,6 +1085,7 @@ namespace
 		gck::cook_report m_report;
 		json::object m_manifest;
 		std::optional<gck::source_files> m_files;
+		std::vector<fs::path> m_layers;
 		std::vector<node> m_nodes;
 		std::deque<std::size_t> m_queue;
 		std::map<std::size_t, std::size_t> m_node_of;

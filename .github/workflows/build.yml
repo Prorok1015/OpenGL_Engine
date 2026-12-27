@@ -220,6 +220,12 @@ jobs:
           python3 tools/ci/check_ui_sizes.py --self-test
           python3 tools/ci/check_ui_sizes.py
 
+      # A .desc written by hand in another style fails Coverage an hour later; this takes seconds. Fields and defaults stay there.
+      - name: Check the .desc files are in the engine's style
+        run: |
+          python3 tools/ci/check_desc_format.py --self-test
+          python3 tools/ci/check_desc_format.py --repo .
+
       # #2023: a tag's path through the code page of a Windows machine is garbled, or the call throws.
       - name: Check no tag's path goes through the code page
         run: |
@@ -612,6 +618,14 @@ jobs:
           if grep -F "is not in the pack" "$log"; then echo "::error::the game asked for a file the pack lacks"; exit 1; fi
           after=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
           if [ "$before" != "$after" ]; then echo "::error::the run changed the package folder"; echo "$after"; exit 1; fi
+          # EPIC-76: the pack holds the manifest of the strings and its tables without package_asset.
+          if ! (cd "$RUNNER_TEMP" && env -u DISPLAY -u WAYLAND_DISPLAY timeout 120 "$package/SandboxGame" --headless \
+            --set resource/user_path "$user_dir" engine/language ru app/exit_after_frames 120) \
+            >game_out/packed_game_stdout.txt 2>game_out/packed_game_ru.log; then
+            tail -20 game_out/packed_game_ru.log; echo "::error::the packed game in Russian failed"; exit 1
+          fi
+          if ! grep -q "the language shown is 'ru'" game_out/packed_game_ru.log; then echo "::error::the packed game did not show Russian"; exit 1; fi
+          if grep -E '\[(error|critical)\]' game_out/packed_game_ru.log; then echo "::error::errors in the packed game's log"; exit 1; fi
           # A project given by hand wins over the pack beside the executable.
           if ! env -u DISPLAY -u WAYLAND_DISPLAY timeout 120 "$package/SandboxGame" --config apps/game/config/game.cfg --headless --project projects/sandbox \
             --set resource/user_path "$user_dir" game/exit_after_level_loaded true app/exit_after_frames 20000 app/headless_target_fps 1000 \
@@ -844,6 +858,24 @@ jobs:
           grep -q "module 'sandbox_ui_scene' loaded" headless_out/sandbox_with_module/editor.log
           level_loaded sandbox_with_module
           if errors sandbox_with_module; then exit 1; fi
+          # EPIC-76: the level of two languages, in each; the system's language of the runner decides nothing.
+          for language in en ru; do
+            run="sandbox_ui_language_$language"
+            tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
+              -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set engine/language "$language"
+            grep -q "level loaded: .*ui_language.desc" "headless_out/$run/editor.log"
+            grep -q "the language shown is '$language'" "headless_out/$run/editor.log"
+            if errors "$run"; then exit 1; fi
+            # A missing key, argument or count is only a warning of the category loc.
+            if grep -E '\[warning\] \[loc' "headless_out/$run/editor.log"; then exit 1; fi
+          done
+          # The pseudo-locale of the editor's preview, to see what a longer translation does to the layout.
+          run="sandbox_ui_language_qps"
+          tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
+            -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set editor/preview_language qps
+          grep -q "the language shown is 'qps'" "headless_out/$run/editor.log"
+          if errors "$run"; then exit 1; fi
+          if grep -E '\[warning\] \[loc' "headless_out/$run/editor.log"; then exit 1; fi
 
       # #567: the project and its module of the step before.
       - name: Input recorded in one editor, replayed in another
@@ -1735,6 +1767,16 @@ jobs:
           tools/headless/check_smoke.sh headless_out/drag_drop/final.png headless_out/drag_drop/editor.log 200x200+860+450 0
           tools/headless/check_log.sh headless_out/drag_drop/editor.log 'Editor/Drop' "Added 'base_material' to scene"
 
+      # Its own user folder: the run switches the sound of the game off, which the editor remembers.
+      - name: Smoke run (listening to a sound)
+        run: |
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --actions tools/headless/sound.actions --size 1920x1080 \
+            --shot headless_out/sound/final.png \
+            -- --project projects/sandbox --set editor/startup_level levels/sound_check.desc editor/ui_probe true \
+            editor/show_game_view true editor/user_data_path "${RUNNER_TEMP}/sound_user"
+          tools/headless/check_smoke.sh headless_out/sound/final.png headless_out/sound/editor.log 200x200+860+450 0
+          grep -q '"game_is_muted":true' "${RUNNER_TEMP}/sound_user/settings/audio.json"
+
       # #1109: the same tour under every shipped theme preset (engine://themes/<variant>.desc), kept in the artifact
       # (headless_out/themes/<variant>/). No reference: only a crash or an error in the log fails a run.
       - name: Theme snapshots
@@ -1845,6 +1887,21 @@ jobs:
           done
           tools/headless/check_card_glow.sh headless_out/card_glow/glow_cards_plain/scene.png headless_out/card_glow/glow_cards/scene.png \
             headless_out/card_glow/flip_cards/scene.png
+
+      # #2038: a card 2 mm above a table, with and without a light that casts shadows.
+      - name: Capture run (shadows)
+        run: |
+          for level in shadow_off shadow_on; do
+            out="$PWD/headless_out/shadows/$level"
+            HEADLESS_USER_DIR="$out/user" \
+            tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot "$out/final.png" \
+              --wait-for-log 'captured viewport' \
+              -- --project tools/headless/card_glow --set editor/startup_level "levels/$level.desc" capture/on_settled "$out/scene.png"
+            if ! grep -q "level loaded: .*$level.desc" "$out/editor.log"; then
+              echo "::error::the level $level did not load"; tail -20 "$out/editor.log"; exit 1
+            fi
+          done
+          tools/headless/check_shadows.sh headless_out/shadows/shadow_off/scene.png headless_out/shadows/shadow_on/scene.png
 
       # #713: every run above started with the repository root as the working directory (a GL backend under Xvfb included):
       # none of them may have left the layout file or a log folder there.

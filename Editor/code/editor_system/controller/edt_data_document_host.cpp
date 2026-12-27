@@ -9,6 +9,7 @@
 #include "edt_texture_window_panel.h"
 #include "edt_font_window_panel.h"
 #include "edt_timeline_window_panel.h"
+#include "../audio/edt_sound_window_panel.h"
 #include "edt_timeline_node_preview.h"
 #include "edt_pipeline_window_panel.h"
 #include <snk/desc/desc_node_id.h>
@@ -200,6 +201,7 @@ constexpr std::string_view k_texture_type = "texture_2d_desc";
 constexpr std::string_view k_font_type = "font_desc";
 constexpr std::string_view k_pipeline_type = "pipeline_desc";
 constexpr std::string_view k_timeline_type = "timeline_desc";
+constexpr std::string_view k_sound_type = "sound_desc";
 // The problems of the open pipeline windows (the renderer's own rows of a pipeline file are another source).
 constexpr const char* k_pipeline_problem_source = "render.pipeline";
 
@@ -218,7 +220,8 @@ std::string orphan_note(edt::orphan_reason reason)
 
 bool has_window_of_its_own(std::string_view type)
 {
-	return type == rnd::material_desc::__type || type == k_texture_type || type == k_font_type || type == k_timeline_type;
+	return type == rnd::material_desc::__type || type == k_texture_type || type == k_font_type || type == k_timeline_type
+		|| type == k_sound_type;
 }
 
 edt::preview_stage* stage_of(edt::data_document_panel& panel)
@@ -405,6 +408,7 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	} else if (kind == data_window_kind::by_type && data.type() == k_timeline_type) {
 		auto timeline = std::make_shared<timeline_window_panel>(data, m_services, id, quiet);
 		timeline->set_snap_port({ m_timeline_snap, m_set_timeline_snap });
+		timeline->set_clipboard(m_timeline_clipboard);
 		const auto node_of_clip = [this, &data]() -> std::optional<timeline_node_preview::target> {
 			const selection& selected = m_context.selection().current();
 			// Nothing of the level selected: the node that plays this clip.
@@ -420,6 +424,14 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 				const std::byte* first = reinterpret_cast<const std::byte*>(text.data());
 				return std::vector<std::byte>(first, first + text.size());
 			},
+			[this, &data, id](const scn::timeline_desc& clip) {
+				const selection& selected = m_context.selection().current();
+				std::optional<timeline_node_preview::target> level_node;
+				if (!selected.empty() && selected.document == m_context.documents().scene().id()) {
+					level_node = timeline_node_preview::target{ selected.world, selected.path };
+				}
+				return timeline_offer_of(m_services, *m_timeline_preview, id, data.source(), level_node, clip);
+			},
 			[this, node_of_clip](const std::vector<std::string>& below) -> std::optional<std::string> {
 				std::optional<timeline_node_preview::target> node = node_of_clip();
 				if (!node) return std::nullopt;
@@ -427,7 +439,9 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 				return m_timeline_preview->node_name(*node);
 			} });
 		panel = std::move(timeline);
-	} else if (kind == data_window_kind::by_type && has_window_of_its_own(data.type())) {
+	} else if (kind == data_window_kind::by_type && data.type() == k_sound_type && m_sound_preview && m_services.writable_resources()) {
+		panel = std::make_shared<sound_window_panel>(data, m_services, *m_sound_preview, *m_services.writable_resources(), id, quiet);
+	} else if (kind == data_window_kind::by_type && data.type() == rnd::material_desc::__type) {
 		auto material = std::make_shared<material_window_panel>(data, m_services, id, quiet, view);
 		material->set_picture_texture(m_picture_texture);
 		panel = std::move(material);
@@ -489,6 +503,31 @@ std::uint64_t edt::data_document_host::title_revision(document_id id, const data
 void edt::data_document_host::end_timeline_previews(std::string_view reason)
 {
 	if (m_timeline_preview) m_timeline_preview->end_all(reason);
+}
+
+void edt::data_document_host::draw_animate_menu(std::string_view component, std::string_view pointer)
+{
+	const selection& selected = m_context.selection().current();
+	// The popup is open already: it says why when there is nothing to animate, never stays empty.
+	if (selected.empty() || selected.document != m_context.documents().scene().id()) {
+		ImGui::MenuItem("Animate", nullptr, false, false);
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Only a node of the level can be animated.");
+		return;
+	}
+	if (!ImGui::BeginMenu("Animate")) return;
+	bool any = false;
+	std::optional<document_id> added;
+	for (const auto& [id, shown] : m_windows) {
+		if (auto* timeline = dynamic_cast<timeline_window_panel*>(shown.panel.get())) {
+			ImGui::PushID(static_cast<int>(id));
+			if (timeline->draw_animate_item(selected.path, component, pointer)) added = id;
+			ImGui::PopID();
+			any = true;
+		}
+	}
+	if (!any) ImGui::TextDisabled("Open the timeline of a clip first.");
+	ImGui::EndMenu();
+	if (added) show_link(*added);
 }
 
 void edt::data_document_host::release_previews()

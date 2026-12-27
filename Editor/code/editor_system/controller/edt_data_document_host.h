@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_data_document.h"
+#include "edt_timeline_clipboard.h"
 #include "edt_desc_file_commands.h"
 #include "edt_pipeline_live.h"
 #include "edt_window_host.h"
@@ -32,6 +33,7 @@ namespace edt
 	class data_document;
 	class data_document_panel;
 	class editor_context;
+	class sound_preview;
 	namespace picker { class catalog; }
 	struct editor_services;
 	class timeline_node_preview;
@@ -143,6 +145,8 @@ namespace edt
 		void set_picture_texture(std::function<res::tag(const res::tag& picture)> lookup) { m_picture_texture = std::move(lookup); }
 		// The text services whose glyph atlas a font window shows (#1658); null at a call: none.
 		void set_text_services(std::function<const rnd::text_services*()> source) { m_text_services = std::move(source); }
+		// What the sound windows listen with (#1976); null: a sound opens as plain data. For the windows opened after; outlives them.
+		void set_sound_preview(sound_preview* preview) { m_sound_preview = preview; }
 		// The snap step of the timeline windows (#1989); unset: each window keeps its own.
 		void set_timeline_snap(std::function<float()> get, std::function<std::string(float)> set)
 		{
@@ -186,12 +190,15 @@ namespace edt
 		void release_previews();
 		// Nothing of a timeline preview stays in the live worlds: Play starts, the game module changes.
 		void end_timeline_previews(std::string_view reason);
+		// "Animate" of the Inspector's field menu (#1991): one item for every open timeline window, for the selected node.
+		void draw_animate_menu(std::string_view component, std::string_view pointer);
 		void rebuild_previews();
 
 	private:
 		std::function<const picker::catalog*()> m_asset_source;
 		std::function<res::tag(const res::tag& picture)> m_picture_texture;
 		std::function<const rnd::text_services*()> m_text_services;
+		sound_preview* m_sound_preview = nullptr;
 		std::function<float()> m_timeline_snap;
 		std::function<std::string(float)> m_set_timeline_snap;
 
@@ -265,6 +272,7 @@ namespace edt
 		std::function<bool()> m_edits_locked;
 		// Before the windows: a window stops its preview through it.
 		std::unique_ptr<timeline_node_preview> m_timeline_preview;
+		std::shared_ptr<timeline_clipboard> m_timeline_clipboard = std::make_shared<timeline_clipboard>();
 		std::function<std::optional<std::string>(document_id)> m_instance_write_blocker;
 		std::function<std::optional<std::string>(document_id)> m_instance_revert;
 		link_namer m_link_namer;
