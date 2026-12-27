@@ -1108,7 +1108,7 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 		&& platform::app_container_setup::turn(*config.container) != platform::lock_outcome::acquired) {
 		return refused_now(why + "; the lock that keeps other processes from its AppContainer could not be taken", false);
 	}
-	if (why.starts_with(std::string(decode_could_not_run) + std::string(platform::app_container_setup::start_short_of_resources))) {
+	if (why.starts_with(std::string(decode_could_not_run) + std::string(platform::app_container_setup::start_not_now))) {
 		return refused_now(why, true);
 	}
 
