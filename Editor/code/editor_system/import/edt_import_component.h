@@ -27,6 +27,7 @@ namespace edt
 	class editor_context;
 	class editor_layer;
 	class font_importer;
+	class sound_importer;
 	class image_importer;
 	class model_importer;
 	class play_session;
@@ -66,6 +67,8 @@ namespace edt
 			std::function<std::string(const res::tag&)> unsaved_edits_holder = {};
 			// Whether a project is open: without one no image import starts. Null: none is.
 			std::function<bool()> project_open = {};
+			// An imported sound file plays only without its broken parts.
+			std::function<void(const res::tag&)> sound_is_damaged = {};
 			// Main thread, as a person's export or an agent's import job starts (#1436): which files hold a guid, as the
 			// asset database has them now, callable from the job. Null: not checked.
 			std::function<paths_of_guid_fn()> guid_paths = {};
@@ -90,6 +93,8 @@ namespace edt
 #else
 		font_importer* font_import() { return nullptr; }
 #endif
+		// The import of a sound file (#1976): file.import_sound and the asset browser's "Import Sound...".
+		sound_importer* sound_import() { return m_sound_import.get(); }
 		// The export dialog is open (an import waits in it).
 		bool dialog_open() const { return m_dialog_open; }
 		// The person's import runs (the job, or its result waiting for the main thread).
@@ -164,6 +169,10 @@ namespace edt
 		// After the exporter it uses, before the context's job service goes.
 		std::unique_ptr<agent_model_import> m_agent_import;
 		std::unique_ptr<image_importer> m_image_import;
+		// Why no picture, font or sound may be imported now.
+		std::optional<std::string> import_blocker() const;
+		void report_written(const std::vector<res::tag>& tags);
+		std::unique_ptr<sound_importer> m_sound_import;
 #if SNK_HAS_FREETYPE
 		std::unique_ptr<font_importer> m_font_import;
 #endif

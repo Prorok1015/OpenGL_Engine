@@ -422,6 +422,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			return edt::unsaved_edits_holder(m_context->documents(), tag);
 		},
 		.project_open = [&data] { return data.has_value<prj::project_context>(); },
+		.sound_is_damaged = [this](const res::tag& file) { if (m_problems) m_problems->sound_is_damaged(file); },
 		// A copy: the export's job asks it off the main thread.
 		.guid_paths = [this]() -> paths_of_guid_fn {
 			if (!m_asset_component) return {};
@@ -708,6 +709,13 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		};
 		m_panels->asset_browser()->set_font_importer(fonts, pick);
 	}
+	m_panels->asset_browser()->set_sound_importer(m_import->sound_import(), [this](std::function<void(const std::filesystem::path&)> picked) {
+		pick_file_options options;
+		options.title = "Import Sound";
+		options.start_path = std::filesystem::current_path();
+		options.extensions = { ".wav", ".ogg" };
+		m_context->dialogs().pick_file(std::move(options), std::move(picked));
+	});
 
 	// Registration order is the render order and the View menu order (panels_component::install).
 	m_panels->install(m_registrations, [this] {
@@ -1453,6 +1461,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context) m_problems->follow_embedded_worlds();
 		if (m_context) m_problems->follow_ui_layout();
 		if (m_context) m_problems->follow_fonts();
+		if (m_context) m_problems->follow_sounds(data.has_value<aud::audio_system>() ? &data.require<aud::audio_system>() : nullptr);
 		if (m_context && data.has_value<rnd::text_services>()) m_problems->follow_atlas(data.require<rnd::text_services>());
 		if (m_context) m_problems->follow_texts();
 		if (m_context) m_problems->follow_localization();

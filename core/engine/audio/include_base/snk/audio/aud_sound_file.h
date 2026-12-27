@@ -3,6 +3,7 @@
 #include <snk/common/snk_api.h>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -26,6 +27,9 @@ namespace aud
 		std::uint64_t max_codebook_values = std::uint64_t{ 1 } << 22;
 		// Of the tags of a Vorbis file (title, artist...): each costs libvorbis an allocation, the file four bytes.
 		std::uint32_t max_comments = 4096;
+		// Of a Vorbis file: how often the search for the next whole page may go on after bytes that are none. Each time may cost the
+		// checksum of 64 KiB, and a file can ask for one at every 27 bytes.
+		std::uint32_t max_resyncs = 4096;
 	};
 
 	struct sound_info
@@ -57,7 +61,8 @@ namespace aud
 		// Set exactly when `reader` is null.
 		std::string error;
 	};
-	SNK_API sound_open_result open_sound(file_bytes file, const sound_limits& limits = {});
+	// `stopped` (null: never) is asked while a Vorbis file is walked through; once it says so, the file is refused.
+	SNK_API sound_open_result open_sound(file_bytes file, const sound_limits& limits = {}, const std::function<bool()>& stopped = {});
 
 	struct sound_decode_result
 	{
