@@ -90,7 +90,12 @@ namespace {
 		rnd::driver::shader_interface* program(rnd::variant_id variant) override { return m_shaders.program(variant); }
 		const rnd::set_layouts& layouts() const override { return m_shaders.layouts(); }
 
-		void write_view(const rnd::global_params& view) override { m_shaders.update_global_uniform(view); }
+		void write_view(const rnd::global_params& view) override
+		{
+			rnd::global_params written = view;
+			written.linear_view = m_materials.linear() ? 1.f : 0.f;
+			m_shaders.update_global_uniform(written);
+		}
 		void write_lights(const rnd::lights_params& lights) override { m_shaders.update_global_sun(lights); }
 		void bind_frame() override { m_shaders.bind_frame(); }
 		void write_shadow(const rnd::shadow_params& shadow, rnd::driver::texture_handle map) override { m_shaders.set_shadow(shadow, map); }
@@ -935,10 +940,12 @@ namespace
 			const std::string_view primitive = pass.pass.primitive ? std::string_view{ *pass.pass.primitive } : std::string_view{};
 			const bool carries = primitive == "fullscreen" && !pass.pass.encodes.value_or(false) && pass.pass.inputs
 				&& std::ranges::any_of(*pass.pass.inputs, [&linear](const rnd::pass_input_desc& input) { return linear.contains(input.name); });
+			const bool shows = std::ranges::find(*pass.pass.targets->color, "view.color", &rnd::pass_color_target_desc::name) != pass.pass.targets->color->end();
 			for (const rnd::pass_color_target_desc& target : *pass.pass.targets->color) {
 				if (target.name != "view.color") {
-					if (carries || primitive == "draw" || rnd::is_module_pass_type(primitive)) linear.insert(target.name);
-					else if (primitive == "fullscreen") linear.erase(target.name);
+					// Beside view.color a target gets the screen's colours too.
+					if (!shows && (carries || primitive == "draw" || rnd::is_module_pass_type(primitive))) linear.insert(target.name);
+					else if (pass.pass.encodes.value_or(false) || target.load == rnd::pass_load_op::clear) linear.erase(target.name);
 					continue;
 				}
 				// The runs of a repeated pass are one place of the file.
