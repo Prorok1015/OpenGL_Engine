@@ -1346,7 +1346,10 @@ BOOST_AUTO_TEST_CASE(ATextureReadAsSrgb_IsLinearThere_AndAsItIsElsewhere, * tt::
 		bind_group_desc group;
 		group.layout = layout;
 		for (std::uint32_t slot = 0; slot < 2; ++slot) {
-			binding_res read{ .type = binding_type::texture, .slot = slot, .texture = source.handle() };
+			binding_res read;
+			read.type = binding_type::texture;
+			read.slot = slot;
+			read.texture = source.handle();
 			read.decode_srgb = slot == 1;
 			group.entries.push_back(read);
 		}
