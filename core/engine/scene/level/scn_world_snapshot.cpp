@@ -198,52 +198,38 @@ scn::entity_writer::components scn::entity_writer::write(const entt::registry& r
 
 namespace
 {
-	// Set by capture_world with a desc system: every typed object inside carries its version.
+	// Set by capture_world: every typed object inside carries its version.
 	constexpr std::string_view k_typed_versions = "typed_versions";
+
+	void stamp_versions(json::object& out, const scn::component_catalog& catalog, const desc::desc_system& descs)
+	{
+		descs.stamp_tree(out["ctx"]);
+		descs.stamp_tree(out["entities"]);
+		out[k_typed_versions] = true;
+		json::object versions;
+		const auto note_version = [&](std::string_view name) {
+			const scn::component_entry* entry = catalog.find(name);
+			if (entry && entry->saved() && !versions.contains(name)) {
+				versions[name] = descs.current_version(entry->schema->schema->name);
+			}
+		};
+		if (const json::array* entities = out["entities"].if_array()) {
+			for (const json::value& entity : *entities) {
+				const json::value* components = entity.is_object() ? entity.as_object().if_contains("components") : nullptr;
+				if (components && components->is_object()) {
+					for (const auto& component : components->as_object()) note_version(component.key());
+				}
+			}
+		}
+		if (const json::object* resources = out["ctx"].if_object()) {
+			for (const auto& resource : *resources) note_version(resource.key());
+		}
+		out[k_component_versions] = std::move(versions);
+	}
 }
 
 json::object scn::capture_world(const world_context& world, const component_catalog& catalog, const desc::desc_system& descs,
 	snapshot_report& report)
-{
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#else
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-#endif
-	json::object out = capture_world(world, catalog, report);
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#else
-#pragma GCC diagnostic pop
-#endif
-	descs.stamp_tree(out["ctx"]);
-	descs.stamp_tree(out["entities"]);
-	out[k_typed_versions] = true;
-	json::object versions;
-	const auto note_version = [&](std::string_view name) {
-		const component_entry* entry = catalog.find(name);
-		if (entry && entry->saved() && !versions.contains(name)) {
-			versions[name] = descs.current_version(entry->schema->schema->name);
-		}
-	};
-	if (const json::array* entities = out["entities"].if_array()) {
-		for (const json::value& entity : *entities) {
-			const json::value* components = entity.is_object() ? entity.as_object().if_contains("components") : nullptr;
-			if (components && components->is_object()) {
-				for (const auto& component : components->as_object()) note_version(component.key());
-			}
-		}
-	}
-	if (const json::object* resources = out["ctx"].if_object()) {
-		for (const auto& resource : *resources) note_version(resource.key());
-	}
-	out[k_component_versions] = std::move(versions);
-	return out;
-}
-
-json::object scn::capture_world(const world_context& world, const component_catalog& catalog, snapshot_report& report)
 {
 	const entt::registry& reg = world.state();
 
@@ -309,6 +295,7 @@ json::object scn::capture_world(const world_context& world, const component_cata
 	}
 	out["ctx"] = std::move(resources);
 	out["entities"] = std::move(entities);
+	stamp_versions(out, catalog, descs);
 	return out;
 }
 
@@ -322,7 +309,7 @@ bool scn::restore_world(world_context& world, const json::object& given, const c
 	}
 	// EPIC-58 section 7.2: with the world's desc system a snapshot whose typed objects carry their versions goes through
 	// its steps whole, so an older one is brought up and a newer one refused, the root or an object inside alike. One
-	// without them (the deprecated capture_world) was written in the current format: its unversioned typed objects take
+	// without them (a capture from before module API 5.0) was written in the current format: its unversioned typed objects take
 	// the current versions, and only an older root goes through the steps, as before #766. Without a desc system only
 	// the version capture_world writes is read.
 	std::optional<json::object> upgraded;

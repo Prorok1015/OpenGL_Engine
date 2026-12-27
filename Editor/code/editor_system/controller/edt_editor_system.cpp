@@ -125,6 +125,7 @@
 #include "../search/edt_search_popup.h"
 #include "../settings/edt_editor_settings_panel.h"
 #include "../autosave/edt_autosave_component.h"
+#include "../localization/edt_strings_exchange_commands.h"
 #include "../autosave/edt_autosave_settings.h"
 #include "../autosave/edt_autosave_recovery.h"
 #include "../modeller/edt_modeller_settings.h"
@@ -664,7 +665,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			const usage_answer answer = m_asset_component->usages_of(asset);
 			return answer.ready ? std::optional<std::size_t>(answer.count) : std::nullopt;
 		},
-		.open_sound_file = [this](const res::tag& file) { m_audio->open_file(file); } };
+		.open_sound_file = [this](const res::tag& file) { m_audio->open_file(file); },
+		.open_level = [this](const res::tag& level) { if (m_file_menu) m_file_menu->open_level(level); } };
 	m_asset_open = std::make_unique<asset_open_component>(std::move(open_ports));
 	m_asset_open->install(m_registrations);
 	m_asset_open->data_documents().set_text_services([&data]() -> const rnd::text_services* {
@@ -838,6 +840,19 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		for (auto& command : register_desc_file_commands(m_context->actions().commands(), std::move(desc_files))) {
 			m_registrations.push_back(std::move(command));
 		}
+	}
+	for (auto& item : register_strings_exchange(m_context->actions(), { .resources = m_res, .descs = desc_system,
+			.dialogs = m_context->dialogs(), .events = m_context->events(),
+			.layout = [this] { return m_asset_open->desc_layout(); },
+			.project_root = [&data] {
+				return data.has_value<prj::project_context>() ? data.require<prj::project_context>().root : std::filesystem::path{};
+			},
+			.has_unsaved = [this](const res::tag& file) {
+				bool unsaved = false;
+				m_context->documents().for_each([&](document& open) { unsaved = unsaved || (open.is_dirty() && open.source() == file); });
+				return unsaved;
+			} })) {
+		m_registrations.push_back(std::move(item));
 	}
 	// #1993: timeline.* over the open .anim.desc documents.
 	{

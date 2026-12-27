@@ -338,7 +338,9 @@ BOOST_AUTO_TEST_CASE(MarkerDescs_SerializeToEmptyObjects)
 {
 	BOOST_TEST(ser(scn::object_desc{}).empty());
 	BOOST_TEST(ser(scn::scene_anchor_desc{}).empty());
+	SNK_DEPRECATED_USE_BEGIN
 	BOOST_TEST(ser(scn::animated_node_desc{}).empty());
+	SNK_DEPRECATED_USE_END
 }
 
 BOOST_AUTO_TEST_CASE(MeshNodeDesc_RoundTripIndexRanges)
