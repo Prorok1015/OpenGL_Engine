@@ -38,6 +38,7 @@ namespace edt::project_settings
 	void model::open()
 	{
 		reload();
+		apply_outside_change();
 		m_opened = m_state.pipeline;
 	}
 
@@ -61,7 +62,16 @@ namespace edt::project_settings
 
 	void model::follow_disk()
 	{
-		if (read_manifest(m_ports).text != m_text) reload();
+		if (read_manifest(m_ports).text == m_text) return;
+		reload();
+		apply_outside_change();
+	}
+
+	void model::apply_outside_change()
+	{
+		if (m_state.error.empty() && !m_state.forced && m_state.pipeline != m_ports.drawn()) {
+			m_ports.apply(m_state.pipeline);
+		}
 	}
 
 	void model::refresh()
@@ -108,6 +118,7 @@ namespace edt::project_settings
 		if (!now.error.empty()) return now.error;
 		if (now.text != m_text) {
 			reload();
+			apply_outside_change();
 			return std::string(k_changed);
 		}
 

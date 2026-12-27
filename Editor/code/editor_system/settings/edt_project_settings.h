@@ -24,6 +24,8 @@ namespace edt::project_settings
 		std::function<bool(const std::string& tag)> exists;
 		// Draws with the pipeline at once; an empty text is the engine's.
 		std::function<void(const std::string& tag)> apply;
+		// The pipeline `apply` was last given, or the one the project was opened with.
+		std::function<std::string()> drawn;
 		// render/default_pipeline (cfg or --set) wins over the manifest.
 		std::function<bool()> forced;
 		// Why the project may not be written now (a migration); nullopt when it may.
@@ -62,6 +64,8 @@ namespace edt::project_settings
 
 	private:
 		std::string write(const std::string& pipeline);
+		// Draws what the manifest says after it was changed outside.
+		void apply_outside_change();
 		void refresh();
 
 		ports m_ports;

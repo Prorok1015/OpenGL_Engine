@@ -1793,6 +1793,9 @@ edt::project_settings::ports edt::editor_system::project_settings_ports(ds::app_
 			if (data.has_value<prj::project_context>()) data.require<prj::project_context>().default_pipeline = tag;
 			m_rnd.set_default_pipeline(tag.empty() ? res::tag{} : res::tag{ tag });
 		},
+		.drawn = [&data] {
+			return data.has_value<prj::project_context>() ? data.require<prj::project_context>().default_pipeline : std::string{};
+		},
 		.forced = [] {
 			const cfg::variable_base* launch = cfg::find_variable("render/default_pipeline");
 			return launch && !launch->text().empty();

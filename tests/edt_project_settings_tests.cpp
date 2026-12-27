@@ -35,6 +35,7 @@ namespace
 		test_util::temp_dir dir{ "edt_project_settings" };
 		std::set<std::string> files{ std::string(k_linear_pipeline), k_own };
 		std::vector<std::string> applied;
+		std::string drawn;
 		bool forced = false;
 		std::optional<std::string> blocker;
 
@@ -43,7 +44,11 @@ namespace
 			return {
 				.project_root = [this]() -> std::optional<fs::path> { return dir.path(); },
 				.exists = [this](const std::string& tag) { return files.contains(tag); },
-				.apply = [this](const std::string& tag) { applied.push_back(tag); },
+				.apply = [this](const std::string& tag) {
+					applied.push_back(tag);
+					drawn = tag;
+				},
+				.drawn = [this] { return drawn; },
 				.forced = [this] { return forced; },
 				.write_blocker = [this] { return blocker; },
 			};
@@ -94,6 +99,18 @@ BOOST_AUTO_TEST_CASE(AMemberOfANestedObject_IsLeftAlone)
 	BOOST_TEST(patched(before, std::nullopt) == before);
 	BOOST_TEST(patched(before, "res://a")
 		== "{\"package\": {\"default_pipeline\": \"keep\", \"s\": \"}\\\"\"}, \"name\": \"x\", \"default_pipeline\": \"res://a\"}");
+}
+
+BOOST_AUTO_TEST_CASE(AnEmptyObject_TakesTheFirstMember)
+{
+	BOOST_TEST(patched("{}", "res://a") == "{\n    \"default_pipeline\": \"res://a\"\n}");
+}
+
+BOOST_AUTO_TEST_CASE(OfADuplicatedKey_TheLastIsReplaced_AndAllAreRemoved)
+{
+	const std::string before = "{\"default_pipeline\": \"a\", \"name\": \"x\", \"default_pipeline\": \"b\"}";
+	BOOST_TEST(patched(before, "c") == "{\"default_pipeline\": \"a\", \"name\": \"x\", \"default_pipeline\": \"c\"}");
+	BOOST_TEST(patched(before, std::nullopt) == "{\"name\": \"x\"}");
 }
 
 BOOST_AUTO_TEST_CASE(ATextThatIsNoObject_IsRefused)
@@ -169,6 +186,24 @@ BOOST_AUTO_TEST_CASE(AFileChangedOnDisk_IsReadAgainAndNotWrittenOver)
 
 	BOOST_TEST(settings.choose(lighting::linear) == "");
 	BOOST_TEST(read().find("start_scene") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AChoiceMadeOutside_IsDrawn_UnlessTheLaunchParameterWins)
+{
+	write(manifest());
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST(applied.empty());
+
+	write(manifest(std::string(",\n\t\"default_pipeline\": \"") + k_own + "\""));
+	settings.follow_disk();
+	settings.follow_disk();
+	BOOST_TEST((applied == std::vector<std::string>{ k_own }));
+
+	forced = true;
+	write(manifest());
+	settings.follow_disk();
+	BOOST_TEST((applied == std::vector<std::string>{ k_own }));
 }
 
 BOOST_AUTO_TEST_CASE(NothingIsWritten_ForABadPath_ALaunchParameter_OrABlockedProject)
