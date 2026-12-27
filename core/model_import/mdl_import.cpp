@@ -274,18 +274,19 @@ public:
 			}
 		}
 
-		// Animation clips: anim_name -> { node_name -> animation_node JSON }, all channels of one animation.
+		// One clip per animation, in the model's order: { node_name -> animation_node JSON }, all channels of the animation.
 		struct clip_data {
+			std::string name;
 			double duration = 0.0;
 			double ticks_per_second = 25.0;
 			json::object channels;
 		};
-		std::unordered_map<std::string, clip_data> clip_map;
-		std::vector<std::string> clip_order;
+		std::vector<clip_data> clips;
+		clips.reserve(m_scene->mNumAnimations);
 		for (unsigned int ai = 0; ai < m_scene->mNumAnimations; ++ai) {
 			auto* anim = m_scene->mAnimations[ai];
-			if (!clip_map.contains(anim->mName.C_Str())) clip_order.emplace_back(anim->mName.C_Str());
-			auto& clip = clip_map[anim->mName.C_Str()];
+			clip_data& clip = clips.emplace_back();
+			clip.name = anim->mName.C_Str();
 			clip.duration = anim->mDuration;
 			clip.ticks_per_second = anim->mTicksPerSecond;
 
@@ -317,7 +318,7 @@ public:
 				clip.channels[chan->mNodeName.C_Str()] = anim_node;
 			}
 		}
-		for (auto const& [anim_name, clip] : clip_map) {
+		for (const clip_data& clip : clips) {
 			for (auto const& [node_name, _] : clip.channels) {
 				m_animated.insert(std::string(node_name));
 			}
@@ -327,8 +328,8 @@ public:
 		json::object prefab_root = build_node(m_scene->mRootNode, m_scene->mRootNode->mName.C_Str());
 		checkpoint(m_options);
 
-		if (!clip_map.empty()) {
-			const auto clip_json = [&](const std::string& anim_name, const clip_data& clip) {
+		if (!clips.empty()) {
+			const auto clip_json = [](const std::string& anim_name, const clip_data& clip) {
 				json::object clip_obj;
 				clip_obj["__type"] = "animation_clip_desc";
 				clip_obj["name"] = anim_name;
@@ -337,9 +338,20 @@ public:
 				clip_obj["channels"] = clip.channels;
 				return clip_obj;
 			};
+			std::vector<std::string> model_names;
+			model_names.reserve(clips.size());
+			for (const clip_data& clip : clips) model_names.push_back(clip.name);
+			const std::vector<std::string> names = clip_names(model_names);
+
+			// The files of the repeated names come last: every other clip keeps the file it has without them, which levels name.
 			json::array clips_arr;
-			for (const std::string& anim_name : clip_order) {
-				clips_arr.push_back(collection_entry(anim_name, clip_json(anim_name, clip_map.at(anim_name))));
+			clips_arr.resize(clips.size());
+			for (const bool repeated : { false, true }) {
+				for (std::size_t i = 0; i < clips.size(); ++i) {
+					if ((names[i] != model_names[i]) != repeated) continue;
+					if (repeated) renamed_clip(model_names[i], names[i]);
+					clips_arr[i] = collection_entry(names[i], clip_json(names[i], clips[i]));
+				}
 			}
 			json::object collection_comp;
 			collection_comp["__type"] = "animation_collection_desc";
@@ -401,6 +413,44 @@ private:
 	void store_desc(const res::tag& tag, const json::object& desc)
 	{
 		m_sink.store(tag, desc::pretty_json_bytes(desc));
+	}
+
+	// The names the clips get (#1986): the first of a name keeps it, the next get _2, _3... in the model's order, never a name
+	// the model has itself. One without a name is numbered as its file is called, "clip".
+	static std::vector<std::string> clip_names(const std::vector<std::string>& model_names)
+	{
+		std::unordered_set<std::string> taken(model_names.begin(), model_names.end());
+		std::unordered_map<std::string, std::size_t> next_number;
+		std::vector<std::string> out;
+		out.reserve(model_names.size());
+		for (const std::string& name : model_names) {
+			const auto [number, first] = next_number.try_emplace(name, 2);
+			if (first) {
+				out.push_back(name);
+				continue;
+			}
+			std::string given;
+			do {
+				given = std::format("{}_{}", name.empty() ? "clip" : name, number->second++);
+			} while (!taken.insert(given).second);
+			out.push_back(std::move(given));
+		}
+		return out;
+	}
+
+	void renamed_clip(std::string_view from, std::string_view to)
+	{
+		if (m_out.renamed_clips.size() >= mdl::k_max_renamed_clips) {
+			if (m_out.renamed_clips_not_listed++ == 0) {
+				egLOG_WARN(k_log, "model '{}': more than {} clips were renamed: the rest is not listed",
+					logged(m_options.display_name), mdl::k_max_renamed_clips);
+			}
+			return;
+		}
+		egLOG_WARN(k_log, "model '{}': another clip is named '{}' already: this one is '{}'", logged(m_options.display_name),
+			logged(from), logged(to));
+		m_out.renamed_clips.push_back({ cut_on_code_point(from, mdl::k_max_renamed_clip_name_bytes),
+			cut_on_code_point(to, mdl::k_max_renamed_clip_name_bytes) });
 	}
 
 	// <prefab folder><prefab stem>.<clip>.anim.desc beside the prefab; "" without a prefab tag to put it beside. The clip's

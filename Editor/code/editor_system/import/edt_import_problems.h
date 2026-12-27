@@ -55,7 +55,7 @@ namespace edt {
 	}
 
 	// One warning per texture the model names that was not loaded (#1108): its material has no sampler for it; then one per
-	// clip without a file. The names come from the model file, so they are shown escaped.
+	// clip without a file, and one per clip that got another name (#1986). The names come from the model file, so they are shown escaped.
 	inline std::vector<problem> import_problems(const import_intermediate& imported, std::string_view model_name)
 	{
 		std::vector<problem> out;
@@ -87,6 +87,24 @@ namespace edt {
 			problem item;
 			item.severity = problem_severity::warning;
 			item.message = std::format("'{}': and {} more animation clip(s) will not play", model_name, clips.size() - shown_clips);
+			out.push_back(std::move(item));
+		}
+		const std::size_t shown_renames = std::min(imported.renamed_clips.size(), k_import_problem_rows);
+		for (std::size_t i = 0; i < shown_renames; ++i) {
+			const import_intermediate::clip_rename& clip = imported.renamed_clips[i];
+			const std::string to = text_escape::escaped_text(clip.to, 256);
+			problem item;
+			item.severity = problem_severity::warning;
+			item.message = clip.from.empty()
+				? std::format("'{}': several animation clips have no name: one of them is now '{}'", model_name, to)
+				: std::format("'{}': several animation clips are named '{}': one of them is now '{}'", model_name,
+					text_escape::escaped_text(clip.from, 256), to);
+			out.push_back(std::move(item));
+		}
+		if (const std::size_t more = imported.renamed_clips.size() - shown_renames + imported.renamed_clips_not_listed; more > 0) {
+			problem item;
+			item.severity = problem_severity::warning;
+			item.message = std::format("'{}': and {} more animation clip(s) were renamed", model_name, more);
 			out.push_back(std::move(item));
 		}
 		return out;

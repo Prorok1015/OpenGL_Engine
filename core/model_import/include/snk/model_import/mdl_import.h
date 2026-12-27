@@ -27,6 +27,9 @@ namespace mdl
 	// this many bytes (on a code point), so the answer of the decoder stays small (edt_decode_codec takes the same limits).
 	inline constexpr std::size_t k_max_missing_textures = 256;
 	inline constexpr std::size_t k_max_missing_texture_name_bytes = 1024;
+	// The same for the clips the import renamed (import_result::renamed_clips).
+	inline constexpr std::size_t k_max_renamed_clips = 256;
+	inline constexpr std::size_t k_max_renamed_clip_name_bytes = 1024;
 
 	// What a model may hold (#1119): a scene past any of these is refused with failure::too_large before anything is written.
 	inline constexpr std::uint64_t k_max_scene_nodes = 65536;
@@ -168,6 +171,13 @@ namespace mdl
 		too_large, // past a k_max_scene_* limit; `error` names it and the count
 	};
 
+	// A clip whose name another clip of the model had already (#1986).
+	struct clip_rename
+	{
+		std::string from;
+		std::string to;
+	};
+
 	struct import_result
 	{
 		// "__type": "prefab_desc" and the tree, not stamped: the caller's desc system stamps and stores it.
@@ -187,6 +197,9 @@ namespace mdl
 		failure failed = failure::none;
 		// Empty: the import succeeded.
 		std::string error;
+		// The clips that got another name than the model gives them; at most k_max_renamed_clips, the rest only counted.
+		std::vector<clip_rename> renamed_clips;
+		std::size_t renamed_clips_not_listed = 0;
 	};
 
 	enum class normals_mode
