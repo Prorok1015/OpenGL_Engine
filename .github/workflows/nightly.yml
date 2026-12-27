@@ -222,6 +222,12 @@ jobs:
         if: always()
         run: ccache -s
 
+      # The benchmarks below and bench-compare.yml build the same preset. The other jobs of the night store nothing: the
+      # quota is for the builds of pull requests. A night by hand may check out a commit without this action.
+      - name: Save compiler cache
+        if: github.event_name == 'schedule'
+        uses: ./.github/actions/compiler-cache-save
+
       # Into one file with the output of the processes the tests start: an exit code 201 says tests failed, not which.
       - name: Run unit tests
         timeout-minutes: 60
@@ -399,6 +405,17 @@ jobs:
           SNK_BENCH_JSON="$BENCH_DIR/bench_anim_skeleton.json" ./unit_tests \
             --run_test=AnimSkeletonBench/SkeletonSystemsOnCopiesOfA64BoneModel --log_level=message \
             2>&1 | tee "$BENCH_DIR/bench_anim_skeleton.log"
+
+      # The timeline window on a clip of 195 tracks of 300 keys (#1994); report-only.
+      - name: Run timeline window benchmark
+        continue-on-error: true
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          mkdir -p "$BENCH_DIR"
+          SNK_BENCH_JSON="$BENCH_DIR/bench_timeline_window.json" ./unit_tests \
+            --run_test=TimelineWindowBench --log_level=message \
+            2>&1 | tee "$BENCH_DIR/bench_timeline_window.log"
 
       # An object's own material parameters (#1473, EPIC-83 section 13): the frame of N objects of one material with their
       # own emissive tracks, and the per-draw upload at the 80-byte against the 208-byte ObjectData; report-only too.
