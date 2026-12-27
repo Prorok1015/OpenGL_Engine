@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <string_view>
 #include <utility>
+#include <snk/common/deprecated_use.h>
 #include <snk/desc/desc_describe.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -195,7 +196,9 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<bone_desc>(bone_desc::__type);
 	scope.desc<skinning_desc>(skinning_desc::__type);
 	scope.desc<skin_weights_desc>(skin_weights_desc::__type);
+	SNK_DEPRECATED_USE_BEGIN
 	scope.desc<animated_node_desc>(animated_node_desc::__type);
+	SNK_DEPRECATED_USE_END
 	scope.desc<animation_collection_desc>(animation_collection_desc::__type);
 	scope.desc<input_actions_desc>(input_actions_desc::__type);
 	scope.schema(desc::schema_generator<loc::localization_language>::make("localization_language", 1, desc::schema_kind::structure));
@@ -290,7 +293,9 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<object_desc>(scope, object_desc::__type, assemble_object);
 	simple_spawner<bone_desc>(scope, bone_desc::__type, assemble_bone);
 	simple_spawner<skinning_desc>(scope, skinning_desc::__type, assemble_skinning);
+	SNK_DEPRECATED_USE_BEGIN
 	simple_spawner<animated_node_desc>(scope, animated_node_desc::__type, assemble_animated_node);
+	SNK_DEPRECATED_USE_END
 	simple_spawner<animation_collection_desc>(scope, animation_collection_desc::__type, assemble_animation_collection);
 	scope.spawner(timeline_player_desc::__type,
 		[](entt::registry& reg, entt::entity e, const desc::desc_base& base, const std::string_view name) {

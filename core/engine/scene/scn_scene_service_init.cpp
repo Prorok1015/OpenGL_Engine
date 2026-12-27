@@ -4,6 +4,7 @@
 #include <snk/ecs/ecs_system.h>
 #include <snk/scene/level/scn_hot_reload_manager.h>
 #include <snk/scene/level/scn_context_manager.h>
+#include <snk/common/deprecated_use.h>
 #include <snk/common/eng_frame_metrics.h>
 #include <snk/input/inp_action_state.h>
 #include <snk/resource/res_system.h>
@@ -38,7 +39,9 @@ struct scene_memory {
 
 void scn::register_engine_event_types(scn::context_manager &contexts) {
   contexts.add_event<inp::action_event>({}, &inp::action_event_json);
+  SNK_DEPRECATED_USE_BEGIN
   contexts.add_event<scn::animation_finished>({}, &scn::animation_finished_json);
+  SNK_DEPRECATED_USE_END
   contexts.add_event<scn::timeline_event>({}, &scn::timeline_event_json);
   contexts.add_event<scn::timeline_finished>({}, &scn::timeline_finished_json);
   contexts.add_event<scn::ui_pointer_event>({}, &scn::ui_pointer_event_json);

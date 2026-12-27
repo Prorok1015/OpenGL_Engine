@@ -71,11 +71,14 @@
       "name": "ci-linux",
       "hidden": true,
       "inherits": "ci",
+      "description": "Debug with -g1: functions and lines, inlined ones too, for the stacks of the sanitizers and gdb, but no variables. The compiler caches of all jobs fit the repository's 10 GB only this way (#2066)",
       "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
       "cacheVariables": {
         "GLFW_BUILD_WAYLAND": "OFF",
         "CMAKE_C_COMPILER": "gcc-15",
-        "CMAKE_CXX_COMPILER": "g++-15"
+        "CMAKE_CXX_COMPILER": "g++-15",
+        "CMAKE_C_FLAGS_DEBUG": "-g1",
+        "CMAKE_CXX_FLAGS_DEBUG": "-g1"
       }
     },
     {

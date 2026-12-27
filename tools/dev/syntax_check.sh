@@ -2,7 +2,8 @@
 # Syntax-only check (-fsyntax-only) of changed or given .cpp/.h files, #1594. Not a build: no CMake,
 # no build directory; GCC does not catch what MSVC rejects, CI stays the evidence.
 # Usage: tools/dev/syntax_check.sh [files...]   (default: .cpp/.h changed against origin/main)
-# Env:   CXX (default g++), SNK_SYNTAX_CACHE (Boost headers, default ~/.cache/snk-syntax-check), SNK_BOOST_URL
+#        tools/dev/syntax_check.sh --tsan [files...]   the .cpp files compiled as the nightly TSan build does (g++-15 -O1)
+# Env:   CXX (default g++, with --tsan g++-15), SNK_SYNTAX_CACHE (Boost headers, default ~/.cache/snk-syntax-check), SNK_BOOST_URL
 # Include paths and defines come from tools/dev/syntax_check_targets.json (from CI-equivalent
 # compile_commands.json); to refresh it see the header of tools/dev/syntax_check.py.
 set -euo pipefail
