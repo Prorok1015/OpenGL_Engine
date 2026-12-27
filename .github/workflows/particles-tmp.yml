@@ -1,0 +1,83 @@
+name: Particles (temporary)
+
+# Branch wip/2040-measure only, never merged: the particle benchmarks, the unit tests of the particle branches and
+# pictures of the three effects (#2040).
+on:
+  push:
+    branches: [wip/2040-measure]
+
+permissions:
+  contents: read
+
+env:
+  FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+  OUT: ${{ github.workspace }}/particles_out
+
+jobs:
+  measure:
+    name: Release tests, benchmarks and pictures
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-release
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Configure
+        run: cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+
+      - name: Build
+        run: cmake --build build/ci-linux-gcc-release --target editor unit_tests --parallel -- -k 0
+
+      - name: Benchmarks
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          mkdir -p "$OUT"
+          nproc
+          ./unit_tests --run_test=ScnParticleEmitterBench --log_level=message --color_output=no 2>&1 | tee "$OUT/bench_particles.log"
+          ./unit_tests --run_test=TmpParticleFrameBench --log_level=message --color_output=no 2>&1 | tee "$OUT/bench_frame.log"
+
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 60
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          mkdir -p "$OUT"
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
+            ./unit_tests --log_level=test_suite --report_level=short --color_output=no 2>&1 | tee "$OUT/unit_tests.log"
+
+      - name: GL picture tests
+        if: ${{ !cancelled() }}
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          set -o pipefail
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
+            ./unit_tests --log_level=test_suite --color_output=no --run_test=AppEngineGlPictureTests 2>&1 | tee "$OUT/gl_tests.log"
+
+      - name: Pictures of the effects
+        if: ${{ !cancelled() }}
+        timeout-minutes: 60
+        run: |
+          LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1600x900x24 -noreset -nolisten tcp" \
+            python3 tools/tmp/particle_shots.py build/ci-linux-gcc-release/Editor/editor "$OUT/shots"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: particles
+          path: ${{ env.OUT }}
+          if-no-files-found: warn
