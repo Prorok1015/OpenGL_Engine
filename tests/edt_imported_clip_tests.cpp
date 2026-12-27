@@ -5,6 +5,9 @@
 #include "edt_data_document.h"
 #include "edt_imported_clip.h"
 #include <snk/editor/edt_editor_services.h>
+#include <snk/platform/plt_beneath.h>
+#include <snk/resource/res_asset_meta.h>
+#include <snk/resource/res_path_sanitize.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <boost/json.hpp>
 #include <filesystem>
@@ -103,6 +106,13 @@ BOOST_AUTO_TEST_CASE(ACopy_IsWrittenBesideTheClip_WithoutItsId_AndNeverOverAFile
 	BOOST_TEST(written.find("g-1") == std::string::npos);
 	BOOST_TEST(json::parse(written).at("duration").to_number<double>() == 1.0);
 	BOOST_TEST(!edt::imported_with(res_root, first.file).is_valid());
+
+	// What the project lists, moves and reads by its name: '~' is taken for a temporary or an 8.3 short name in places.
+	for (const std::string_view name : { "robot.walk~copy.anim.desc", "robot.walk~copy_2.anim.desc" }) {
+		BOOST_TEST(!res::is_ignored_asset_name(name), name);
+		BOOST_TEST(res::portable_path_problem(name).empty(), name);
+		BOOST_TEST(!platform::beneath::may_be_short_name(fs::path{ std::string{ name } }), name);
+	}
 
 	const edt::clip_copy second = edt::copy_imported_clip(*rs, *descs, layout(), k_walk, content);
 	BOOST_TEST(second.file.view() == "res://models/robot.walk~copy_2.anim.desc");
