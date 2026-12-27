@@ -1,6 +1,8 @@
 #include <snk/scene/scn_animated_node_desc.h>
 #include <snk/scene/scn_model.h>
 
+SNK_DEPRECATED_USE_BEGIN
+
 void scn::animated_node_desc::deserialize(desc::desc_system& desc_system, const json::object& data)
 {
 	// No fields — node_name comes from the prefab node name at assembly time
@@ -23,3 +25,5 @@ void scn::assemble_animated_node(entt::registry& reg, entt::entity e,
 	reg.emplace_or_replace<scn::animated_node_component>(e,
 		scn::animated_node_component{ .node_name = std::move(node_name) });
 }
+
+SNK_DEPRECATED_USE_END

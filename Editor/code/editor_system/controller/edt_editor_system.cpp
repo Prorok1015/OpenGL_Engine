@@ -126,6 +126,7 @@
 #include "../search/edt_search_popup.h"
 #include "../settings/edt_editor_settings_panel.h"
 #include "../autosave/edt_autosave_component.h"
+#include "../localization/edt_strings_exchange_commands.h"
 #include "../autosave/edt_autosave_settings.h"
 #include "../autosave/edt_autosave_recovery.h"
 #include "../modeller/edt_modeller_settings.h"
@@ -691,7 +692,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_timeline_preview = std::make_unique<timeline_preview_component>(timeline_preview_component::ports{
 		*m_context, m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
 	m_particle_preview = std::make_unique<particle_preview_component>(particle_preview_component::ports{
-		*m_context, m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
+		m_context->selection(), m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
 	m_panels->hierarchy()->set_on_add_effect([this](const res::tag& tag) { m_asset_open->add_to_scene(tag); });
 
 	// The asset browser's "Import Image..." (#1193): the native file picker, then a window over the importer.
@@ -843,6 +844,19 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		for (auto& command : register_desc_file_commands(m_context->actions().commands(), std::move(desc_files))) {
 			m_registrations.push_back(std::move(command));
 		}
+	}
+	for (auto& item : register_strings_exchange(m_context->actions(), { .resources = m_res, .descs = desc_system,
+			.dialogs = m_context->dialogs(), .events = m_context->events(),
+			.layout = [this] { return m_asset_open->desc_layout(); },
+			.project_root = [&data] {
+				return data.has_value<prj::project_context>() ? data.require<prj::project_context>().root : std::filesystem::path{};
+			},
+			.has_unsaved = [this](const res::tag& file) {
+				bool unsaved = false;
+				m_context->documents().for_each([&](document& open) { unsaved = unsaved || (open.is_dirty() && open.source() == file); });
+				return unsaved;
+			} })) {
+		m_registrations.push_back(std::move(item));
 	}
 	// #1993: timeline.* over the open .anim.desc documents.
 	{
