@@ -6,6 +6,7 @@
 #include <snk/desc/desc_node_id.h>
 #include <snk/scene/level/scn_node_index.h>
 #include "edt_scene_editor.h"
+#include "edt_node_transform.h"
 #include "edt_override_edit.h"
 #include "edt_scene_document.h"
 #include <snk/editor/edt_editor_services.h>
@@ -294,6 +295,45 @@ BOOST_FIXTURE_TEST_CASE(Editor_SyncLeavesAnInstanceWithoutATransformAlone, node_
 	level.serialize(after);
 	BOOST_TEST(json::value(before) == json::value(after));
 	BOOST_TEST(!level.get_root().children[0].has_transform);
+}
+
+// #2129: a save takes every node from its live matrix; a node nobody moved keeps the numbers of its file.
+BOOST_FIXTURE_TEST_CASE(Editor_SyncOfAnUnmovedNode_KeepsItsNumbers_AndAMovedOneKeepsTheRest, node_id_fixture)
+{
+	scn::prefab_desc level;
+	level.deserialize(*descs, parse_migrated(R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000c1","name":"turned","transform":{"position":[1,2,3],"rotation":[0,70,0]}},
+		{"__id":"00000000000000c2","name":"two_axes","transform":{"rotation":[30,120,10],"scale":[2,1,0.5]}},
+		{"__id":"00000000000000c3","name":"bare"}]})"));
+	json::object before;
+	level.serialize(before);
+	auto& nodes = level.get_root().children;
+	// What the camera controller leaves: the same placement, written again from its own parts.
+	const auto rebuilt = [](const glm::mat4& local) { return eng::transform3d{ local }.to_matrix(); };
+	for (int save = 0; save < 2; ++save) {
+		for (auto& node : nodes) edt::scene_editor::write_live_transform(node, rebuilt(node.get_local_transform()));
+		json::object after;
+		level.serialize(after);
+		BOOST_TEST(json::serialize(before) == json::serialize(after));
+	}
+
+	const glm::vec3 rotation = nodes[1].rotation;
+	const glm::vec3 scale = nodes[1].scale;
+	edt::scene_editor::write_live_transform(nodes[1], glm::translate(glm::mat4(1.0f), glm::vec3(5, 0, 0)) * nodes[1].get_local_transform());
+	BOOST_TEST((nodes[1].position == glm::vec3{ 5, 0, 0 }));
+	BOOST_TEST((nodes[1].rotation == rotation));
+	BOOST_TEST((nodes[1].scale == scale));
+}
+
+// The angles read from a matrix build it again: turned about two axes the node stays where the gizmo left it.
+BOOST_FIXTURE_TEST_CASE(Editor_ARotationAboutTwoAxes_IsSavedAsTheSameOrientation, node_id_fixture)
+{
+	scn::prefab_desc level;
+	level.deserialize(*descs, parse_migrated(R"({"__type":"prefab_desc","__version":3,"children":[{"__id":"00000000000000c1","name":"node"}]})"));
+	auto& node = level.get_root().children[0];
+	const glm::mat4 turned = glm::yawPitchRoll(glm::radians(120.f), glm::radians(30.f), glm::radians(10.f));
+	edt::scene_editor::write_live_transform(node, turned);
+	BOOST_TEST(edt::within_noise(node.get_local_transform(), turned));
 }
 
 BOOST_FIXTURE_TEST_CASE(Editor_SyncWritesTheTransformOfAnInstanceTheUserPlaced, node_id_fixture)

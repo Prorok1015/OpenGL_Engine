@@ -1,4 +1,5 @@
 #include "edt_node_patch.h"
+#include "../controller/edt_node_transform.h"
 #include "edt_viewport_panel.h"
 #include <snk/config/cfg_variables.h>
 #include <snk/render/rnd_render_system.h>
@@ -498,7 +499,7 @@ namespace edt
 			if (!path.empty() && reg.all_of<scn::local_transform>(m_selection.get())) {
 				const auto& lt = reg.get<scn::local_transform>(m_selection.get());
 				eng::transform3d tr{ lt.local };
-				m_on_transform_committed(path, tr.get_pos(), tr.get_angles_degrees(), tr.get_scale());
+				m_on_transform_committed(path, tr.get_pos(), node_angles_degrees(tr.get_rotation()), tr.get_scale());
 				// The callback may trigger reload_world() — `reg` is dangling from here on.
 				return;
 			}
