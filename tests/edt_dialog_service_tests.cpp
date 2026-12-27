@@ -951,6 +951,7 @@ BOOST_AUTO_TEST_CASE(QuickSave_OverwritesATitledLevelAndAsksForAPathOtherwise)
 
 BOOST_AUTO_TEST_CASE(OpenLevelAndImportModel_HandOverThePickedFile)
 {
+	dirty = false;
 	edt::dialog_auto_answer answer;
 	answer.picked_file = std::filesystem::path("res/levels/e.desc");
 	service.set_auto_answer(answer);
@@ -961,6 +962,26 @@ BOOST_AUTO_TEST_CASE(OpenLevelAndImportModel_HandOverThePickedFile)
 	menu->import_model();
 	drain();
 	BOOST_TEST((calls == std::vector<std::string>{ "load:res/levels/e.desc", "import:models/m.glb" }));
+}
+
+BOOST_AUTO_TEST_CASE(OpenLevel_WhenTheLevelIsDirty_AsksAfterThePick_CancelKeepsItAndItsChanges)
+{
+	const auto pick = [this] {
+		menu->open_level();
+		const auto picker = service.list();
+		BOOST_REQUIRE(picker.size() == 1u);
+		BOOST_REQUIRE(service.answer(picker[0].id, boost::json::object{ { "path", "res/levels/e.desc" } }).ok);
+		const auto asked = service.list();
+		BOOST_REQUIRE(asked.size() == 1u);
+		BOOST_TEST(asked[0].kind == "unsaved");
+		return asked[0].id;
+	};
+	BOOST_REQUIRE(service.answer(pick(), boost::json::object{ { "choice", "cancel" } }).ok);
+	BOOST_TEST(calls.empty());
+	BOOST_TEST(dirty);
+
+	BOOST_REQUIRE(service.answer(pick(), boost::json::object{ { "choice", "discard" } }).ok);
+	BOOST_TEST((calls == std::vector<std::string>{ "load:res/levels/e.desc" }));
 }
 
 BOOST_AUTO_TEST_CASE(OpenLevelFile_WhenClean_LoadsWithoutAsking)
