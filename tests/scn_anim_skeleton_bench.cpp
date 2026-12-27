@@ -34,8 +34,8 @@
 #include <vector>
 
 // Skeleton benchmark of EPIC-83 section 10 (#1472 PR 3b, #1474): N copies of a 64-bone model, each played by a timeline
-// player with a clip converted as the model import does. Measured: the frame of the systems, and the first frame after the
-// copies were made, where the timeline binds. Everything is loaded through the resource system (memory://).
+// player with a clip converted as the model import does. Measured: the frame of the systems, the same with every copy in a
+// blend to another clip (#1475), and the first frame after the copies were made, where the timeline binds. Everything is loaded through the resource system (memory://).
 // A report without a threshold: the same code gives twice the time on another runner. A change is judged by running it and
 // main in turns on one machine.
 // Disabled by default, like AppEngineNullBackendBench: run it by name, in an optimized build,
@@ -173,6 +173,7 @@ json::array json_of(const std::vector<std::string>& names)
 struct bench_content
 {
 	res::tag timeline;
+	res::tag other_timeline;
 	scn::timeline_services services;
 	ecs::system_factory* systems = nullptr;
 };
@@ -200,6 +201,14 @@ public:
 		const auto start = std::chrono::steady_clock::now();
 		m_level.update(std::chrono::duration<float>(frame_dt));
 		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+	}
+
+	// Every model on its way to `clip`, for as long as the bench runs.
+	void blend_to(const res::tag& clip)
+	{
+		for (const entt::entity root : m_roots) {
+			BOOST_REQUIRE(scn::play_timeline(*m_reg, root, clip, 1.0f, 1000.0f));
+		}
 	}
 
 	const std::vector<glm::mat4>& last_pose() const { return m_reg->get<scn::bone_matrices_component>(m_roots.back()).matrices; }
@@ -252,8 +261,10 @@ struct skeleton_bench_fixture : test_util::scene_env
 		scn::init_timeline_system(systems);
 		scn::register_engine_components(catalog);
 		content.timeline = put("bench_skeleton.anim.desc", clip_timeline_json());
+		content.other_timeline = put("bench_skeleton_other.anim.desc", clip_timeline_json());
 		// Held for the whole run: a timeline nobody holds would load again for each world.
 		timeline = require_loaded<scn::timeline_desc>(content.timeline);
+		other_timeline = require_loaded<scn::timeline_desc>(content.other_timeline);
 		content.services = { &catalog, rs.get(), descs.get(), nullptr };
 		content.systems = &systems;
 	}
@@ -262,6 +273,7 @@ struct skeleton_bench_fixture : test_util::scene_env
 	scn::component_catalog catalog;
 	ecs::system_factory systems;
 	res::res_handle<scn::timeline_desc> timeline;
+	res::res_handle<scn::timeline_desc> other_timeline;
 	bench_content content;
 };
 
@@ -273,6 +285,7 @@ BOOST_AUTO_TEST_CASE(SkeletonSystemsOnCopiesOfA64BoneModel, * tt::disabled())
 {
 	const std::size_t copies = copies_to_make();
 	BOOST_REQUIRE(timeline.is_ready());
+	BOOST_REQUIRE(other_timeline.is_ready());
 
 	std::vector<double> frame_ms;
 	frame_ms.reserve(measured_frames);
@@ -287,12 +300,25 @@ BOOST_AUTO_TEST_CASE(SkeletonSystemsOnCopiesOfA64BoneModel, * tt::disabled())
 		}
 	}
 
+	std::vector<double> blend_frame_ms;
+	blend_frame_ms.reserve(measured_frames);
+	{
+		skeleton_world world(copies, content);
+		world.frame_ms(); // binds the clip the blend leaves
+		world.blend_to(content.other_timeline);
+		for (int frame = 0; frame < warmup_frames + measured_frames; ++frame) {
+			const double spent = world.frame_ms();
+			if (frame >= warmup_frames) blend_frame_ms.push_back(spent);
+		}
+	}
+
 	std::vector<double> first_frame_ms;
 	for (int round = 0; round < spawn_rounds; ++round) {
 		first_frame_ms.push_back(skeleton_world(copies, content).frame_ms());
 	}
 
 	const summary frame = summarize(frame_ms);
+	const summary blend_frame = summarize(blend_frame_ms);
 	const summary first_frame = summarize(first_frame_ms);
 	egLOG_INFO("bench", "skeleton, {} copies of {} bones, {} frames after {} warm-up, {} spawns (ms)",
 		copies, bones_per_copy, measured_frames, warmup_frames, spawn_rounds);
@@ -301,6 +327,7 @@ BOOST_AUTO_TEST_CASE(SkeletonSystemsOnCopiesOfA64BoneModel, * tt::disabled())
 		egLOG_INFO("bench", "{:<26} {:>9.4f} {:>9.4f} {:>9.4f} {:>9.4f}", name, row.mean, row.p50, row.p95, row.max);
 	};
 	log_row("frame", frame);
+	log_row("frame of a blend", blend_frame);
 	log_row("first frame", first_frame);
 
 #ifdef NDEBUG
@@ -319,6 +346,7 @@ BOOST_AUTO_TEST_CASE(SkeletonSystemsOnCopiesOfA64BoneModel, * tt::disabled())
 		{ "frames", measured_frames },
 		{ "spawn_rounds", spawn_rounds },
 		{ "frame_ms", json_of(frame) },
+		{ "blend_frame_ms", json_of(blend_frame) },
 		{ "first_frame_ms", json_of(first_frame) } };
 
 	const std::string path_env = env_value("SNK_BENCH_JSON");

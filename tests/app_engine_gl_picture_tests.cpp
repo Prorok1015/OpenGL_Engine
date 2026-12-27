@@ -20,12 +20,15 @@
 #include <snk/render/rnd_material_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/resource/res_system.h>
+#include <snk/resource/resources/res_resource_text.h>
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -637,6 +640,48 @@ BOOST_AUTO_TEST_CASE(AnUnlitMaterial_KeepsItsColour_WhereTheLitOneIsDark, * tt::
 	draw();
 	BOOST_TEST_CONTEXT("unlit") { check_point(glm::vec2{ k_bottom_left }, { 191, 191, 191 }); }
 	BOOST_TEST_CONTEXT("lit") { check_point(glm::vec2{ k_bottom_right }, { 48, 48, 48 }); }
+}
+
+// #1676: a project's own shader reads its parameter with param_<name>(), the engine's common file included before the
+// parameters or after them: of two objects of one material only the one with its own value changes.
+BOOST_AUTO_TEST_CASE(AParameterOfAProjectsShader_IsTheObjectsOwn_InEitherIncludeOrder, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	const auto common = rs.require_sync<res::text_resource>(res::tag::make("shaders/snk_common.glsl")).get_sync();
+	BOOST_REQUIRE(common);
+	const auto put = [&](const std::string& name, const std::string& text) {
+		const res::tag tag{ "memory://gl_params/" + name };
+		memory_files->files[tag] = test_util::to_bytes(text);
+		return tag;
+	};
+	put("snk_common.glsl", common->str());
+	const auto shader = [&](const std::string& name, const std::string& includes) {
+		put(name + ".frag", "#version 450 core\n" + includes + "out vec4 fragColor;\nvoid main()\n{\n    float glow = param_glow();\n"
+			"    fragColor = vec4(own_param_glow() ? 1.0 : 0.0, glow, tone, 1.0);\n}\n");
+		put(name + ".shader.desc", R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"memory://gl_params/)"
+			+ name + R"(.frag","parameters":[{"name":"tone","type":"float","default":0.5},{"name":"glow","type":"float","default":0.25}]})");
+		return res::tag{ "memory://gl_params/" + name + ".shader.desc" };
+	};
+	const std::string first = "#include \"snk_common.glsl\"\n";
+	const std::string parameters = "#include \"snk_material_params.glsl\"\n";
+	const auto pair = [&](const res::tag& desc, glm::vec3 plain_at, glm::vec3 own_at) {
+		scn::material_desc made;
+		made.queue = scn::pass_queue::OPAQUE;
+		made.shader = rs.require<rnd::shader_desc>(desc);
+		const res::tag shared = pin_material(std::move(made));
+		add_quad(plain_at, shared);
+		scn::material_params_override own;
+		own.block = std::make_shared<const rnd::material_block>(rnd::layout_material_block({ { "glow", rnd::param_type::f32, 0 } }));
+		own.mask = 1u;
+		own.values[0].x = 0.75f;
+		world->state().emplace<scn::material_params_override>(add_quad(own_at, shared), own);
+	};
+	pair(shader("common_first", first + parameters), k_bottom_left, k_bottom_right);
+	pair(shader("common_last", parameters + first), k_top_left, k_top_right);
+
+	draw();
+	for (const glm::vec3& at : { k_bottom_left, k_top_left }) check_point(glm::vec2{ at }, { 0, 64, 128 });
+	for (const glm::vec3& at : { k_bottom_right, k_top_right }) check_point(glm::vec2{ at }, { 255, 191, 128 });
 }
 
 // #1880: a sloping plane squeezed along the view faces the light more than it did, and is lit so, mirrored or not and by a

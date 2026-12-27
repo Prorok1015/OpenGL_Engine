@@ -1,41 +1,36 @@
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <glm/vec4.hpp>
 #include <snk/common/snk_api.h>
 #include <snk/render/rnd_material_params_state.h>
-#include <snk/scene/scn_timeline_desc.h>
+#include <snk/render/shader/rnd_material_params.h>
 
 namespace rnd { class shader_object_params; }
 
 namespace scn
 {
-	// What the timeline tracks of the pseudo-component "material" wrote for one object (#1473, EPIC-83 section 7): the
-	// material parameters whose bit (1 << slot) is in `mask` are drawn with `values` instead of the material's, for this
-	// object alone; its material, shared with other objects, does not change. Slots and their order are
-	// rnd::object_param (rnd_bindings.h); a float parameter is in .x. Derived: never saved, so the level and the material
-	// file keep their authored values (#1479). It wins over any material, an instance material (#1403) too: what the
-	// runtime animates is drawn over what was authored.
+	// What the timeline tracks of the pseudo-component "material" wrote for one object (#1473, EPIC-83 section 17): the
+	// material parameters whose bit is in `mask` are drawn with `values` instead of the material's, for this object alone;
+	// its material, shared with other objects, does not change. A parameter lies where `block` has it
+	// (rnd::object_param_place_of): the MaterialParams block of the material's shader when it was written, or, before the
+	// material loaded, a block of the parameters written. A material with another block draws them by name. Derived: never saved, so the level and the material file keep their authored values (#1479).
+	// It wins over any material, an instance material (#1403) too: what the runtime animates is drawn over what was authored.
 	struct material_params_override
 	{
+		std::shared_ptr<const rnd::material_block> block;
 		std::uint32_t mask = 0;
-		glm::vec4 values[4]{};
+		glm::vec4 values[rnd::object_param_vectors]{};
 	};
 
 	inline constexpr std::string_view material_pseudo_component = "material";
 	inline constexpr std::string_view material_params_override_name = "scn.material_params_override";
 
-	// The slot of a "material" track's path and the value type it takes.
-	struct material_param_slot
-	{
-		std::uint32_t slot = 0;
-		timeline_value_type type = timeline_value_type::float_;
-	};
-
-	// "/uniforms/albedo" and "/uniforms/emissive" (color or vec4), "/uniforms/shininess" and "/uniforms/alpha_cutoff"
-	// (float): the keys of material_desc's fixed parameters. nullopt for any other path.
-	SNK_API std::optional<material_param_slot> material_param_of(std::string_view path);
+	// The parameter a "material" track's path names: "/uniforms/<name>". nullopt for any other path. Whether the object's
+	// material has it is its shader's to say.
+	SNK_API std::optional<std::string_view> material_param_of(std::string_view path);
 
 	// In a world's ctx from its creation (context_set): the render system's material_params_state, which
 	// set_material_compiler changes. An object's own parameters are drawn only over phong_params in v1, so a "material"

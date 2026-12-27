@@ -982,12 +982,16 @@ BOOST_AUTO_TEST_CASE(AReservedNameOrANumberThatIsNoFloat_IsNoMember)
 			{"name":"huge","type":"float","default":1e39},
 			{"name":"wide","type":"float","default":0.5,"range":[0,1e39]},
 			{"name":"samplerCount","type":"float"},
-			{"name":"textured","type":"float"}
+			{"name":"textured","type":"float"},
+			{"name":"param_glow","type":"float"},
+			{"name":"own_param_glow","type":"float"},
+			{"name":"_glow","type":"float"}
 		]})");
 	const auto items = diagnostics_of(tag_of("reserved.shader.desc"));
 	for (const char* pointer : { "/parameters/0/name", "/parameters/1/name", "/parameters/2/name", "/parameters/3/name",
 		"/parameters/4/name", "/parameters/5/name", "/parameters/6/name", "/parameters/7/name", "/parameters/8/default",
-		"/parameters/9/range" }) {
+		"/parameters/9/range", "/parameters/12/name", "/parameters/13/name",
+		"/parameters/14/name" }) {
 		BOOST_TEST_CONTEXT(pointer) {
 			BOOST_TEST(at(items, pointer) != nullptr);
 		}

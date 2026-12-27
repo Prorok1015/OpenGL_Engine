@@ -24,7 +24,7 @@ rnd::object_data object_of(const rnd::render_context &context, const rnd::render
   object.bone_offset = packet.bone_base + dc.bone_offset;
   if (const rnd::object_params *params = packet.params_of(dc)) {
     object.param_mask = params->mask;
-    for (std::uint32_t i = 0; i < rnd::object_param::count; ++i) {
+    for (std::uint32_t i = 0; i < rnd::object_param_vectors; ++i) {
       object.params[i] = params->values[i];
     }
   }

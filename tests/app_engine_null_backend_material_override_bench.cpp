@@ -28,12 +28,12 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory_resource>
 #include <numeric>
 #include <set>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <vector>
 
 // Benchmark of an object's own material parameters (#1473, EPIC-83 section 13): N objects of one material, each playing
@@ -47,17 +47,17 @@
 //     system, a camera and N copies of one of its quads, res://base_material.desc). Times the extract stage (and Pass.FrameUpload when the internal profiler records it), checks
 //     that the sorted draws switch material once per material and that the material cache compiles nothing while the
 //     tracks play. Report: SNK_BENCH_JSON (default bench_material_override.json).
-//   - ObjectBlockOf80Versus208Bytes: the upload of N objects' per-draw data at the ObjectData of before #1473 (80 bytes:
-//     world, bone_offset) and of now (208 bytes: + mask and eight vec4: parameters #1473, per-draw #1623). Report: SNK_BENCH_BLOCK_JSON (default
+//   - ObjectBlockOf208Versus256Bytes: the upload of N objects' per-draw data at the ObjectData of before #1676 (208 bytes:
+//     four vec4 of parameters) and of now (256 bytes: seven). Report: SNK_BENCH_BLOCK_JSON (default
 //     bench_material_override_block.json).
 //
 // Why the block comparison replicates the upload instead of setting every mask to 0: a mask of 0 still packs and
-// uploads 208 bytes, so it measures nothing of the larger block. Both sizes go through one copy of the code of
+// uploads the whole block, so it measures nothing of the larger block. Both sizes go through one copy of the code of
 // frame_upload_pass + per_draw_data::upload (pack each draw, copy it into a staging buffer at the ring's stride, one
 // update_buffer), templated on the element, over the same draws, interleaved frame by frame; the real
-// frame_upload_pass (208) is timed beside them to show the copy tracks it. The ring's stride rounds the element up to
-// the uniform offset alignment: at the null backend's (and most GPUs') 256 both sizes upload 256 bytes per object, so
-// the difference is the packing and the copy; at 64 (some GPUs) it is 128 against 256 bytes, timed as well.
+// frame_upload_pass (256) is timed beside them to show the copy tracks it. The ring's stride rounds the element up to
+// the uniform offset alignment: at 256 (the null backend, most GPUs) and at 64 both sizes upload 256 bytes per object, so
+// the difference is the packing and the copy; at 16 it is 208 against 256 bytes, timed as well.
 
 namespace {
 
@@ -67,7 +67,9 @@ namespace json = boost::json;
 constexpr int warmup_frames = 30;
 constexpr int measured_frames = 300;
 constexpr std::size_t default_objects = 256;
-constexpr std::size_t small_alignment = 64;
+// The second of phong_params, a vec4 as the first.
+constexpr std::uint32_t emissive_bit = 1u << 1;
+constexpr std::size_t small_alignment = 16;
 
 std::string env_value(const char* name)
 {
@@ -150,15 +152,21 @@ double ms_since(std::chrono::steady_clock::time_point start)
 	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
 
-// The ObjectData of before #1473.
-struct object_data_80
+// The ObjectData of before #1676.
+struct object_data_208
 {
 	glm::mat4 world{ 1.0f };
 	std::uint32_t bone_offset = 0;
-	std::uint32_t pad0[3]{};
+	std::uint32_t param_mask = 0;
+	std::uint32_t pad0[2]{};
+	glm::vec4 params[4]{};
+	glm::vec4 uv_rect = rnd::whole_uv_rect;
+	glm::vec4 tint{ 1.0f };
+	glm::vec4 slice{ 0.0f };
+	glm::vec4 slice_uv{ 0.0f };
 };
-static_assert(sizeof(object_data_80) == 80);
-static_assert(sizeof(rnd::object_data) == 208);
+static_assert(sizeof(object_data_208) == 208);
+static_assert(sizeof(rnd::object_data) == 256);
 
 template<class Object>
 Object object_of(const rnd::render_packet_t& packet, const rnd::draw_call_t& dc)
@@ -166,13 +174,9 @@ Object object_of(const rnd::render_packet_t& packet, const rnd::draw_call_t& dc)
 	Object object;
 	object.world = dc.transform;
 	object.bone_offset = packet.bone_base + dc.bone_offset;
-	if constexpr (std::is_same_v<Object, rnd::object_data>) {
-		if (const rnd::object_params* params = packet.params_of(dc)) {
-			object.param_mask = params->mask;
-			for (std::uint32_t i = 0; i < rnd::object_param::count; ++i) {
-				object.params[i] = params->values[i];
-			}
-		}
+	if (const rnd::object_params* params = packet.params_of(dc)) {
+		object.param_mask = params->mask;
+		std::copy_n(std::begin(params->values), std::size(object.params), std::begin(object.params));
 	}
 	return object;
 }
@@ -353,7 +357,7 @@ BOOST_FIXTURE_TEST_CASE(FrameOfObjectsWithTheirOwnEmissive, frame_bench_fixture,
 				const auto& dc = packet.opaque_draws[i];
 				if (i == 0 || dc.material.index != packet.opaque_draws[i - 1].material.index) ++runs;
 				distinct.insert(dc.material.index);
-				if (const rnd::object_params* params = packet.params_of(dc); params && (params->mask & (1u << rnd::object_param::emissive))) {
+				if (const rnd::object_params* params = packet.params_of(dc); params && (params->mask & (emissive_bit))) {
 					++own_draws;
 				}
 			}
@@ -422,7 +426,7 @@ BOOST_FIXTURE_TEST_CASE(FrameOfObjectsWithTheirOwnEmissive, frame_bench_fixture,
 		{ "upload_ms", upload } }, "SNK_BENCH_JSON", "bench_material_override.json");
 }
 
-BOOST_FIXTURE_TEST_CASE(ObjectBlockOf80Versus208Bytes, block_bench_fixture, * tt::disabled())
+BOOST_FIXTURE_TEST_CASE(ObjectBlockOf208Versus256Bytes, block_bench_fixture, * tt::disabled())
 {
 	const std::size_t objects = objects_to_make();
 	std::vector<rnd::draw_call_t> draws(objects);
@@ -430,18 +434,18 @@ BOOST_FIXTURE_TEST_CASE(ObjectBlockOf80Versus208Bytes, block_bench_fixture, * tt
 	for (std::size_t i = 0; i < objects; ++i) {
 		draws[i].transform[3] = glm::vec4{ static_cast<float>(i), 0.0f, -20.0f, 1.0f };
 		draws[i].params.index = static_cast<std::uint32_t>(i);
-		params[i].mask = 1u << rnd::object_param::emissive;
-		params[i].values[rnd::object_param::emissive] = glm::vec4{ static_cast<float>(i) / static_cast<float>(objects), 0.5f, 0.0f, 1.0f };
+		params[i].mask = emissive_bit;
+		params[i].values[1] = glm::vec4{ static_cast<float>(i) / static_cast<float>(objects), 0.5f, 0.0f, 1.0f };
 	}
 
 	const std::size_t alignment = driver.uniform_offset_alignment();
 	rnd::per_draw_data draw_data{ driver };
 	test_util::test_render_context context(&draw_data);
 	rnd::frame_upload_pass pass;
-	upload_copy<object_data_80> small_driver(driver, objects, alignment);
+	upload_copy<object_data_208> small_driver(driver, objects, alignment);
 	upload_copy<rnd::object_data> large_driver(driver, objects, alignment);
-	upload_copy<object_data_80> small_64(driver, objects, small_alignment);
-	upload_copy<rnd::object_data> large_64(driver, objects, small_alignment);
+	upload_copy<object_data_208> small_16(driver, objects, small_alignment);
+	upload_copy<rnd::object_data> large_16(driver, objects, small_alignment);
 
 	// The copy is the production upload: same stride, same bytes for an object, or the comparison measures something else.
 	BOOST_TEST(large_driver.stride == draw_data.object_stride());
@@ -481,16 +485,16 @@ BOOST_FIXTURE_TEST_CASE(ObjectBlockOf80Versus208Bytes, block_bench_fixture, * tt
 		std::vector<double> ms;
 	};
 	std::vector<variant> variants;
-	variants.push_back({ "frame_upload_pass (208)", sizeof(rnd::object_data), draw_data.object_stride(),
+	variants.push_back({ "frame_upload_pass (256)", sizeof(rnd::object_data), draw_data.object_stride(),
 		[&](std::pmr::vector<rnd::render_packet_t>& packets) { context.use_packets(&packets); pass.execute(context, driver); }, {} });
-	variants.push_back({ "copy 80", sizeof(object_data_80), small_driver.stride,
+	variants.push_back({ "copy 208", sizeof(object_data_208), small_driver.stride,
 		[&](std::pmr::vector<rnd::render_packet_t>& packets) { small_driver.upload(packets.front()); }, {} });
-	variants.push_back({ "copy 208", sizeof(rnd::object_data), large_driver.stride,
+	variants.push_back({ "copy 256", sizeof(rnd::object_data), large_driver.stride,
 		[&](std::pmr::vector<rnd::render_packet_t>& packets) { large_driver.upload(packets.front()); }, {} });
-	variants.push_back({ "copy 80, align 64", sizeof(object_data_80), small_64.stride,
-		[&](std::pmr::vector<rnd::render_packet_t>& packets) { small_64.upload(packets.front()); }, {} });
-	variants.push_back({ "copy 208, align 64", sizeof(rnd::object_data), large_64.stride,
-		[&](std::pmr::vector<rnd::render_packet_t>& packets) { large_64.upload(packets.front()); }, {} });
+	variants.push_back({ "copy 208, align 16", sizeof(object_data_208), small_16.stride,
+		[&](std::pmr::vector<rnd::render_packet_t>& packets) { small_16.upload(packets.front()); }, {} });
+	variants.push_back({ "copy 256, align 16", sizeof(rnd::object_data), large_16.stride,
+		[&](std::pmr::vector<rnd::render_packet_t>& packets) { large_16.upload(packets.front()); }, {} });
 	for (auto& v : variants) v.ms.reserve(measured_frames);
 
 	for (int frame = 0; frame < warmup_frames + measured_frames; ++frame) {
