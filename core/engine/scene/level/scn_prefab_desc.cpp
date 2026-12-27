@@ -795,6 +795,8 @@ namespace {
 		// The node whose children are being added to.
 		std::vector<std::size_t> at;
 		std::size_t depth = 0;
+		// The node the records are written on: it stands for its prefab already.
+		const prefab_node* expanded = nullptr;
 	};
 
 	struct prefab_ref {
@@ -832,23 +834,51 @@ namespace {
 		return std::nullopt;
 	}
 
-	void add_or_merge_node(desc::desc_system& desc_system, const desc::desc_base& owner, std::vector<prefab_node>& siblings,
+	// The component that makes `node` an instance still to be expanded, when a change of `component` on it is a change of what its
+	// prefab gives. Made on the node now, such a change would become a component of the node's own, which replaces the prefab's
+	// whole; it goes to the records of the instance instead, after its own ones (#2021).
+	bool changes_the_instance(const std::optional<prefab_ref>& instance, const prefab_node& node, std::string_view component)
+	{
+		if (!instance || component == instance->key) return false;
+		return component != scn::transform_pseudo_component || !node.has_transform;
+	}
+
+	bool instance_has_child(const scn::ecs_assembler& assembler, const prefab_node& instance, std::uint64_t id);
+
+	void add_or_merge_node(const scn::ecs_assembler& assembler, const desc::desc_base& owner, prefab_node& parent,
 		const json::object& value, added_nodes& added);
 
 	// Overlays `src` (the JSON of a node) onto an existing node: only what the JSON spells out changes.
-	void merge_into_node(desc::desc_system& desc_system, const desc::desc_base& owner, prefab_node& dst, const json::object& src,
+	void merge_into_node(const scn::ecs_assembler& assembler, const desc::desc_base& owner, prefab_node& dst, const json::object& src,
 		added_nodes& added)
 	{
-		prefab_node parsed = scn::parse_node(desc_system, owner, src, false);
+		prefab_node parsed = scn::parse_node(assembler.get_desc_system(), owner, src, false);
+		const std::optional<prefab_ref> instance = find_prefab_ref(assembler, dst);
+		const auto hand_down = [&dst](std::string_view component, json::value changes) {
+			dst.overrides.push_back({ {}, std::string(component), {}, std::move(changes) });
+		};
 		if (src.contains("name")) dst.name = parsed.name;
 		if (auto* transform = src.if_contains("transform"); transform && transform->is_object()) {
 			const auto& t_obj = transform->as_object();
-			dst.has_transform = true;
-			if (t_obj.contains("position")) dst.position = parsed.position;
-			if (t_obj.contains("rotation")) dst.rotation = parsed.rotation;
-			if (t_obj.contains("scale"))    dst.scale = parsed.scale;
+			if (changes_the_instance(instance, dst, scn::transform_pseudo_component)) {
+				json::object changes;
+				if (t_obj.contains("position")) changes["position"] = json::value_from(parsed.position);
+				if (t_obj.contains("rotation")) changes["rotation"] = json::value_from(parsed.rotation);
+				if (t_obj.contains("scale"))    changes["scale"] = json::value_from(parsed.scale);
+				hand_down(scn::transform_pseudo_component, std::move(changes));
+			} else {
+				dst.has_transform = true;
+				if (t_obj.contains("position")) dst.position = parsed.position;
+				if (t_obj.contains("rotation")) dst.rotation = parsed.rotation;
+				if (t_obj.contains("scale"))    dst.scale = parsed.scale;
+			}
 		}
 		for (auto& [key, comp] : parsed.components) {
+			// One that names a parent is spelled out whole: it does replace the prefab's.
+			if (!comp.parent_desc.is_valid() && changes_the_instance(instance, dst, key)) {
+				hand_down(key, json::value(src.at("components").at(key), json::storage_ptr{}));
+				continue;
+			}
 			auto it = dst.components.find(key);
 			if (it == dst.components.end()) {
 				dst.components.emplace(key, std::move(comp));
@@ -859,14 +889,15 @@ namespace {
 		dst.overrides.insert(dst.overrides.end(), std::make_move_iterator(parsed.overrides.begin()), std::make_move_iterator(parsed.overrides.end()));
 		if (auto* children = src.if_contains("children"); children && children->is_array()) {
 			for (const auto& child : children->as_array()) {
-				if (child.is_object()) add_or_merge_node(desc_system, owner, dst.children, child.as_object(), added);
+				if (child.is_object()) add_or_merge_node(assembler, owner, dst, child.as_object(), added);
 			}
 		}
 	}
 
-	void add_or_merge_node(desc::desc_system& desc_system, const desc::desc_base& owner, std::vector<prefab_node>& siblings,
+	void add_or_merge_node(const scn::ecs_assembler& assembler, const desc::desc_base& owner, prefab_node& parent,
 		const json::object& value, added_nodes& into)
 	{
+		std::vector<prefab_node>& siblings = parent.children;
 		std::optional<uint64_t> id;
 		if (const auto* raw = value.if_contains("__id"); raw && raw->is_string()) {
 			id = desc::parse_node_id(raw->as_string());
@@ -874,15 +905,19 @@ namespace {
 		if (id) {
 			if (auto existing = std::ranges::find(siblings, *id, &prefab_node::node_id); existing != siblings.end()) {
 				into.at.push_back(static_cast<std::size_t>(existing - siblings.begin()));
-				merge_into_node(desc_system, owner, *existing, value, into);
+				merge_into_node(assembler, owner, *existing, value, into);
 				into.at.pop_back();
+				return;
+			}
+			if (&parent != into.expanded && instance_has_child(assembler, parent, *id)) {
+				parent.overrides.push_back({ {}, {}, {}, json::value(value, json::storage_ptr{}), scn::override_op::add_node });
 				return;
 			}
 		}
 		scope_mark mark{ into.at, into.depth };
 		mark.path.push_back(siblings.size());
 		into.marks.push_back(std::move(mark));
-		prefab_node added = scn::parse_node(desc_system, owner, value, false);
+		prefab_node added = scn::parse_node(assembler.get_desc_system(), owner, value, false);
 		if (!id) {
 			egLOG_WARN("desc", "add_node: node '{}' has no valid __id, it gets a new one", added.name);
 			added.node_id = desc::new_node_id();
@@ -940,6 +975,8 @@ namespace {
 	{
 		// A record handed to the instance at `prefix` below the node, where it is number `position` of its records.
 		struct forward { std::size_t record; std::vector<uint64_t> prefix; std::size_t position; };
+		// The node the records are on, for a person: the root of a prefab, which it becomes, has no name.
+		std::string instance_name;
 		std::vector<scn::stale_override> stale;
 		// Records that found nothing where a prefab did not load: they may well find it in a host that loads it.
 		std::vector<scn::stale_override> unjudged;
@@ -1040,17 +1077,19 @@ namespace {
 	void report_component_gone(const scn::ecs_assembler& assembler, const prefab_node& node, const scn::override_record& record,
 		std::size_t index, stale_sink& sink)
 	{
+		const std::string& name = node.name.empty() && record.target.empty() ? sink.instance_name : node.name;
 		if (!find_prefab_ref(assembler, node) && has_unloaded_prefab(assembler, node)) {
 			sink.unjudged.push_back({ index, scn::stale_override::reason::component_gone,
-				std::format("the prefab of '{}' did not load, so component '{}' cannot be looked for", node.name, record.component) });
+				std::format("the prefab of '{}' did not load, so component '{}' cannot be looked for", name, record.component) });
 			return;
 		}
 		sink.stale.push_back({ index, scn::stale_override::reason::component_gone,
-			std::format("component '{}' is not on '{}' any more", record.component, node.name) });
+			std::format("component '{}' is not on '{}' any more", record.component, name) });
 	}
 
 	// Applies the records to a tree that is already a private copy. A record that targets a node below an
-	// instance of another prefab is handed down to that instance, which resolves it once it is expanded.
+	// instance of another prefab, or changes what that prefab gives the instance itself, is handed down to that
+	// instance, which resolves it once it is expanded.
 	// `marks` follows what the records do to the tree; a node they add is inside `depth_of_records` open prefabs.
 	// With a `sink`, a record whose node or component is gone is reported there instead of logged.
 	void apply_records(const scn::ecs_assembler& assembler, const desc::desc_base& owner, prefab_node& root,
@@ -1062,20 +1101,24 @@ namespace {
 			const auto& record = records[index];
 			prefab_node* parent = nullptr;
 			prefab_node* node = &root;
-			added_nodes added{ marks, {}, depth_of_records };
+			added_nodes added{ marks, {}, depth_of_records, &root };
 			bool resolved = true;
+			const auto hand_down = [&](std::size_t depth) {
+				scn::override_record forwarded = record;
+				forwarded.target.erase(forwarded.target.begin(), forwarded.target.begin() + static_cast<std::ptrdiff_t>(depth));
+				node->overrides.push_back(std::move(forwarded));
+				if (sink) {
+					sink->forwarded.push_back({ index,
+						std::vector<uint64_t>(record.target.begin(), record.target.begin() + static_cast<std::ptrdiff_t>(depth)),
+						node->overrides.size() - 1 });
+				}
+			};
 			for (size_t depth = 0; depth < record.target.size(); ++depth) {
 				auto child = std::ranges::find(node->children, record.target[depth], &prefab_node::node_id);
 				if (child == node->children.end()) {
 					resolved = false;
 					if (find_prefab_ref(assembler, *node)) {
-						scn::override_record forwarded = record;
-						forwarded.target.erase(forwarded.target.begin(), forwarded.target.begin() + depth);
-						node->overrides.push_back(std::move(forwarded));
-						if (sink) {
-							sink->forwarded.push_back({ index, std::vector<uint64_t>(record.target.begin(), record.target.begin() + depth),
-								node->overrides.size() - 1 });
-						}
+						hand_down(depth);
 					} else if (sink && has_unloaded_prefab(assembler, *node)) {
 						sink->unjudged.push_back({ index, scn::stale_override::reason::node_gone,
 							std::format("the prefab of '{}' did not load, so node {} below it cannot be looked for", node->name,
@@ -1093,10 +1136,15 @@ namespace {
 				node = &*child;
 			}
 			if (!resolved) continue;
+			if (node != &root && record.op != scn::override_op::add_node && !record.component.empty()
+				&& changes_the_instance(find_prefab_ref(assembler, *node), *node, record.component)) {
+				hand_down(record.target.size());
+				continue;
+			}
 
 			switch (record.op) {
 			case scn::override_op::add_node:
-				add_or_merge_node(desc_system, owner, node->children, record.value.as_object(), added);
+				add_or_merge_node(assembler, owner, *node, record.value.as_object(), added);
 				break;
 
 			case scn::override_op::remove:
@@ -1200,6 +1248,17 @@ namespace {
 		out.overrides.clear();
 		apply_records(assembler, *owner, out, node.overrides, made.marks, depth, sink);
 		return true;
+	}
+
+	bool instance_has_child(const scn::ecs_assembler& assembler, const prefab_node& instance, std::uint64_t id)
+	{
+		if (!find_prefab_ref(assembler, instance)) return false;
+		prefab_node expanded;
+		res::tag source;
+		expansion made;
+		stale_sink quiet;
+		return materialize(assembler, instance, expanded, source, {}, 0, made, {}, &quiet)
+			&& std::ranges::find(expanded.children, id, &prefab_node::node_id) != expanded.children.end();
 	}
 
 	// One warning per (type, path): an instance spawned again and again with the same edit says it once.
@@ -1475,6 +1534,7 @@ judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node
 	res::tag source;
 	expansion made;
 	stale_sink sink;
+	sink.instance_name = node.name;
 	if (!materialize(assembler, node, out, source, open, roots, made, own, &sink)) return found;
 	found.stale = std::move(sink.stale);
 	found.unjudged = std::move(sink.unjudged);

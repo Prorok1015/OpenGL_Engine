@@ -1091,6 +1091,50 @@ BOOST_AUTO_TEST_CASE(FoldRecord_BelowANestedInstance_BecomesARecordOfThatInstanc
 	BOOST_TEST(inst.overrides[0].path == "/hp");
 }
 
+// #2021: "Apply to Prefab" of a change on the root of a nested instance. The file keeps it as a record of that node, and an unchanged
+// save writes the same bytes again.
+BOOST_AUTO_TEST_CASE(ApplyOverrideRecords_OnTheRootOfANestedInstance_KeepsWhatItsPrefabGives_AndTheFileReadsBackTheSame)
+{
+	write(res_root, "prefabs/placed.prefab.desc", R"({"__type":"prefab_desc","__version":5,"transform":{"position":[1,2,3],"scale":[2,2,2]},
+		"components":{"stat":{"__type":"stat_desc","hp":10,"label":"placed"}}})");
+	write(res_root, "prefabs/user.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000b1","name":"Inst","components":{"inst":{"__type":"prefab_desc","__parent":"res://prefabs/placed.prefab.desc"}}}]})");
+	const res::tag user = res::tag::make("prefabs/user.prefab.desc");
+	const std::vector<scn::override_record> records{
+		{ .target = { 0xb1 }, .component = std::string(scn::transform_pseudo_component), .path = {},
+			.value = boost::json::object{ { "position", boost::json::array{ 7, 0, 0 } } } },
+		{ .target = { 0xb1 }, .component = "stat", .path = {}, .value = boost::json::object{ { "hp", 5 } } } };
+
+	const std::string error = edt::apply_override_records(services, layout(), user, records, nullptr);
+	BOOST_REQUIRE_MESSAGE(error.empty(), error);
+	pump();
+
+	const std::string applied = text_of(res_root, "prefabs/user.prefab.desc");
+	auto handle = require_loaded<scn::prefab_desc>(user);
+	BOOST_REQUIRE(handle.is_ready());
+	const auto& inst = handle->get_root().children.at(0);
+	BOOST_TEST(!inst.has_transform);
+	BOOST_TEST(inst.overrides.size() == 2u);
+
+	entt::registry reg;
+	const entt::entity root = reg.create();
+	scn::assemble_prefab(*assembler, reg, root, *handle, "user", user);
+	const entt::entity live = reg.get<scn::children_component>(root).children.at(0);
+	BOOST_TEST(reg.get<test_util::stat_component>(live).hp == 5);
+	BOOST_TEST(reg.get<test_util::stat_component>(live).label == "placed");
+	const glm::mat4& local = reg.get<scn::local_transform>(live).local;
+	BOOST_TEST(local[3].x == 7.0f);
+	BOOST_TEST(local[0].x == 2.0f);
+
+	document->open(user);
+	BOOST_REQUIRE(document->is_open());
+	BOOST_TEST(!document->is_dirty());
+	const edt::autosave_snapshot snapshot = document->autosave_capture();
+	BOOST_REQUIRE_MESSAGE(snapshot.error.empty(), snapshot.error);
+	const std::vector<std::byte> bytes = edt::autosave_bytes(snapshot);
+	BOOST_TEST((std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()) == applied));
+}
+
 BOOST_AUTO_TEST_CASE(FoldRecord_ANodeThePrefabLacks_AndRemoveRecords_AreRefusedLeavingThePrefabAlone)
 {
 	auto handle = rs->require_sync<scn::prefab_desc>(tag);
