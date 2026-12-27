@@ -32,14 +32,21 @@ namespace edt
 	public:
 		// Node ids mean nothing in another level: its choices are dropped.
 		void level_is(std::string_view level);
-		void choose(std::string_view world, std::span<const std::uint64_t> path, std::string name);
+		void choose(std::string_view world, std::span<const std::uint64_t> path, std::string name, const res::tag& own);
 		// Null: none chosen. A choice the model has no playable clip for is forgotten, so a clip that gets the name later
-		// is not picked up; an empty list is a model not loaded yet and forgets nothing.
-		const model_clip* chosen(std::string_view world, std::span<const std::uint64_t> path, std::span<const model_clip> clips);
+		// is not picked up; an empty list is a model not loaded yet and forgets nothing. A player given another clip of
+		// its own since (`own`) plays that one: the choice made over the old one is forgotten too.
+		const model_clip* chosen(std::string_view world, std::span<const std::uint64_t> path, std::span<const model_clip> clips,
+			const res::tag& own);
 
 	private:
 		std::string m_level;
-		std::map<std::pair<std::string, std::vector<std::uint64_t>>, std::string> m_by_node;
+		struct choice
+		{
+			std::string name;
+			res::tag over;
+		};
+		std::map<std::pair<std::string, std::vector<std::uint64_t>>, choice> m_by_node;
 	};
 
 	// The clip the list shows: what a running preview plays, else the chosen one, else the player's own. Null: none of them.

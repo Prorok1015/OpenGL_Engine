@@ -33,9 +33,10 @@ edt::timeline_preview_component::timeline_preview_component(ports from)
 		const gui::theme_semantic_colors&) {
 		if (type == scn::timeline_player_desc::__type) {
 			draw(true);
-		} else if (type == k_prefab_type) {
+		} else if (type == k_prefab_type && !has_component(scn::timeline_player_desc::__type)) {
 			draw(false);
-		} else if (type == scn::animation_collection_desc::__type && !has_toggle_elsewhere()) {
+		} else if (type == scn::animation_collection_desc::__type && !has_component(scn::timeline_player_desc::__type)
+			&& !has_component(k_prefab_type)) {
 			draw(true);
 		}
 	});
@@ -57,7 +58,8 @@ void edt::timeline_preview_component::draw(bool without_player)
 	const scn::timeline_player* player = found.player;
 	if (!player && !without_player) return;
 	const std::vector<model_clip> clips = player ? model_clips(*found.registry, found.entity) : std::vector<model_clip>{};
-	const model_clip* chosen = m_choice.chosen(selected.world, selected.path, clips);
+	const res::tag own = clips.empty() ? res::tag{} : own_clip_of(*found.registry, found.entity, *player);
+	const model_clip* chosen = m_choice.chosen(selected.world, selected.path, clips, own);
 	bool on = player && player->preview;
 	const bool locked = m_ports.state.edits_locked();
 	ImGui::BeginDisabled(locked || !player || (!on && !found.runs_timeline));
@@ -76,16 +78,17 @@ void edt::timeline_preview_component::draw(bool without_player)
 	}
 	if (clips.empty() || !player) return;
 
-	const model_clip* listed = listed_clip(clips, chosen, player->preview ? player->clip : res::tag{},
-		own_clip_of(*found.registry, found.entity, *player));
+	const model_clip* listed = listed_clip(clips, chosen, player->preview ? player->clip : res::tag{}, own);
+	// A clip of the player's own that is none of the model's (a copy) is named by its file.
+	const std::string shown{ listed ? clip_label(*listed) : own.is_valid() ? own.relative() : std::string_view{} };
 	ImGui::BeginDisabled(locked);
-	if (ImGui::BeginCombo("Clip", listed ? std::string{ clip_label(*listed) }.c_str() : "")) {
+	if (ImGui::BeginCombo("Clip", shown.c_str())) {
 		for (std::size_t i = 0; i < clips.size(); ++i) {
 			const model_clip& clip = clips[i];
 			const bool playable = clip.file.is_valid();
 			ImGui::PushID(static_cast<int>(i));
 			if (ImGui::Selectable(std::string{ clip_label(clip) }.c_str(), &clip == listed, playable ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled)) {
-				m_choice.choose(selected.world, selected.path, clip.name);
+				m_choice.choose(selected.world, selected.path, clip.name, own);
 				if (player->preview) invoke_preview(timeline_preview_args(selected.world, selected.path, true, clip.file));
 			}
 			if (!playable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -98,7 +101,7 @@ void edt::timeline_preview_component::draw(bool without_player)
 	ImGui::EndDisabled();
 }
 
-bool edt::timeline_preview_component::has_toggle_elsewhere() const
+bool edt::timeline_preview_component::has_component(std::string_view wanted) const
 {
 	const selection& selected = m_ports.context.selection().current();
 	if (selected.empty() || selected.document != m_ports.state.id() || !selected.target.empty()) return false;
@@ -106,11 +109,11 @@ bool edt::timeline_preview_component::has_toggle_elsewhere() const
 	scene_ref::location<const scn::prefab_desc::prefab_node> at;
 	cmd::result error;
 	if (!scene_ref::locate(std::as_const(m_ports.state), args.at("ref"), at, error) || !at.owner || !at.target.empty()) return false;
-	return std::ranges::any_of(at.owner->components, [](const auto& component) {
+	return std::ranges::any_of(at.owner->components, [wanted](const auto& component) {
 		const scn::prefab_desc::prefab_comp_node& node = component.second;
 		const std::string_view type = node.type_name.empty() && node.parent_desc.is_valid() && node.parent_desc.is_ready()
 			? node.parent_desc->get_type() : std::string_view{ node.type_name };
-		return type == scn::timeline_player_desc::__type || type == k_prefab_type;
+		return type == wanted;
 	});
 }
 

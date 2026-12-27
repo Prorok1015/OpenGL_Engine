@@ -1,6 +1,7 @@
 #pragma once
 #include "edt_clip_choice.h"
 #include <functional>
+#include <string_view>
 
 namespace edt
 {
@@ -34,8 +35,8 @@ namespace edt
 	private:
 		// `without_player`: a node whose player is not in the live world shows the toggle too, off and grey.
 		void draw(bool without_player);
-		// Whether the selected node shows the toggle under another of its components.
-		bool has_toggle_elsewhere() const;
+		// Whether the selected node of the level itself has a component of this type: the toggle is drawn under one of them.
+		bool has_component(std::string_view type) const;
 		void invoke_preview(const boost::json::object& args);
 
 		ports m_ports;

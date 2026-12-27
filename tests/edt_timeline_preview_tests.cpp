@@ -321,20 +321,20 @@ BOOST_AUTO_TEST_CASE(AModelsClipList_PlaysTheChosenClip_AndChangesNothingOfTheLe
 	const std::vector<std::uint64_t> path{ 0xa3 };
 	const res::tag own = world().get<scn::timeline_player>(entity(0xa3)).clip;
 	edt::clip_choice choice;
-	BOOST_TEST(choice.chosen("w0", path, clips) == nullptr);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == nullptr);
 	BOOST_TEST(edt::listed_clip(clips, nullptr, {}, own) == &clips[0]);
-	choice.choose("w0", path, "Broken");
-	BOOST_TEST(choice.chosen("w0", path, clips) == nullptr);
-	choice.choose("w0", path, "Walk");
-	BOOST_REQUIRE(choice.chosen("w0", path, clips) == &clips[2]);
-	BOOST_TEST(choice.chosen("w0", std::vector<std::uint64_t>{ 0xa2 }, clips) == nullptr);
+	choice.choose("w0", path, "Broken", own);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == nullptr);
+	choice.choose("w0", path, "Walk", own);
+	BOOST_REQUIRE(choice.chosen("w0", path, clips, own) == &clips[2]);
+	BOOST_TEST(choice.chosen("w0", std::vector<std::uint64_t>{ 0xa2 }, clips, own) == nullptr);
 	BOOST_TEST(edt::listed_clip(clips, &clips[2], {}, own) == &clips[2]);
 
 	const auto toggle = [&](bool on, const res::tag& file) {
 		return commands.invoke("timeline.preview", edt::timeline_preview_args("w0", path, on, file), cmd::origin::ui());
 	};
 	const auto playing = [&] { return world().get<scn::timeline_player>(entity(0xa3)).clip; };
-	const cmd::result on = toggle(true, choice.chosen("w0", path, clips)->file);
+	const cmd::result on = toggle(true, choice.chosen("w0", path, clips, own)->file);
 	BOOST_REQUIRE_MESSAGE(on.ok, on.error);
 	BOOST_TEST(playing().view() == "res://marked.anim.desc");
 	BOOST_REQUIRE(toggle(true, clips[0].file).ok);
@@ -354,21 +354,26 @@ BOOST_AUTO_TEST_CASE(AModelsClipChoice_NamesANamelessClip_AndIsForgottenWithItsL
 	BOOST_TEST(edt::clip_label(clips[1]) == "Walk");
 
 	const std::vector<std::uint64_t> path{ 0xa3 };
+	const res::tag own{ "res://a.anim.desc" };
 	edt::clip_choice choice;
 	choice.level_is("res://a.desc");
-	choice.choose("w0", path, "");
-	BOOST_TEST(choice.chosen("w0", path, clips) == &clips[0]);
-	choice.choose("w0", path, "Walk");
+	choice.choose("w0", path, "", own);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == &clips[0]);
+	choice.choose("w0", path, "Walk", own);
 	choice.level_is("res://a.desc");
-	BOOST_TEST(choice.chosen("w0", path, clips) == &clips[1]);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == &clips[1]);
 	choice.level_is("res://b.desc");
-	BOOST_TEST(choice.chosen("w0", path, clips) == nullptr);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == nullptr);
 
-	choice.choose("w0", path, "Walk");
-	BOOST_TEST(choice.chosen("w0", path, {}) == nullptr);
-	BOOST_TEST(choice.chosen("w0", path, clips) == &clips[1]);
-	BOOST_TEST(choice.chosen("w0", path, std::span{ clips }.first(1)) == nullptr);
-	BOOST_TEST(choice.chosen("w0", path, clips) == nullptr);
+	choice.choose("w0", path, "Walk", own);
+	BOOST_TEST(choice.chosen("w0", path, {}, own) == nullptr);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == &clips[1]);
+	BOOST_TEST(choice.chosen("w0", path, std::span{ clips }.first(1), own) == nullptr);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == nullptr);
+
+	choice.choose("w0", path, "Walk", own);
+	BOOST_TEST(choice.chosen("w0", path, clips, res::tag{ "res://a~copy.anim.desc" }) == nullptr);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == nullptr);
 }
 
 BOOST_AUTO_TEST_CASE(ALevelOpens_WithItsPlayerSpawned_AndThePreviewOff)

@@ -30,19 +30,20 @@ void edt::clip_choice::level_is(std::string_view level)
 	m_by_node.clear();
 }
 
-void edt::clip_choice::choose(std::string_view world, std::span<const std::uint64_t> path, std::string name)
+void edt::clip_choice::choose(std::string_view world, std::span<const std::uint64_t> path, std::string name, const res::tag& own)
 {
-	m_by_node[{ std::string{ world }, { path.begin(), path.end() } }] = std::move(name);
+	m_by_node[{ std::string{ world }, { path.begin(), path.end() } }] = choice{ std::move(name), own };
 }
 
 const edt::model_clip* edt::clip_choice::chosen(std::string_view world, std::span<const std::uint64_t> path,
-	std::span<const model_clip> clips)
+	std::span<const model_clip> clips, const res::tag& own)
 {
 	const auto found = m_by_node.find({ std::string{ world }, { path.begin(), path.end() } });
 	if (found == m_by_node.end()) return nullptr;
-	const auto clip = std::ranges::find_if(clips, [&](const model_clip& c) { return c.name == found->second && c.file.is_valid(); });
-	if (clip != clips.end()) return &*clip;
-	if (!clips.empty()) m_by_node.erase(found);
+	if (clips.empty()) return nullptr;
+	const auto clip = std::ranges::find_if(clips, [&](const model_clip& c) { return c.name == found->second.name && c.file.is_valid(); });
+	if (clip != clips.end() && found->second.over == own) return &*clip;
+	m_by_node.erase(found);
 	return nullptr;
 }
 
