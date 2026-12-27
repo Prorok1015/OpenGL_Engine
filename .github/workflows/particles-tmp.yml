@@ -1,0 +1,93 @@
+name: Particles (temporary)
+
+# Branch wip/2040-linear-live only, never merged: packs the editor of #2112 for a live look under Xvfb (#2040).
+on:
+  push:
+    branches: [wip/2040-linear-live]
+
+permissions:
+  contents: read
+
+env:
+  FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+
+jobs:
+  editor:
+    name: Pack the editor
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-release
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Configure
+        run: cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+
+      - name: Build
+        run: cmake --build build/ci-linux-gcc-release --target editor --parallel
+
+      - name: Pack the editor
+        run: |
+          cmake --install build/ci-linux-gcc-release --prefix "${RUNNER_TEMP}/editor_prefix" --component editor
+          cmake --install build/ci-linux-gcc-release --prefix "${RUNNER_TEMP}/editor_prefix" --component snake_sdk
+          tar -C "${RUNNER_TEMP}" -czf "${RUNNER_TEMP}/editor_prefix.tar.gz" editor_prefix
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: particles-editor
+          path: ${{ runner.temp }}/editor_prefix.tar.gz
+
+  gl:
+    name: GL pictures and pipeline tests (Debug)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-debug
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Configure
+        run: cmake --preset ci-linux-gcc-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+
+      - name: Build
+        run: cmake --build build/ci-linux-gcc-debug --target unit_tests --parallel
+
+      - name: Tests
+        working-directory: build/ci-linux-gcc-debug
+        run: |
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
+            ./unit_tests --log_level=test_suite --color_output=no --run_test=AppEngineGlPictureTests 2>&1 | tee gl.log
+          ./unit_tests --log_level=error --color_output=no --run_test=RndPipeline*,RndValidation*,RndNull*
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: particles-gl
+          path: build/ci-linux-gcc-debug/gl.log
