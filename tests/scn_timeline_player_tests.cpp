@@ -1884,6 +1884,22 @@ BOOST_AUTO_TEST_CASE(FromAClipThatEndedByItself_TheBlendStartsFromThePoseItHolds
 	BOOST_TEST(reg.get<gauge>(card).value < 10.0f);
 }
 
+BOOST_AUTO_TEST_CASE(AFieldTheGameSetAfterTheClipEnded_IsWhereTheNextBlendStarts)
+{
+	put_transition_clips(*this);
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("short.anim.desc")));
+	step(0.1f);
+	step(0.2f);
+	BOOST_REQUIRE(!reg.get<scn::timeline_player>(card).playing);
+	reg.get<gauge>(card).value = 40.0f;
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("top.anim.desc"), 1.0f, 0.5f));
+	step(0.1f);
+	BOOST_TEST(reg.get<gauge>(card).value == 36.0f, boost::test_tools::tolerance(1e-4f));
+	step(0.4f);
+	BOOST_TEST(reg.get<gauge>(card).value == 20.0f);
+}
+
 BOOST_AUTO_TEST_CASE(AfterAStop_ABlendIsAnOrdinaryPlay)
 {
 	put_transition_clips(*this);

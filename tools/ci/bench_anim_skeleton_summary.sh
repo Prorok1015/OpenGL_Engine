@@ -18,5 +18,6 @@ jq -r '
 	"| | mean | p50 | p95 | max |",
 	"|---|---:|---:|---:|---:|",
 	(.frame_ms | row("frame")),
+	(.blend_frame_ms // empty | row("frame of a blend")),
 	(.first_frame_ms | row("first frame"))
 ' "$report"

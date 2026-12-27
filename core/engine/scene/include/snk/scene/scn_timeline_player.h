@@ -143,8 +143,8 @@ namespace scn
 	// keeps its time, takes the new speed and is no longer paused, so a game may call it every frame. Adds the player when
 	// the entity has none. False, with a WARN "timeline": no such entity, an invalid tag, or a non-finite speed.
 	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed = 1.0f);
-	// The same with a transition of `blend` seconds (EPIC-83 section 9.4, #1472 PR 3b), when another clip plays and has
-	// been bound. Until the new clip is loaded the clip that plays goes on as it was (also when it reaches its end
+	// The same with a transition of `blend` seconds (EPIC-83 section 9.4, #1472 PR 3b), when another clip plays, or ended by
+	// itself and holds its end (#1475: the blend starts from what the fields hold then), and has been bound. Until the new clip is loaded the clip that plays goes on as it was (also when it reaches its end
 	// meanwhile); when it cannot load, the transition is given up (the reason shows in timeline_player_problems) and the
 	// old clip plays on. seek_timeline and set_timeline_speed called meanwhile are kept for the new clip, which starts at
 	// that time and speed; a pause stays, and the clip is handed over while paused only when a seek was asked. From the frame the new clip is
@@ -159,7 +159,7 @@ namespace scn
 	// new clip writes from the values the two clips left, which are let go (in a preview, an enum, tag or bool field
 	// the new clip has not written yet, before the middle, goes back to its kept value until it does). Another play while the new clip still loads
 	// gives the blend up first (the same blend asked again keeps it, with its own speed over one set_timeline_speed gave
-	// meanwhile). A seek of a paused player hands the loaded clip over at weight 0, so the old pose stays until resume. Blend 0, not a number, or no bound clip playing: the
+	// meanwhile). A seek of a paused player hands the loaded clip over at weight 0, so the old pose stays until resume. Blend 0, not a number, or no such clip (stop_timeline too): the
 	// call above. Not kept in a copy of the player (Play): the copy plays the new clip alone.
 	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend);
 	// The same, and the player's `wrap` becomes `wrap` with the new clip (#1475): the clip it leaves goes on with the wrap it
