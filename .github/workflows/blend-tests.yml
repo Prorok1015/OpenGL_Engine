@@ -1,0 +1,125 @@
+name: Clip transitions (temporary)
+
+# Branch wip/1475-tests only, never merged: the tests of #1475 against the player without the fix and with it, and the
+# skeleton benchmark of both on one machine.
+on:
+  push:
+    branches: [wip/1475-tests]
+    paths: [.github/workflows/blend-tests.yml]
+
+permissions:
+  contents: read
+
+env:
+  HEAD_SHA: 46fc3e54abc0f28295c957de157dadbbd9b94a15
+  BEFORE_SHA: 5f56914dffe1253d2c21a13b3cc25e67b0e95996
+  PLAYER: core/engine/scene/scn_timeline_player.cpp
+  FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+  OUT: ${{ github.workspace }}/out
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Tests before and after, preset: ci-linux-gcc-debug, kind: tests }
+          - { name: Benchmark before and after, preset: ci-linux-gcc-release, kind: bench }
+    env:
+      BUILD: ${{ github.workspace }}/build/${{ matrix.preset }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          submodules: recursive
+          fetch-depth: 100
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev jq
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-${{ matrix.preset }}
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Build with the fix
+        run: |
+          mkdir -p "$OUT"
+          cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+          cmake --build "$BUILD" --target unit_tests --parallel -- -k 0
+
+      # The engine is a shared library: only it is built again for the player as it was, the tests stay the same binary.
+      - name: Keep an engine without the fix and one with it
+        run: |
+          lib="$(realpath "$(ldd "$BUILD/unit_tests" | awk '/snk_engine/ { print $3; exit }')")"
+          test -f "$lib"
+          echo "LIB=$lib" >> "$GITHUB_ENV"
+          cp "$lib" "$OUT/engine_after.so"
+          git cat-file -e "$BEFORE_SHA" || git fetch --no-tags origin "$BEFORE_SHA"
+          git show "$BEFORE_SHA:$PLAYER" > "$PLAYER"
+          git diff --stat
+          cmake --build "$BUILD" --target snk_engine --parallel
+          cp "$lib" "$OUT/engine_before.so"
+          if cmp -s "$OUT/engine_before.so" "$OUT/engine_after.so"; then echo "::error::both engines are the same"; exit 1; fi
+
+      - name: The new tests fail without the fix
+        if: matrix.kind == 'tests'
+        working-directory: ${{ env.BUILD }}
+        run: |
+          cp "$OUT/engine_before.so" "$LIB"
+          status=0
+          timeout 900 ./unit_tests --run_test=ScnTimelinePlayerTests --log_level=test_suite > "$OUT/before.log" 2>&1 || status=$?
+          grep -a 'error: in' "$OUT/before.log" | cut -c1-300 || true
+          tail -2 "$OUT/before.log"
+          if [ "$status" -eq 0 ]; then echo "::error::nothing failed without the fix"; exit 1; fi
+
+      - name: Everything passes with it
+        if: matrix.kind == 'tests' && !cancelled()
+        working-directory: ${{ env.BUILD }}
+        run: |
+          cp "$OUT/engine_after.so" "$LIB"
+          failed=0
+          for suite in ScnTimelineMarkers ScnTimelinePlayerTests ScnTimelineBindingTests ScnTimelineBindingDescTests ScnSystemsTests \
+              ScnPlayAnimationTests ScnAnimationFinishedTests ScnPrefabSpawn WorldSnapshot EdtTimelinePreview app_module_dll_tests; do
+            if timeout 900 ./unit_tests --run_test="$suite" --log_level=test_suite > "$OUT/after_$suite.log" 2>&1; then
+              echo "ok   $suite"
+            else
+              failed=1
+              echo "FAIL $suite"
+              grep -a 'error: in\|fatal error\|Test setup error' "$OUT/after_$suite.log" | cut -c1-300 | head -40
+            fi
+          done
+          exit $failed
+
+      - name: Benchmark, the two engines in turns
+        if: matrix.kind == 'bench'
+        working-directory: ${{ env.BUILD }}
+        run: |
+          grep -m1 'model name' /proc/cpuinfo
+          for round in 1 2 3 4 5 6 7; do
+            for which in before after; do
+              cp "$OUT/engine_$which.so" "$LIB"
+              SNK_BENCH_JSON="$OUT/$which.$round.json" ./unit_tests --run_test=AnimSkeletonBench > "$OUT/$which.$round.log" 2>&1
+            done
+          done
+          for which in before after; do
+            jq -s --arg which "$which" 'def median: sort | .[length / 2 | floor];
+              { engine: $which, frame: (map(.frame_ms.p50) | median), blend: (map(.blend_frame_ms.p50) | median),
+                first: (map(.first_frame_ms.p50) | median) }' "$OUT/$which".[1-7].json
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: blend-${{ matrix.kind }}
+          path: |
+            ${{ env.OUT }}/*.log
+            ${{ env.OUT }}/*.json
