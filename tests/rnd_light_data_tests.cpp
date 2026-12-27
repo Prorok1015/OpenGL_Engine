@@ -60,6 +60,29 @@ BOOST_AUTO_TEST_CASE(ToGpuParams_ClampsToMaxLightCount) {
 		float(rnd::lights_params::MAX_LIGHT_COUNT - 1));
 }
 
+// #2042: decoded with the intensity in it, 0.5 at 4 would be a light of 5.
+BOOST_AUTO_TEST_CASE(ToGpuParams_OfALinearView_DecodesTheColourAndNotTheIntensity) {
+	rnd::scene_lights_t lights;
+	lights.directional.push_back({ glm::vec4(0.0f), glm::vec4(0.5f), glm::vec4(0.5f), glm::vec4(0.5f) });
+	rnd::scene_lights_t::point_light_t lamp;
+	lamp.range = 0.5f;
+	lamp.color = glm::vec3(0.5f);
+	lamp.intensity = 4.0f;
+	lights.points.push_back(lamp);
+	for (const bool linear : { false, true }) {
+		const auto params = lights.to_gpu_params(linear);
+		const float half = linear ? 0.21404f : 0.5f;
+		BOOST_TEST_CONTEXT((linear ? "linear" : "display")) {
+			BOOST_TEST(params.directional_lights[0].diffuse.x == half, boost::test_tools::tolerance(1e-3f));
+			BOOST_TEST(params.directional_lights[0].ambient.y == half, boost::test_tools::tolerance(1e-3f));
+			BOOST_TEST(params.directional_lights[0].specular.z == half, boost::test_tools::tolerance(1e-3f));
+			BOOST_TEST(params.directional_lights[0].diffuse.w == 0.5f);
+			BOOST_TEST(params.point_lights[0].color.x == half * 4.0f, boost::test_tools::tolerance(1e-3f));
+			BOOST_TEST(params.point_lights[0].range == 0.5f);
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE(Std140_BytesAtOffsets) {
 	rnd::scene_lights_t lights;
 	for (int i = 0; i < 2; ++i) {
@@ -68,12 +91,11 @@ BOOST_AUTO_TEST_CASE(Std140_BytesAtOffsets) {
 			glm::vec4(0), glm::vec4(0)
 		});
 	}
-	auto params = lights.to_gpu_params();
 	for (int i = 0; i < 3; ++i) {
-		params.point_lights[i].position = glm::vec4(float(i) + 100, 0, 0, 0);
-		params.point_lights[i].quadratic = float(i) + 200;
+		const float n = float(i);
+		lights.points.push_back({ glm::vec3(n + 100, 0, 0), n + 200, glm::vec3(n + 300, 0, 0), n + 400, glm::vec3(n + 500, 0, 0), n + 600 });
 	}
-	params.point_light_count = 3;
+	auto params = lights.to_gpu_params();
 
 	auto read_f = [&](std::size_t off) {
 		float v;
@@ -86,13 +108,15 @@ BOOST_AUTO_TEST_CASE(Std140_BytesAtOffsets) {
 		return v;
 	};
 
-	// std140: DirectionalLight stride 64, PointLight stride 80, counts right after the arrays
+	// std140: DirectionalLight stride 64, PointLight stride 48, counts right after the arrays
 	BOOST_TEST(read_f(1 * 64) == 1.0f);
 	BOOST_TEST(read_f(1 * 64 + 16) == 11.0f);
-	BOOST_TEST(read_f(768 + 2 * 80) == 102.0f);
-	BOOST_TEST(read_f(768 + 2 * 80 + 72) == 202.0f);
-	BOOST_TEST(read_i(1728) == 2);
-	BOOST_TEST(read_i(1732) == 3);
+	for (int field = 0; field < 3; ++field) {
+		BOOST_TEST(read_f(768 + 2 * 48 + field * 16) == float(102 + field * 200));
+		BOOST_TEST(read_f(768 + 2 * 48 + field * 16 + 12) == float(202 + field * 200));
+	}
+	BOOST_TEST(read_i(1344) == 2);
+	BOOST_TEST(read_i(1348) == 3);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

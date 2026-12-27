@@ -6,6 +6,7 @@
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
+#include <snk/scene/scn_particles.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_text.h>
@@ -28,6 +29,7 @@
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
@@ -511,6 +513,96 @@ BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt
 	BOOST_TEST_CONTEXT("the face away from it") { check_point({ 0.f, 0.f }, { 64, 64, 64 }); }
 }
 
+// #2043: in a world without a directional light. The lamp hangs one unit before the first quad: 0.75 of albedo, less the
+// little its range takes; the second is sqrt(3) away and turned from it.
+BOOST_AUTO_TEST_CASE(APointLight_FadesWithTheDistance_AndASpotLightsItsConeAlone, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 0.75f, 0.75f, 0.75f, 1.f });
+	face_the_camera(add_quad(k_bottom_left, white), 1.f, 1.f);
+	face_the_camera(add_quad(k_top_right, white), 1.f, 1.f);
+	// The alpha test cuts out neither of them (#2072).
+	white.set_uniform("albedo", json::array{ 0.75f, 0.75f, 0.75f, 0.9f });
+	face_the_camera(add_quad(k_bottom_right, white), 1.f, 1.f);
+	const entt::entity lamp = reg.create();
+	const glm::mat4 before{ glm::translate(glm::mat4{ 1.f }, k_bottom_left + glm::vec3{ 0.f, 0.f, 1.f }) };
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ before });
+	reg.emplace<scn::point_light>(lamp, scn::point_light{ .range = 4.f });
+
+	draw();
+	BOOST_TEST_CONTEXT("before the lamp") { check_point(glm::vec2{ k_bottom_left }, { 190, 190, 190 }); }
+	BOOST_TEST_CONTEXT("further from it") { check_point(glm::vec2{ k_top_right }, { 34, 34, 34 }); }
+	BOOST_TEST_CONTEXT("alpha 0.9, sqrt(2) from it") { check_point(glm::vec2{ k_bottom_right }, { 66, 66, 66 }); }
+
+	reg.remove<scn::point_light>(lamp);
+	reg.emplace<scn::spot_light>(lamp, scn::spot_light{ .color = { 1.f, 0.f, 0.f, 1.f }, .range = 4.f });
+	draw();
+	BOOST_TEST_CONTEXT("in the cone") { check_point(glm::vec2{ k_bottom_left }, { 190, 0, 0 }); }
+	BOOST_TEST_CONTEXT("out of the cone") { check_point(glm::vec2{ k_top_right }, { 0, 0, 0 }); }
+
+	// With no light in view a lit thing is black over what is behind it, not gone.
+	scn::material_desc green = material({});
+	green.set_uniform("albedo", json::array{ 0.f, 1.f, 0.f, 1.f });
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -1.f }, green);
+	reg.get<scn::world_transform>(lamp).world[3].z = 100.f;
+	draw();
+	BOOST_TEST_CONTEXT("the lamp out of view") { check_point(glm::vec2{ k_bottom_left }, { 0, 0, 0 }); }
+}
+
+// #2043: what is cut out by the texture stays cut out in a world without a directional light.
+BOOST_AUTO_TEST_CASE(ACutoutUnderALampAlone_LetsWhatIsBehindItThrough, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc holed = material({ "LIGHTS_ENABLED", "USE_TXM_AS_DIFFUSE" });
+	holed.samplers_textures.push_back(atlas("gl_picture/lamp_holed", 120, [](int column, int) { return column < 2 ? 0 : 255; }));
+	face_the_camera(add_quad(k_bottom_left, holed), 1.f, 1.f);
+	scn::material_desc green = material({});
+	green.set_uniform("albedo", json::array{ 0.f, 1.f, 0.f, 1.f });
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -1.f }, green);
+	const entt::entity lamp = reg.create();
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, k_bottom_left + glm::vec3{ 0.f, 0.f, 1.f }) });
+	reg.emplace<scn::point_light>(lamp);
+
+	draw();
+	const auto is_green = [this](float x) { return pixel_at(glm::vec2{ k_bottom_left } + glm::vec2{ x, 0.1f }) == color{ 0, 255, 0 }; };
+	BOOST_TEST(is_green(-0.25f));
+	BOOST_TEST(!is_green(0.25f));
+}
+
+// #2043: the lamp hangs where its light goes from the middle of the quad straight to the camera, sqrt(1.125) from it.
+BOOST_AUTO_TEST_CASE(APointLight_HasAHighlightWhereItIsMirrored, * tt::disabled())
+{
+	auto& reg = world->state();
+	const res::tag shine{ res::tag::memory, "gl_picture/shine" };
+	BOOST_REQUIRE(textures().generate(shine, { 1, 1 }, rnd::driver::texture_header::TYPE::RGBA8, { 200, 100, 50, 255 }).is_valid());
+	scn::material_desc black = material({ "LIGHTS_ENABLED", "USE_SPECULAR_MAP" });
+	black.set_uniform("albedo", json::array{ 0.f, 0.f, 0.f, 1.f });
+	black.samplers_textures = { shine, shine };
+	face_the_camera(add_quad(k_bottom_left, black), 1.f, 1.f);
+	const entt::entity lamp = reg.create();
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ -0.75f, -0.75f, -1.f }) });
+	reg.emplace<scn::point_light>(lamp, scn::point_light{ .range = 4.f });
+
+	draw();
+	BOOST_TEST_CONTEXT("in the highlight") { check_point(glm::vec2{ k_bottom_left }, { 176, 88, 44 }); }
+	BOOST_TEST_CONTEXT("beside it") { check_point({ -0.1f, -0.1f }, { 0, 0, 0 }); }
+}
+
+// #2043: the light times the weight of the transparent pass went out of the range of its target, and the surface was white.
+BOOST_AUTO_TEST_CASE(ATransparentSurfaceByABrightLamp_KeepsTheColourOfItsLight, * tt::disabled())
+{
+	auto& reg = world->state();
+	face_the_camera(add_quad(k_bottom_left, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
+	const entt::entity lamp = reg.create();
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, k_bottom_left + glm::vec3{ 0.f, 0.f, 1.f }) });
+	reg.emplace<scn::point_light>(lamp, scn::point_light{ .color = { 1.f, 0.f, 0.f, 1.f }, .intensity = 100.f });
+
+	draw();
+	// The target holds no more than 1: a full red, half see-through.
+	check_point(glm::vec2{ k_bottom_left }, { 128, 0, 0 });
+}
+
 // #2038: a face the light grazes (N.L 0.15) has no stripes and a card above it still shades it, with the texels of a short and
 // of the default shadow distance, at the origin and 500 m from it.
 BOOST_AUTO_TEST_CASE(AFaceTheLightGrazes_HasNoStripes_AndIsShadedByWhatStandsAboveIt, * tt::disabled())
@@ -571,6 +663,27 @@ BOOST_AUTO_TEST_CASE(ACardLyingOnATable_ShadesIt, * tt::disabled())
 	BOOST_TEST_CONTEXT("the lit table") { check_point({ 0.6f, 0.f }, { 95, 95, 95 }); }
 	// 4 mm past the edge of the card, x of the picture being 5 cm a unit: between the ambient 64 and the lit 95.
 	BOOST_TEST(pixel_at({ 0.08f, 0.f })[0] <= 80);
+}
+
+// #2040: a particle is a round dot of its colour that faces the camera, as large as its size says.
+BOOST_AUTO_TEST_CASE(AParticle_IsARoundDotOfItsColour, * tt::disabled())
+{
+	auto& reg = world->state();
+	const entt::entity node = reg.create();
+	auto& transform = reg.emplace<scn::world_transform>(node);
+	transform.world[3] = glm::vec4{ k_bottom_left, 1.f };
+	auto& emitter = reg.emplace<scn::particle_emitter>(node);
+	emitter.rate = 0.f;
+	emitter.burst = 1;
+	emitter.speed = { 0.f, 0.f };
+	emitter.lifetime = { 100.f, 100.f };
+	emitter.size = { 0.8f, 0.8f };
+	emitter.color_start = emitter.color_end = glm::vec4{ 1.f, 0.f, 0.f, 1.f };
+
+	draw();
+	BOOST_TEST_CONTEXT("the middle") { check_point(glm::vec2{ k_bottom_left }, { 255, 0, 0 }); }
+	// The corner of the quad is outside the dot: what is behind stays.
+	BOOST_TEST(pixel_at(glm::vec2{ k_bottom_left } + glm::vec2{ 0.36f, 0.36f })[0] < 128);
 }
 
 // #2039, #2071: the engine's transparent material lets half of what is behind it through, and the light a face turns to
@@ -788,6 +901,21 @@ BOOST_FIXTURE_TEST_CASE(TheCurveAndTheExposure_AreParamsOfThePass, linear_pictur
 			BOOST_TEST(pixel_at(glm::vec2{ k_bottom_right })[0] >= 250);
 		}
 	}
+}
+
+// 0.5 is 0.214 of light, twice that by the intensity, and 174 on the screen.
+BOOST_FIXTURE_TEST_CASE(ALampOfALinearView_DecodesItsColourAndNotItsIntensity, linear_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	face_the_camera(add_quad(k_bottom_left, white), 1.f, 1.f);
+	const entt::entity lamp = reg.create();
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, k_bottom_left + glm::vec3{ 0.f, 0.f, 1.f }) });
+	reg.emplace<scn::point_light>(lamp, scn::point_light{ .color = glm::vec4{ 0.5f }, .intensity = 2.f, .range = 4.f });
+	draw();
+	check_point(glm::vec2{ k_bottom_left }, { 174, 174, 174 });
 }
 
 BOOST_FIXTURE_TEST_CASE(ACutoutOfALinearView_LetsWhatIsBehindItThrough, linear_picture_fixture, * tt::disabled())

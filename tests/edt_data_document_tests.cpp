@@ -79,6 +79,12 @@ constexpr const char* k_linked_schema = R"({
 		{ "name": "material", "kind": "desc_ref", "ref_type": "test.plain", "default": "" } ]
 })";
 
+constexpr const char* k_pair_schema = R"({
+	"name": "test.pair", "kind": "desc", "is_document": true,
+	"fields": [ { "name": "speed", "kind": "f32", "default": 1.0 }, { "name": "texture", "kind": "res_tag", "default": "" },
+		{ "name": "detail", "kind": "res_tag", "default": "" } ]
+})";
+
 // Path <-> ID both ways, as the editor's asset database answers.
 struct ids_index final : res::asset_index
 {
@@ -132,6 +138,9 @@ struct document_fixture : test_util::scene_env
 	}
 
 	edt::data_document make() { return edt::data_document(services, layout()); }
+
+	// Not in the constructor: the tests of the document creator list every type registered there.
+	void register_pair() { descs->register_schema(desc::parse_type_schema(json::parse(k_pair_schema).as_object())); }
 
 	res::tag write(const fs::path& root, std::string_view name, std::string_view content) const
 	{
@@ -2872,6 +2881,143 @@ BOOST_AUTO_TEST_CASE(Rollback_AfterASaveThatRewroteTheAgentsReference_IsNoConfli
 	BOOST_TEST(!result.conflict_key.has_value());
 	BOOST_TEST(!document.own().contains("texture"));
 	BOOST_TEST(document.own().at("speed").to_number<double>() == 4.0);
+}
+
+namespace {
+
+	std::string referenced_path(const json::object& own, std::string_view field)
+	{
+		const json::value* value = own.if_contains(field);
+		if (!value) return {};
+		return std::string{ value->is_object() ? value->at("path").as_string() : value->as_string() };
+	}
+
+	std::shared_ptr<ids_index> two_textures()
+	{
+		auto index = std::make_shared<ids_index>();
+		index->hold(*res::asset_id_from_text("3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"), "res://textures/a.png");
+		index->hold(*res::asset_id_from_text("4f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"), "res://textures/b.png");
+		return index;
+	}
+
+	bool set_field(edt::data_document& document, const cmd::origin& origin, const char* field, const json::value& value)
+	{
+		return document.edit_as(origin, field, [&](json::value& shown) {
+			shown.as_object()[field] = value;
+			return true;
+		});
+	}
+}
+
+// One save rewrote two references; a person changed one of them since. The other is still taken back, so the rollback
+// reaches it and stops at the one the person changed (#2016).
+BOOST_AUTO_TEST_CASE(Rollback_AfterAPersonChangedOneOfTwoRewrittenReferences_TakesTheOtherOut)
+{
+	register_pair();
+	rs->set_asset_index(two_textures());
+	const res::tag file = put("pair.desc", R"({"__type":"test.pair","speed":2.0})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const std::uint64_t group = document.begin_group("session", agent);
+	BOOST_REQUIRE(set_field(document, agent, "detail", "res://textures/a.png"));
+	BOOST_REQUIRE(set_field(document, agent, "texture", "res://textures/a.png"));
+	const edt::save_result saved = document.save();
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_REQUIRE(set_field(document, cmd::origin::ui(), "speed", 3.0));
+	BOOST_REQUIRE(set_field(document, cmd::origin::ui(), "detail", "res://textures/b.png"));
+
+	const edt::rollback_result result = document.rollback_group(group);
+	BOOST_TEST(result.rolled_back == 1u);
+	BOOST_TEST(result.conflict_key.value_or("") == "/detail");
+	BOOST_TEST(!document.own().contains("texture"));
+	BOOST_TEST(referenced_path(document.own(), "detail") == "res://textures/b.png");
+	BOOST_TEST(document.own().at("speed").to_number<double>() == 3.0);
+	rs->set_asset_index(nullptr);
+}
+
+// Two authors edit and save at random; the rollback of the agent's session gives back exactly what the agent's edits
+// changed, or stops at a real conflict, and never touches what the person wrote last.
+BOOST_AUTO_TEST_CASE(Rollback_OfRandomEditsWithSaves_NeverChangesWhatTheOtherAuthorWrote)
+{
+	register_pair();
+	rs->set_asset_index(two_textures());
+	std::mt19937 rng{ 2016 };
+	const auto below = [&rng](int n) { return std::uniform_int_distribution<int>(0, n - 1)(rng); };
+	const std::array<const char*, 3> fields{ "speed", "texture", "detail" };
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const auto read = [&fields](const edt::data_document& document) {
+		std::array<std::string, 3> out;
+		const json::object& own = document.own();
+		out[0] = own.contains("speed") ? std::to_string(own.at("speed").to_number<double>()) : std::string{};
+		out[1] = referenced_path(own, fields[1]);
+		out[2] = referenced_path(own, fields[2]);
+		return out;
+	};
+
+	for (int run = 0; run < 100; ++run) {
+		BOOST_TEST_CONTEXT("run " << run)
+		{
+			const res::tag file = put("random" + std::to_string(run) + ".desc", R"({"__type":"test.pair","speed":1.0})");
+			edt::data_document document = make();
+			BOOST_REQUIRE(document.open(file).opened);
+			const std::uint64_t group = document.begin_group("session", agent);
+			std::array<std::optional<std::string>, 3> before_agent;
+			std::array<bool, 3> agent_wrote_last{};
+			bool person_wrote_over_agent = false;
+			std::string steps;
+			for (int step = 0; step < 24; ++step) {
+				if (below(5) == 0) {
+					const edt::save_result saved = document.save();
+					BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+					steps += "save; ";
+					continue;
+				}
+				const bool by_agent = below(2) == 0;
+				const std::size_t field = static_cast<std::size_t>(below(3));
+				const json::value value = field == 0 ? json::value(static_cast<double>(2 + below(4)))
+					: json::value(below(2) == 0 ? "res://textures/a.png" : "res://textures/b.png");
+				const std::string was = read(document)[field];
+				const std::string wanted = field == 0 ? std::to_string(value.to_number<double>()) : std::string{ value.as_string() };
+				if (was == wanted) continue;
+				steps += std::string{ by_agent ? "agent " : "person " } + fields[field] + " = " + wanted + "; ";
+				BOOST_REQUIRE(set_field(document, by_agent ? agent : cmd::origin::ui(), fields[field], value));
+				if (by_agent && !before_agent[field]) before_agent[field] = was;
+				if (!by_agent && before_agent[field]) person_wrote_over_agent = true;
+				agent_wrote_last[field] = by_agent;
+			}
+
+			BOOST_TEST_CONTEXT("steps: " << steps)
+			{
+				const std::array<std::string, 3> last = read(document);
+				const edt::rollback_result result = document.rollback_group(group);
+				const std::array<std::string, 3> after = read(document);
+				if (!person_wrote_over_agent) {
+					BOOST_TEST(!result.conflict_key.has_value());
+				}
+				for (std::size_t field = 0; field < fields.size(); ++field) {
+					if (!agent_wrote_last[field]) {
+						BOOST_TEST(after[field] == last[field]);
+					} else if (!result.conflict_key) {
+						BOOST_TEST(after[field] == *before_agent[field]);
+					}
+				}
+
+				while (document.history().can_undo()) {
+					BOOST_REQUIRE(document.undo());
+					const std::string undone = json::serialize(document.own());
+					BOOST_REQUIRE(document.redo());
+					BOOST_REQUIRE(document.undo());
+					BOOST_TEST(json::serialize(document.own()) == undone);
+					if (below(4) == 0) {
+						const edt::save_result saved = document.save();
+						BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+					}
+				}
+			}
+		}
+	}
+	rs->set_asset_index(nullptr);
 }
 
 // A person who removed what holds the agent's value and made it again changed it: the keys differ, one holds the other.

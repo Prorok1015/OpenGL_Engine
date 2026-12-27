@@ -7,6 +7,8 @@
 #include <snk/scene/level/scn_world.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_particles.h>
+#include <snk/render/rnd_frame_stream.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -45,6 +47,18 @@ struct mesh_visible_fixture : test_util::null_engine_fixture
 			}
 		});
 		return out;
+	}
+
+	// Runs one frame and looks at what it extracted while the frame still has it: its data is gone after run_frames.
+	void in_a_frame(const std::function<void()>& look)
+	{
+		auto& stages = storage.require<app::frame_stage_registry>();
+		bool looked = false;
+		stages.add_stage("mesh_visible_probe", app::builtin_stage::extract, app::stage_side::after,
+			[&](app::stage_context&) { look(); looked = true; });
+		BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+		stages.remove_stage("mesh_visible_probe");
+		BOOST_REQUIRE(looked);
 	}
 
 	std::size_t drawn_in_this_frame()
@@ -142,6 +156,55 @@ BOOST_AUTO_TEST_CASE(AMeshOutOfTheCamerasView_IsNotInTheRenderData)
 	BOOST_REQUIRE(draws.size() == 3u);
 	BOOST_TEST(draws[1] < draws[0]);
 	BOOST_TEST(draws[2] == draws[0]);
+}
+
+// #2040: an emitter with live particles is one transparent draw, and none once the node is hidden.
+BOOST_AUTO_TEST_CASE(AnEmitterWithLiveParticles_IsOneDraw)
+{
+	load_quads_level();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const std::size_t all = draws_per_frame({ nullptr, nullptr, nullptr }).back();
+
+	const entt::entity node = mesh.reg->create();
+	mesh.reg->emplace<scn::world_transform>(node);
+	auto& emitter = mesh.reg->emplace<scn::particle_emitter>(node);
+	emitter.burst = 5;
+	emitter.rate = 0.f;
+	emitter.lifetime = { 100.f, 100.f };
+	test_util::pump(tasks);
+	BOOST_TEST(draws_per_frame({ nullptr, nullptr, nullptr }).back() == all + 1);
+
+	scn::set_visible(*mesh.reg, node, false);
+	BOOST_TEST(draws_per_frame({ nullptr, nullptr, nullptr }).back() == all);
+}
+
+// #2040: a camera under a scaled node draws a particle as large as its size says.
+BOOST_AUTO_TEST_CASE(AScaledCameraNode_DoesNotChangeTheSizeOfAParticle)
+{
+	load_quads_level();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const entt::entity node = mesh.reg->create();
+	mesh.reg->emplace<scn::world_transform>(node).world[3] = mesh.reg->get<scn::world_transform>(mesh.ent).world[3];
+	auto& emitter = mesh.reg->emplace<scn::particle_emitter>(node);
+	emitter.burst = 1;
+	emitter.rate = 0.f;
+	emitter.speed = { 0.f, 0.f };
+	emitter.lifetime = { 100.f, 100.f };
+	emitter.size = { 0.5f, 0.5f };
+	test_util::pump(tasks);
+	for (const auto camera : mesh.reg->view<scn::camera_component, scn::world_transform>()) {
+		auto& world = mesh.reg->get<scn::world_transform>(camera).world;
+		for (int axis = 0; axis < 3; ++axis) world[axis] *= 3.f;
+	}
+	BOOST_REQUIRE(run_frames(2) == 2);
+
+	in_a_frame([&] {
+		const auto vertices = storage.require<rnd::frame_context>().data.require<rnd::frame_stream>().vertices();
+		BOOST_REQUIRE(vertices.size() >= 4u);
+		BOOST_TEST(glm::distance(vertices[0].position, vertices[1].position) == 0.5f, boost::test_tools::tolerance(1.0e-3f));
+	});
 }
 
 // #2047: a skeleton moves vertices out of the box of the bind pose, and a shader that does not say "culling" may move them

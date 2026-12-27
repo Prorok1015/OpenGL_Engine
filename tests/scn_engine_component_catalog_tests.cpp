@@ -42,7 +42,7 @@ namespace
 	constexpr const char* k_every_desc = R"json({"__type":"prefab_desc","__version":5,"children":[
 				{"__id":"00000000000000a1","name":"Cam","components":{"camera":{"__type":"camera_desc","__version":2},
 					"view":{"__type":"camera_pipeline_desc"}}},
-				{"__id":"00000000000000a2","name":"Sun","components":{"light":{"__type":"directional_light_desc"}}},
+				{"__id":"00000000000000a2","name":"Sun","components":{"light":{"__type":"directional_light_desc"},"lamp":{"__type":"point_light_desc"},"torch":{"__type":"spot_light_desc"}}},
 				{"__id":"00000000000000a3","name":"Marker","components":{"marker":{"__type":"screen_anchor_desc"},"display":{"__type":"world_display_desc"},"input":{"__type":"display_input_desc"},"fit":{"__type":"display_fit_desc"}}},
 				{"__id":"00000000000000a4","name":"Sky","components":{"sky":{"__type":"skybox_desc"}}},
 				{"__id":"00000000000000a5","name":"Mesh","components":{"mesh":{"__type":"mesh_node_desc"},
@@ -51,6 +51,7 @@ namespace
 				{"__id":"00000000000000a7","name":"Bone","components":{"bone":{"__type":"bone_desc"}}},
 				{"__id":"00000000000000a8","name":"Animator","components":{"clips":{"__type":"animation_collection_desc"}}},
 				{"__id":"00000000000000a9","name":"Animated","components":{"node":{"__type":"animated_node_desc"}}},
+				{"__id":"00000000000000ad","name":"Smoke","components":{"smoke":{"__type":"particle_emitter_desc"}}},
 				{"__id":"00000000000000ac","name":"Player","components":{"player":{"__type":"timeline_player_desc"}}},
 				{"__id":"00000000000000aa","name":"Anchor","components":{"anchor":{"__type":"anchor_desc"}},
 					"children":[{"__id":"00000000000000ab","name":"Child","components":{"object":{"__type":"object_desc"}}}]}

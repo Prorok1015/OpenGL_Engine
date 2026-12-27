@@ -1,6 +1,9 @@
 #pragma once
+#include <algorithm>
 #include <memory_resource>
+#include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
+#include <snk/render/rnd_color_space.h>
 #include <snk/render/rnd_gpu_blocks.h>
 #include <snk/common/mem_allocator.h>
 
@@ -22,22 +25,44 @@ namespace rnd {
 			glm::vec4 specular;
 		};
 
+		// A point or a spot light, as lights_params::point_light has it.
+		struct point_light_t {
+			glm::vec3 position{ 0.f };
+			float range = 0.f;
+			glm::vec3 color{ 0.f };
+			float cone_offset = 1.f;
+			glm::vec3 direction{ 0.f, 0.f, -1.f };
+			float cone_scale = 0.f;
+			// Apart from the colour: it is no colour, a linear view does not decode it.
+			float intensity = 1.f;
+		};
+
 		std::pmr::vector<directional_light_t> directional{ds::frame_allocator()};
+		// Those that light what the packet's camera sees.
+		std::pmr::vector<point_light_t> points{ds::frame_allocator()};
 
 		// Convert to GPU-ready lights_params for render_context::write_lights().
 		// Respects lights_params::MAX_LIGHT_COUNT limit.
-		rnd::lights_params to_gpu_params() const {
+		// `linear`: the colours decoded, for a view of a linear pipeline (render_packet_t::linear_color).
+		rnd::lights_params to_gpu_params(bool linear = false) const {
+			const auto shown = [linear](const auto& color) { return linear ? linear_of(color) : color; };
 			rnd::lights_params result{};
 			const int count = static_cast<int>(
 				std::min(directional.size(),
 				         static_cast<std::size_t>(rnd::lights_params::MAX_LIGHT_COUNT)));
 			for (int i = 0; i < count; ++i) {
 				result.directional_lights[i].direction = directional[i].direction;
-				result.directional_lights[i].diffuse   = directional[i].diffuse;
-				result.directional_lights[i].ambient   = directional[i].ambient;
-				result.directional_lights[i].specular  = directional[i].specular;
+				result.directional_lights[i].diffuse   = shown(directional[i].diffuse);
+				result.directional_lights[i].ambient   = shown(directional[i].ambient);
+				result.directional_lights[i].specular  = shown(directional[i].specular);
 			}
 			result.dir_light_count = count;
+			const std::size_t point_count = std::min(points.size(), static_cast<std::size_t>(rnd::lights_params::MAX_LIGHT_COUNT));
+			for (std::size_t i = 0; i < point_count; ++i) {
+				const point_light_t& light = points[i];
+				result.point_lights[i] = { light.position, light.range, shown(light.color) * light.intensity, light.cone_offset, light.direction, light.cone_scale };
+			}
+			result.point_light_count = static_cast<int>(point_count);
 			return result;
 		}
 	};

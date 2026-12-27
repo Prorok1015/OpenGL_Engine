@@ -223,4 +223,20 @@ BOOST_AUTO_TEST_CASE(OddKeysSignedZeroAndLargeIntegers_RoundTripAsWritten)
 	BOOST_TEST(json::serialize(value) == json::serialize(after));
 }
 
+BOOST_AUTO_TEST_CASE(ApplyHeld_MovesThePlacesThatHold_AndRedoesExactlyThose)
+{
+	const json::object before = json::parse(R"({"a":"x","b":"y","t":[1,2],"u":[{"k":1}]})").as_object();
+	const json::object after = json::parse(R"({"a":{"p":"x"},"b":{"p":"y"},"t":[1,3],"u":[{"k":2}]})").as_object();
+	const edt::json_change change = edt::json_change::between(before, after);
+
+	// someone changed `b`, grew `t` and changed the length of `u`
+	const json::object others = json::parse(R"({"a":{"p":"x"},"b":"z","t":[1,3,4],"u":[{"k":2},{"k":2}]})").as_object();
+	json::object state = others;
+	const std::vector<bool> taken = change.apply_held(state, false);
+	BOOST_TEST(json::serialize(state) == R"({"a":"x","b":"z","t":[1,3,4],"u":[{"k":2},{"k":2}]})");
+
+	change.apply_held(state, true, &taken);
+	BOOST_TEST(json::serialize(state) == json::serialize(others));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

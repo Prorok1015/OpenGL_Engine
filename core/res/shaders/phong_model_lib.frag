@@ -106,28 +106,23 @@ vec4 calcDirectionalLight(DirectionalLight light, vec3 norm, vec4 materialColor,
     return ambientColor + diffuseColor + specularColor;
 }
 
+// The colour alone, alpha 0.
 vec4 calcPointLight(PointLight light, vec3 normal, vec4 materialColor, vec4 materialSpecular, vec3 viewDir, vec3 fragPos)
 {
-    vec3 lightDir = normalize(light.position.xyz - fragPos);
-    // diffuse shading
+    vec3 toLight = light.position - fragPos;
+    float squared = dot(toLight, toLight);
+    vec3 lightDir = toLight / sqrt(max(squared, 1e-8));
+
+    // Falls with the square of the distance, and smoothly to nothing at the range. A surface nearer than 10 cm gets no more
+    // than one at 10 cm.
+    float reach = squared / (light.range * light.range);
+    float window = clamp(1.0 - reach * reach, 0.0, 1.0);
+    float cone = clamp(dot(light.direction, -lightDir) * light.coneScale + light.coneOffset, 0.0, 1.0);
+    vec3 incoming = light.color * (window * window * cone * cone / max(squared, 0.01));
+
     float diff = max(dot(normal, lightDir), 0.0);
-
-    // specular shading
-    vec3 reflectDir = reflect(-lightDir, normal);
-    float spec = pow(max(dot(viewDir, reflectDir), 0.0), matShininess());
-
-    // attenuation
-    float dist = length(light.position.xyz - fragPos);
-    float attenuation = 1.0 / (light.constant + light.linear * dist + light.quadratic * (dist * dist));   
-    
-    // combine results
-    vec4 ambient  = light.ambient  * materialColor;
-    vec4 diffuse  = light.diffuse  * diff * materialColor;
-    vec4 specular = light.specular * spec * materialSpecular;
-    ambient  *= attenuation;
-    diffuse  *= attenuation;
-    specular *= attenuation;
-    return (ambient + diffuse + specular);
+    float spec = diff > 0.0 ? pow(max(dot(viewDir, reflect(-lightDir, normal)), 0.0), matShininess()) : 0.0;
+    return vec4(incoming * (diff * materialColor.rgb + spec * materialSpecular.rgb), 0.0);
 }
 
 #ifdef LIGHTS_ENABLED
@@ -216,12 +211,13 @@ vec4 calculatePhongModel(vec3 norm, vec3 surfaceNorm, vec4 materialColor, vec4 m
         result += lit;
     }
 
-    // phase 2: Point lights
+    // phase 2: Point and spot lights
     for(int i = 0; i < min(pointLightCount, MAX_LIGHT_COUNT); i++)
         result += calcPointLight(pointLights[i], norm, materialColor, materialSpecular, viewDir, fragPos);
-
-    // phase 3: Spot light
-    //result += CalcSpotLight(spotLight, norm, FragPos, viewDir);
+    // The alpha test reads the sum of the directional lights (#2072): without one it gets what a face turned to a white sun has.
+    if (dirLightCount == 0) {
+        result.a = 2.0 * materialColor.a;
+    }
 #else
     result = materialColor;
 #endif

@@ -8,7 +8,6 @@
 #include <snk/render/rnd_per_draw_data.h>
 #include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/render/texture/rnd_texture_manager.h>
-#include <snk/render/rnd_color_space.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_frame_stream.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
@@ -750,8 +749,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 			if (std::exchange(packet.linear_color, linear) == linear) return;
 			if (packet.has_display_objects) std::swap(packet.object_base, packet.other_object_base);
 			m_shaders->set_linear_view(linear);
-			const lights_params lights = packet.lights.to_gpu_params();
-			pass_context.write_lights(linear ? linear_of(lights) : lights);
+			pass_context.write_lights(packet.lights.to_gpu_params(linear));
 		};
 		const auto run_added = [&] {
 			if (!std::exchange(added_left, false) || !has_added) return;

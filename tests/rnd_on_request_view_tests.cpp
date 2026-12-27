@@ -4,6 +4,7 @@
 #include "module_pass_type.hpp"
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
+#include <snk/ecs/ecs_system.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
 #include <snk/render/rnd_extractor_interface.h>
@@ -14,15 +15,19 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_display_fit.h>
 #include <snk/scene/level/scn_level_desc.h>
+#include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_debug_draw.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_state.h>
 #include <snk/scene/ui/scn_ui_style.h>
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -399,11 +404,60 @@ BOOST_AUTO_TEST_CASE(AComponentThatShows_AsksWhenItIsMade_Changed_AndRemoved)
 	check("material_desc_component", scn::material_desc_component{});
 	check("material_params_override", scn::material_params_override{});
 	check("directional_light", scn::directional_light{});
+	check("point_light", scn::point_light{});
+	check("spot_light", scn::spot_light{});
 	BOOST_TEST(count().empty());
 
 	const entt::entity shown = reg.view<scn::mesh_component>().front();
 	reg.emplace<scn::hidden_component>(shown);
 	BOOST_TEST((count() == times{ { 1, 1 } }));
+}
+
+// #2043.
+BOOST_AUTO_TEST_CASE(ALampThatTheTransformSystemMoves_WakesTheView)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	auto& reg = world.state();
+	const entt::entity lamp = reg.create();
+	reg.emplace<scn::local_transform>(lamp);
+	reg.emplace<scn::world_transform>(lamp);
+	reg.emplace<scn::point_light>(lamp);
+	worlds().add_systems(world, { "scn::depth_system", "scn::transform_system" }, storage.require<ecs::system_factory>());
+	settle();
+	BOOST_TEST(count().empty());
+
+	auto* moved = reg.ctx().find<ecs::event<scn::transform_updated>>();
+	BOOST_REQUIRE(moved);
+	reg.get<scn::local_transform>(lamp).set(lamp, glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -3.f }), *moved);
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+	BOOST_TEST(reg.get<scn::world_transform>(lamp).world[3].z == -3.f);
+}
+
+// #2043: the row of a view with too many lights is about the picture it keeps, so it stays while the view sleeps.
+BOOST_AUTO_TEST_CASE(AViewWithTooManyLights_SaysSoWhileItSleeps)
+{
+	auto& world = add_view("ui", 1, k_screen);
+	auto& reg = world.state();
+	std::vector<entt::entity> lamps;
+	for (int i = 0; i <= rnd::lights_params::MAX_LIGHT_COUNT; ++i) {
+		lamps.push_back(reg.create());
+		reg.emplace<scn::world_transform>(lamps.back(), scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }) });
+		reg.emplace<scn::point_light>(lamps.back());
+	}
+	settle();
+	const auto* problems = reg.ctx().find<scn::view_problems>();
+	BOOST_REQUIRE(problems);
+	BOOST_TEST(problems->rows.size() == 1u);
+	const std::uint64_t generation = problems->generation;
+	BOOST_TEST(count().empty());
+	BOOST_TEST(problems->rows.size() == 1u);
+	scn::request_redraw(reg);
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+	BOOST_TEST(problems->generation == generation);
+
+	reg.destroy(lamps.back());
+	BOOST_TEST((count() == times{ { 1, 1 } }));
+	BOOST_TEST(problems->rows.empty());
 }
 
 BOOST_AUTO_TEST_CASE(AMovedCamera_AndItsOwnSettings_WakeIt)

@@ -503,6 +503,8 @@ prefab_comp_node { type_name, parent_desc, overrides(json::object) }
 | `world_desc` | `scn::world_desc` | `assemble_prefab` |
 | `camera_desc` | `scn::camera_desc` | `assemble_camera` |
 | `directional_light_desc` | `scn::directional_light_desc` | `assemble_directional_light` |
+| `point_light_desc` | `scn::point_light_desc` | `assemble_point_light` |
+| `spot_light_desc` | `scn::spot_light_desc` | `assemble_spot_light` |
 | `skybox_desc` | `scn::skybox_desc` | `assemble_skybox` |
 | `mesh_node_desc` | `scn::mesh_node_desc` | `assemble_mesh_node` |
 | `skinning_desc` | `scn::skinning_desc` | `assemble_skinning` |
