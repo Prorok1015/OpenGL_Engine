@@ -97,7 +97,7 @@ namespace edt::project_settings
 			pipeline = k_linear_pipeline;
 		} else if (choice == lighting::custom) {
 			pipeline = custom;
-			if (!pipeline.starts_with("res://")) return "a pipeline of a project is a res:// path";
+			if (!pipeline.starts_with("res://") || pipeline.find("..") != std::string::npos) return "a pipeline of a project is a res:// path";
 			if (!m_ports.exists(pipeline)) return std::format("{} does not exist", pipeline);
 		}
 		return write(pipeline);

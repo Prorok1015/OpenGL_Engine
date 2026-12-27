@@ -407,7 +407,17 @@ BOOST_AUTO_TEST_CASE(EveryResEngineAndEdtPathInShippedDescs_ResolvesToAFile)
 
 BOOST_AUTO_TEST_CASE(EveryResEngineAndEdtPathInEngineAndEditorSources_ResolvesToAFile)
 {
-	const auto problems = dangling_source_references(shipped_layout(), { repo_root / "core", repo_root / "Editor" / "code" }, core_res);
+	auto problems = dangling_source_references(shipped_layout(), { repo_root / "core", repo_root / "Editor" / "code" }, core_res);
+
+	// Named by the sources before the file ships; the sources ask whether it exists.
+	constexpr std::string_view k_not_shipped_yet[] = {
+		"res://pipelines/linear.pipeline.desc", // #2042 PR 3
+	};
+	for (const std::string_view reference : k_not_shipped_yet) {
+		BOOST_TEST(!reference_problem(shipped_layout(), std::string(reference)).empty(),
+			reference << " ships now: take it out of k_not_shipped_yet");
+		std::erase_if(problems, [reference](const std::string& problem) { return problem.find(reference) != std::string::npos; });
+	}
 
 	BOOST_TEST(problems.empty(), "dangling references in sources:" << joined(problems));
 }
