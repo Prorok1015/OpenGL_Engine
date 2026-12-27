@@ -85,19 +85,24 @@ BOOST_AUTO_TEST_CASE(ALevelWithoutAnythingOdd_HasNoRows)
 	BOOST_TEST(diagnostics_of(*world).empty());
 }
 
-// #2132: a re-import that moved a node left the level's edit of it behind, and Problems said nothing.
-BOOST_AUTO_TEST_CASE(ASetRecordOfANodeOrAComponentThatIsGone_IsAWarningRow_AtItsNode)
+// #2132: a re-import that moved a node left the level's edit of it behind, and Problems said nothing. With the step cases
+// below, one of each way a record is lost reaches Problems.
+BOOST_AUTO_TEST_CASE(ASetRecordOfANodeAComponentOrAFieldThatIsGone_IsAWarningRow_AtItsNode)
 {
-	put("leaf.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[{"__id":"00000000000000f1","name":"tip"}]})");
+	BOOST_REQUIRE(register_renamed());
+	put("leaf.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000f1","name":"tip","components":{"probe":{"__type":"probe.renamed","__version":2,"health":1}}}]})");
 	const auto world = world_with(R"({"__id":"00000000000000d1","name":"N","components":{"ref":"memory://t/leaf.prefab.desc"},
 		"overrides":[{"target":["00000000000000f9"],"component":"transform","path":"/position","value":[0,1,0]},
-			{"target":["00000000000000f1"],"component":"no_such","path":"/hp","value":2}]})");
+			{"target":["00000000000000f1"],"component":"no_such","path":"/hp","value":2},
+			{"target":["00000000000000f1"],"component":"probe","path":"/nothing","value":2,"version":2}]})");
 	BOOST_REQUIRE(world);
 	const std::vector<edt::instance_world> worlds{ { world.get(), "memory://t/w.desc", {} } };
 
 	const auto rows = edt::instance_diagnostics(worlds, assembler.get());
 
-	BOOST_REQUIRE(rows.size() == 2u);
+	BOOST_REQUIRE(rows.size() == 3u);
+	BOOST_TEST(rows[2].reason.find("/nothing") != std::string::npos);
 	BOOST_TEST((rows[0].severity == res::diagnostic_severity::warning));
 	BOOST_TEST(rows[0].json_path == "/children/0");
 	BOOST_TEST(rows[0].resource == "memory://t/w.desc");
