@@ -57,9 +57,9 @@ namespace
 		std::vector<res::tag>& not_writable)
 	{
 		const res::tag manifest_tag{ std::string(loc::k_manifest) };
-		if (!deps.resources.exists(manifest_tag)) return "the project has no res://locale/localization.desc";
+		if (!deps.resources.exists(manifest_tag)) return std::format("the project has no {}", loc::k_manifest);
 		const auto manifest = deps.resources.require_sync<loc::localization_desc>(manifest_tag).get_sync();
-		if (!manifest) return "res://locale/localization.desc did not load";
+		if (!manifest) return std::format("{} did not load", loc::k_manifest);
 		out.base = manifest->base;
 		const edt::desc_file_layout layout = deps.layout();
 		for (const loc::localization_language& language : manifest->languages) {
