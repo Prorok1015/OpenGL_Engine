@@ -1,12 +1,12 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include <snk/common/eng_transform_3d.hpp>
 #if SNK_HAS_ASSIMP
 #include <snk/model_import/mdl_model_adapter.h>
 #endif
 #include <snk/desc/desc_node_id.h>
 #include <snk/scene/level/scn_node_index.h>
 #include "edt_scene_editor.h"
-#include "edt_node_transform.h"
 #include "edt_override_edit.h"
 #include "edt_scene_document.h"
 #include <snk/editor/edt_editor_services.h>
@@ -114,6 +114,16 @@ struct node_id_fixture : test_util::scene_env
 #endif
 };
 
+}
+
+bool same_matrix(const glm::mat4& a, const glm::mat4& b)
+{
+	for (int column = 0; column < 4; ++column) {
+		for (int row = 0; row < 4; ++row) {
+			if (std::abs(a[column][row] - b[column][row]) > 1e-4f) return false;
+		}
+	}
+	return true;
 }
 
 BOOST_FIXTURE_TEST_SUITE(ScnNodeIdTests, node_id_fixture)
@@ -333,7 +343,59 @@ BOOST_FIXTURE_TEST_CASE(Editor_ARotationAboutTwoAxes_IsSavedAsTheSameOrientation
 	auto& node = level.get_root().children[0];
 	const glm::mat4 turned = glm::yawPitchRoll(glm::radians(120.f), glm::radians(30.f), glm::radians(10.f));
 	edt::scene_editor::write_live_transform(node, turned);
-	BOOST_TEST(edt::within_noise(node.get_local_transform(), turned));
+	BOOST_TEST(same_matrix(node.get_local_transform(), turned));
+}
+
+// What rounding may change is smaller than what a person changes, far from the origin and on a model imported small.
+BOOST_FIXTURE_TEST_CASE(Editor_ASmallEdit_IsTaken_HoweverLargeThePositionOrSmallTheScale, node_id_fixture)
+{
+	scn::prefab_desc level;
+	level.deserialize(*descs, parse_migrated(R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000c1","name":"far","transform":{"position":[100000,0,0]}},
+		{"__id":"00000000000000c2","name":"small","transform":{"scale":[0.001,0.001,0.001]}}]})"));
+	auto& nodes = level.get_root().children;
+
+	edt::scene_editor::write_live_transform(nodes[0], glm::translate(glm::mat4(1.0f), glm::vec3(100000.25f, 0, 0)));
+	BOOST_TEST(nodes[0].position.x == 100000.25f);
+
+	const glm::mat4 half_a_degree = glm::yawPitchRoll(glm::radians(0.5f), 0.f, 0.f) * nodes[1].get_local_transform();
+	edt::scene_editor::write_live_transform(nodes[1], half_a_degree);
+	BOOST_TEST(std::abs(nodes[1].rotation.y - 0.5f) < 1e-3f);
+	BOOST_TEST((nodes[1].scale == glm::vec3{ 0.001f }));
+
+	edt::scene_editor::write_live_transform(nodes[1], half_a_degree * glm::scale(glm::mat4(1.0f), glm::vec3(1.001f)));
+	BOOST_TEST(std::abs(nodes[1].scale.x - 0.001001f) < 1e-8f);
+
+	// glm::decompose failed here: a save left the node at the origin with a scale of one.
+	const glm::vec3 scale = nodes[1].scale;
+	edt::scene_editor::write_live_transform(nodes[1], glm::translate(glm::mat4(1.0f), glm::vec3(5, 6, 7)) * nodes[1].get_local_transform());
+	BOOST_TEST((nodes[1].position == glm::vec3{ 5, 6, 7 }));
+	BOOST_TEST((nodes[1].scale == scale));
+}
+
+// Straight up and down the two other angles are one turn, and a mirrored node comes apart into other numbers than its own.
+BOOST_FIXTURE_TEST_CASE(Editor_APoleAndANegativeScale_KeepTheOrientation, node_id_fixture)
+{
+	scn::prefab_desc level;
+	level.deserialize(*descs, parse_migrated(R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000c1","name":"up"},
+		{"__id":"00000000000000c2","name":"mirrored","transform":{"rotation":[10,20,30],"scale":[-1,1,1]}}]})"));
+	auto& nodes = level.get_root().children;
+	for (const float pitch : { 90.f, -90.f }) {
+		const glm::mat4 pole = glm::yawPitchRoll(glm::radians(40.f), glm::radians(pitch), glm::radians(25.f));
+		edt::scene_editor::write_live_transform(nodes[0], pole);
+		BOOST_TEST(same_matrix(nodes[0].get_local_transform(), pole));
+	}
+
+	const glm::vec3 rotation = nodes[1].rotation;
+	const glm::vec3 scale = nodes[1].scale;
+	edt::scene_editor::write_live_transform(nodes[1], nodes[1].get_local_transform());
+	BOOST_TEST((nodes[1].rotation == rotation));
+	BOOST_TEST((nodes[1].scale == scale));
+
+	const glm::mat4 turned = glm::yawPitchRoll(glm::radians(50.f), 0.f, 0.f) * nodes[1].get_local_transform();
+	edt::scene_editor::write_live_transform(nodes[1], turned);
+	BOOST_TEST(same_matrix(nodes[1].get_local_transform(), turned));
 }
 
 BOOST_FIXTURE_TEST_CASE(Editor_SyncWritesTheTransformOfAnInstanceTheUserPlaced, node_id_fixture)

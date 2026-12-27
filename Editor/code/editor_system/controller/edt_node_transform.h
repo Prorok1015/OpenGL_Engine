@@ -1,55 +1,57 @@
 #pragma once
 #include <snk/common/eng_transform_3d.hpp>
 #include <snk/scene/level/scn_prefab_desc.h>
-#include <glm/gtx/euler_angles.hpp>
 #include <algorithm>
 #include <cmath>
 
-// Between the matrix of a live node and the numbers its file holds (#2129).
+// Between the matrix of a live node and the numbers its file holds (#2129). Each part has its own measure of rounding
+// noise: an edit must not fall under it, however large the position or small the scale.
 namespace edt
 {
-	// A matrix taken apart and put together again differs by this much.
-	inline constexpr float k_transform_noise = 1e-5f;
-
-	// A node's matrix is built as yawPitchRoll(y, x, z): the angles come out in that order, which is not the one of
-	// eng::transform3d::get_angles_degrees.
-	inline glm::vec3 node_angles_degrees(const glm::quat& rotation)
+	// A position is a column of the matrix, not a result of taking it apart: a few units of the last place.
+	inline bool same_position(const glm::vec3& a, const glm::vec3& b)
 	{
-		float yaw = 0.f, pitch = 0.f, roll = 0.f;
-		glm::extractEulerAngleYXZ(glm::toMat4(rotation), yaw, pitch, roll);
-		return glm::degrees(glm::vec3(pitch, yaw, roll));
-	}
-
-	inline bool within_noise(float a, float b)
-	{
-		return std::abs(a - b) <= k_transform_noise * (std::max)(1.f, std::abs(a));
-	}
-
-	inline bool within_noise(const glm::vec3& a, const glm::vec3& b)
-	{
-		return within_noise(a.x, b.x) && within_noise(a.y, b.y) && within_noise(a.z, b.z);
-	}
-
-	inline bool within_noise(const glm::mat4& a, const glm::mat4& b)
-	{
-		for (int column = 0; column < 4; ++column) {
-			for (int row = 0; row < 4; ++row) {
-				if (!within_noise(a[column][row], b[column][row])) return false;
-			}
+		for (int i = 0; i < 3; ++i) {
+			if (std::abs(a[i] - b[i]) > 5e-7f * (std::max)(std::abs(a[i]), std::abs(b[i]))) return false;
 		}
 		return true;
+	}
+
+	// Relative to the scale itself: an import's 0.001 is as exact as 1.
+	inline bool same_scale(const glm::vec3& a, const glm::vec3& b)
+	{
+		for (int i = 0; i < 3; ++i) {
+			if (std::abs(a[i] - b[i]) > 2e-6f * (std::max)(std::abs(a[i]), std::abs(b[i]))) return false;
+		}
+		return true;
+	}
+
+	// q and -q are one orientation; the distance of two near ones is half the angle between them, in radians.
+	inline bool same_orientation(const glm::quat& a, const glm::quat& b)
+	{
+		const float sign = glm::dot(a, b) < 0.f ? -1.f : 1.f;
+		const glm::vec4 apart(a.x - sign * b.x, a.y - sign * b.y, a.z - sign * b.z, a.w - sign * b.w);
+		return glm::length(apart) <= 1e-5f;
 	}
 
 	// Takes into the node the parts of `local` that are another placement than the node's; the rest keeps its numbers,
 	// so a node nobody moved is saved as it was read.
 	inline void take_placement(scn::prefab_desc::prefab_node& node, const glm::mat4& local)
 	{
+		const glm::vec3 position{ local[3] };
+		if (!same_position(node.position, position)) node.position = position;
+
 		const glm::mat4 held = node.get_local_transform();
-		if (within_noise(held, local)) return;
 		const eng::transform3d was{ held };
 		const eng::transform3d now{ local };
-		if (!within_noise(was.get_pos(), now.get_pos())) node.position = now.get_pos();
-		if (!within_noise(glm::toMat4(was.get_rotation()), glm::toMat4(now.get_rotation()))) node.rotation = node_angles_degrees(now.get_rotation());
-		if (!within_noise(was.get_scale(), now.get_scale())) node.scale = now.get_scale();
+		const bool turned = !same_orientation(was.get_rotation(), now.get_rotation());
+		const bool resized = !same_scale(was.get_scale(), now.get_scale());
+		if (!turned && !resized) return;
+		// A matrix may come apart into another pair than the node's own numbers (a negative scale): the two go together.
+		const glm::quat own = glm::quat_cast(glm::yawPitchRoll(glm::radians(node.rotation.y), glm::radians(node.rotation.x),
+			glm::radians(node.rotation.z)));
+		const bool own_pair = same_scale(was.get_scale(), node.scale) && same_orientation(was.get_rotation(), own);
+		if (turned || !own_pair) node.rotation = now.get_angles_degrees();
+		if (resized || !own_pair) node.scale = now.get_scale();
 	}
 }
