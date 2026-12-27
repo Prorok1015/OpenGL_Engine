@@ -1,5 +1,6 @@
 #include <snk/project_migration/pmg_anim_compose.h>
 #include <snk/project_migration/pmg_apply.h>
+#include <snk/project/prj_manifest.h>
 #include <snk/desc/desc_json_ops.h>
 #include <snk/desc/desc_node_id.h>
 #include <snk/model_codec/res_reference.h>
@@ -7,6 +8,7 @@
 #include <cstddef>
 #include <format>
 #include <iterator>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -462,18 +464,115 @@ void composer::apply_set(node& on, const record& one, applied_record& result)
 	set_field(held, std::string_view{ one.path }.substr(1), *one.value);
 }
 
-// Overlays a node that is there: only what the JSON spells out changes.
-void composer::add_or_merge(std::vector<node>& siblings, const json::object& value, bool old_file, const std::shared_ptr<const file_scope>& scope)
+bool composer::changes_the_instance(const node& on, std::string_view key)
 {
+	if (m_how == reading::before) return false;
+	const auto held = std::ranges::find_if(on.components, [this](const component& one) {
+		return one.kind == component_kind::prefab && m_open(one.reference).root;
+	});
+	return held != on.components.end() && held->key != key;
+}
+
+// The prefab `on` instantiates, null when it has none or the file is not there.
+const prefab_file* composer::prefab_of(const node& on)
+{
+	for (const component& one : on.components) {
+		if (one.kind != component_kind::prefab) continue;
+		if (const prefab_file& file = m_open(one.reference); file.root) return &file;
+	}
+	return nullptr;
+}
+
+namespace
+{
+	// The records on `on` itself that add a child to it.
+	void collect_added_ids(const node& on, std::set<std::uint64_t>& ids)
+	{
+		for (const record& one : on.records) {
+			if (one.op != record_op::add_node || !one.target.empty()) continue;
+			if (const auto id = desc::parse_node_id(text_in(one.value->as_object(), "__id"))) ids.insert(*id);
+		}
+	}
+}
+
+// Without expanding anything: files that instantiate each other through records would never end (#2021). A child that a record
+// removes counts too: add_node, handed down, puts it back.
+const std::set<std::uint64_t>& composer::child_ids(const prefab_file& prefab)
+{
+	const auto [known, first] = m_child_ids.try_emplace(prefab.name);
+	if (!first) return known->second;
+	std::set<std::uint64_t>& ids = known->second;
+	std::vector<std::string> opened;
+	for (const prefab_file* file = &prefab; file && opened.size() < m_limits.nesting && std::ranges::find(opened, file->name) == opened.end();) {
+		opened.push_back(file->name);
+		const std::shared_ptr<const tree> made = tree_of(*file);
+		for (const node& child : made->root.children) ids.insert(child.id);
+		collect_added_ids(made->root, ids);
+		file = prefab_of(made->root);
+	}
+	return ids;
+}
+
+bool composer::instance_has_child(const node& instance, std::uint64_t id)
+{
+	if (m_how == reading::before) return false;
+	const prefab_file* prefab = prefab_of(instance);
+	if (!prefab) return false;
+	if (child_ids(*prefab).contains(id)) return true;
+	std::set<std::uint64_t> added;
+	collect_added_ids(instance, added);
+	return added.contains(id);
+}
+
+// Overlays a node that is there: only what the JSON spells out changes.
+void composer::add_or_merge(node& parent, const node& root, const json::value& written, bool old_file, const std::shared_ptr<const file_scope>& scope)
+{
+	const json::object& value = written.as_object();
+	std::vector<node>& siblings = parent.children;
 	node read = read_node(value, false, old_file);
 	const auto there = read.id == desc::invalid_node_id ? siblings.end() : std::ranges::find(siblings, read.id, &node::id);
 	if (there == siblings.end()) {
+		if (&parent != &root && read.id != desc::invalid_node_id && instance_has_child(parent, read.id)) {
+			record handed;
+			handed.op = record_op::add_node;
+			handed.value = &written;
+			handed.source = &written;
+			handed.old_file = old_file;
+			handed.written_in = scope;
+			parent.records.push_back(std::move(handed));
+			return;
+		}
 		read.inside = scope;
 		siblings.push_back(std::move(read));
 		return;
 	}
 	if (const json::value* components = value.if_contains("components"); components && components->is_object()) {
 		for (const auto& member : components->as_object()) {
+			// One that names another file is spelled out whole: it does replace the prefab's.
+			const json::object* spelled = member.value().if_object();
+			const bool names_a_file = !spelled || spelled->contains("__parent")
+				|| (!under_type_key(member.key()) && !spelled->contains("__type") && res::reference_from_json(member.value()));
+			const bool of_instance = changes_the_instance(*there, member.key());
+			if (of_instance && names_a_file) {
+				// What outer files changed of it so far goes: this one replaces it whole.
+				static const json::value nothing = json::object{};
+				for (record& one : there->records) {
+					if (!one.written_in || one.op == record_op::add_node || !one.target.empty() || one.component != member.key()) continue;
+					one.op = record_op::set;
+					one.path.clear();
+					one.value = &nothing;
+				}
+			}
+			if (of_instance && !names_a_file) {
+				record handed;
+				handed.component = member.key();
+				handed.value = &member.value();
+				handed.source = &member.value();
+				handed.old_file = old_file;
+				handed.written_in = scope;
+				there->records.push_back(std::move(handed));
+				continue;
+			}
 			const auto held = std::ranges::find(there->components, std::string_view{ member.key() }, &component::key);
 			if (held == there->components.end()) {
 				set_component(*there, member.key(), member.value());
@@ -484,20 +583,30 @@ void composer::add_or_merge(std::vector<node>& siblings, const json::object& val
 			}
 		}
 	}
-	std::ranges::move(read.records, std::back_inserter(there->records));
+	for (record& one : read.records) {
+		if (m_how == reading::after) one.written_in = scope;
+		there->records.push_back(std::move(one));
+	}
 	if (const json::value* children = value.if_contains("children"); children && children->is_array()) {
 		for (const json::value& child : children->as_array()) {
-			if (child.is_object()) add_or_merge(there->children, child.as_object(), old_file, scope);
+			if (child.is_object()) add_or_merge(*there, root, child, old_file, scope);
 		}
 	}
 }
 
-// A record for a node below an instance of another prefab is handed to that instance, which takes it once it is expanded. One
-// for the instance itself changes the node as it is written, before it is expanded: the components it makes there replace the
-// prefab's.
-void composer::apply_records(node& root, const std::vector<record>& records, const std::shared_ptr<const file_scope>& scope, const node_path& at)
+// A record for a node below an instance of another prefab is handed to that instance, which takes it once it is expanded; so is
+// one for the instance itself, but for the reference that makes it one (reading::before: see there).
+void composer::apply_records(node& root, const std::vector<record>& records, const std::shared_ptr<const file_scope>& scope_of_node,
+	const node_path& at)
 {
 	for (const record& one : records) {
+		const std::shared_ptr<const file_scope>& scope = one.written_in ? one.written_in : scope_of_node;
+		const auto hand_down = [&one, &scope, this](node& instance, std::size_t depth) {
+			record handed = one;
+			handed.target.erase(handed.target.begin(), handed.target.begin() + static_cast<std::ptrdiff_t>(depth));
+			if (m_how == reading::after) handed.written_in = scope;
+			instance.records.push_back(std::move(handed));
+		};
 		node* parent = nullptr;
 		node* on = &root;
 		std::size_t depth = 0;
@@ -514,9 +623,7 @@ void composer::apply_records(node& root, const std::vector<record>& records, con
 		if (depth < one.target.size()) {
 			// `root` itself is expanded: only a node below it may still hold its content back.
 			if (on != &root && on->first_of(component_kind::prefab)) {
-				record handed = one;
-				handed.target.erase(handed.target.begin(), handed.target.begin() + static_cast<std::ptrdiff_t>(depth));
-				on->records.push_back(std::move(handed));
+				hand_down(*on, depth);
 				continue;
 			}
 			result.result = record_result::no_node;
@@ -524,9 +631,13 @@ void composer::apply_records(node& root, const std::vector<record>& records, con
 			m_records.push_back(std::move(result));
 			continue;
 		}
+		if (on != &root && one.op != record_op::add_node && !one.component.empty() && changes_the_instance(*on, one.component)) {
+			hand_down(*on, one.target.size());
+			continue;
+		}
 		switch (one.op) {
 		case record_op::add_node:
-			add_or_merge(on->children, one.value->as_object(), one.old_file, scope);
+			add_or_merge(*on, root, *one.value, one.old_file, scope);
 			break;
 		case record_op::remove:
 			if (one.component.empty()) {
@@ -551,7 +662,8 @@ void composer::apply_records(node& root, const std::vector<record>& records, con
 	}
 }
 
-bool composer::materialize(const node& from, node& out, const std::shared_ptr<const file_scope>& scope, const node_path& at)
+// `on_path`: how many instances `from` stands in along the tree; grows by those it opens.
+bool composer::materialize(const node& from, node& out, const std::shared_ptr<const file_scope>& scope, const node_path& at, std::size_t& on_path)
 {
 	std::string problem;
 	std::shared_ptr<const tree> made_from;
@@ -570,6 +682,9 @@ bool composer::materialize(const node& from, node& out, const std::shared_ptr<co
 			problem = std::format("{} is inside itself", file.name);
 		} else if (scope->depth >= m_limits.nesting) {
 			problem = std::format("prefabs are nested deeper than {} there (project setting prefab_limits.nesting_depth)", m_limits.nesting);
+		} else if (on_path >= prefab_spawn_limits::k_max_instances_on_path) {
+			problem = std::format("more than {} prefab instances stand one inside another there",
+				prefab_spawn_limits::k_max_instances_on_path);
 		} else {
 			made_from = tree_of(file);
 			file_name = file.name;
@@ -581,7 +696,8 @@ bool composer::materialize(const node& from, node& out, const std::shared_ptr<co
 
 	if (made_from) {
 		const auto inside = std::make_shared<const file_scope>(file_scope{ file_name, scope, scope->depth + 1 });
-		if (!materialize(made_from->root, out, inside, at)) out = made_from->root;
+		++on_path;
+		if (!materialize(made_from->root, out, inside, at, on_path)) out = made_from->root;
 		for (node& child : out.children) {
 			if (!child.inside) child.inside = inside;
 		}
@@ -603,7 +719,7 @@ bool composer::materialize(const node& from, node& out, const std::shared_ptr<co
 }
 
 void composer::walk(const node& raw, const node_path& at, const std::shared_ptr<const file_scope>& scope,
-	const skipper& skip, const visitor& call)
+	const skipper& skip, const visitor& call, std::size_t on_path)
 {
 	if (++m_nodes > m_limits.nodes) {
 		throw too_many_nodes(std::format("it makes more than {} nodes (project setting prefab_limits.nodes_per_spawn)", m_limits.nodes));
@@ -618,13 +734,13 @@ void composer::walk(const node& raw, const node_path& at, const std::shared_ptr<
 	}
 	node made;
 	const node* now = &raw;
-	if (materialize(raw, made, scope, at)) now = &made;
+	if (materialize(raw, made, scope, at, on_path)) now = &made;
 	call(at, *now);
 	for (const node& child : now->children) {
 		if (child.id == desc::invalid_node_id) continue;
 		node_path below = at;
 		below.push_back(child.id);
-		walk(child, below, child.inside ? child.inside : scope, skip, call);
+		walk(child, below, child.inside ? child.inside : scope, skip, call, on_path);
 	}
 }
 
@@ -643,7 +759,7 @@ void composer::visit(const prefab_file& file, const json::object& root, const sk
 		call({}, unknown);
 		return;
 	}
-	walk(made->root, {}, std::make_shared<const file_scope>(file_scope{ file.name, nullptr, 0 }), skip, call);
+	walk(made->root, {}, std::make_shared<const file_scope>(file_scope{ file.name, nullptr, 0 }), skip, call, 0);
 }
 
 json::value prj::migration::anim::clip_named(const std::vector<clip_entry>& clips, std::string_view name, std::string& problem)

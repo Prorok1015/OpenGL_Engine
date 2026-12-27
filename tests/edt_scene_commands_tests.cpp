@@ -22,6 +22,8 @@
 #include <snk/resource/res_asset_index.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_level_desc.h>
+#include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/scn_camera_component.hpp>
 #include <boost/describe.hpp>
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
@@ -961,6 +963,61 @@ BOOST_AUTO_TEST_CASE(values_written_inside_an_instance_and_back)
 	auto prefab = load<scn::prefab_desc>(rig);
 	BOOST_REQUIRE(prefab);
 	BOOST_TEST(prefab->get_root().children[0].components.at("camera_desc").overrides.at("fov").to_number<double>() == 40.0);
+}
+
+// #2021: what the Inspector shows after an edit on the root of a nested instance is what the scene builds, and an undo gives the
+// level its bytes back.
+BOOST_AUTO_TEST_CASE(an_edit_on_the_root_of_a_nested_instance_is_what_the_scene_builds_and_is_undone)
+{
+	put("robot.prefab.desc", R"({"__type":"prefab_desc","__version":5,"transform":{"scale":[2,2,2]},
+		"components":{"camera_desc":{"__type":"camera_desc","__version":2,"fov":40.0,"near_distance":0.5}}})");
+	put("squad.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[{"__id":"00000000000000f1","name":"first",
+		"components":{"body":{"__type":"prefab_desc","__parent":"memory://t/robot.prefab.desc"}}}]})");
+	auto world = load<scn::world_desc>(put("w2.desc", R"({"__type":"world_desc","__version":6,"name":"w2","systems":[],"children":[
+		{"__id":"00000000000000d1","name":"Squad","components":{"inst":{"__type":"prefab_desc","__parent":"memory://t/squad.prefab.desc"}}}]})"));
+	BOOST_REQUIRE(world);
+	pump();
+	scene.world_descs.push_back(*world);
+	scene.world_names.emplace_back("w2");
+	scene.world_tags.push_back(world->get_tag());
+	scene.active_world_idx = 2;
+	scene.reset_history();
+	const auto written = [this] { return json::serialize(json::value(scn::level_desc::build_json("lv", scene.world_descs, *descs, {}))); };
+	const std::string before = written();
+
+	const std::string first = ref({ "00000000000000d1", "00000000000000f1" }, "w2");
+	const auto set = call("component.set", R"({"ref":)" + first + R"(,"key":"camera_desc","patch":{"fov":55.0}})");
+	BOOST_REQUIRE_MESSAGE(set.ok, set.error);
+	const auto moved = call("transform.set", R"({"ref":)" + first + R"(,"position":[0,5,0]})");
+	BOOST_REQUIRE_MESSAGE(moved.ok, moved.error);
+
+	const prefab_node& owner = *child(root(2), 0xd1);
+	const std::vector<std::uint64_t> target{ 0xf1 };
+	const auto base = edt::override_edit::find_base_node(*assembler, owner, target, scene.world_tag(2));
+	BOOST_REQUIRE(base.has_value());
+	const json::object shown = edt::override_edit::effective_component(owner, target, "camera_desc",
+		edt::override_edit::component_json(base->components.at("camera_desc")));
+	entt::registry reg;
+	const entt::entity spawned = reg.create();
+	scn::spawn_world(*assembler, reg, spawned, scene.world_descs[2], "w2", scene.world_tag(2));
+	const entt::entity live = scn::node_index::get(reg).find(std::vector<std::uint64_t>{ 0xd1, 0xf1 });
+	BOOST_REQUIRE(reg.valid(live));
+	const auto& camera = reg.get<scn::camera_component>(live);
+	BOOST_TEST(camera.fov == 55.0f);
+	BOOST_TEST(camera.near_distance == 0.5f);
+	BOOST_TEST(shown.at("fov").to_number<float>() == camera.fov);
+	BOOST_TEST(shown.at("near_distance").to_number<float>() == camera.near_distance);
+	const glm::mat4& local = reg.get<scn::local_transform>(live).local;
+	BOOST_TEST(local[3].y == 5.0f);
+	BOOST_TEST(local[0].x == 2.0f);
+
+	const std::string after = written();
+	BOOST_REQUIRE(scene.undo());
+	BOOST_REQUIRE(scene.undo());
+	BOOST_TEST(written() == before);
+	BOOST_REQUIRE(scene.redo());
+	BOOST_REQUIRE(scene.redo());
+	BOOST_TEST(written() == after);
 }
 
 // A record of the world may instantiate the prefab its instance node instantiates: the editor expands the node with the

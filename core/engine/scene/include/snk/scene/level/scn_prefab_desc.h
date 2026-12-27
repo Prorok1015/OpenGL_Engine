@@ -143,7 +143,8 @@ namespace scn {
 	// What reconcile builds for `node` before it spawns anything: the referenced prefab (itself expanded) plus the
 	// node's own components and children, then the node's override records, those forwarded from above included.
 	// False (`out` untouched) for a plain node without records; `source` is the prefab's tag, empty if none.
-	// Nested instances below `out` stay unexpanded: call it again on the child you descend into.
+	// Nested instances below `out` stay unexpanded: call it again on the child you descend into. Until then what the
+	// records change on the root of such an instance is in its `overrides`, not in its `components` or transform (#2021).
 	SNK_API bool expand_instance(
 		const ecs_assembler& assembler,
 		const prefab_desc::prefab_node& node,
