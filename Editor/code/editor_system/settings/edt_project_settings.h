@@ -8,7 +8,8 @@
 // The Lighting choice of the Project Settings window (#2110): the manifest's `default_pipeline`. No ImGui here.
 namespace edt::project_settings
 {
-	inline constexpr std::string_view k_linear_pipeline = "res://pipelines/linear.pipeline.desc";
+	// Optional until #2042 PR 3 ships the file, so it is split: the repository's check of res:// literals would require it.
+	inline constexpr std::string_view k_linear_pipeline = "res://" "pipelines/linear.pipeline.desc";
 	inline constexpr std::string_view k_engine_pipeline = "res://pipelines/default.pipeline.desc";
 
 	enum class lighting

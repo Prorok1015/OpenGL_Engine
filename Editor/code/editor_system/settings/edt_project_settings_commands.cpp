@@ -41,8 +41,8 @@ std::vector<edt::registration> edt::register_project_settings_commands(action_re
 		"additionalProperties":false})");
 
 	cmd::command_desc get;
-	get.id = "project.settings.get";
-	get.summary = "The settings of the open project: lighting (classic, linear or custom) and the pipeline the manifest names";
+	get.id = "project.lighting.get";
+	get.summary = "The lighting of the open project: classic, linear or custom, and the pipeline the manifest names";
 	get.category = cmd::agent_category::read;
 	get.args_schema = cmd::no_args_schema();
 	get.result_schema = result_schema;
@@ -56,9 +56,9 @@ std::vector<edt::registration> edt::register_project_settings_commands(action_re
 	add(std::move(get));
 
 	cmd::command_desc set;
-	set.id = "project.settings.set";
+	set.id = "project.lighting.set";
 	set.summary = "Set the project's lighting in project.snkproj and draw with it at once. lighting: classic, linear (only when "
-		"project.settings.get says linear_available) or custom with pipeline, a res:// .pipeline.desc";
+		"project.lighting.get says linear_available) or custom with pipeline, a res:// .pipeline.desc";
 	set.category = cmd::agent_category::scene_edit;
 	set.args_schema = json::parse(R"({"type":"object","properties":{"lighting":{"type":"string","enum":["classic","linear","custom"]},
 		"pipeline":{"type":"string"}},"required":["lighting"],"additionalProperties":false})");

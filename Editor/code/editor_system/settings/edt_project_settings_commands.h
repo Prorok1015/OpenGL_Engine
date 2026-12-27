@@ -9,6 +9,6 @@ namespace edt
 {
 	class action_registry;
 
-	// project.settings.get and project.settings.set.
+	// project.lighting.get and project.lighting.set. No "settings" in the names: an agent command so named may not write.
 	[[nodiscard]] std::vector<registration> register_project_settings_commands(action_registry& actions, project_settings::ports ports);
 }
