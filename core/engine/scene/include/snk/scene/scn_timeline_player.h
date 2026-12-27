@@ -145,7 +145,7 @@ namespace scn
 	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed = 1.0f);
 	// The same with a transition of `blend` seconds (EPIC-83 section 9.4, #1472 PR 3b), when another clip plays, or ended by
 	// itself and holds its end (#1475: the blend starts from what the fields hold then), and has been bound. Until the new clip is loaded the clip that plays goes on as it was (also when it reaches its end
-	// meanwhile); when it cannot load, the transition is given up (the reason shows in timeline_player_problems) and the
+	// meanwhile: played once, it sends its timeline_finished then); when it cannot load, the transition is given up (the reason shows in timeline_player_problems) and the
 	// old clip plays on. seek_timeline and set_timeline_speed called meanwhile are kept for the new clip, which starts at
 	// that time and speed; a pause stays, and the clip is handed over while paused only when a seek was asked. From the frame the new clip is
 	// bound, the player's `clip`, `time` and `speed` are the new clip's and the old one goes on at its own time and speed
