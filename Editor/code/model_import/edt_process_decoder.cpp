@@ -1032,10 +1032,12 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 			copy = m_copy;
 		}
 		if (!copy) {
-			decode_outcome in_place = run_once(config);
-			if (!failed_where_it_is(in_place)) return in_place;
-			suspect_profile = profile_suspected(in_place, config.decoder);
-			why = why_of(in_place);
+			if (config.start_in_place) {
+				decode_outcome in_place = run_once(config);
+				if (!failed_where_it_is(in_place)) return in_place;
+				suspect_profile = profile_suspected(in_place, config.decoder);
+				why = why_of(in_place);
+			}
 			copy = copy_of_decoder(config, wait, why, copy_trouble);
 			if (!copy) return std::nullopt;
 		}
