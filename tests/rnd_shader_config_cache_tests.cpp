@@ -113,7 +113,7 @@ BOOST_AUTO_TEST_CASE(Intern_AParameterThatIsAColourIsNoOtherVariant)
 	const auto second = cache.intern(colored);
 	BOOST_TEST((first == second));
 	BOOST_TEST(cache.size() == 1u);
-	rnd::shader_config::shader_program_data program;
+	auto program = plain.program;
 	program.set_vertex_shader(res::tag::make("shaders/other.vert"));
 	BOOST_TEST((cache.with_program(first, program) == cache.with_program(second, program)));
 	BOOST_TEST(cache.size() == 2u);

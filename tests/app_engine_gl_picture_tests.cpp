@@ -209,12 +209,14 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		return view.state().get<scn::camera_component>(camera);
 	}
 
-	void draw()
+	void draw() { draw(target); }
+
+	void draw(const res::tag& into)
 	{
 		constexpr int frames = 8;
 		BOOST_REQUIRE_EQUAL(run_frames(frames), frames);
 		BOOST_TEST(validating_driver()->state().total() == 0u);
-		read_picture(target);
+		read_picture(into);
 	}
 
 	// The checks below are of this picture.
@@ -743,13 +745,20 @@ BOOST_FIXTURE_TEST_CASE(ALinearLayerThatClearsNothing_IsHiddenByTheOneBelow, lin
 
 BOOST_FIXTURE_TEST_CASE(TwoLinearViewsBesideEachOther_KeepToTheirHalves, linear_picture_fixture, * tt::disabled())
 {
+	// Only a texture with a desc is larger than the view that draws into it.
+	const res::tag halves = res::tag::make("gl_picture/halves.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(halves, test_util::to_bytes(std::string{
+		R"({"__type":"texture_2d_desc","name":"halves","header":{"usage":["color_target","sampled"],)"
+		R"("data":{"extent":{"width":128,"height":128},"format":"RGBA8"}}})" })));
 	const glm::vec3 middle{ 0.f, 0.f, -2.f };
-	use_linear(*world).m_viewport = scn::viewport{ glm::ivec4{ 0, 0, k_side / 2, k_side } };
+	auto& left = use_linear(*world);
+	left.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, k_side / 2, k_side } };
+	left.color_targets[0] = halves;
 	add_quad(middle, unlit(0.75f, 0.75f, 0.75f));
-	auto& right = add_shown_world("right", target, { k_side / 2, 0, k_side / 2, k_side });
+	auto& right = add_shown_world("right", halves, { k_side / 2, 0, k_side / 2, k_side });
 	use_linear(right);
 	in_world(right, [&] { add_quad(middle, unlit(0.f, 0.75f, 0.f)); });
-	draw();
+	draw(halves);
 	check_pixel(k_side / 4, k_side / 2, { 191, 191, 191, 255 });
 	check_pixel(k_side * 3 / 4, k_side / 2, { 0, 191, 0, 255 });
 	check_pixel(k_side / 4, 4, { 0, 0, 0, 0 });
