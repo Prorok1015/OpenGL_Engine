@@ -1,0 +1,57 @@
+name: Linear pictures (temporary)
+
+# Branch wip/2042-gl-run only, never merged: the tests of #2042 on a real GL driver and on the null one.
+on:
+  push:
+    branches: [wip/2042-gl-run]
+    paths: [.github/workflows/linear-pictures.yml]
+
+permissions:
+  contents: read
+
+env:
+  FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+  BUILD: ${{ github.workspace }}/build/ci-linux-clang-debug
+  OUT: ${{ github.workspace }}/out
+
+jobs:
+  pictures:
+    name: Linear pictures
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-clang-debug
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+      - name: Build
+        run: |
+          mkdir -p "$OUT"
+          cmake --preset ci-linux-clang-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+          cmake --build "$BUILD" --target unit_tests --parallel
+      - name: GL pictures
+        working-directory: ${{ env.BUILD }}
+        run: |
+          set -o pipefail
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
+            timeout 1500 ./unit_tests --log_level=test_suite --run_test=AppEngineGlPictureTests 2>&1 | tee "$OUT/gl.log" | grep -a 'error\|Entering test case\|No errors\|failure' | cut -c1-400
+      - name: Unit tests
+        if: "!cancelled()"
+        working-directory: ${{ env.BUILD }}
+        run: |
+          set -o pipefail
+          timeout 5400 ./unit_tests --log_level=error 2>&1 | tee "$OUT/unit.log" | tail -150 | cut -c1-400
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linear-pictures
+          path: ${{ env.OUT }}/*.log
