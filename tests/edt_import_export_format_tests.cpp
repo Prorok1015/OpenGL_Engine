@@ -7,6 +7,12 @@
 #include "edt_async_import_task.h"
 #include "edt_model_import_meta.h"
 #include "edt_model_importer.h"
+#include <snk/scene/scn_transform_system.h>
+#include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/level/scn_prefab_spawn.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/ecs/ecs_system.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_job_service.h>
@@ -442,6 +448,47 @@ BOOST_AUTO_TEST_CASE(AReimport_LeavesTheCopyOfAnImportedClipAsItIs)
 	import_and_export(written, source_sha256);
 	BOOST_TEST(std::filesystem::exists(folder_on_disk() / "walker.Move_copy.anim.desc"));
 	untouched();
+	engine::render::unregister_render_descs(*descs);
+}
+
+// #2107: the clip of a model whose root node is animated moves the model inside its instance, never the instance.
+BOOST_AUTO_TEST_CASE(AnInstanceOfAModelWithAnAnimatedRoot_KeepsItsPlacementWhileItPlays)
+{
+	engine::render::register_render_descs(*descs);
+	model = dir / "walker.gltf";
+	std::ofstream(model, std::ios::binary) << k_animated_triangle;
+	std::vector<res::tag> written;
+	import_and_export(written);
+	const res::tag prefab{ "res://" + folder + "/walker.prefab.desc" };
+	BOOST_REQUIRE(std::filesystem::exists(folder_on_disk() / "walker.prefab.desc"));
+
+	scn::component_catalog catalog;
+	scn::register_engine_components(catalog);
+	ecs::system_factory sf;
+	scn::init_transform_system(sf);
+	scn::init_timeline_system(sf);
+	scn::context_set level("level", nullptr);
+	const auto desc = load<scn::level_desc>(put("placed.desc", R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+		{"__type":"world_desc","__version":6,"name":"w",
+		"systems":["scn::timeline","scn::timeline_trs","scn::depth_system","scn::transform_system"]}]})"));
+	level.load_from_desc(*desc, sf, *assembler);
+	entt::registry& world = level.get("w").state();
+	scn::attach_timeline_services(world, { &catalog, rs.get(), descs.get(), nullptr });
+
+	eng::transform3d placed;
+	placed.set_pos({ 5.0f, 0.0f, 0.0f });
+	const entt::entity root = scn::spawn_prefab(world, prefab, placed);
+	BOOST_REQUIRE((root != entt::null));
+	for (int frame = 0; frame < 4; ++frame) {
+		pump();
+		level.update(std::chrono::duration<float>(0.25f));
+	}
+	BOOST_REQUIRE(world.all_of<scn::timeline_player>(root));
+	BOOST_REQUIRE(world.get<scn::timeline_player>(root).time > 0.0);
+
+	const glm::vec3 position{ world.get<scn::local_transform>(root).local[3] };
+	BOOST_TEST(position.x == 5.0f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(position.y == 0.0f, boost::test_tools::tolerance(1e-5f));
 	engine::render::unregister_render_descs(*descs);
 }
 
