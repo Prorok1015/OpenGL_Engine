@@ -335,7 +335,8 @@ namespace
 			if (cubemap && pipelines.bind(material.base)) {
 				rnd::driver::bind_group_desc inputs;
 				inputs.layout = context.layouts().sky;
-				inputs.entries.push_back({ rnd::driver::binding_type::texture, rnd::bindings::sky_slot, {}, 0, 0, cubemap, packet.linear_color });
+				const bool decodes = packet.linear_color && (material.color_slots & 1u) != 0;
+				inputs.entries.push_back({ rnd::driver::binding_type::texture, rnd::bindings::sky_slot, {}, 0, 0, cubemap, decodes });
 				drv.set_bind_group(rnd::driver::pass_set, drv.create_bind_group(inputs, rnd::driver::lifetime::transient));
 				drv.draw_indices(m_cube, 36);
 			}

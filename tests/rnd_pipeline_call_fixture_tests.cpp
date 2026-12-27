@@ -1245,6 +1245,60 @@ BOOST_AUTO_TEST_CASE(AViewOfALinearPipeline_ReadsItsColoursDecoded_AndTheViewBes
 	}
 }
 
+// #2042: "color" of a sampler decides how a linear view reads its texture, the sky's cubemap too.
+BOOST_AUTO_TEST_CASE(TheColorOfASampler_ReachesTheBindingsOfALinearView)
+{
+	for (const bool data : { false, true }) {
+		BOOST_TEST_CONTEXT((data ? "declared as data" : "declared as nothing")) {
+			pipeline_call_fixture fx;
+			auto& rs = fx.storage.require<res::resource_system>();
+			const auto store = [&](std::string_view file, const std::string& text) {
+				BOOST_REQUIRE(rs.store(res::tag::make(file), test_util::to_bytes(text)));
+			};
+			const std::string color = data ? R"(,"color":false)" : "";
+			store("pipelines/__linear_sky__.pipeline.desc", R"({"__type":"pipeline_desc","__version":1,"color":"linear",
+				"targets":{"lit":{"format":"RGBA16F","size":"view"}},"passes":[
+				{"__type":"pass_desc","__version":1,"name":"lit","primitive":"draw","filter":{"queue":"opaque"},"shader":{"source":"material"},
+					"targets":{"color":[{"name":"lit","load":"clear"}]}},
+				{"__type":"pass_desc","__version":1,"name":"sky","primitive":"draw","filter":{"queue":"sky"},"shader":{"source":"material"},
+					"targets":{"color":[{"name":"lit","load":"load"}]}}]})");
+			store("shaders/__data__.shader.desc", R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert",
+				"fragment":"res://shaders/scene.frag","samplers":[{"slot":0,"name":"map")" + color + "}]}");
+			store("shaders/__data_sky__.shader.desc", R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/sky.vert",
+				"fragment":"res://shaders/sky.frag","samplers":[{"slot":0,"name":"sky","type":"cube")" + color + "}]}");
+			store("materials/__data_sky__.desc", R"({"__type":"material_desc","__version":3,"shader":"res://shaders/__data_sky__.shader.desc",
+				"samplers":["res://skybox/sky_texture_cubemap.desc"]})");
+			auto& world = fx.add_world("sky");
+			fx.add_camera(world, 0, k_vp);
+			auto& reg = world.state();
+			reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).pipeline = res::tag::make("pipelines/__linear_sky__.pipeline.desc");
+			fx.add_mesh(world, "box", k_box_geom, k_box_vertices, k_box_indices,
+				fx.make_material("data", scn::pass_queue::OPAQUE, "shaders/__data__.shader.desc"), { 0.f, 0.f, -6.f });
+			reg.get<scn::material_desc_component>(fx.add_skybox(world)).mlt_desc = rs.require<scn::material_desc>(res::tag::make("materials/__data_sky__.desc"));
+			for (int i = 0; i < 12; ++i) {
+				test_util::pump(fx.tasks);
+				BOOST_REQUIRE_EQUAL(fx.run_frames(1), 1);
+			}
+			drv::null::driver& driver = fx.call_recorder().inner();
+			driver.record_bindings(true);
+			BOOST_REQUIRE_EQUAL(pass_named(fx.capture_frame(), "sky").draws.size(), 1u);
+
+			const drv::bind_group_desc* sky = nullptr;
+			const drv::bind_group_desc* box = nullptr;
+			for (const auto& bind : driver.bind_log()) {
+				if (bind.frame != driver.bind_log().back().frame) continue;
+				if (bind.set == drv::pass_set) sky = driver.group_info(bind.group);
+				if (bind.set == drv::material_set) box = driver.group_info(bind.group);
+			}
+			BOOST_REQUIRE(sky);
+			BOOST_REQUIRE(box);
+			BOOST_TEST(sky->entries[0].decode_srgb == !data);
+			BOOST_TEST(box->entries[1].decode_srgb == !data);
+			BOOST_TEST(box->entries[2].decode_srgb);
+		}
+	}
+}
+
 // #1676: an edit of the shader's parameters reaches the object's own value through the material cache and the timeline
 // binding: the object draws it in every frame, in the block its material is drawn with then.
 BOOST_AUTO_TEST_CASE(AnEditOfTheShadersParameters_KeepsTheObjectsOwnValueDrawn)

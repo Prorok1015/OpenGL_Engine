@@ -1253,6 +1253,7 @@ BOOST_AUTO_TEST_CASE(AMaterialWithoutAShaderThatAModuleDraws_IsReportedWhenLeftO
 	cache.set_pass_modes({ { "shadow", std::nullopt } });
 	cache.begin_frame(&module_compiler);
 	const auto id = cache.acquire(desc, false, false);
+	BOOST_TEST(!cache.get(id).knows_colors);
 	BOOST_REQUIRE(!cache.pass_mode_variant(id, 0, true).is_valid());
 	cache.report_left_out(id, 0);
 	cache.report_left_out(id, 0);

@@ -10,7 +10,9 @@ namespace rnd
 	// Past 1 the curve goes on: a light of 1.6 is about 2.9. Below 0 is 0.
 	inline glm::vec3 linear_of(const glm::vec3& color)
 	{
-		return glm::convertSRGBToLinear(glm::max(color, glm::vec3{ 0.f }));
+		const glm::vec3 linear = glm::convertSRGBToLinear(glm::max(color, glm::vec3{ 0.f }));
+		// The power gives 0.99999988 for 1.
+		return glm::mix(linear, glm::vec3{ 1.f }, glm::equal(color, glm::vec3{ 1.f }));
 	}
 
 	// The alpha is no colour.

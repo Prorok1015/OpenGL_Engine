@@ -281,6 +281,7 @@ BOOST_AUTO_TEST_CASE(TheColorsOfABlock_AreDecoded_AndOfAnObjectOnlyThoseItSet)
 	};
 	decode_object_colors(block, 0b011u, values);
 	BOOST_TEST(is_decoded(values[0]));
+	BOOST_TEST(values[0].z == 1.0f);
 	BOOST_TEST((values[1] == half));
 	BOOST_TEST((values[2] == half));
 

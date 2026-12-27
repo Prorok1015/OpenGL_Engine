@@ -297,14 +297,7 @@ std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
 	out->opaque = variants.intern(cfg.cdata, pass_define_opaque);
 	out->runtime = std::move(cfg.rdata);
 	out->color_slots = color_slots_of(shader.desc.get());
-	// Where the colours lie in the bytes of a module's compiler is not known unless its shader declares them.
-	if (!out->params_block->empty() && (!cfg.cdata.material.empty() || compiler.params_kind() == material_params_kind::phong)) {
-		out->linear_params = out->runtime.material_params;
-		decode_block_colors(*out->params_block, out->linear_params);
-		if (out->linear_params == out->runtime.material_params) {
-			out->linear_params.clear();
-		}
-	}
+	out->knows_colors = !cfg.cdata.material.empty() || compiler.params_kind() == material_params_kind::phong;
 
 	// A failed shader is final: rebuilding would only log the same error every frame.
 	if (mat->shader.is_valid() && !shader.desc && !shader.failed) {

@@ -29,7 +29,10 @@ rnd::object_data object_of(const rnd::render_context &context, const rnd::render
       object.params[i] = params->values[i];
     }
     if (packet.linear_color && params->mask != 0 && dc.material.is_valid()) {
-      rnd::decode_object_colors(*context.material(dc.material).params_block, params->mask, object.params);
+      const rnd::compiled_material &material = context.material(dc.material);
+      if (material.knows_colors) {
+        rnd::decode_object_colors(*material.params_block, params->mask, object.params);
+      }
     }
   }
   const rnd::per_draw_params *own = packet.per_draw_of(dc);

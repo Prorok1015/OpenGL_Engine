@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstring>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -106,12 +107,29 @@ std::size_t rnd::material_groups::content_hash::operator()(const content_key& ke
 	return static_cast<std::size_t>(h);
 }
 
+const std::vector<std::byte>& rnd::material_groups::linear_params_of(const compiled_material& material)
+{
+	const auto& bytes = material.runtime.material_params;
+	if (!material.knows_colors) {
+		if (!std::exchange(m_told_unknown_colors, true)) {
+			egLOG_WARN("render/material", "a module's compiler makes materials whose shader declares no \"parameters\": a linear pipeline "
+				"does not know which of them are colours and reads them all as they are");
+		}
+		return bytes;
+	}
+	if (material.linear_params.empty() && !bytes.empty()) {
+		material.linear_params = bytes;
+		decode_block_colors(*material.params_block, material.linear_params);
+	}
+	return material.linear_params;
+}
+
 void rnd::material_groups::make_key(const compiled_material& material, const draw_texture* sampler0, texture_set& textures)
 {
 	// The block is the size the shader declares; a compiler that gives no bytes gets the phong defaults. A block is never
 	// empty and its size a multiple of 16, as std140 and the driver ask.
 	content_key& key = m_key;
-	const auto& bytes = m_linear && !material.linear_params.empty() ? material.linear_params : material.runtime.material_params;
+	const auto& bytes = m_linear ? linear_params_of(material) : material.runtime.material_params;
 	key.decoded_slots = m_linear ? material.color_slots : 0u;
 	if (bytes.empty()) {
 		const material_params defaults;

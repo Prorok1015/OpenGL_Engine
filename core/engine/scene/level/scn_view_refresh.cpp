@@ -12,6 +12,7 @@
 #include <snk/render/rnd_material_instance_cache.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_view_content.h>
+#include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/texture/rnd_render_targets.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 
@@ -48,6 +49,10 @@ namespace
 			mix(texture.index);
 			mix(textures.generation_of(texture));
 		}
+		// What a linear view decodes; an edit of the shader's desc may change that alone.
+		mix(material.color_slots);
+		mix(material.knows_colors);
+		for (const rnd::material_block_member& member : material.params_block->members) mix(member.color);
 		return hash;
 	}
 

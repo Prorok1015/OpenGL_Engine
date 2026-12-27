@@ -105,6 +105,7 @@ namespace rnd
 		using texture_set = std::array<driver::texture_handle, bindings::material_texture_count>;
 		// The textures the group binds (placeholders for the missing ones); the key they and the params make goes to m_key.
 		void make_key(const compiled_material& material, const draw_texture* sampler0, texture_set& textures);
+		const std::vector<std::byte>& linear_params_of(const compiled_material& material);
 		void destroy(entry& e);
 
 		driver::driver_interface& m_drv;
@@ -117,6 +118,7 @@ namespace rnd
 		// Reused by every bind: a key of its own would take the heap once per draw.
 		content_key m_key;
 		bool m_linear = false;
+		bool m_told_unknown_colors = false;
 		std::uint64_t m_frame = 0;
 		std::size_t m_groups_created = 0;
 	};

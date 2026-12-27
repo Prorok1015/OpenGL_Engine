@@ -497,7 +497,7 @@ namespace desc
 	inline constexpr auto field_attrs<rnd::pass_color_target_desc> = attrs(
 		f("name").tooltip("Target name: view.color or a declared pipeline target"),
 		f("load").tooltip("Attachment load op: load, clear or camera"),
-		f("clear_value").color().tooltip("RGBA clear value when load is clear"));
+		f("clear_value").color().tooltip("RGBA clear value when load is clear, as the screen has it. A linear pipeline decodes it, but for view.color"));
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_depth_target_desc> = attrs(

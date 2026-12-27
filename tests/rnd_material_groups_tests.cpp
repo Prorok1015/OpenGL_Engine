@@ -5,6 +5,7 @@
 #include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/texture/rnd_texture_id.h>
 #include <snk/driver/rnd_texture_owner.h>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -263,16 +264,20 @@ BOOST_AUTO_TEST_CASE(TheGroupHoldsTheParamsAndTheTexturesOfTheMaterial)
 BOOST_AUTO_TEST_CASE(ALinearView_BindsAGroupOfItsOwn_WithTheColoursDecoded)
 {
 	const auto m = material(params_of(12.f, glm::vec4{ 0.5f }));
-	m->linear_params = m->runtime.material_params;
-	m->linear_params[0] = std::byte{ 7 };
 	m->color_slots = 0b011u;
 	const bind_group_handle display = bind(*m);
+	BOOST_TEST(m->linear_params.empty());
 	groups.set_linear(true);
 	const bind_group_handle linear = bind(*m);
 	BOOST_TEST((bind(*m) == linear));
 	groups.set_linear(false);
 	BOOST_TEST((bind(*m) == display));
 	BOOST_TEST((linear != display));
+	BOOST_REQUIRE(m->linear_params.size() == sizeof(rnd::material_params));
+	rnd::material_params decoded;
+	std::memcpy(&decoded, m->linear_params.data(), sizeof(decoded));
+	BOOST_TEST(std::abs(decoded.diffuse_color.x - 0.21404f) < 1e-4f);
+	BOOST_TEST(decoded.shininess == 12.f);
 
 	const auto check = [&](bind_group_handle group, const std::vector<std::byte>& params, bool decoded) {
 		const auto* info = driver.group_info(group);
@@ -287,6 +292,18 @@ BOOST_AUTO_TEST_CASE(ALinearView_BindsAGroupOfItsOwn_WithTheColoursDecoded)
 	};
 	BOOST_TEST_CONTEXT("display") { check(display, m->runtime.material_params, false); }
 	BOOST_TEST_CONTEXT("linear") { check(linear, m->linear_params, true); }
+}
+
+BOOST_AUTO_TEST_CASE(ALinearView_ReadsTheParamsOfAnUnknownLayoutAsTheyAre)
+{
+	const auto m = material(params_of(12.f, glm::vec4{ 0.5f }));
+	m->knows_colors = false;
+	groups.set_linear(true);
+	const auto* info = driver.group_info(bind(*m));
+	BOOST_REQUIRE(info);
+	const auto* bytes = driver.buffer_bytes(info->entries[0].buffer);
+	BOOST_REQUIRE(bytes);
+	BOOST_TEST((*bytes == m->runtime.material_params));
 }
 
 BOOST_AUTO_TEST_CASE(AMaterialWithoutMapsGetsPlaceholdersForAllThree)

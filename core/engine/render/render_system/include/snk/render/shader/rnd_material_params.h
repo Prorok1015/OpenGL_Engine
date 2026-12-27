@@ -118,10 +118,13 @@ namespace rnd
 		std::string name;
 		param_type type = param_type::f32;
 		std::uint32_t offset = 0;
-		// Declared as a "color". Not part of material_layout_key: it moves nothing.
+		// Declared as a "color". No part of material_layout_key or of the comparison: the GLSL is the same without it.
 		bool color = false;
 
-		bool operator==(const material_block_member&) const = default;
+		bool operator==(const material_block_member& other) const noexcept
+		{
+			return name == other.name && type == other.type && offset == other.offset;
+		}
 	};
 
 	// The MaterialParams block of a program: what the preprocessor writes for #include "snk_material_params.glsl" and what
