@@ -59,7 +59,7 @@ struct unreadable_error final : std::exception {
 	bool hangs;
 };
 
-ds::task_system* s_tasks = nullptr;
+gs::module_context* s_context = nullptr;
 
 void crash(const std::string& how)
 {
@@ -76,7 +76,7 @@ void crash(const std::string& how)
 			throw_crash_test();
 		}).join();
 	} else if (how == "throw_pool") {
-		s_tasks->run(ds::lane::compute, { .name = "crash" }, [](ds::task_context&) { throw_past_a_boundary(); });
+		s_context->run(ds::lane::compute, { .name = "crash" }, [](ds::task_context&) { throw_past_a_boundary(); });
 	} else if (how == "break_report" || how == "hang_report") {
 		std::thread([hangs = how == "hang_report"] { throw unreadable_error(hangs); }).join();
 	}
@@ -118,7 +118,7 @@ public:
 protected:
 	void register_content(scn::scene_layer& layer, ds::app_data_storage& data) override
 	{
-		s_tasks = &data.require<ds::task_system>();
+		s_context = &data.require<gs::module_context>();
 		if (cfg_refuse) {
 			throw std::runtime_error("static_game refuses to register, as asked");
 		}
