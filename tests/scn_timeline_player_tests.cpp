@@ -1347,7 +1347,7 @@ BOOST_AUTO_TEST_CASE(ATweenOfAParameterItsMaterialDoesNotDrawWith_Starts_WithAWa
 	const scn::tween_id id = scn::tween(reg, card, "material", "/uniforms/alpha_cutoff", 0.5f, 1.0f, scn::tween_ease::linear, {}, &error);
 	BOOST_REQUIRE_MESSAGE(id, error);
 	step(0.5f);
-	BOOST_TEST(reg.get<scn::material_params_override>(card).values[3].x == 0.25f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(reg.get<scn::material_params_override>(card).values[2].y == 0.25f, boost::test_tools::tolerance(1e-5f));
 }
 
 BOOST_AUTO_TEST_CASE(ATweensWarning_IsAProblemWhileItLives_AndGoesAtItsEnd)

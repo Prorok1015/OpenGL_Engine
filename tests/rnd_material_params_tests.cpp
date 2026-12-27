@@ -187,8 +187,67 @@ BOOST_AUTO_TEST_CASE(TheBlockIsAMacroPerMemberAndOneLineOfGlsl)
 {
 	const material_block block = layout_material_block({ { "albedo", param_type::vec4, 0 }, { "glow", param_type::f32, 0 } });
 	BOOST_TEST(material_block_glsl(block) == "#define SNK_PARAM_albedo 1\n#define SNK_PARAM_glow 1\n"
-		"SNK_UBO(2, 0) uniform MaterialParams { vec4 albedo; float glow; };\n");
+		"SNK_UBO(2, 0) uniform MaterialParams { vec4 albedo; float glow; };\n" + material_readers_glsl(block));
 	BOOST_TEST(material_block_glsl(material_block{}).empty());
+	BOOST_TEST(material_readers_glsl(material_block{}).empty());
+}
+
+// #1676: the object's block mirrors the material's: a member at offset 16 * i + 4 * c is component c of objParams[i].
+BOOST_AUTO_TEST_CASE(TheReadersTakeTheObjectsValue_FromTheMembersOwnOffset)
+{
+	const material_block block = layout_material_block({ { "shift", param_type::vec3, 0 }, { "glow", param_type::f32, 0 },
+		{ "heat", param_type::f32, 0 }, { "scale", param_type::vec2, 0 } });
+	BOOST_TEST(material_readers_glsl(block) ==
+		"#ifdef SNK_OBJECT_DATA\n"
+		"bool own_param_shift() { return (paramMask & 1u) != 0u; }\nvec3 param_shift() { return own_param_shift() ? objParams[0].xyz : shift; }\n"
+		"bool own_param_glow() { return (paramMask & 2u) != 0u; }\nfloat param_glow() { return own_param_glow() ? objParams[0].w : glow; }\n"
+		"bool own_param_heat() { return (paramMask & 4u) != 0u; }\nfloat param_heat() { return own_param_heat() ? objParams[1].x : heat; }\n"
+		"bool own_param_scale() { return (paramMask & 8u) != 0u; }\nvec2 param_scale() { return own_param_scale() ? objParams[1].zw : scale; }\n"
+		"#else\n"
+		"bool own_param_shift() { return false; }\nvec3 param_shift() { return shift; }\n"
+		"bool own_param_glow() { return false; }\nfloat param_glow() { return glow; }\n"
+		"bool own_param_heat() { return false; }\nfloat param_heat() { return heat; }\n"
+		"bool own_param_scale() { return false; }\nvec2 param_scale() { return scale; }\n"
+		"#endif\n");
+}
+
+BOOST_AUTO_TEST_CASE(AMemberPastTheObjectsBytes_IsTheMaterialsAlone)
+{
+	std::vector<material_block_member> members(object_param_vectors, { "v", param_type::vec4, 0 });
+	for (std::size_t i = 0; i < members.size(); ++i) members[i].name += std::to_string(i);
+	members.push_back({ "last", param_type::f32, 0 });
+	const material_block block = layout_material_block(std::move(members));
+	BOOST_TEST(object_param_place_of(block, "v6").has_value());
+	BOOST_TEST(object_param_place_of(block, "v6")->offset + object_param_place_of(block, "v6")->size == object_param_bytes);
+	BOOST_TEST(!object_param_place_of(block, "last").has_value());
+	BOOST_TEST(!object_param_place_of(block, "none").has_value());
+	BOOST_TEST(material_readers_glsl(block).find("? objParams[7]") == std::string::npos);
+	BOOST_TEST(material_readers_glsl(block).find("float param_last() { return last; }\n#else") != std::string::npos);
+}
+
+// Every float of the object's bytes has a bit of the 32.
+BOOST_AUTO_TEST_CASE(AsManyFloatsAsFit_HaveABitEach)
+{
+	std::vector<material_block_member> members;
+	for (std::uint32_t i = 0; i < object_param_bytes / 4; ++i) members.push_back({ "f" + std::to_string(i), param_type::f32, 0 });
+	const material_block block = layout_material_block(std::move(members));
+	const auto last = object_param_place_of(block, block.members.back().name);
+	BOOST_REQUIRE(last.has_value());
+	BOOST_TEST(last->bit == 27u);
+}
+
+// The key is a fixed rule over names, types and offsets: a module and the engine compare it.
+BOOST_AUTO_TEST_CASE(TheLayoutKey_TellsNamesApart_WhereSizesAndOffsetsAgree)
+{
+	const material_block glow = layout_material_block({ { "glow", param_type::f32, 0 }, { "tone", param_type::vec4, 0 } });
+	const material_block heat = layout_material_block({ { "heat", param_type::f32, 0 }, { "tone", param_type::vec4, 0 } });
+	BOOST_TEST(glow.size == heat.size);
+	BOOST_TEST(glow.members[1].offset == heat.members[1].offset);
+	BOOST_TEST(glow.layout != heat.layout);
+	BOOST_TEST(glow.layout == layout_material_block({ { "glow", param_type::f32, 0 }, { "tone", param_type::vec4, 0 } }).layout);
+	BOOST_TEST(material_layout_key({}) == 0xcbf29ce484222325ull);
+	const material_block_member one[] = { { "a", param_type::f32, 0 } };
+	BOOST_TEST(material_layout_key(one) == 0x5c880fd49f2df32cull);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

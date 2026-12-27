@@ -81,15 +81,22 @@ namespace
 		} else if (material->shader.is_valid() && !material->shader.get()) {
 			refused = "the shader of the material is not loaded";
 		}
-		for (const char* name : { "albedo", "emissive", "shininess", "alpha_cutoff" }) {
-			const std::string path = std::string("/uniforms/") + name;
-			const std::optional<scn::material_param_slot> param = scn::material_param_of(path);
-			if (!param) continue;
-			const std::array<float, 4> held = scn::timeline_material_now(reg, entity, static_cast<std::uint8_t>(param->slot));
-			json::value value = param->type == scn::timeline_value_type::color
-				? json::value(numbers({ held[0], held[1], held[2], held[3] }))
-				: desc::float_json_number(held[0]);
-			out.push_back({ "material", path, std::string("Material ") + name, param->type, std::move(value), refused });
+		std::vector<scn::timeline_material_param> params = scn::timeline_material_params(reg, entity);
+		if (params.empty()) {
+			// Not loaded yet: phong's, so the menu says why it offers none of them.
+			using scn::timeline_value_type;
+			params = { { "albedo", timeline_value_type::color }, { "emissive", timeline_value_type::color },
+				{ "shininess", timeline_value_type::float_ }, { "alpha_cutoff", timeline_value_type::float_ } };
+		}
+		for (const scn::timeline_material_param& param : params) {
+			const std::array<float, 4> held = scn::timeline_material_now(reg, entity, param.name);
+			json::value value = desc::float_json_number(held[0]);
+			if (const std::size_t count = scn::stride_of(param.type); count > 1) {
+				json::array items;
+				for (std::size_t i = 0; i < count; ++i) items.push_back(desc::float_json_number(held[i]));
+				value = std::move(items);
+			}
+			out.push_back({ "material", "/uniforms/" + param.name, "Material " + param.name, param.type, std::move(value), refused });
 		}
 	}
 

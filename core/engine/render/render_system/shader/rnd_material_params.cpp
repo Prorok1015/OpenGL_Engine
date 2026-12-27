@@ -91,7 +91,45 @@ rnd::material_block rnd::layout_material_block(std::vector<material_block_member
 	}
 	block.members = std::move(members);
 	block.size = block.members.empty() ? 0 : align_up(end, 16);
+	block.layout = material_layout_key(block.members);
 	return block;
+}
+
+std::uint64_t rnd::material_layout_key(std::span<const material_block_member> members) noexcept
+{
+	std::uint64_t key = 0xcbf29ce484222325ull;
+	const auto add = [&key](std::uint8_t byte) {
+		key ^= byte;
+		key *= 0x100000001b3ull;
+	};
+	for (const material_block_member& member : members) {
+		for (const char c : member.name) {
+			add(static_cast<std::uint8_t>(c));
+		}
+		add(0);
+		add(static_cast<std::uint8_t>(member.type));
+		for (std::uint32_t shift = 0; shift < 32; shift += 8) {
+			add(static_cast<std::uint8_t>(member.offset >> shift));
+		}
+	}
+	return key;
+}
+
+std::optional<rnd::object_param_place> rnd::object_param_place_of(const material_block& block, std::string_view name) noexcept
+{
+	for (std::size_t i = 0; i < block.members.size(); ++i) {
+		const material_block_member& member = block.members[i];
+		if (member.name != name) {
+			continue;
+		}
+		const std::uint32_t size = param_size(member.type);
+		if (member.offset + size > object_param_bytes) {
+			return std::nullopt;
+		}
+		// At most 28 floats lie in those bytes, so the index is a bit of the mask.
+		return object_param_place{ member.offset, size, static_cast<std::uint32_t>(i) };
+	}
+	return std::nullopt;
 }
 
 rnd::material_block rnd::phong_material_block()
@@ -118,7 +156,33 @@ std::string rnd::material_block_glsl(const material_block& block)
 		text += std::format(" {} {};", param_type_name(member.type), member.name);
 	}
 	text += " };\n";
+	text += material_readers_glsl(block);
 	return text;
+}
+
+std::string rnd::material_readers_glsl(const material_block& block)
+{
+	if (block.empty()) {
+		return {};
+	}
+	std::string with_object;
+	std::string without;
+	for (const material_block_member& member : block.members) {
+		const std::string_view type = param_type_name(member.type);
+		const std::string plain = std::format("bool {1}{0}() {{ return false; }}\n{3} {2}{0}() {{ return {0}; }}\n", member.name,
+			own_param_reader_prefix, param_reader_prefix, type);
+		without += plain;
+		const std::optional<object_param_place> place = object_param_place_of(block, member.name);
+		if (!place) {
+			with_object += plain;
+			continue;
+		}
+		constexpr std::string_view components = "xyzw";
+		with_object += std::format("bool {1}{0}() {{ return (paramMask & {4}u) != 0u; }}\n{3} {2}{0}() {{ return {1}{0}() ? objParams[{5}].{6} : {0}; }}\n",
+			member.name, own_param_reader_prefix, param_reader_prefix, type, 1u << place->bit, place->offset / 16,
+			components.substr(place->offset % 16 / 4, place->size / 4));
+	}
+	return "#ifdef SNK_OBJECT_DATA\n" + with_object + "#else\n" + without + "#endif\n";
 }
 
 std::vector<rnd::param_decl> rnd::param_decls_of(const material_block& block)

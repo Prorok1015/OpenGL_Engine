@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -126,6 +127,8 @@ namespace rnd
 	{
 		std::vector<material_block_member> members;
 		std::uint32_t size = 0;
+		// material_layout_key of the members: whose values an object's own bytes are (scn::material_params_override).
+		std::uint64_t layout = 0;
 		// The .shader.desc that declared it, for its warnings; not part of the block: two descs that declare the same
 		// parameters over the same stages share one program, whose warnings name the first.
 		res::tag declared_in;
@@ -142,15 +145,44 @@ namespace rnd
 	// are ignored.
 	SNK_API material_block layout_material_block(std::vector<material_block_member> members);
 
+	// The members' names, types and offsets as 64-bit FNV-1a: a fixed rule and no std::hash, since a module and the engine
+	// compare the results.
+	SNK_API std::uint64_t material_layout_key(std::span<const material_block_member> members) noexcept;
+
+	// How much of the block one object may set for itself (#1676): the first vec4s of it, at the same offsets, in
+	// object_data::params. A member past them is the material's alone.
+	inline constexpr std::uint32_t object_param_vectors = 7;
+	inline constexpr std::uint32_t object_param_bytes = object_param_vectors * 16;
+
+	// Where an object's own value of a member lies in object_data::params, and its bit of object_data::param_mask.
+	struct object_param_place
+	{
+		std::uint32_t offset = 0;
+		std::uint32_t size = 0;
+		std::uint32_t bit = 0;
+	};
+
+	// nullopt: the block has no such member, or it lies past object_param_bytes.
+	SNK_API std::optional<object_param_place> object_param_place_of(const material_block& block, std::string_view name) noexcept;
+
 	// The phong block (phong_params): what #include "snk_material_params.glsl" gives a program that declares no parameters,
 	// and how the material compiler packs it, until #1507.
 	SNK_API material_block phong_material_block();
 
 	// The block as GLSL: a `#define SNK_PARAM_<name> 1` line per member, so a shared library can stand in for a member the
-	// block lacks (#ifndef), then `SNK_UBO(2, 0) uniform MaterialParams { vec4 albedo; ... };` on one line. The include is
+	// block lacks (#ifndef), then `SNK_UBO(2, 0) uniform MaterialParams { vec4 albedo; ... };` on one line, then material_readers_glsl. The include is
 	// numbered as a file of its own, so the lines after it keep their numbers. Empty for an empty block: GLSL has no empty
 	// uniform block.
 	SNK_API std::string material_block_glsl(const material_block& block);
+
+	// The functions a shader reads the members with, two lines a member: `bool own_param_<name>()`, whether the object sets
+	// it, and `<type> param_<name>()`, the object's value, else the material's. Without ObjectData in front of the include
+	// (SNK_OBJECT_DATA of snk_common.glsl), and for a member an object cannot set, the material's. Part of
+	// material_block_glsl.
+	SNK_API std::string material_readers_glsl(const material_block& block);
+
+	inline constexpr std::string_view param_reader_prefix = "param_";
+	inline constexpr std::string_view own_param_reader_prefix = "own_param_";
 
 	// The macro material_block_glsl defines for a member: SNK_PARAM_<name>.
 	inline constexpr std::string_view material_param_macro_prefix = "SNK_PARAM_";

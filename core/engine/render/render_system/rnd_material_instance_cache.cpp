@@ -6,6 +6,7 @@
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
 #include <snk/render/shader/rnd_shader_includes.h>
+#include <snk/render/shader/rnd_shader_object_params.h>
 #include <snk/resource/resources/res_resource_text.h>
 #include <snk/common/logger/engine_log.h>
 
@@ -218,6 +219,9 @@ void rnd::material_instance_cache::compile(slot& s, const std::shared_ptr<materi
 	resolve_pass_modes(static_cast<std::uint32_t>(&s - m_slots.data()));
 	// Without its shader the block is not known yet: the values are checked once it has loaded.
 	if (shader.desc) {
+		if (m_object_params && s.shader.get_tag().is_valid()) {
+			m_object_params->remember_block(s.shader.get_tag(), m_variants.resolve(s.material->base).material);
+		}
 		set_param_problems(desc->get_tag(), s.material_tag, material_param_problems(*desc, m_variants.resolve(s.material->base).material));
 	}
 	if (shader.failed) {
@@ -250,6 +254,11 @@ void rnd::material_instance_cache::check_transparent_path(const slot& s, const m
 	egLOG_WARN("render/material", "'{}': {}", s.material_tag, message);
 	m_problems.push_back(shader_problem{ s.shader.get_tag(), 0, 0, std::string(k_no_transparent_path_code), message, s.material_tag });
 	++m_problems_generation;
+}
+
+void rnd::material_instance_cache::set_object_params(shader_object_params* params) noexcept
+{
+	m_object_params = params;
 }
 
 void rnd::material_instance_cache::set_pass_modes(std::vector<shader_pass_mode> modes)

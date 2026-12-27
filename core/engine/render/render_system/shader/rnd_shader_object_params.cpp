@@ -4,21 +4,33 @@
 #include <snk/render/shader/rnd_shader_bindings.h>
 
 #include <algorithm>
-#include <array>
 #include <format>
+#include <functional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace
 {
-	constexpr std::array<std::string_view, 4> k_readers{ "matDiffuse", "matEmissive", "matShininess", "matAlphaCutoff" };
-	constexpr std::uint8_t k_all_read = 0x0f;
 	constexpr std::string_view k_diffuse_map_define = "USE_TXM_AS_DIFFUSE";
 
 	bool starts_identifier(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'; }
 	bool in_identifier(char c) { return starts_identifier(c) || (c >= '0' && c <= '9'); }
 	bool blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+
+	// The source without the engine's own readers: they use the object's block for the shader, which may call none of them.
+	std::string without_readers(std::string_view source, std::string_view readers)
+	{
+		std::string code{ source };
+		if (readers.empty()) {
+			return code;
+		}
+		for (std::size_t at = code.find(readers); at != std::string::npos; at = code.find(readers, at)) {
+			code.erase(at, readers.size());
+		}
+		return code;
+	}
 
 	// The source without comments, its continued lines joined.
 	std::string plain_code(std::string_view source)
@@ -140,7 +152,7 @@ namespace
 		return false;
 	}
 
-	// A #define with parameters or ## may build a reader's name: it counts as reading all four.
+	// A #define with parameters or ## may build a reader's name: it counts as reading every parameter.
 	bool has_opaque_macro(std::string_view code)
 	{
 		for (std::size_t line = 0; line < code.size();) {
@@ -167,26 +179,42 @@ namespace
 	}
 }
 
-std::uint8_t rnd::object_params_read(std::string_view fragment_source)
+bool rnd::object_param_reads::reads(std::string_view name) const
 {
-	const std::string code = plain_code(fragment_source);
+	return all || std::ranges::binary_search(names, name, std::less<>{});
+}
+
+void rnd::object_param_reads::add(const object_param_reads& other)
+{
+	all = all || other.all;
+	names.insert(names.end(), other.names.begin(), other.names.end());
+	std::ranges::sort(names);
+	names.erase(std::ranges::unique(names).begin(), names.end());
+}
+
+rnd::object_param_reads rnd::object_params_read(std::string_view fragment_source, std::string_view readers)
+{
+	const std::string code = plain_code(without_readers(fragment_source, readers));
+	object_param_reads found;
 	if (uses_block(code) || has_opaque_macro(code)) {
-		return k_all_read;
+		found.all = true;
+		return found;
 	}
-	std::uint8_t mask = 0;
 	for_each_identifier(code, [&](std::string_view word, std::string_view, std::size_t) {
-		for (std::size_t slot = 0; slot < k_readers.size(); ++slot) {
-			if (word == k_readers[slot]) {
-				mask |= static_cast<std::uint8_t>(1u << slot);
+		for (const std::string_view prefix : { param_reader_prefix, own_param_reader_prefix }) {
+			if (word.starts_with(prefix)) {
+				found.names.emplace_back(word.substr(prefix.size()));
 			}
 		}
 	});
-	return mask;
+	std::ranges::sort(found.names);
+	found.names.erase(std::ranges::unique(found.names).begin(), found.names.end());
+	return found;
 }
 
-bool rnd::uses_object_params(std::string_view source)
+bool rnd::uses_object_params(std::string_view source, std::string_view readers)
 {
-	return uses_block(plain_code(source));
+	return uses_block(plain_code(without_readers(source, readers)));
 }
 
 std::uint8_t rnd::per_draw_use_of(std::string_view source)
@@ -202,10 +230,10 @@ std::uint8_t rnd::per_draw_use_of(std::string_view source)
 	return use;
 }
 
-void rnd::shader_object_params::remember(const res::tag& fragment, std::uint8_t mask, std::uint8_t per_draw)
+void rnd::shader_object_params::remember(const res::tag& fragment, object_param_reads params, std::uint8_t per_draw)
 {
 	std::lock_guard guard(m_lock);
-	const reads now{ mask, per_draw };
+	const reads now{ std::move(params), per_draw };
 	const auto [at, added] = m_by_fragment.try_emplace(fragment, now);
 	if (added || at->second != now) {
 		at->second = now;
@@ -221,10 +249,10 @@ void rnd::shader_object_params::forget(const res::tag& fragment)
 	}
 }
 
-std::optional<std::uint8_t> rnd::shader_object_params::of(const shader_desc& shader) const
+std::optional<rnd::object_param_reads> rnd::shader_object_params::of(const shader_desc& shader) const
 {
-	const std::optional<reads> found = reads_of(shader);
-	return found ? std::optional{ found->params } : std::nullopt;
+	std::optional<reads> found = reads_of(shader);
+	return found ? std::optional{ std::move(found->params) } : std::nullopt;
 }
 
 std::optional<std::uint8_t> rnd::shader_object_params::per_draw_of(const shader_desc& shader) const
@@ -240,7 +268,7 @@ std::optional<rnd::shader_object_params::reads> rnd::shader_object_params::reads
 	const auto add = [&](const res::tag& fragment) {
 		if (const auto found = m_by_fragment.find(fragment); found != m_by_fragment.end()) {
 			reads& sum = all ? *all : all.emplace();
-			sum.params |= found->second.params;
+			sum.params.add(found->second.params);
 			sum.per_draw |= found->second.per_draw;
 		}
 	};
@@ -249,6 +277,23 @@ std::optional<rnd::shader_object_params::reads> rnd::shader_object_params::reads
 		add(stages.fragment);
 	}
 	return all;
+}
+
+void rnd::shader_object_params::remember_block(const res::tag& desc, const material_block& block)
+{
+	std::lock_guard guard(m_lock);
+	const auto [at, added] = m_blocks.try_emplace(desc, block);
+	if (added || at->second != block) {
+		at->second = block;
+		++m_generation;
+	}
+}
+
+std::optional<rnd::material_block> rnd::shader_object_params::block_of(const res::tag& desc) const
+{
+	std::lock_guard guard(m_lock);
+	const auto found = m_blocks.find(desc);
+	return found != m_blocks.end() ? std::optional{ found->second } : std::nullopt;
 }
 
 std::uint64_t rnd::shader_object_params::generation() const noexcept

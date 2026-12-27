@@ -227,8 +227,9 @@ BOOST_AUTO_TEST_CASE(AnObjectsOwnMaterialParameters_TravelWithItsDraw_InTheSameM
 				continue;
 			}
 			scn::material_params_override own;
-			own.mask = 1u << rnd::object_param::emissive;
-			own.values[rnd::object_param::emissive] = glm::vec4{ 0.0f, 1.0f, 0.0f, 1.0f };
+			own.layout = rnd::phong_material_block().layout;
+			own.mask = 1u << 1;
+			own.values[1] = glm::vec4{ 0.0f, 1.0f, 0.0f, 1.0f };
 			reg.emplace_or_replace<scn::material_params_override>(ent, own);
 			glowing.insert(bytes_of(trans.world));
 			break;
@@ -244,8 +245,8 @@ BOOST_AUTO_TEST_CASE(AnObjectsOwnMaterialParameters_TravelWithItsDraw_InTheSameM
 				const rnd::object_params* params = packet.params_of(dc);
 				if (glowing.contains(bytes_of(dc.transform))) {
 					BOOST_REQUIRE(params);
-					BOOST_TEST(params->mask == (1u << rnd::object_param::emissive));
-					BOOST_TEST(params->values[rnd::object_param::emissive].y == 1.0f);
+					BOOST_TEST(params->mask == (1u << 1));
+					BOOST_TEST(params->values[1].y == 1.0f);
 					++own_draws;
 				} else {
 					BOOST_TEST(!params);
@@ -273,8 +274,9 @@ BOOST_AUTO_TEST_CASE(AMixMaterialsDraw_CarriesTheObjectsOwnParameters_InBothQueu
 			}
 			desc->queue = scn::pass_queue::MIX;
 			scn::material_params_override own;
-			own.mask = 1u << rnd::object_param::albedo;
-			own.values[rnd::object_param::albedo] = glm::vec4{ 1.0f, 1.0f, 1.0f, 0.5f };
+			own.layout = rnd::phong_material_block().layout;
+			own.mask = 1u << 0;
+			own.values[0] = glm::vec4{ 1.0f, 1.0f, 1.0f, 0.5f };
 			reg.emplace_or_replace<scn::material_params_override>(ent, own);
 			glowing.insert(bytes_of(trans.world));
 			break;
@@ -293,7 +295,7 @@ BOOST_AUTO_TEST_CASE(AMixMaterialsDraw_CarriesTheObjectsOwnParameters_InBothQueu
 					}
 					const rnd::object_params* params = packet.params_of(dc);
 					BOOST_REQUIRE(params);
-					BOOST_TEST(params->values[rnd::object_param::albedo].w == 0.5f);
+					BOOST_TEST(params->values[0].w == 0.5f);
 					++seen;
 				}
 			};

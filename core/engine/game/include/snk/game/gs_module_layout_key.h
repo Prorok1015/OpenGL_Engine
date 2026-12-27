@@ -294,10 +294,10 @@ namespace gs
 			scn::timeline_frame_output, scn::timeline_player_problem,
 			// A tween's value, id and ease are passed by value to and from scn::tween (#1472 PR 3b).
 			scn::tween_value, scn::tween_id, scn::tween_ease,
-			// material_param_of returns it by value; a draw's own material parameters and the ObjectData block they reach
+			// object_param_place_of returns it by value; a draw's own material parameters and the ObjectData block they reach
 			// the shaders in (#1473). A module's render pass walks a packet's draws by value: the packet, its draws and the
 			// element types of its lists are frozen by size. render_system::material_params hands out its state by reference.
-			scn::material_param_slot, rnd::object_params, rnd::object_data, rnd::material_params_state,
+			rnd::object_param_place, rnd::object_params, rnd::object_data, rnd::material_params_state,
 			rnd::render_packet_t, rnd::draw_call_t, rnd::camera_render_data_t, rnd::scene_lights_t,
 			rnd::scene_lights_t::directional_light_t, rnd::skybox_draw_t, rnd::debug_draw_data_t, rnd::debug_line_t, rnd::debug_glyph_t,
 			rnd::bone_palette_t,

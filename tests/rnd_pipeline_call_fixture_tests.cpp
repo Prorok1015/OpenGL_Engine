@@ -1111,7 +1111,9 @@ BOOST_AUTO_TEST_CASE(TwoCamerasOfOneWorld_ExtractTheLayersOfTheirOwnMasks)
 	mesh(6, "shapes/box.geom.desc");
 	const entt::entity on_layer_5 = mesh(12, "shapes/sphere.geom.desc");
 	reg.emplace<scn::spatial_layers>(on_layer_5, scn::spatial_layers{ scn::spatial_mask::from_raw(1u << 5) });
-	reg.emplace<scn::material_params_override>(on_layer_5).mask = 1u;
+	auto& own_params = reg.emplace<scn::material_params_override>(on_layer_5);
+	own_params.layout = rnd::phong_material_block().layout;
+	own_params.mask = 1u;
 	reg.emplace<scn::spatial_layers>(mesh(18, "shapes/box.geom.desc"), scn::spatial_layers{ scn::spatial_mask::from_raw(0u) });
 
 	std::size_t packets = 0;

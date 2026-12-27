@@ -76,6 +76,8 @@ namespace rnd
 		bool complete = true;
 		// Its shader declares culling "bounds".
 		bool culled_by_bounds = false;
+		// material_block::layout of its program: an object's own parameters of another layout are not drawn (#1676).
+		std::uint64_t params_layout = 0;
 		std::uint64_t texture_generation = 0;
 
 		bool is_current(const void* desc, bool is_skinned, std::uint64_t generation) const noexcept

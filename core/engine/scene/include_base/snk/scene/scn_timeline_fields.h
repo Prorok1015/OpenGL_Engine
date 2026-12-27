@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <snk/common/snk_api.h>
 #include <snk/desc/desc_schema_ops.h>
 #include <snk/scene/scn_timeline_desc.h>
@@ -47,9 +48,22 @@ namespace scn
 	// What a "transform" track of `channel` (scn::k_trs_*) reads off the node now: x, y, z, w of a rotation, else x, y, z.
 	SNK_API std::array<float, 4> timeline_channel_now(const entt::registry& reg, entt::entity entity, std::uint8_t channel);
 
-	// What the object draws the material parameter of `slot` (rnd::object_param) with now: what a "material" track of it
-	// starts from.
-	SNK_API std::array<float, 4> timeline_material_now(const entt::registry& reg, entt::entity entity, std::uint8_t slot);
+	// A parameter of the object's material a "material" track may write.
+	struct timeline_material_param
+	{
+		std::string name;
+		timeline_value_type type = timeline_value_type::float_;
+	};
+
+	// The parameters the shader of the object's material declares (phong's for one that declares none) and an object can set
+	// for itself, in the shader's order. Empty without a material, or while it or its shader is not loaded.
+	SNK_API std::vector<timeline_material_param> timeline_material_params(const entt::registry& reg, entt::entity entity);
+
+	// Why a "material" track of `path` and `type` can write no material, whatever its shader declares; empty when it can.
+	SNK_API std::string material_track_problem(std::string_view path, timeline_value_type type);
+
+	// What the object draws the material parameter `name` with now: what a "material" track of it starts from.
+	SNK_API std::array<float, 4> timeline_material_now(const entt::registry& reg, entt::entity entity, std::string_view name);
 
 	// What a number or bool track writes at its offset.
 	constexpr std::size_t timeline_field_bytes(timeline_value_type type) noexcept
