@@ -11,9 +11,12 @@
 #include <snk/resource/res_asset_meta.h>
 #include <snk/resource/res_desc_binary.h>
 #include <snk/resource/res_pretty_json.h>
+#include <snk/desc/desc_node_id.h>
 #include <boost/json.hpp>
 #include <algorithm>
 #include <cstddef>
+#include <fstream>
+#include <iterator>
 #include <cstring>
 #include <format>
 #include <map>
@@ -536,6 +539,42 @@ edt::edit_state worse(edt::edit_state a, edt::edit_state b)
 
 }
 
+namespace {
+
+// The node the import puts an animated root of the model in (#2107): the only child of the prefab's root, with the id
+// the importer makes of its name. Empty when `prefab` has none.
+std::string animated_root_of(const json::value& prefab)
+{
+	const json::object* root = prefab.if_object();
+	const json::value* children = root ? root->if_contains("children") : nullptr;
+	if (!children || !children->is_array() || children->as_array().size() != 1) return {};
+	const json::object* child = children->as_array().front().if_object();
+	const json::value* name = child ? child->if_contains("name") : nullptr;
+	const json::value* id = child ? child->if_contains("__id") : nullptr;
+	if (!name || !name->is_string() || !id || !id->is_string()) return {};
+	const std::string of_name = std::string(name->as_string()) + "/#animated";
+	return id->as_string() == desc::format_node_id(desc::derive_node_id(of_name)) ? std::string(name->as_string()) : std::string{};
+}
+
+std::string root_layout_note(const std::filesystem::path& file, const std::vector<std::byte>& planned)
+{
+	std::ifstream in(file, std::ios::binary);
+	const std::string before{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	boost::system::error_code ec;
+	const json::value was = json::parse(before, ec);
+	if (ec) return {};
+	const json::value now = json::parse(std::string_view(reinterpret_cast<const char*>(planned.data()), planned.size()), ec);
+	if (ec) return {};
+	const std::string had = animated_root_of(was);
+	const std::string has = animated_root_of(now);
+	if (had.empty() == has.empty()) return {};
+	return std::format("The model's root {} animated: its node '{}' is {} below the prefab's root. Overrides made in levels on "
+		"nodes inside the model (Problems lists them) and your copies of its clips will not find those nodes.",
+		has.empty() ? "is no longer" : "is now", has.empty() ? had : has, has.empty() ? "no longer" : "now");
+}
+
+}
+
 edt::reimport_scan edt::asset_exporter::scan_reimport(const std::unordered_map<res::tag, res::tag>& remap,
 	const std::filesystem::path& top, std::string_view target_folder, const std::optional<made_files>& made,
 	ds::task_context* ctx) const
@@ -589,6 +628,7 @@ edt::reimport_scan edt::asset_exporter::scan_reimport(const std::unordered_map<r
 			// A geometry pair is written by rnd::write_geometry_files: its bytes are not compared here.
 			if (const std::optional<std::vector<std::byte>> planned = planned_bytes(from, remap, why, ids)) {
 				check.same_as_new = sha256_hex(*planned) == sha256;
+				if (to.relative().ends_with(".prefab.desc")) out.note = root_layout_note(top / fs_paths::path_from_utf8(to.relative()), *planned);
 			}
 		}
 		if (!check.exists) check.state = edit_state::unchanged;

@@ -492,6 +492,35 @@ BOOST_AUTO_TEST_CASE(AnInstanceOfAModelWithAnAnimatedRoot_KeepsItsPlacementWhile
 	engine::render::unregister_render_descs(*descs);
 }
 
+// #2107: a model whose root becomes animated gets a node below the prefab's root; a re-import says so before it writes.
+BOOST_AUTO_TEST_CASE(AReimportThatMovesTheAnimatedRootBelow_SaysSo)
+{
+	engine::render::register_render_descs(*descs);
+	std::string still = k_animated_triangle;
+	const std::string_view root_channel = R"("target":{"node":0,)";
+	still.replace(still.find(root_channel), root_channel.size(), R"("target":{"node":2,)");
+	model = dir / "walker.gltf";
+	std::ofstream(model, std::ios::binary) << still;
+	std::vector<res::tag> written;
+	import_and_export(written);
+
+	edt::asset_exporter exporter(*rs, descs.get());
+	const auto note_of = [&](std::string_view text) {
+		std::ofstream(model, std::ios::binary) << text;
+		const edt::import_intermediate imported = import_model();
+		BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
+		edt::import_result result;
+		result.root_tag = imported.prefab_tag;
+		result.all_tags = imported.all_tags;
+		result.source_path = imported.source_path;
+		const auto remap = exporter.build_remap(result, "walker", folder);
+		return exporter.scan_reimport(remap, std::filesystem::path{ "res" }, folder, std::nullopt).note;
+	};
+	BOOST_TEST(note_of(still).empty());
+	BOOST_TEST(note_of(k_animated_triangle).find("'Parent' is now below") != std::string::npos);
+	engine::render::unregister_render_descs(*descs);
+}
+
 BOOST_AUTO_TEST_CASE(AReimportOverAnImportWithPaths_AsksAboutWhatWasChangedSince)
 {
 	engine::render::register_render_descs(*descs);

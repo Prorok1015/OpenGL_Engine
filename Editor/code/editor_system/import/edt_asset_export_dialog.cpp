@@ -483,6 +483,11 @@ void edt::asset_export_dialog::render_export_form()
 
 	const bool scanned = m_scan && !m_scanning;
 	const bool tick = scanned && m_scan->error.empty() && needs_overwrite_tick();
+	if (scanned && !m_scan->note.empty()) {
+		ImGui::PushStyleColor(ImGuiCol_Text, m_colors.warning);
+		ImGui::TextWrapped("%s", m_scan->note.c_str());
+		ImGui::PopStyleColor();
+	}
 	if (problem.empty()) {
 		ImGui::Text("%s", reimport || !m_top_existing.empty()
 			? "Files to be written ([overwrite] keeps its .resource and ID):" : "Files to be created:");
