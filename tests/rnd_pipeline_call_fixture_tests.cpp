@@ -16,13 +16,18 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_material_params_override.h>
+#include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_spatial.h>
+#include <snk/scene/scn_timeline_binding.h>
+#include <snk/scene/scn_timeline_desc.h>
 #include <memory>
 
 #include <algorithm>
 #include <atomic>
+#include <cstddef>
 #include <cstring>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1111,7 +1116,9 @@ BOOST_AUTO_TEST_CASE(TwoCamerasOfOneWorld_ExtractTheLayersOfTheirOwnMasks)
 	mesh(6, "shapes/box.geom.desc");
 	const entt::entity on_layer_5 = mesh(12, "shapes/sphere.geom.desc");
 	reg.emplace<scn::spatial_layers>(on_layer_5, scn::spatial_layers{ scn::spatial_mask::from_raw(1u << 5) });
-	reg.emplace<scn::material_params_override>(on_layer_5).mask = 1u;
+	auto& own_params = reg.emplace<scn::material_params_override>(on_layer_5);
+	own_params.block = rnd::shared_phong_block();
+	own_params.mask = 1u;
 	reg.emplace<scn::spatial_layers>(mesh(18, "shapes/box.geom.desc"), scn::spatial_layers{ scn::spatial_mask::from_raw(0u) });
 
 	std::size_t packets = 0;
@@ -1133,6 +1140,94 @@ BOOST_AUTO_TEST_CASE(TwoCamerasOfOneWorld_ExtractTheLayersOfTheirOwnMasks)
 	fx.capture_frame();
 	// Two cameras in each of the warm-up frames and the recorded one.
 	BOOST_TEST(packets == 6u);
+}
+
+// #1676: an edit of the shader's parameters reaches the object's own value through the material cache and the timeline
+// binding: the object draws it in every frame, in the block its material is drawn with then.
+BOOST_AUTO_TEST_CASE(AnEditOfTheShadersParameters_KeepsTheObjectsOwnValueDrawn)
+{
+	pipeline_call_fixture fx;
+	auto& rs = fx.storage.require<res::resource_system>();
+	BOOST_REQUIRE(rs.store(res::tag::make("shaders/__glow__.frag"), test_util::to_bytes(std::string{
+		"#version 450 core\n#include \"snk_common.glsl\"\n#include \"snk_material_params.glsl\"\n"
+		"out vec4 fragColor;\nvoid main() { fragColor = vec4(param_glow()); }\n" })));
+	const res::tag shader{ "memory://fixture_materials/live.shader.desc" };
+	const auto declare = [&](std::string_view parameters) {
+		BOOST_REQUIRE(rs.store_sync(shader, test_util::to_bytes(R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert",
+			"fragment":"res://shaders/__glow__.frag","parameters":)" + std::string(parameters) + "}")));
+	};
+	declare(R"([{"name":"glow","type":"float"}])");
+	const res::tag material{ "memory://fixture_materials/live.desc" };
+	{
+		scn::material_desc made;
+		made.shader = rs.require<rnd::shader_desc>(shader);
+		rs.pin_resource(material, std::move(made));
+	}
+	auto& world = fx.add_world("live");
+	auto& reg = world.state();
+	fx.add_camera(world, 0, k_vp);
+	const entt::entity box = fx.add_mesh(world, "box", k_box_geom, k_box_vertices, k_box_indices, rs.require<scn::material_desc>(material), { 0.f, 0.f, -6.f });
+
+	scn::component_catalog catalog;
+	scn::register_engine_components(catalog);
+	auto timeline = std::make_shared<scn::timeline_desc>();
+	timeline->duration = 1.0f;
+	scn::timeline_track glow;
+	glow.component = "material";
+	glow.path = "/uniforms/glow";
+	glow.type = scn::timeline_value_type::float_;
+	glow.times = { 0.0f };
+	glow.values = { 4.0f };
+	timeline->tracks = { glow };
+	scn::timeline_bind_context ctx;
+	ctx.registry = &reg;
+	ctx.root = box;
+	ctx.timeline = timeline;
+	ctx.catalog = &catalog;
+	const auto bound = scn::bind_timeline(ctx);
+
+	std::size_t members = 0;
+	std::optional<float> drawn;
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [&](rnd::frame_context& context, rnd::render_packet_t& packet) {
+		for (const rnd::draw_call_t& draw : packet.opaque_draws) {
+			const rnd::material_block& block = *context.materials->get(draw.material).params_block;
+			members = block.members.size();
+			drawn.reset();
+			const auto place = rnd::object_param_place_of(block, "glow");
+			const rnd::object_params* params = packet.params_of(draw);
+			if (place && params && (params->mask & (1u << place->bit)) != 0) {
+				float value = 0.0f;
+				std::memcpy(&value, reinterpret_cast<const std::byte*>(params->values) + place->offset, sizeof(value));
+				drawn = value;
+			}
+		}
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+	const auto frame = [&] {
+		scn::apply_timeline(*bound, ctx, 0.0f);
+		test_util::pump(fx.tasks);
+		BOOST_REQUIRE_EQUAL(fx.run_frames(1), 1);
+	};
+	for (int i = 0; i < 100 && members != 1; ++i) frame();
+	BOOST_REQUIRE_EQUAL(members, 1u);
+	frame();
+	BOOST_TEST((drawn == 4.0f));
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+
+	declare(R"([{"name":"heat","type":"vec4"},{"name":"glow","type":"float"}])");
+	rs.signal_changed(shader);
+	for (int i = 0; i < 100 && members != 2; ++i) {
+		frame();
+		BOOST_TEST((drawn == 4.0f), "frame " << i);
+	}
+	BOOST_REQUIRE_EQUAL(members, 2u);
+	frame();
+	BOOST_TEST((drawn == 4.0f));
+	const auto& own = reg.get<scn::material_params_override>(box);
+	BOOST_REQUIRE(own.block);
+	BOOST_TEST(own.block->members.size() == 2u);
+	BOOST_TEST(own.values[1].x == 4.0f);
 }
 
 // #1623: a clipped draw sets its rect cut to the view, the others the view's; one with nothing left is not drawn. Without a

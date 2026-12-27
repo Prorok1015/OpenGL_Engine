@@ -418,7 +418,7 @@ jobs:
             2>&1 | tee "$BENCH_DIR/bench_timeline_window.log"
 
       # An object's own material parameters (#1473, EPIC-83 section 13): the frame of N objects of one material with their
-      # own emissive tracks, and the per-draw upload at the 80-byte against the 208-byte ObjectData; report-only too.
+      # own emissive tracks, and the per-draw upload at the 208-byte against the 256-byte ObjectData; report-only too.
       - name: Run material override benchmark
         continue-on-error: true
         working-directory: build/ci-linux-gcc-release
@@ -613,6 +613,7 @@ jobs:
         run: ccache -s
 
       - name: Install SDK (static, shared, both into one prefix)
+        id: install_sdk
         run: |
           cmake --install build/ci-linux-static --prefix "${SDK_PREFIX_STATIC}" --component snake_sdk
           cmake --install build/ci-linux-gcc-release --prefix "${SDK_PREFIX_SHARED}" --component snake_sdk
@@ -722,6 +723,31 @@ jobs:
           name: linux-package
           path: ${{ env.PACKAGE_OUT }}
           if-no-files-found: ignore
+
+      # #2020: the public headers must keep to Clang 18, the oldest one build-game.md promises (its nesting limits are lower
+      # than those of the clang-21 of the PR checks). An object file only: a module linked here would need an engine built with
+      # the same Clang to load.
+      - name: Install Clang 18
+        if: ${{ !cancelled() && steps.install_sdk.outcome == 'success' }}
+        uses: ./.github/actions/apt-install
+        with:
+          packages: clang-18
+
+      - name: Compile the project template's module with Clang 18 against the prefix
+        if: ${{ !cancelled() && steps.install_sdk.outcome == 'success' }}
+        env:
+          CC: clang-18
+          CXX: clang++-18
+        run: |
+          proj="${RUNNER_TEMP}/template_clang18"
+          rm -rf "$proj"
+          cp -r Editor/data/templates/projects/empty "$proj"
+          export SNAKE_SDK_DIR="${SDK_PREFIX}/lib/cmake/snake_sdk"
+          cd "$proj/code"
+          cmake --preset debuggame -DSNK_GAME_EDITOR=OFF
+          object="CMakeFiles/game.dir/src/game_module.cpp.o"
+          cmake --build --preset debuggame --verbose --target "$object"
+          test -s "$proj/build/debuggame/$object"
 
   # The Windows release package (#223): Release and Debug legs and the check job, as release.yml builds it.
   windows-package:

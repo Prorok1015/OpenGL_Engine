@@ -162,19 +162,15 @@ void scn::detail::register_animation_components(component_catalog& catalog)
 	add_engine_derived<material_params_override>(catalog, material_params_override_name);
 }
 
-std::optional<scn::material_param_slot> scn::material_param_of(std::string_view path)
+std::optional<std::string_view> scn::material_param_of(std::string_view path)
 {
-	if (path == "/uniforms/albedo") {
-		return material_param_slot{ 0, timeline_value_type::color };
+	constexpr std::string_view k_uniforms = "/uniforms/";
+	if (!path.starts_with(k_uniforms)) {
+		return std::nullopt;
 	}
-	if (path == "/uniforms/emissive") {
-		return material_param_slot{ 1, timeline_value_type::color };
+	const std::string_view name = path.substr(k_uniforms.size());
+	if (name.empty() || name.find('/') != std::string_view::npos) {
+		return std::nullopt;
 	}
-	if (path == "/uniforms/shininess") {
-		return material_param_slot{ 2, timeline_value_type::float_ };
-	}
-	if (path == "/uniforms/alpha_cutoff") {
-		return material_param_slot{ 3, timeline_value_type::float_ };
-	}
-	return std::nullopt;
+	return name;
 }

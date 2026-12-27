@@ -376,29 +376,19 @@ jobs:
       # NOTE: some suites (edt_*) may touch the resource system; there is no GPU on
       # hosted runners, so this relies on the tests being headless.
       # 20 min on Windows Debug until #898 makes the null-backend suites cheaper (#892): a slow runner took 600 s.
-      # Windows (#977): EdtVcsServiceTests (~90 s, a git process per step) runs in a second process beside the rest; the
-      # two share no folder, port or variable. Either failing fails the step; the logs are printed once both ended.
+      # Windows (#977, #2066): three processes at once, each with folders of its own; tools/ci/run_test_shards.py says which
+      # suites may run beside others, and fails unless the three are one whole run. The logs are printed once all ended.
       - name: Run unit tests
         timeout-minutes: ${{ contains(matrix.preset, 'windows') && 20 || 10 }}
         working-directory: build/${{ matrix.preset }}
         shell: bash
-        env:
-          SPLIT_VCS_TESTS: ${{ contains(matrix.preset, 'windows') }}
         run: |
           set -o pipefail
-          if [ "$SPLIT_VCS_TESTS" != true ]; then
+          if [ "$RUNNER_OS" = Windows ]; then
+            python "$GITHUB_WORKSPACE/tools/ci/run_test_shards.py" --binary unit_tests.exe --out . --minutes 15
+          else
             ./unit_tests --log_level=test_suite 2>&1 | tee unit_tests.log
-            exit
           fi
-          ./unit_tests --log_level=test_suite '--run_test=!EdtVcsServiceTests' > unit_tests_rest.log 2>&1 &
-          rest=$!
-          ./unit_tests --log_level=test_suite --run_test=EdtVcsServiceTests > unit_tests_vcs.log 2>&1 &
-          vcs=$!
-          failed=0
-          wait "$rest" || { echo "::error::unit tests (all but EdtVcsServiceTests) failed"; failed=1; }
-          wait "$vcs" || { echo "::error::unit tests (EdtVcsServiceTests) failed"; failed=1; }
-          cat unit_tests_rest.log unit_tests_vcs.log | tee unit_tests.log
-          exit "$failed"
 
       # #1623: the only run of the engine's shaders whose colours are checked: unit_tests on a real GL driver (Mesa's software
       # one under Xvfb). Off by default, for the other runs have no display. It runs after failed unit tests too (#1638): a
@@ -465,10 +455,10 @@ jobs:
         run: |
           # A split run stopped by the timeout left only its parts, not printed yet: their ends show where it hung.
           if [ ! -f unit_tests.log ]; then
-            for part in unit_tests_rest.log unit_tests_vcs.log; do
+            for part in unit_tests_*.log; do
               [ -f "$part" ] && { echo "Last lines of $part:"; tail -n 40 "$part"; }
             done
-            cat unit_tests_rest.log unit_tests_vcs.log > unit_tests.log 2>/dev/null || true
+            cat unit_tests_*.log > unit_tests.log 2>/dev/null || true
           fi
           [ -s unit_tests.log ] || exit 0
           # The failed checks too: a long log buries them far above the end that a log viewer or tool shows.
@@ -1319,9 +1309,11 @@ jobs:
           python3 tools/ci/check_ascii_headers.py --self-test
           python3 tools/ci/check_ascii_headers.py --repo .
 
-      # #1741: the check that the split unit_tests run below is one whole run.
+      # #1741, #2066: the check that the split unit_tests runs of Coverage and Windows are whole runs, and what splits the latter.
       - name: Check test shards self-test
-        run: python3 tools/ci/check_test_shards.py --self-test
+        run: |
+          python3 tools/ci/check_test_shards.py --self-test
+          python3 tools/ci/run_test_shards.py --self-test
 
       # AI A6a: the MCP server module (snk_mcp_server) is wired into the editor and its tests only, never into the engine, a
       # game or the SDK, and it stays free of the engine; also runs first. The same rule is a CMake check in every configure
@@ -1407,8 +1399,8 @@ jobs:
 
       # Keep going when a test fails: a coverage report of a red run is still useful, and the
       # step fails at the end so the job is red. The job is blocking: it carries the GL-only and desc byte-stability gates; only the report steps are continue-on-error.
-      # #1741: EdtVcsServiceTests (~225 s of git processes) and ScnSpatial run in a second process beside the rest, as on
-      # Windows (#977); ScnSpatial goes with it to even out the halves (~288 s the rest, ~274 s these two). libgcov merges
+      # #1741: EdtVcsServiceTests (~225 s of git processes) and ScnSpatial run in a second process beside the
+      # rest; ScnSpatial goes with it to even out the halves (~288 s the rest, ~274 s these two). libgcov merges
       # the .gcda files under a file lock, so the counts of both add up. check_test_shards.py proves the two runs are one
       # whole run: every suite in exactly one of them, each running exactly the enabled cases of its suites.
       - name: Run unit tests

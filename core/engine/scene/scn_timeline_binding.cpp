@@ -30,6 +30,7 @@
 #include <bit>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -57,14 +58,36 @@ struct scn::bound_timeline
 		std::uint32_t parent_offset = desc::k_not_animatable;
 		std::uint32_t offset = desc::k_not_animatable;
 		std::uint8_t trs_bit = 0;
-		// A track of the pseudo-component "material": its slot of material_params_override (#1473).
-		std::uint8_t material_slot = 0;
 		bool trs = false;
+		// A track of the pseudo-component "material" (#1473): where it writes is each object's own (material_track).
 		bool material = false;
 		bool blob = false;
 		bool disabled = false;
 		// The JSON of each key of an enum or tag track.
 		std::vector<json::value> step_values;
+	};
+
+	// What a material track knows of the object it writes. The block of the object's shader says where the parameter lies
+	// (#1676), so it is looked up again when the object gets another material (a reload, another mlt_desc), its material is
+	// edited (material_desc_component::dirty) or its shader changes.
+	struct material_track
+	{
+		// Weak: a track does not keep an unloaded material alive.
+		std::weak_ptr<const scn::material_desc> checked_material;
+		std::weak_ptr<const rnd::shader_desc> checked_shader;
+		// The generation of the world's shader_object_params at that check: a program built since may tell what the shader
+		// reads (#1556).
+		std::uint64_t checked_reads = 0;
+		// The material's block and the parameter in it; null while the material or its shader loads: the value is then kept
+		// in a block of the object's own (provisional_block).
+		std::shared_ptr<const rnd::material_block> block;
+		rnd::object_param_place at{};
+		bool checked = false;
+		// The shader has no such parameter for an object: nothing is written.
+		bool refused = false;
+		bool wrote = false;
+		// What this track wrote last: a rebind without it takes the value off only if no one wrote it since.
+		std::array<std::byte, 16> last{};
 	};
 
 	// A distinct `target` of the timeline: tracks of one node share it, so a spawn looks each node up once.
@@ -84,7 +107,6 @@ struct scn::bound_timeline
 		entt::entity entity = entt::null;
 		bool parked = true;
 		bool disabled = false;
-		bool material_wrote = false;
 		// A transition's start value (detail::begin_blend_bases): read on the track's first weighted write, x, y, z, w of a
 		// quat. `base_checked`: that write came, `from_base`: its field had a value to take.
 		bool base_checked = false;
@@ -94,15 +116,8 @@ struct scn::bound_timeline
 		// The track of the clip left that writes the field too (its index there): while it writes, the field blends from
 		// it; once it parks or goes off, the field takes its start value then.
 		std::size_t base_partner = std::numeric_limits<std::size_t>::max();
-		// The material the check "does it draw with the parameter at all" was made against: made again when the object gets
-		// another (a reload, another mlt_desc) or its material is edited (material_desc_component::dirty).
-		// Weak: a track does not keep an unloaded material alive.
-		std::weak_ptr<const scn::material_desc> checked_material;
-		// The generation of the world's shader_object_params at that check: a program built since may tell what the shader
-		// reads (#1556).
-		std::uint64_t checked_reads = 0;
-		// What this track wrote last: a rebind without it takes the slot off only if no one wrote it since.
-		glm::vec4 material_last{ 0.0f };
+		// Of a material track only: a skeleton has thousands of the others.
+		std::unique_ptr<material_track> material;
 		// Enum and tag tracks: the key last written, and the entity in `shadow` whose component holds what that write left in
 		// the field, to see without allocating that someone else changed it.
 		std::size_t last_key = std::numeric_limits<std::size_t>::max();
@@ -167,6 +182,8 @@ struct scn::bound_timeline
 		std::uint32_t size = 0;
 		// Enum and tag fields: their ops.
 		const desc::field_ops* leaf = nullptr;
+		// A material parameter: the hash of its name, which stays while its place moves with the material.
+		std::size_t param = 0;
 		bool operator==(const kept_key&) const = default;
 	};
 
@@ -222,6 +239,7 @@ namespace
 	using pose_run = scn::bound_timeline::pose_run;
 	using kept_key = scn::bound_timeline::kept_key;
 	using kept_store = scn::bound_timeline::kept_store;
+	using material_track = scn::bound_timeline::material_track;
 
 	struct pose
 	{
@@ -331,9 +349,10 @@ namespace
 		std::shared_ptr<const scn::timeline_desc> owner{};
 		// Numbers: the track that kept it, named to a preview whose bytes would overlap.
 		std::string writer{};
-		// A slot of material_params_override (#1473): `original` is its value when `had_bit`, else the slot was not set
-		// and putting back takes the bit off (the component with it when no bit is left).
+		// A parameter of material_params_override (#1473): `original` is its value when `had_bit`, else it was not set and
+		// putting back takes the bit off (the component with it when no bit is left).
 		bool material = false;
+		std::string param{};
 		bool had_bit = false;
 	};
 
@@ -348,6 +367,7 @@ namespace
 			mix(key.offset);
 			mix(key.size);
 			mix(std::hash<const void*>{}(key.leaf));
+			mix(key.param);
 			return seed;
 		}
 	};
@@ -564,6 +584,34 @@ namespace
 		dispatch_updated(reg, entity);
 	}
 
+	std::byte* param_bytes(scn::material_params_override& own, const rnd::object_param_place& at)
+	{
+		return reinterpret_cast<std::byte*>(own.values) + at.offset;
+	}
+
+	const std::byte* param_bytes(const scn::material_params_override& own, const rnd::object_param_place& at)
+	{
+		return reinterpret_cast<const std::byte*>(own.values) + at.offset;
+	}
+
+	// Where the object holds a value of its own for the parameter; nullopt: it has none.
+	std::optional<rnd::object_param_place> held_param(const scn::material_params_override* own, std::string_view name)
+	{
+		if (!own || !own->block) {
+			return std::nullopt;
+		}
+		const std::optional<rnd::object_param_place> at = rnd::object_param_place_of(*own->block, name);
+		return at && (own->mask & (1u << at->bit)) != 0 ? at : std::nullopt;
+	}
+
+	void drop_param(entt::registry& reg, entt::entity entity, scn::material_params_override& own, const rnd::object_param_place& at)
+	{
+		own.mask &= ~(1u << at.bit);
+		if (own.mask == 0) {
+			reg.remove<scn::material_params_override>(entity);
+		}
+	}
+
 	// The last binding let go: the original goes back where it still holds what a preview wrote there last.
 	void put_back(entt::registry& reg, const kept_value& value, const rest_pose* rest)
 	{
@@ -577,18 +625,15 @@ namespace
 		}
 		if (value.material) {
 			auto* own = reg.try_get<scn::material_params_override>(entity);
-			const std::uint32_t slot = value.key.offset / sizeof(glm::vec4);
-			if (!own || (own->mask & (1u << slot)) == 0 || std::memcmp(&own->values[slot], value.last.data(), sizeof(glm::vec4)) != 0) {
+			const std::optional<rnd::object_param_place> at = held_param(own, value.param);
+			if (!at || std::memcmp(param_bytes(*own, *at), value.last.data(), at->size) != 0) {
 				return;
 			}
 			if (value.had_bit) {
-				std::memcpy(&own->values[slot], value.original.data(), sizeof(glm::vec4));
+				std::memcpy(param_bytes(*own, *at), value.original.data(), at->size);
 				return;
 			}
-			own->mask &= ~(1u << slot);
-			if (own->mask == 0) {
-				reg.remove<scn::material_params_override>(entity);
-			}
+			drop_param(reg, entity, *own, *at);
 			return;
 		}
 		entt::sparse_set* pool = reg.storage(value.key.pool);
@@ -830,14 +875,8 @@ namespace
 		}
 		if (track.component == scn::material_pseudo_component) {
 			state.material = true;
-			const std::optional<scn::material_param_slot> param = scn::material_param_of(track.path);
-			if (!param) {
-				fail(table, index, "/path", std::format("a material track is /uniforms/albedo or /uniforms/emissive (color), /uniforms/shininess or /uniforms/alpha_cutoff (float), not {}: a material's own parameters come with #1461", track.path));
-				return;
-			}
-			const bool color_slot = param->type == scn::timeline_value_type::color;
-			if (track.type != param->type && !(color_slot && track.type == scn::timeline_value_type::vec4)) {
-				fail(table, index, "/type", std::format("'{}' of a material is a {}, the track's keys do not fit it", track.path, color_slot ? "color" : "float"));
+			if (std::string problem = scn::material_track_problem(track.path, track.type); !problem.empty()) {
+				fail(table, index, scn::material_param_of(track.path) ? "/type" : "/path", std::move(problem));
 				return;
 			}
 			if (ctx.registry) {
@@ -848,7 +887,6 @@ namespace
 					return;
 				}
 			}
-			state.material_slot = static_cast<std::uint8_t>(param->slot);
 			// The derived component's entry: a preview keeps its slots in the world's store, watched like any component. Only a
 			// preview needs it.
 			state.entry = ctx.catalog ? ctx.catalog->find(scn::material_params_override_name) : nullptr;
@@ -978,7 +1016,7 @@ namespace
 			return a.trs_bit == b.trs_bit;
 		}
 		if (a.material) {
-			return a.material_slot == b.material_slot;
+			return first.path == second.path;
 		}
 		if (a.entry != b.entry) {
 			return false;
@@ -1043,9 +1081,15 @@ namespace
 
 	void check_material(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track);
 
+	// The parameter a material track names; empty for a path a bind refused.
+	std::string_view param_of(const scn::timeline_track& track)
+	{
+		return scn::material_param_of(track.path).value_or(std::string_view{});
+	}
+
 	bool writes_now(const track_state& other)
 	{
-		return !other.disabled && !other.parked && other.entity != entt::null;
+		return !other.disabled && !other.parked && other.entity != entt::null && (!other.material || !other.material->refused);
 	}
 
 	// The table of the clip in this world: one that a binding holds already, or a new one.
@@ -1122,19 +1166,20 @@ namespace
 
 	void bind_all(scn::bound_timeline& bound, const scn::timeline_bind_context& ctx)
 	{
-		// What the material tracks of the old bind set in this world: a slot the new bind does not write goes off at once
+		// What the material tracks of the old bind set in this world: a value the new bind does not write goes off at once
 		// (a preview's went back already, through the store).
-		struct material_slot
+		struct material_value
 		{
 			entt::entity entity = entt::null;
-			std::uint8_t slot = 0;
-			glm::vec4 last{ 0.0f };
+			std::string param;
+			std::array<std::byte, 16> last{};
 		};
-		std::vector<material_slot> material_slots;
+		std::vector<material_value> material_values;
 		if (!bound.keep_originals && ctx.registry && bound.registry == ctx.registry) {
-			for (const track_state& state : bound.tracks) {
-				if (state.info->material && state.material_wrote && state.entity != entt::null) {
-					material_slots.push_back({ state.entity, state.info->material_slot, state.material_last });
+			for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
+				const track_state& state = bound.tracks[i];
+				if (state.material && state.material->wrote && state.entity != entt::null) {
+					material_values.push_back({ state.entity, std::string{ param_of(bound.timeline->tracks[i]) }, state.material->last });
 				}
 			}
 		}
@@ -1176,26 +1221,26 @@ namespace
 		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
 			bound.tracks[i].info = &table.tracks[i];
 			bound.tracks[i].disabled = table.tracks[i].disabled;
+			if (table.tracks[i].material) {
+				bound.tracks[i].material = std::make_unique<material_track>();
+			}
 		}
 		if (!ctx.registry) {
 			return;
 		}
 		place_all(bound, ctx);
-		for (const material_slot& dropped : material_slots) {
-			const auto [entity, slot, last] = dropped;
-			const bool written = std::ranges::any_of(bound.tracks, [entity, slot](const track_state& state) {
-				return state.info->material && !state.disabled && state.entity == entity && state.info->material_slot == slot;
-			});
-			auto* own = written || !ctx.registry->valid(entity) ? nullptr : ctx.registry->try_get<scn::material_params_override>(entity);
-			// Someone wrote the slot after this binding (a tween, another player): theirs stays.
-			if (own && own->values[slot] != last) {
-				own = nullptr;
+		for (const material_value& dropped : material_values) {
+			const entt::entity entity = dropped.entity;
+			bool written = false;
+			for (std::size_t i = 0; i < bound.tracks.size() && !written; ++i) {
+				const track_state& state = bound.tracks[i];
+				written = state.material && writes_now(state) && state.entity == entity && param_of(ctx.timeline->tracks[i]) == dropped.param;
 			}
-			if (own) {
-				own->mask &= ~(1u << slot);
-				if (own->mask == 0) {
-					ctx.registry->remove<scn::material_params_override>(entity);
-				}
+			auto* own = written || !ctx.registry->valid(entity) ? nullptr : ctx.registry->try_get<scn::material_params_override>(entity);
+			const std::optional<rnd::object_param_place> at = held_param(own, dropped.param);
+			// Someone wrote the value after this binding (a tween, another player): theirs stays.
+			if (at && std::memcmp(param_bytes(*own, *at), dropped.last.data(), at->size) == 0) {
+				drop_param(*ctx.registry, entity, *own, *at);
 			}
 		}
 	}
@@ -1370,21 +1415,20 @@ namespace
 		return defines;
 	}
 
-	// A phong parameter as the material compiler packs it (pack_material_params, #1461). A shader that declares no
+	// A parameter as the material compiler packs it (pack_material_params, #1461). A shader that declares no
 	// parameters takes the material's value of the right type, else phong's default. One that declares some draws the
 	// material's value of the right type, else the declared default; a name it does not declare is the const fallback of
 	// phong_model_lib.frag, which is phong's default.
-	glm::vec4 material_param(const scn::material_desc& material, std::string_view name, glm::vec4 phong_default)
+	glm::vec4 material_param(const scn::material_desc& material, std::string_view name, std::size_t components, glm::vec4 phong_default)
 	{
-		const bool scalar = name == "shininess" || name == "alpha_cutoff";
 		const auto with = [&](glm::vec4 value, const std::vector<float>& floats) {
-			for (std::size_t i = 0; i < std::min<std::size_t>(floats.size(), scalar ? 1 : 4); ++i) {
+			for (std::size_t i = 0; i < std::min(floats.size(), components); ++i) {
 				value[static_cast<glm::length_t>(i)] = floats[i];
 			}
 			return value;
 		};
 		std::optional<glm::vec4> own;
-		if (const std::optional<std::vector<float>> floats = material.uniform_floats(name); floats && (scalar ? floats->size() == 1 : floats->size() >= 4)) {
+		if (const std::optional<std::vector<float>> floats = material.uniform_floats(name); floats && (components == 4 ? floats->size() >= 4 : floats->size() == components)) {
 			own = with(phong_default, *floats);
 		}
 		const auto shader = material.shader.get();
@@ -1421,19 +1465,17 @@ namespace
 
 	// Why the material draws nothing different with this parameter of the object (a warning, the track stays on); empty
 	// when it does. The same conditions as rnd::build_compiled_material and the shaders.
-	std::string material_ignores(const scn::material_desc& material, std::uint8_t slot, const scn::timeline_track& track,
+	std::string material_ignores(const scn::material_desc& material, std::string_view name, const scn::timeline_track& track,
 		const rnd::shader_object_params* programs)
 	{
 		// Known once a program of the shader was built; until then, as while the material loads, no warning.
 		if (const auto shader = programs ? material.shader.get() : nullptr) {
-			if (const std::optional<std::uint8_t> reads = programs->of(*shader); reads && (*reads & (1u << slot)) == 0) {
-				static constexpr std::array<std::string_view, 4> params{ "albedo", "emissive", "shininess", "alpha_cutoff" };
-				static constexpr std::array<std::string_view, 4> readers{ "matDiffuse", "matEmissive", "matShininess", "matAlphaCutoff" };
-				return std::format("the material's shader '{}' does not read an object's {} (its fragment program names no {}() of "
-					"phong_model_lib.frag, nor objParams): the track changes nothing", shader->display_name(), params[slot], readers[slot]);
+			if (const std::optional<rnd::object_param_reads> reads = programs->of(*shader); reads && !reads->reads(name)) {
+				return std::format("the material's shader '{0}' does not read an object's {1}: its program names no param_{1}(), "
+					"the track changes nothing", shader->display_name(), name);
 			}
 		}
-		if (slot == 3) {
+		if (name == "alpha_cutoff") {
 			const std::vector<std::string> defines = material_defines(material);
 			const bool split = names_define(defines, "ALPHA_SPLIT");
 			if (split || (alpha_cutoff_of(material) <= 0.0f && !names_define(defines, "ALPHA_TEST"))) {
@@ -1442,7 +1484,7 @@ namespace
 			}
 			return {};
 		}
-		if (slot == 0 && material.queue == scn::pass_queue::OPAQUE) {
+		if (name == "albedo" && material.queue == scn::pass_queue::OPAQUE) {
 			for (std::size_t i = 3; i < track.values.size(); i += 4) {
 				if (track.values[i] < 1.0f) {
 					return "alpha has no effect in the opaque queue";
@@ -1452,31 +1494,128 @@ namespace
 		return {};
 	}
 
-	// What an object draws a material parameter with now: its own value where it set one, else its material's.
-	std::array<float, 4> material_now(const entt::registry& reg, entt::entity entity, std::uint8_t slot)
+	// The object's material as far as it says which parameters there are.
+	struct material_state
 	{
-		if (const auto* own = reg.try_get<scn::material_params_override>(entity); own && (own->mask & (1u << slot)) != 0) {
-			const glm::vec4& value = own->values[slot];
-			return { value.x, value.y, value.z, value.w };
+		std::shared_ptr<const scn::material_desc> material;
+		std::shared_ptr<const rnd::shader_desc> shader;
+		// Nothing of it is still loading. A material or shader that failed, or an object with none, has the phong block.
+		bool known = false;
+	};
+
+	material_state material_of(const scn::material_desc_component* drawn)
+	{
+		material_state out;
+		if (!drawn) {
+			return out;
 		}
-		// material_desc's defaults while the material loads.
-		glm::vec4 value = slot == 0 ? glm::vec4{ 1.0f } : slot == 2 ? glm::vec4{ 32.0f, 0.0f, 0.0f, 0.0f } : slot == 3 ? glm::vec4{ 1.0f, 0.0f, 0.0f, 0.0f } : glm::vec4{ 0.0f };
+		out.material = drawn->mlt_desc.get();
+		if (!out.material) {
+			out.known = !drawn->mlt_desc.is_valid() || drawn->mlt_desc.has_error();
+			return out;
+		}
+		out.shader = out.material->shader.get();
+		out.known = out.shader || !out.material->shader.is_valid() || out.material->shader.has_error();
+		return out;
+	}
+
+	const rnd::shader_object_params* programs_of(const entt::registry& reg)
+	{
+		const auto* layout = reg.ctx().find<scn::material_params_layout>();
+		return layout ? layout->object_reads : nullptr;
+	}
+
+	// The MaterialParams block the object's material is drawn with.
+	std::shared_ptr<const rnd::material_block> block_of(const material_state& state, const rnd::shader_object_params* programs)
+	{
+		if (state.shader) {
+			if (std::shared_ptr<const rnd::material_block> drawn = programs ? programs->block_of(*state.material) : nullptr) {
+				return drawn;
+			}
+			if (rnd::material_block declared = state.shader->material(); !declared.empty()) {
+				return std::make_shared<const rnd::material_block>(std::move(declared));
+			}
+		}
+		return rnd::shared_phong_block();
+	}
+
+	// The shader as an error names it.
+	std::string shader_text(const material_state& state)
+	{
+		return state.shader ? std::format("the material's shader '{}'", state.shader->display_name()) : std::string{ "the engine's phong shader" };
+	}
+
+	const rnd::material_block_member* member_of(const rnd::material_block& block, std::string_view name)
+	{
+		const auto found = std::ranges::find(block.members, name, &rnd::material_block_member::name);
+		return found != block.members.end() ? &*found : nullptr;
+	}
+
+	bool fits_param(scn::timeline_value_type track, rnd::param_type param)
+	{
+		switch (param) {
+		case rnd::param_type::f32: return track == scn::timeline_value_type::float_;
+		case rnd::param_type::vec2: return track == scn::timeline_value_type::vec2;
+		case rnd::param_type::vec3: return track == scn::timeline_value_type::vec3;
+		case rnd::param_type::vec4: return track == scn::timeline_value_type::vec4 || track == scn::timeline_value_type::color;
+		}
+		return false;
+	}
+
+	rnd::param_type param_type_of(scn::timeline_value_type track)
+	{
+		switch (track) {
+		case scn::timeline_value_type::float_: return rnd::param_type::f32;
+		case scn::timeline_value_type::vec2: return rnd::param_type::vec2;
+		case scn::timeline_value_type::vec3: return rnd::param_type::vec3;
+		default: return rnd::param_type::vec4;
+		}
+	}
+
+	// A block for a value written before the object's material loaded: the object's own one, with the parameter added when it
+	// is not in it. The material draws the values by name. Null: no place is left.
+	std::shared_ptr<const rnd::material_block> provisional_block(const scn::material_params_override* own, std::string_view name,
+		rnd::param_type type)
+	{
+		std::vector<rnd::material_block_member> members;
+		if (own && own->block) {
+			if (const rnd::material_block_member* member = member_of(*own->block, name)) {
+				return member->type == type && rnd::object_param_place_of(*own->block, name) ? own->block : nullptr;
+			}
+			members = own->block->members;
+		}
+		members.push_back({ std::string{ name }, type, 0 });
+		auto block = std::make_shared<const rnd::material_block>(rnd::layout_material_block(std::move(members)));
+		return rnd::object_param_place_of(*block, name) ? block : nullptr;
+	}
+
+	// What an object draws a material parameter with now: its own value where it set one, else its material's.
+	std::array<float, 4> material_now(const entt::registry& reg, entt::entity entity, std::string_view name, std::size_t components)
+	{
+		std::array<float, 4> out{};
+		const auto* own = reg.try_get<scn::material_params_override>(entity);
+		if (const std::optional<rnd::object_param_place> at = held_param(own, name)) {
+			std::memcpy(out.data(), param_bytes(*own, *at), at->size);
+			return out;
+		}
+		// phong's defaults while the material loads.
+		const rnd::material_params phong;
+		glm::vec4 value = name == "albedo" ? phong.diffuse_color : name == "emissive" ? phong.emissive_color
+			: name == "shininess" ? glm::vec4{ phong.shininess, 0.0f, 0.0f, 0.0f }
+			: name == "alpha_cutoff" ? glm::vec4{ phong.alpha_cutoff, 0.0f, 0.0f, 0.0f } : glm::vec4{ 0.0f };
 		if (const auto* drawn = reg.try_get<scn::material_desc_component>(entity)) {
-			if (const auto material = drawn->mlt_desc.get()) {
-				switch (slot) {
-				case 0:
-					// A diffuse map is the color: the object's albedo tints it (phong_model_lib.frag), so it starts at no tint.
-					if (!names_define(material_defines(*material), "USE_TXM_AS_DIFFUSE")) {
-						value = material_param(*material, "albedo", value);
-					}
-					break;
-				case 1: value = material_param(*material, "emissive", value); break;
-				case 2: value = material_param(*material, "shininess", value); break;
-				default: value = material_param(*material, "alpha_cutoff", value); break;
-				}
+			const auto material = drawn->mlt_desc.get();
+			// A diffuse map is the color: the object's albedo tints it (phong_model_lib.frag), so it starts at no tint.
+			if (material && !(name == "albedo" && names_define(material_defines(*material), "USE_TXM_AS_DIFFUSE"))) {
+				value = material_param(*material, name, components, value);
 			}
 		}
 		return { value.x, value.y, value.z, value.w };
+	}
+
+	std::array<float, 4> material_now(const entt::registry& reg, const track_state& state, const scn::timeline_track& track)
+	{
+		return material_now(reg, state.entity, param_of(track), scn::stride_of(track.type));
 	}
 
 	// What a number track's field holds now: x, y, z, w of a quat, else its floats.
@@ -1487,7 +1626,7 @@ namespace
 			return channel_now(reg, state.entity, state.info->trs_bit);
 		}
 		if (state.info->material) {
-			return material_now(reg, state.entity, state.info->material_slot);
+			return material_now(reg, state, track);
 		}
 		if (track.type == scn::timeline_value_type::quat && !state.info->blob) {
 			glm::quat now;
@@ -1508,7 +1647,7 @@ namespace
 				continue;
 			}
 			if (state.info->material) {
-				if (other.info->material_slot == state.info->material_slot) {
+				if (against.timeline && i < against.timeline->tracks.size() && against.timeline->tracks[i].path == track.path) {
 					return i;
 				}
 				continue;
@@ -1547,44 +1686,94 @@ namespace
 		return state.from_base && bound.bases_on ? state.base : field_now(reg, state, track, address);
 	}
 
-	// Whether the object's material draws with the parameter at all, again when it is another material or was edited:
-	// the track's warning comes or goes with it.
+	// Where the track writes, and whether the object's material draws with the parameter at all: again when it is another
+	// material, was edited, or its shader changed. The track's error or warning comes and goes with it.
 	void check_material(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track)
 	{
+		material_track& known = *state.material;
 		const auto* drawn = reg.try_get<scn::material_desc_component>(state.entity);
-		const auto material = drawn ? drawn->mlt_desc.get() : nullptr;
-		const auto* layout = reg.ctx().find<scn::material_params_layout>();
-		const rnd::shader_object_params* programs = layout ? layout->object_reads : nullptr;
+		const material_state now = material_of(drawn);
+		const rnd::shader_object_params* programs = programs_of(reg);
 		const std::uint64_t reads = programs ? programs->generation() : 0;
-		if (!material || (material == state.checked_material.lock() && !drawn->dirty && reads == state.checked_reads)) {
+		const bool same_block = known.checked && now.known == (known.block != nullptr) && reads == known.checked_reads
+			&& now.shader == known.checked_shader.lock() && now.material == known.checked_material.lock();
+		if (same_block && !(drawn && drawn->dirty)) {
 			return;
 		}
-		state.checked_material = material;
-		state.checked_reads = reads;
-		std::string why = material_ignores(*material, state.info->material_slot, track, programs);
-		const auto said = std::ranges::find_if(bound.errors, [index](const scn::timeline_bind_error& error) { return error.warning && error.track == index; });
-		// An edited material stays dirty until it is drawn: the same warning is not logged again every frame till then.
+		known.checked = true;
+		known.checked_material = now.material;
+		known.checked_shader = now.shader;
+		known.checked_reads = reads;
+		if (!same_block) {
+			known.block = now.known ? block_of(now, programs) : nullptr;
+		}
+
+		const std::string_view name = param_of(track);
+		const rnd::material_block_member* member = known.block ? member_of(*known.block, name) : nullptr;
+		std::string_view at = "/path";
+		std::string refused;
+		std::string ignored;
+		if (member && fits_param(track.type, member->type)) {
+			const std::optional<rnd::object_param_place> place = rnd::object_param_place_of(*known.block, name);
+			known.at = place.value_or(rnd::object_param_place{});
+			if (!place) {
+				refused = std::format("the parameter '{}' lies past the first {} bytes of the parameters of {}, which is as much as an object sets for "
+					"itself: move it up in the shader's \"parameters\"", name, rnd::object_param_bytes, shader_text(now));
+			} else if (now.material) {
+				ignored = material_ignores(*now.material, name, track, programs);
+			}
+		} else if (member) {
+			at = "/type";
+			refused = std::format("the parameter '{}' is a {} in {}, the track's keys do not fit it", name, rnd::param_type_name(member->type), shader_text(now));
+		} else if (known.block) {
+			refused = std::format("{} declares no parameter '{}'", shader_text(now), name);
+		}
+		known.refused = !refused.empty();
+
+		const bool warning = refused.empty();
+		std::string why = warning ? std::move(ignored) : std::move(refused);
+		const auto said = std::ranges::find(bound.errors, index, &scn::timeline_bind_error::track);
+		// An edited material stays dirty until it is drawn: the same row is not logged again every frame till then.
 		if (said != bound.errors.end() ? said->reason == why : why.empty()) {
 			return;
 		}
 		if (said != bound.errors.end()) {
 			bound.errors.erase(said);
 		}
-		if (!why.empty()) {
-			warn(bound, index, "/path", std::move(why));
+		if (why.empty()) {
+			return;
 		}
+		if (warning) {
+			warn(bound, index, at, std::move(why));
+			return;
+		}
+		// Not disabled: another material may have the parameter.
+		bound.errors.push_back({ index, std::format("/tracks/{}{}", index, at), std::move(why) });
+		log_off(bound.errors.back());
 	}
 
 	// A material track: the object's own value of the parameter and its bit (material_params_override). A preview keeps
-	// the slot as it was in the world's store, as a number (kept_value::material).
+	// the value as it was in the world's store, as a number (kept_value::material).
 	void write_material(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state,
 		const scn::timeline_track& track, float t, float weight)
 	{
 		if (bound.keep_originals && !state.info->entry) {
-			fail(bound, index, "/component", std::format("a preview keeps the slot in the world: the catalog has no '{}'", scn::material_params_override_name));
+			fail(bound, index, "/component", std::format("a preview keeps the value in the world: the catalog has no '{}'", scn::material_params_override_name));
 			return;
 		}
 		check_material(bound, reg, index, state, track);
+		material_track& known = *state.material;
+		if (known.refused) {
+			return;
+		}
+		const std::string_view name = param_of(track);
+		const auto* before = reg.try_get<scn::material_params_override>(state.entity);
+		const std::shared_ptr<const rnd::material_block> block = known.block ? known.block : provisional_block(before, name, param_type_of(track.type));
+		if (!block || (!known.block && weight < 1.0f && !held_param(before, name))) {
+			// A blend starts from the material's value, which is not known yet; the object is not drawn till then.
+			return;
+		}
+		const rnd::object_param_place at = known.block ? known.at : *rnd::object_param_place_of(*block, name);
 		std::array<float, 4> numbers{};
 		const std::size_t stride = scn::stride_of(track.type);
 		scn::sample(track, t, std::span<float>(numbers.data(), stride), state.hint);
@@ -1596,24 +1785,34 @@ namespace
 		}
 		kept_value* kept = nullptr;
 		if (bound.keep_originals) {
-			const kept_key key{ state.entity, state.info->entry->id, 0, state.info->material_slot * static_cast<std::uint32_t>(sizeof(glm::vec4)),
-				static_cast<std::uint32_t>(sizeof(glm::vec4)), nullptr };
+			const kept_key key{ state.entity, state.info->entry->id, 0, 0, 0, nullptr, std::hash<std::string_view>{}(name) };
 			kept = acquire(bound, reg, key, state.info->entry, [&](kept_value& value, kept_store&) {
 				value.material = true;
-				if (const auto* own = reg.try_get<scn::material_params_override>(state.entity); own && (own->mask & (1u << state.info->material_slot)) != 0) {
+				value.param = name;
+				const auto* own = reg.try_get<scn::material_params_override>(state.entity);
+				if (const std::optional<rnd::object_param_place> held = held_param(own, name)) {
 					value.had_bit = true;
-					std::memcpy(value.original.data(), &own->values[state.info->material_slot], sizeof(glm::vec4));
+					std::memcpy(value.original.data(), param_bytes(*own, *held), held->size);
 				}
 				return true;
 			});
 		}
 		auto& own = reg.get_or_emplace<scn::material_params_override>(state.entity);
-		own.values[state.info->material_slot] = glm::vec4{ numbers[0], numbers[1], numbers[2], numbers[3] };
-		own.mask |= 1u << state.info->material_slot;
-		state.material_last = own.values[state.info->material_slot];
-		state.material_wrote = true;
+		if (own.block != block) {
+			// Values written for another block lie elsewhere in this one.
+			if (own.block && own.block->layout != block->layout) {
+				scn::material_params_override moved;
+				moved.mask = rnd::move_object_params(*own.block, own.mask, own.values, *block, moved.values);
+				own = std::move(moved);
+			}
+			own.block = block;
+		}
+		std::memcpy(param_bytes(own, at), numbers.data(), at.size);
+		own.mask |= 1u << at.bit;
+		known.last = bytes_at(param_bytes(own, at), at.size);
+		known.wrote = true;
 		if (kept) {
-			note_written(*kept, bytes_at(reinterpret_cast<const std::byte*>(&own.values[state.info->material_slot]), sizeof(glm::vec4)));
+			note_written(*kept, known.last);
 		}
 	}
 
@@ -2003,7 +2202,7 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 	}
 	if (state.info->material) {
 		// tween() reads `from` here: the object's own value, else its material's.
-		const std::array<float, 4> now = material_now(reg, state.entity, state.info->material_slot);
+		const std::array<float, 4> now = material_now(reg, state, keys);
 		std::copy_n(now.begin(), stride, out.begin());
 		return true;
 	}
@@ -2038,6 +2237,17 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 
 // A rebind (a reloaded clip, a catalog change) builds the tracks afresh: each takes its start value again from what its
 // field holds then, so a clip reloaded in the middle of a blend may jump once; accepted.
+bool scn::detail::start_waits_for_material(bound_timeline& bound, const timeline_bind_context& ctx, std::size_t track)
+{
+	track_state& state = bound.tracks[track];
+	if (!state.material || state.disabled || state.parked) {
+		return false;
+	}
+	check_material(bound, *ctx.registry, track, state, bound.timeline->tracks[track]);
+	return !state.material->block
+		&& !held_param(ctx.registry->try_get<material_params_override>(state.entity), param_of(bound.timeline->tracks[track]));
+}
+
 void scn::detail::begin_blend_bases(bound_timeline& incoming, std::shared_ptr<const bound_timeline> against)
 {
 	incoming.bases_on = true;
@@ -2067,7 +2277,7 @@ std::size_t scn::live_tracks(const bound_timeline& bound)
 {
 	std::size_t count = 0;
 	for (const auto& state : bound.tracks) {
-		count += !state.disabled && !state.parked ? 1 : 0;
+		count += !state.disabled && !state.parked && (!state.material || !state.material->refused) ? 1 : 0;
 	}
 	return count;
 }
@@ -2184,7 +2394,51 @@ std::array<float, 4> scn::timeline_channel_now(const entt::registry& reg, entt::
 	return channel_now(reg, entity, channel);
 }
 
-std::array<float, 4> scn::timeline_material_now(const entt::registry& reg, entt::entity entity, std::uint8_t slot)
+std::vector<scn::timeline_material_param> scn::timeline_material_params(const entt::registry& reg, entt::entity entity)
 {
-	return material_now(reg, entity, slot);
+	std::vector<timeline_material_param> out;
+	const material_state now = material_of(reg.try_get<material_desc_component>(entity));
+	if (!now.known || !now.material) {
+		return out;
+	}
+	const std::shared_ptr<const rnd::material_block> block = block_of(now, programs_of(reg));
+	for (const rnd::material_block_member& member : block->members) {
+		if (!rnd::object_param_place_of(*block, member.name)) {
+			continue;
+		}
+		timeline_material_param param{ member.name, timeline_value_type::float_ };
+		if (member.type == rnd::param_type::vec2) param.type = timeline_value_type::vec2;
+		if (member.type == rnd::param_type::vec3) param.type = timeline_value_type::vec3;
+		if (member.type == rnd::param_type::vec4) {
+			const bool phong_color = member.name == "albedo" || member.name == "emissive";
+			const bool declared_color = now.shader && std::ranges::any_of(now.shader->parameters, [&](const rnd::shader_parameter& parameter) {
+				return parameter.usable && parameter.color && parameter.name == member.name;
+			});
+			param.type = phong_color || declared_color ? timeline_value_type::color : timeline_value_type::vec4;
+		}
+		out.push_back(std::move(param));
+	}
+	return out;
+}
+
+std::string scn::material_track_problem(std::string_view path, timeline_value_type type)
+{
+	if (!material_param_of(path)) {
+		return std::format("a material track is /uniforms/<name> of a parameter the material's shader declares, not {}", path);
+	}
+	switch (type) {
+	case timeline_value_type::float_:
+	case timeline_value_type::vec2:
+	case timeline_value_type::vec3:
+	case timeline_value_type::vec4:
+	case timeline_value_type::color: return {};
+	default: return std::format("'{}' of a material is a float, a vector or a color, the track's keys do not fit it", path);
+	}
+}
+
+std::array<float, 4> scn::timeline_material_now(const entt::registry& reg, entt::entity entity, std::string_view name)
+{
+	const std::shared_ptr<const rnd::material_block> block = block_of(material_of(reg.try_get<material_desc_component>(entity)), programs_of(reg));
+	const rnd::material_block_member* member = member_of(*block, name);
+	return material_now(reg, entity, name, member ? rnd::param_size(member->type) / sizeof(float) : 4);
 }

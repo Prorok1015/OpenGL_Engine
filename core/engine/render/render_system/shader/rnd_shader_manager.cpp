@@ -134,23 +134,22 @@ void rnd::ShaderManager::note_object_params(const shader_config::constant_data& 
 		return;
 	}
 	// The defines the engine put in front name no reader and take no parameters, so the prepared text is read as it is.
-	std::uint8_t reads = 0;
+	const std::string readers = material_readers_glsl(cdata.material.empty() ? phong_material_block() : cdata.material);
+	object_param_reads reads;
 	std::uint8_t per_draw = 0;
 	res::tag fragment;
 	for (std::size_t index = 0; index < source.headers.size(); ++index) {
 		const driver::shader_header& stage = source.headers[index];
 		per_draw |= per_draw_use_of(stage.body);
+		reads.add(object_params_read(stage.body, readers));
 		if (stage.type == driver::shader_header::shader_type::FRAGMENT) {
-			reads |= object_params_read(stage.body);
 			if (index < source.sources.size() && !source.sources[index].empty()) {
 				fragment = source.sources[index].front();
 			}
-		} else if (uses_object_params(stage.body)) {
-			reads = 0x0f;
 		}
 	}
 	if (fragment.is_valid()) {
-		m_object_params.remember(fragment, reads, per_draw);
+		m_object_params.remember(fragment, std::move(reads), per_draw);
 	}
 }
 

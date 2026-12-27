@@ -1,4 +1,5 @@
 #include "edt_desc_file_commands.h"
+#include "edt_imported_clip.h"
 #include "edt_asset_ops.h"
 #include "edt_forge_types.h"
 #include "edt_code_commands.h"
@@ -687,7 +688,13 @@ namespace {
 			}
 			m_files.deps().res.signal_changed(tag);
 			m_files.changed(call, "desc.write", path.relative, ready.bytes.size());
-			return cmd::result::success(json::object{ { "version", edt::code_version_of(ready.bytes) }, { "bytes", ready.bytes.size() }, { "warnings", ready.warnings } });
+			json::array warnings = ready.warnings;
+			// Written all the same: the person confirmed the write, and only the next import undoes it.
+			if (const res::tag prefab = m_files.deps().top_layer ? edt::imported_with(m_files.deps().top_layer(), tag) : res::tag{}; prefab.is_valid()) {
+				warnings.push_back(diagnostic_json({ res::diagnostic_severity::warning, "imported", "res://" + path.relative, {},
+					std::format("imported with {}: a re-import overwrites this file", prefab.view()) }));
+			}
+			return cmd::result::success(json::object{ { "version", edt::code_version_of(ready.bytes) }, { "bytes", ready.bytes.size() }, { "warnings", std::move(warnings) } });
 		}
 
 		std::optional<std::string> describe_write(const cmd::call& call) const
