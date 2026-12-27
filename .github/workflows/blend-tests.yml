@@ -1,7 +1,7 @@
-name: Clips of one name (temporary)
+name: Tests against slow file reads (temporary)
 
-# Branch wip/1475-tests only, never merged: the tests of #1986 against the importer without the fix and
-# with it.
+# Branch wip/1475-tests only, never merged: the tests that read a disk mount, with reads made slow on
+# purpose: the race of played_world without its fix and with it, then every other suite that uses one.
 on:
   push:
     branches: [wip/1475-tests]
@@ -11,9 +11,9 @@ permissions:
   contents: read
 
 env:
-  HEAD_SHA: 00b4169ce314fa80ab05385ff39bfc646cc256d7
+  HEAD_SHA: 7278ae1d81f9abd3743965aeaa9440c389d18325
   BEFORE_SHA: e059a7d5042a96ef387f62ea2c07fdfc834b3ee7
-  IMPORTER: core/model_import/mdl_import.cpp
+  RACY: tests/pmg_anim_clips_tests.cpp
   FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
   OUT: ${{ github.workspace }}/out
 
@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Tests before and after, preset: ci-linux-gcc-debug, kind: tests }
+          - { name: Slow reads, preset: ci-linux-gcc-debug, kind: tests }
     env:
       BUILD: ${{ github.workspace }}/build/${{ matrix.preset }}
     steps:
@@ -49,57 +49,66 @@ jobs:
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
-      - name: Build with the fix
+      - name: Build with reads that can be made slow
         run: |
           mkdir -p "$OUT"
+          python3 - <<'PY'
+          p = 'core/core/resource/resolvers/res_vfs_resolver.cpp'
+          text = open(p, newline='').read()
+          mark = '''egLOG("resource/resolver", "loading file '{}'", fs_paths::utf8_of(path));'''
+          assert text.count(mark) == 1
+          text = text.replace(mark, mark + ' if (const char* slow = std::getenv("SNK_SLOW_READS")) std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(slow)));')
+          text = '#include <chrono>\n#include <cstdlib>\n#include <thread>\n' + text
+          open(p, 'w', newline='').write(text)
+          PY
+          git diff --stat
           cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
           cmake --build "$BUILD" --target unit_tests --parallel -- -k 0
+          cp "$BUILD/unit_tests" "$BUILD/unit_tests_after"
 
-      # The importer is a shared library: only it is built again as it was, the tests stay the same binary.
-      - name: Keep an importer without the fix and one with it
+      - name: The test as it was
         run: |
-          lib="$(realpath "$(ldd "$BUILD/unit_tests" | awk '/model_import_assimp/ { print $3; exit }')")"
-          test -f "$lib"
-          echo "LIB=$lib" >> "$GITHUB_ENV"
-          cp "$lib" "$OUT/importer_after.so"
           git cat-file -e "$BEFORE_SHA" || git fetch --no-tags origin "$BEFORE_SHA"
-          git show "$BEFORE_SHA:$IMPORTER" > "$IMPORTER"
-          git diff --stat
-          cmake --build "$BUILD" --target snk_model_import_assimp --parallel
-          cp "$lib" "$OUT/importer_before.so"
-          if cmp -s "$OUT/importer_before.so" "$OUT/importer_after.so"; then echo "::error::both importers are the same"; exit 1; fi
+          git show "$BEFORE_SHA:$RACY" > "$RACY"
+          cmake --build "$BUILD" --target unit_tests --parallel
+          cp "$BUILD/unit_tests" "$BUILD/unit_tests_before"
 
-      - name: The new tests fail without the fix
-        if: matrix.kind == 'tests'
+      - name: Slow reads fail the test as it was
         working-directory: ${{ env.BUILD }}
         run: |
-          cp "$OUT/importer_before.so" "$LIB"
           status=0
-          timeout 900 ./unit_tests --run_test=MdlClipTimelineImportTests --log_level=test_suite > "$OUT/before.log" 2>&1 || status=$?
-          grep -a 'error: in' "$OUT/before.log" | cut -c1-300 || true
+          SNK_SLOW_READS=50 timeout 1200 ./unit_tests_before --run_test=PmgAnimClipsTests,PmgAnimComposeTests --log_level=test_suite > "$OUT/before.log" 2>&1 || status=$?
+          grep -a 'error: in' "$OUT/before.log" | cut -c1-260 | head -40 || true
           tail -2 "$OUT/before.log"
-          if [ "$status" -eq 0 ]; then echo "::error::nothing failed without the fix"; exit 1; fi
+          if [ "$status" -eq 0 ]; then echo "::error::nothing failed"; exit 1; fi
 
-      - name: Everything passes with it
-        if: matrix.kind == 'tests' && !cancelled()
+      - name: They pass with the fix, slow and not
+        if: ${{ !cancelled() }}
         working-directory: ${{ env.BUILD }}
         run: |
-          cp "$OUT/importer_after.so" "$LIB"
+          SNK_SLOW_READS=50 timeout 1200 ./unit_tests_after --run_test=PmgAnimClipsTests,PmgAnimComposeTests --log_level=test_suite > "$OUT/after_slow.log" 2>&1 \
+            || { grep -a 'error: in\|fatal error' "$OUT/after_slow.log" | cut -c1-260 | head -40; exit 1; }
+          timeout 1200 ./unit_tests_after --run_test=PmgAnimClipsTests,PmgAnimComposeTests --log_level=test_suite > "$OUT/after.log" 2>&1
+
+      - name: Every other suite that reads a disk mount, with slow reads
+        if: ${{ !cancelled() }}
+        working-directory: ${{ env.BUILD }}
+        run: |
           failed=0
-          for suite in $(./unit_tests --list_content 2>&1 | grep -oE "^(Mdl|EdtDecode|EdtImport|EdtModel|EdtExport|EdtReimport)[A-Za-z0-9_]*" | sort -u); do
-            if timeout 900 ./unit_tests --run_test="$suite" --log_level=test_suite > "$OUT/after_$suite.log" 2>&1; then
-              echo "ok   $suite"
-            else
-              failed=1
-              echo "FAIL $suite"
-              grep -a 'error: in\|fatal error\|Test setup error' "$OUT/after_$suite.log" | cut -c1-300 | head -40
-            fi
+          files="$(cd "$GITHUB_WORKSPACE" && grep -l 'vfs_resolver\|edt_preview_fixture' tests/*.cpp | grep -v '_bench')"
+          for suite in $(cd "$GITHUB_WORKSPACE" && grep -hoE 'BOOST_(AUTO|FIXTURE)_TEST_SUITE\([A-Za-z0-9_]+' $files | sed 's/.*(//' | sort -u); do
+            status=0
+            SNK_SLOW_READS=20 timeout 400 ./unit_tests_after --run_test="$suite" --log_level=test_suite > "$OUT/slow_$suite.log" 2>&1 || status=$?
+            if [ "$status" -eq 0 ]; then echo "ok   $suite"; continue; fi
+            failed=1
+            echo "FAIL $suite ($status)"
+            grep -a 'error: in\|fatal error\|Test setup error' "$OUT/slow_$suite.log" | cut -c1-260 | head -15 || true
           done
           exit $failed
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: same-name-clips
+          name: slow-reads
           path: |
             ${{ env.OUT }}/*.log
