@@ -1285,8 +1285,10 @@ namespace
 	// Every node the composer makes of `file` out of these texts, with why it is not known.
 	std::map<std::vector<std::uint64_t>, std::string> nodes_of(const std::map<std::string, std::string>& texts, const std::string& file)
 	{
+		json::parse_options deep;
+		deep.max_depth = 512; // a chain of instances in one text is deeper than the default
 		std::map<std::string, json::value> parsed;
-		for (const auto& [name, text] : texts) parsed.emplace(name, json::parse(text));
+		for (const auto& [name, text] : texts) parsed.emplace(name, json::parse(text, {}, deep));
 		std::map<std::string, pmg::anim::prefab_file> files;
 		const auto open = [&](const json::value& reference) -> const pmg::anim::prefab_file& {
 			const std::string name(reference.as_string());
