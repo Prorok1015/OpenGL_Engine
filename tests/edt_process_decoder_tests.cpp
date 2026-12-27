@@ -1779,7 +1779,8 @@ namespace
 			std::size_t broken = 0;
 			for (const fs::directory_entry& entry : fs::recursive_directory_iterator(edt::decoder_copy_base() / config.decoder.stem())) {
 				if (entry.path().filename() != config.decoder.filename()) continue;
-				std::ofstream(entry.path(), std::ios::binary | std::ios::trunc) << "no program";
+				// The size stays: a cut copy is made again.
+				std::fstream(entry.path(), std::ios::binary | std::ios::in | std::ios::out) << "no program";
 				++broken;
 			}
 			BOOST_REQUIRE_EQUAL(broken, 1u);
@@ -1985,6 +1986,23 @@ BOOST_AUTO_TEST_CASE(ADamagedCopyInUse_IsRefusedForNow_AlsoUnderOn)
 	const std::string later = refusal_of(*rs, decoder, source);
 	BOOST_CHECK_MESSAGE(later.empty(), later);
 	for (const edt::decoder_sandbox_status& status : heard) BOOST_CHECK_MESSAGE(status.fs, status.why);
+}
+
+// Windows refuses to start it as it does in a damaged profile, but it is the copy that is to be made again.
+BOOST_AUTO_TEST_CASE(ACopyThatWasCut_IsMadeAgain)
+{
+	own_container own;
+	own.config.sandbox = edt::sandbox_mode::required;
+	const triangle_source source;
+	const edt::process_decoder decoder(*rs, *descs, own.config);
+	const std::string first = refusal_of(*rs, decoder, source);
+	BOOST_REQUIRE_MESSAGE(first.empty(), first);
+	const std::vector<fs::path> folders = own.folders_of_copies();
+	BOOST_REQUIRE_EQUAL(folders.size(), 1u);
+	fs::resize_file(folders.front() / own.config.decoder.filename(), 100);
+
+	const std::string again = refusal_of(*rs, decoder, source);
+	BOOST_CHECK_MESSAGE(again.empty(), again);
 }
 
 // As a virus scanner may have it for a moment: Windows starts no program that is open for writing.
