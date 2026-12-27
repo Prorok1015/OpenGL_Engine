@@ -15,11 +15,11 @@
         }
     ],
     "passes" : {
-        "ui" : {
-            "defines" : ["UI_PASS"]
-        },
         "additive" : {
             "defines" : ["ADDITIVE_PASS"]
+        },
+        "ui" : {
+            "defines" : ["UI_PASS"]
         }
     }
 }
