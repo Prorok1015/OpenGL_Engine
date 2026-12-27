@@ -293,6 +293,10 @@ void edt::timeline_window_panel::draw_clip_header(bool read_only)
 
 bool edt::timeline_window_panel::add_track(const timeline_target_node& node, const timeline_target_field& field)
 {
+	if (const std::string note = read_only_note(); !note.empty()) {
+		refuse(note);
+		return false;
+	}
 	std::size_t made = 0;
 	const float at = m_model.cursor();
 	const bool added = apply([&](json::object& timeline) {

@@ -548,21 +548,16 @@ void edt::data_document_host::make_own_clip(document_id id, const std::optional<
 	const desc::desc_system* descs = m_services.descs();
 	if (found == m_windows.end() || !writer || !descs) return;
 	const data_document& original = *found->second.data;
-	const clip_copy copy = copy_imported_clip(*writer, *descs, m_layout(), original.source(), original.own());
+	const clip_copy copy = edt::make_own_clip(*writer, *descs, m_layout(), m_context.actions().commands(), original.source(),
+		original.own(), player);
 	if (!copy.error.empty()) {
 		m_context.dialogs().message(message_level::error, copy.error);
 		return;
 	}
 	open(copy.file, false);
-	if (!player) return;
-	boost::json::array path;
-	for (const std::uint64_t node : player->path) path.emplace_back(desc::format_node_id(node));
-	const cmd::result switched = m_context.actions().commands().invoke("timeline.player.set_clip",
-		boost::json::object{ { "ref", boost::json::object{ { "context", player->world }, { "path", std::move(path) } } },
-			{ "clip", copy.file.view() } }, cmd::origin::ui());
-	if (!switched.ok) {
+	if (!copy.switch_error.empty()) {
 		m_context.dialogs().message(message_level::error,
-			std::format("The copy is made; the player was not switched: {}", switched.error));
+			std::format("The copy is made; the player was not switched: {}", copy.switch_error));
 	}
 }
 
