@@ -4,8 +4,9 @@
     run_test_shards.py --binary <unit_tests> --out <folder> [--minutes N]
     run_test_shards.py --self-test
 
-Every process works in a folder of its own, <folder>/<shard>: ./res and ./unit_test_tmp of the tests are there, and its
-%TEMP% is a folder of its own too. <folder>/unit_tests_<shard>.log is its log, <folder>/unit_tests.log all of them.
+Every process works in a folder of its own, <folder>/shard_<shard>, where ./res and ./unit_test_tmp of the tests are, and
+has a %TEMP% of its own. (Without `shard_` the folder `editor` would be the build's own Editor/ on Windows.)
+<folder>/unit_tests_<shard>.log is its log, <folder>/unit_tests.log all of them.
 
 SHARDS names the suites that may run beside others. Everything else, a new suite too, goes to the last shard, `quiet`:
 what depends on time (watchers, processes, threads, sound, the network) or on what all processes share (the copy of the
@@ -106,7 +107,7 @@ def run(binary, out, minutes):
     started = time.monotonic()
     running = []
     for shard, spec in plan(top):
-        folder = out / shard
+        folder = out / f'shard_{shard}'
         temp = Path(tempfile.gettempdir()) / f'snk_{shard}'
         (folder / 'res').mkdir(parents=True, exist_ok=True)
         temp.mkdir(parents=True, exist_ok=True)
@@ -204,7 +205,7 @@ def self_test():
             errors = [line for line in printed.getvalue().splitlines() if line.startswith('::error::')]
             assert (out / 'unit_tests.log').stat().st_size > 0
             for shard in ('project', 'editor', QUIET):
-                assert (out / shard / 'unit_test_tmp').is_dir(), shard
+                assert (out / f'shard_{shard}' / 'unit_test_tmp').is_dir(), shard
             return code, errors
 
         assert go('') == (0, []), go('')
