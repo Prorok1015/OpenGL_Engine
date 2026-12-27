@@ -651,6 +651,35 @@ BOOST_AUTO_TEST_CASE(SdkPath_ACacheOfThisSdkKeepsTheCache)
 	BOOST_TEST((configure_after_build() == kept));
 }
 
+BOOST_AUTO_TEST_CASE(SdkPath_ACacheOfAnotherFolderConfiguresFresh)
+{
+	make();
+	write_sdk_version("0.3.0");
+	const std::vector<std::string> kept{ "--preset", "debuggame" };
+	const std::vector<std::string> fresh{ "--preset", "debuggame", "--fresh" };
+	const auto write_cache_of = [this](const fs::path& build, const fs::path& code) {
+		write_cache(sdk);
+		std::ofstream(preset_build_dir() / "CMakeCache.txt", std::ios::app)
+			<< "CMAKE_CACHEFILE_DIR:INTERNAL=" << generic_utf8(build) << "\n"
+			<< "CMAKE_HOME_DIRECTORY:INTERNAL=" << generic_utf8(code) << "\n";
+	};
+	write_cache_of(preset_build_dir(), root / "code");
+	configure_after_build();
+	BOOST_TEST((configure_after_build() == kept));
+
+	// The project was copied together with its build folder: the first copy is gone, the second still stands.
+	const fs::path other = root.parent_path() / "other_project";
+	write_cache_of(other / "build" / "debuggame", other / "code");
+	BOOST_TEST((configure_after_build() == fresh));
+	BOOST_CHECK(warned("The project of preset 'debuggame' moved"));
+	fs::create_directories(other / "build" / "debuggame");
+	fs::create_directories(other / "code");
+	write_cache_of(other / "build" / "debuggame", other / "code");
+	BOOST_TEST((configure_after_build() == fresh));
+	write_cache_of(preset_build_dir(), other / "code");
+	BOOST_TEST((configure_after_build() == fresh));
+}
+
 BOOST_AUTO_TEST_CASE(SdkPath_TheUserPresetOfBuildSettingsBuildsInTheTreeOfItsConfiguration)
 {
 	std::ofstream(root / "code" / "CMakePresets.json", std::ios::trunc) << R"({"version":3,"configurePresets":[
