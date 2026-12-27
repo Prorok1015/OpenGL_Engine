@@ -1148,10 +1148,13 @@ BOOST_AUTO_TEST_CASE(AnEditOfTheShadersParameters_KeepsTheObjectsOwnValueDrawn)
 {
 	pipeline_call_fixture fx;
 	auto& rs = fx.storage.require<res::resource_system>();
+	BOOST_REQUIRE(rs.store(res::tag::make("shaders/__glow__.frag"), test_util::to_bytes(std::string{
+		"#version 450 core\n#include \"snk_common.glsl\"\n#include \"snk_material_params.glsl\"\n"
+		"out vec4 fragColor;\nvoid main() { fragColor = vec4(param_glow()); }\n" })));
 	const res::tag shader{ "memory://fixture_materials/live.shader.desc" };
 	const auto declare = [&](std::string_view parameters) {
 		BOOST_REQUIRE(rs.store_sync(shader, test_util::to_bytes(R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert",
-			"fragment":"res://shaders/scene.frag","parameters":)" + std::string(parameters) + "}")));
+			"fragment":"res://shaders/__glow__.frag","parameters":)" + std::string(parameters) + "}")));
 	};
 	declare(R"([{"name":"glow","type":"float"}])");
 	const res::tag material{ "memory://fixture_materials/live.desc" };
