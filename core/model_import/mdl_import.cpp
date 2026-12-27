@@ -141,6 +141,29 @@ trs_result decompose_aimatrix(const aiMatrix4x4& m)
 	return { convert_to_glm(pos), mdl::node_rotation_degrees(glm::mat4_cast(q)), convert_to_glm(scale) };
 }
 
+// The rest pose of an animated root of a model whose scale is the same on every axis. Keys relative to it are exact
+// and interpolate as the model's own do, so the prefab's root keeps the pose and the node that moves rests in place.
+struct root_rest
+{
+	glm::vec3 position;
+	glm::quat rotation;
+	float scale;
+
+	glm::vec3 relative_position(const glm::vec3& value) const { return glm::conjugate(rotation) * (value - position) / scale; }
+	glm::quat relative_rotation(const glm::quat& value) const { return glm::conjugate(rotation) * value; }
+	glm::vec3 relative_scale(const glm::vec3& value) const { return value / scale; }
+};
+
+std::optional<root_rest> rest_of_uniform_scale(const aiMatrix4x4& m)
+{
+	aiVector3D pos, scale;
+	aiQuaternion rot;
+	m.Decompose(scale, rot, pos);
+	const float tolerance = 1e-4f * std::abs(scale.x);
+	if (!(std::abs(scale.x) > 1e-6f) || std::abs(scale.y - scale.x) > tolerance || std::abs(scale.z - scale.x) > tolerance) return std::nullopt;
+	return root_rest{ convert_to_glm(pos), convert_to_glm(rot), scale.x };
+}
+
 // What the one geometry of `scene` keeps (#1092): triangles when any mesh has them, else lines, else points. Faces of
 // another kind are dropped; aiProcess_Triangulate leaves lines and points as they are.
 rnd::geometry_topology kept_topology_of(const aiScene* scene)
@@ -283,6 +306,13 @@ public:
 		};
 		std::vector<clip_data> clips;
 		clips.reserve(m_scene->mNumAnimations);
+		if (root_has_channel()) {
+			m_root_rest = rest_of_uniform_scale(m_scene->mRootNode->mTransformation);
+			if (!m_root_rest) {
+				egLOG_WARN("mdl/import", "the animated root '{}' has not one scale on every axis: the node below the prefab's root keeps "
+					"its rest pose, so an instance that was already moved applies that pose twice", m_scene->mRootNode->mName.C_Str());
+			}
+		}
 		for (unsigned int ai = 0; ai < m_scene->mNumAnimations; ++ai) {
 			auto* anim = m_scene->mAnimations[ai];
 			clip_data& clip = clips.emplace_back();
@@ -293,21 +323,25 @@ public:
 			for (unsigned int ci = 0; ci < anim->mNumChannels; ++ci) {
 				auto* chan = anim->mChannels[ci];
 				json::array pos_keys, rot_keys, scale_keys;
+				const root_rest* rest = m_root_rest && chan->mNodeName == m_scene->mRootNode->mName ? &*m_root_rest : nullptr;
 				for (unsigned int k = 0; k < chan->mNumPositionKeys; ++k) {
+					const auto position = convert_to_glm(chan->mPositionKeys[k].mValue);
 					pos_keys.push_back(json::object{
-						{"value", json::value_from(convert_to_glm(chan->mPositionKeys[k].mValue))},
+						{"value", json::value_from(rest ? rest->relative_position(position) : position)},
 						{"time", chan->mPositionKeys[k].mTime}
 					});
 				}
 				for (unsigned int k = 0; k < chan->mNumRotationKeys; ++k) {
+					const auto rotation = convert_to_glm(chan->mRotationKeys[k].mValue);
 					rot_keys.push_back(json::object{
-						{"value", json::value_from(convert_to_glm(chan->mRotationKeys[k].mValue))},
+						{"value", json::value_from(rest ? rest->relative_rotation(rotation) : rotation)},
 						{"time", chan->mRotationKeys[k].mTime}
 					});
 				}
 				for (unsigned int k = 0; k < chan->mNumScalingKeys; ++k) {
+					const auto scaling = convert_to_glm(chan->mScalingKeys[k].mValue);
 					scale_keys.push_back(json::object{
-						{"value", json::value_from(convert_to_glm(chan->mScalingKeys[k].mValue))},
+						{"value", json::value_from(rest ? rest->relative_scale(scaling) : scaling)},
 						{"time", chan->mScalingKeys[k].mTime}
 					});
 				}
@@ -997,6 +1031,17 @@ private:
 	// names, so a model imported again keeps them.
 	bool root_is_animated() const { return m_animated.contains(m_scene->mRootNode->mName.C_Str()); }
 
+	bool root_has_channel() const
+	{
+		for (unsigned int ai = 0; ai < m_scene->mNumAnimations; ++ai) {
+			const aiAnimation* anim = m_scene->mAnimations[ai];
+			for (unsigned int ci = 0; ci < anim->mNumChannels; ++ci) {
+				if (anim->mChannels[ci]->mNodeName == m_scene->mRootNode->mName) return true;
+			}
+		}
+		return false;
+	}
+
 	std::string animated_root_id() const
 	{
 		return desc::format_node_id(desc::derive_node_id(std::string(m_scene->mRootNode->mName.C_Str()) + "/#animated"));
@@ -1006,6 +1051,12 @@ private:
 	{
 		json::object root;
 		root["__id"] = animated.at("__id");
+		if (m_root_rest) {
+			if (const auto rest = animated.find("transform"); rest != animated.end()) {
+				root["transform"] = std::move(rest->value());
+				animated.erase(rest);
+			}
+		}
 		animated["__id"] = animated_root_id();
 		const std::string_view name = m_scene->mRootNode->mName.C_Str();
 		animated["name"] = name.empty() ? std::string_view{ "root" } : name;
@@ -1061,6 +1112,7 @@ private:
 	unsigned int m_face_size = 3;
 	std::unordered_map<std::string, int> m_bone_index;
 	std::unordered_set<std::string> m_animated;
+	std::optional<root_rest> m_root_rest;
 	std::unordered_map<std::string, std::vector<std::string>> m_node_targets;
 	std::unordered_set<res::tag> m_referred;
 	std::unordered_set<std::string> m_clip_names;

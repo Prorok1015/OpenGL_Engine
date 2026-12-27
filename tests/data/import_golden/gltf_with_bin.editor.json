@@ -45,12 +45,12 @@
 						2E0
 					],
 					"values": [
-						0E0,
-						0E0,
-						0E0,
-						1E1,
-						0E0,
-						0E0
+						1.4999998807907104E0,
+						-9.9999988079071045E-1,
+						-4.9999970197677612E-1,
+						1.4999994039535522E0,
+						-9.9999988079071045E-1,
+						4.499999523162842E0
 					],
 					"interp": "linear"
 				},
@@ -65,9 +65,9 @@
 						0E0
 					],
 					"values": [
-						7.071068286895752E-1,
+						1E0,
 						0E0,
-						7.071068286895752E-1,
+						-8.940696716308594E-8,
 						0E0
 					],
 					"interp": "slerp"
@@ -83,9 +83,9 @@
 						0E0
 					],
 					"values": [
-						2E0,
-						2E0,
-						2E0
+						9.9999988079071045E-1,
+						9.9999988079071045E-1,
+						9.9999988079071045E-1
 					],
 					"interp": "linear"
 				}
@@ -219,6 +219,23 @@
 			"__type": "prefab_desc",
 			"__version": 5,
 			"__id": "4eb514ebcb80553d",
+			"transform": {
+				"position": [
+					1E0,
+					2E0,
+					3E0
+				],
+				"rotation": [
+					-0E0,
+					9.000000762939453E1,
+					0E0
+				],
+				"scale": [
+					2.000000238418579E0,
+					2E0,
+					2.000000238418579E0
+				]
+			},
 			"components": {
 				"animation_collection_desc": {
 					"__type": "animation_collection_desc",
@@ -235,23 +252,6 @@
 				{
 					"__id": "3ba2a75f817ec112",
 					"name": "Parent",
-					"transform": {
-						"position": [
-							1E0,
-							2E0,
-							3E0
-						],
-						"rotation": [
-							-0E0,
-							9.000000762939453E1,
-							0E0
-						],
-						"scale": [
-							2.000000238418579E0,
-							2E0,
-							2.000000238418579E0
-						]
-					},
 					"components": {
 						"animated_node_desc": {
 							"__type": "animated_node_desc",
@@ -313,6 +313,23 @@
 			"__type": "prefab_desc",
 			"__version": 5,
 			"__id": "4eb514ebcb80553d",
+			"transform": {
+				"position": [
+					1E0,
+					2E0,
+					3E0
+				],
+				"rotation": [
+					-0E0,
+					9.000000762939453E1,
+					0E0
+				],
+				"scale": [
+					2.000000238418579E0,
+					2E0,
+					2.000000238418579E0
+				]
+			},
 			"components": {
 				"animation_collection_desc": {
 					"__type": "animation_collection_desc",
@@ -329,23 +346,6 @@
 				{
 					"__id": "3ba2a75f817ec112",
 					"name": "Parent",
-					"transform": {
-						"position": [
-							1E0,
-							2E0,
-							3E0
-						],
-						"rotation": [
-							-0E0,
-							9.000000762939453E1,
-							0E0
-						],
-						"scale": [
-							2.000000238418579E0,
-							2E0,
-							2.000000238418579E0
-						]
-					},
 					"components": {
 						"animated_node_desc": {
 							"__type": "animated_node_desc",

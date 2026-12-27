@@ -50,8 +50,10 @@ namespace
 		std::string name;
 		std::string file_text;
 		std::vector<std::string> skipped_nodes;
-		// The channel of the model's root, which 0.3 never played.
+		// The channel of the model's root, which did not move the model in this file.
 		std::string left_root;
+		// What the step wrote while it gave that channel to the root: an import of 0.3 left this file beside the prefab.
+		std::string earlier_text;
 		std::string problem;
 	};
 
@@ -120,7 +122,7 @@ namespace
 
 	inline_clip convert(std::string pointer, std::string_view name, const json::value& clip, const json::object* node, std::string_view owner_file)
 	{
-		inline_clip out{ std::move(pointer), std::string(name), {}, {}, {}, {} };
+		inline_clip out{ std::move(pointer), std::string(name), {}, {}, {}, {}, {} };
 		if (!clip.is_object()) {
 			out.problem = "it refers to a clip file, which is not converted";
 			return out;
@@ -153,7 +155,14 @@ namespace
 				}
 			}
 		}
+		node_targets with_the_root;
+		if (!out.left_root.empty()) with_the_root.emplace(out.left_root, std::vector<std::string>{});
 		collect_targets(*node, {}, targets, 0);
+		if (!out.left_root.empty()) {
+			collect_targets(*node, {}, with_the_root, 0);
+			// A node below of the root's name is what the channel moved.
+			if (targets.contains(out.left_root)) out.left_root.clear();
+		}
 		const auto target_of = [&targets](std::string_view node_name) -> std::optional<std::vector<std::string>> {
 			const auto found = targets.find(node_name);
 			return found == targets.end() ? std::nullopt : std::optional{ found->second };
@@ -163,11 +172,21 @@ namespace
 		const json::value* channels = clip.as_object().if_contains("channels");
 		if (channels && channels->is_object() && !channels->as_object().empty() && out.skipped_nodes.size() == channels->as_object().size()) {
 			out.problem = out.left_root.empty() || out.skipped_nodes.size() > 1 ? "none of the nodes it moves is in this file"
-				: "it moves only the model's root, which did not move in 0.3; import the model again to get this animation";
+				: "it moves only the model's root, which did not move in this prefab in 0.3; import the model again to get this animation";
 			return out;
 		}
 		std::erase(out.skipped_nodes, out.left_root);
 		out.file_text.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+		if (!out.left_root.empty()) {
+			std::string problem;
+			std::vector<std::string> skipped;
+			const std::vector<std::byte> earlier = scn::timeline_file_of_clip(clip.as_object(),
+				[&with_the_root](std::string_view node_name) -> std::optional<std::vector<std::string>> {
+					const auto found = with_the_root.find(node_name);
+					return found == with_the_root.end() ? std::nullopt : std::optional{ found->second };
+				}, res::max_json_bytes, problem, skipped);
+			if (problem.empty()) out.earlier_text.assign(reinterpret_cast<const char*>(earlier.data()), earlier.size());
+		}
 		return out;
 	}
 
@@ -267,7 +286,13 @@ namespace
 				const std::string name = n == 1 ? std::format("{}{}", stem, k_clip_suffix) : std::format("{}_{}{}", stem, n, k_clip_suffix);
 				if (!m_context.assets.assets().contains(m_folder + name)) break;
 				if (m_taken.contains(name)) continue;
-				if (m_context.files.read(m_folder + name) == clip.file_text) return refer(name, false);
+				const std::string held = m_context.files.read(m_folder + name);
+				if (held == clip.file_text) return refer(name, false);
+				// Untouched since the import: it moves the root, which the game of 0.3 did not.
+				if (!clip.earlier_text.empty() && held == clip.earlier_text && m_made.contains(name)) {
+					m_context.files.write(m_folder + name, clip.file_text);
+					return refer(name, false);
+				}
 				if (!changed && m_made.contains(name)) changed = name;
 			}
 			if (changed) return refer(*changed, true);
@@ -364,7 +389,8 @@ namespace
 			root.at_pointer(clip.pointer) = json::object{ { "name", clip.name }, { "timeline", std::move(*reference) } };
 			context.warn(std::format("{}: now in {}", where(path, clip), files.last_note));
 			if (!clip.left_root.empty()) {
-				context.warn(std::format("{}: the model's root '{}' did not move in 0.3 and is left out; import the model again to get its animation",
+				context.warn(std::format("{}: the movement of the model's root '{}' is left out: 0.3 moved it only in a level node of that name; import the model "
+					"again to get it",
 					where(path, clip), journal_path_text(clip.left_root)));
 			}
 			if (!clip.skipped_nodes.empty()) {

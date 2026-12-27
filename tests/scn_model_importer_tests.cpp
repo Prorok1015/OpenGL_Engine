@@ -364,12 +364,12 @@ BOOST_AUTO_TEST_CASE(Gltf_NodeTransformsAndHierarchyAreImported)
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	BOOST_REQUIRE(prefab);
 	auto out = serialized(*prefab);
-	// The animated root of the file is below the prefab's root, which stays still (#2107).
-	BOOST_TEST(!out.contains("transform"));
-	const json::object& animated = child_named(out, "Parent").as_object();
-	BOOST_TEST((json::value_to<glm::vec3>(animated.at("transform").at("position")) == glm::vec3{ 1, 2, 3 }));
-	auto scale = json::value_to<glm::vec3>(animated.at("transform").at("scale"));
+	// The animated root of the file is below the prefab's root, which keeps its rest pose: that node rests in place (#2107).
+	BOOST_TEST((json::value_to<glm::vec3>(out.at("transform").at("position")) == glm::vec3{ 1, 2, 3 }));
+	auto scale = json::value_to<glm::vec3>(out.at("transform").at("scale"));
 	BOOST_TEST(scale.y == 2.0f, boost::test_tools::tolerance(1e-4f));
+	const json::object& animated = child_named(out, "Parent").as_object();
+	BOOST_TEST(!animated.contains("transform"));
 	BOOST_TEST(has_child(animated, "Child"));
 	BOOST_TEST(has_child(animated, "Tilted"));
 	const auto& child = child_named(animated, "Child");
@@ -423,14 +423,30 @@ BOOST_AUTO_TEST_CASE(Gltf_AnimationIsAlsoATimelineBesideThePrefab)
 	}
 	const scn::timeline_track& rotation = track_at("/rotation");
 	BOOST_REQUIRE_EQUAL(rotation.values.size(), 4u);
-	BOOST_TEST(std::abs(std::abs(rotation.values[0]) - 0.7071068f) < 1e-5f);
-	BOOST_TEST(std::abs(std::abs(rotation.values[2]) - 0.7071068f) < 1e-5f);
+	// Relative to the rest pose the prefab's root keeps: the rest is the identity.
+	BOOST_TEST(std::abs(std::abs(rotation.values[0]) - 1.0f) < 1e-5f);
+	BOOST_TEST(std::abs(rotation.values[2]) < 1e-5f);
 	const scn::timeline_track& scale = track_at("/scale");
-	BOOST_TEST((scale.values == std::vector<float>{ 2.0f, 2.0f, 2.0f }), boost::test_tools::per_element());
+	for (const float axis : scale.values) BOOST_TEST(axis == 1.0f, boost::test_tools::tolerance(1e-5f));
 	const scn::timeline_track& track = track_at("/position");
 	BOOST_REQUIRE_EQUAL(track.times.size(), 2u);
 	BOOST_TEST(track.times[1] == timeline->duration);
-	BOOST_TEST(track.values[3] == 10.0f);
+	// The key at x = 10, seen from the rest (position 1 2 3, a quarter turn about y, scale 2).
+	BOOST_TEST(track.values[3] == 1.5f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(track.values[5] == 4.5f, boost::test_tools::tolerance(1e-5f));
+}
+
+// A rest scale that differs by axis has no exact keys relative to it: the pose stays on the node that moves (#2107).
+BOOST_AUTO_TEST_CASE(Gltf_AnAnimatedRootOfUnevenScale_KeepsItsRestOnTheMovingNode)
+{
+	std::string uneven = GLTF_TRIANGLE;
+	const std::string_view scale = R"("scale":[2,2,2])";
+	uneven.replace(uneven.find(scale), scale.size(), R"("scale":[2,1,2])");
+	auto prefab = import("tri.gltf", uneven.c_str());
+	BOOST_REQUIRE(prefab);
+	auto out = serialized(*prefab);
+	BOOST_TEST(!out.contains("transform"));
+	BOOST_TEST(child_named(out, "Parent").as_object().contains("transform"));
 }
 
 BOOST_AUTO_TEST_CASE(Gltf_CombinedRotationRoundTripsThroughPrefabTransform)
@@ -451,7 +467,7 @@ BOOST_AUTO_TEST_CASE(Gltf_NinetyDegreeYawRoundTripsThroughPrefabTransform)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	glm::mat3 expected = glm::mat3_cast(glm::quat(0.7071068f, 0.0f, 0.7071068f, 0.0f)); // w x y z
-	glm::mat3 m(prefab->get_root().children.front().get_local_transform());
+	glm::mat3 m(prefab->get_root().get_local_transform());
 	glm::mat3 rot(m[0] / 2.0f, m[1] / 2.0f, m[2] / 2.0f); // remove uniform scale 2
 	float diff = 0;
 	for (int c = 0; c < 3; ++c) diff += glm::length(rot[c] - expected[c]);

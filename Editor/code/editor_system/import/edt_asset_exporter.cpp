@@ -558,19 +558,24 @@ std::string animated_root_of(const json::value& prefab)
 
 std::string root_layout_note(const std::filesystem::path& file, const std::vector<std::byte>& planned)
 {
+	// A skeleton is deeper than Boost.JSON reads by default; the loader's own limit (#2107).
+	json::parse_options options;
+	options.max_depth = 128;
 	std::ifstream in(file, std::ios::binary);
 	const std::string before{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
 	boost::system::error_code ec;
-	const json::value was = json::parse(before, ec);
-	if (ec) return {};
-	const json::value now = json::parse(std::string_view(reinterpret_cast<const char*>(planned.data()), planned.size()), ec);
-	if (ec) return {};
+	const json::value was = json::parse(before, ec, {}, options);
+	const json::value now = ec ? json::value{}
+		: json::parse(std::string_view(reinterpret_cast<const char*>(planned.data()), planned.size()), ec, {}, options);
+	if (ec) {
+		return "The prefab there cannot be compared with the new one: check the overrides of levels on nodes inside the model.";
+	}
 	const std::string had = animated_root_of(was);
 	const std::string has = animated_root_of(now);
 	if (had.empty() == has.empty()) return {};
-	return std::format("The model's root {} animated: its node '{}' is {} below the prefab's root. Overrides made in levels on "
-		"nodes inside the model (Problems lists them) and your copies of its clips will not find those nodes.",
-		has.empty() ? "is no longer" : "is now", has.empty() ? had : has, has.empty() ? "no longer" : "now");
+	return std::format("This import {} the movement of the model's root in a node '{}' below the prefab's root. Overrides made in "
+		"levels on nodes inside the model (Problems lists them) and your copies of its clips will not find those nodes.",
+		has.empty() ? "no longer puts" : "puts", has.empty() ? had : has);
 }
 
 }

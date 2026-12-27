@@ -489,6 +489,10 @@ BOOST_AUTO_TEST_CASE(AnInstanceOfAModelWithAnAnimatedRoot_KeepsItsPlacementWhile
 	const glm::vec3 position{ world.get<scn::local_transform>(root).local[3] };
 	BOOST_TEST(position.x == 5.0f, boost::test_tools::tolerance(1e-5f));
 	BOOST_TEST(position.y == 0.0f, boost::test_tools::tolerance(1e-5f));
+	// The node below moves instead.
+	const std::vector<entt::entity>& below = world.get<scn::children_component>(root).children;
+	BOOST_REQUIRE(below.size() == 1u);
+	BOOST_TEST(glm::length(glm::vec3{ world.get<scn::local_transform>(below.front()).local[3] }) > 0.1f);
 	engine::render::unregister_render_descs(*descs);
 }
 
@@ -517,7 +521,30 @@ BOOST_AUTO_TEST_CASE(AReimportThatMovesTheAnimatedRootBelow_SaysSo)
 		return exporter.scan_reimport(remap, std::filesystem::path{ "res" }, folder, std::nullopt).note;
 	};
 	BOOST_TEST(note_of(still).empty());
-	BOOST_TEST(note_of(k_animated_triangle).find("'Parent' is now below") != std::string::npos);
+	BOOST_TEST(note_of(k_animated_triangle).find("puts the movement of the model's root in a node 'Parent'") != std::string::npos);
+
+	// And back: the model on disk has the node, the new one does not.
+	std::ofstream(model, std::ios::binary) << k_animated_triangle;
+	written.clear();
+	import_and_export(written);
+	BOOST_TEST(note_of(still).find("no longer puts") != std::string::npos);
+
+	// A tree deeper than Boost.JSON reads by default, as a skeleton is.
+	const auto with_bones = [](std::string_view text) {
+		json::object gltf = json::parse(text).as_object();
+		json::array& nodes = gltf.at("nodes").as_array();
+		std::size_t last = 1;
+		for (int bone = 0; bone < 24; ++bone) {
+			nodes[last].as_object()["children"] = json::array{ nodes.size() };
+			last = nodes.size();
+			nodes.push_back(json::object{ { "name", "Bone" + std::to_string(bone) } });
+		}
+		return json::serialize(gltf);
+	};
+	std::ofstream(model, std::ios::binary) << with_bones(still);
+	written.clear();
+	import_and_export(written);
+	BOOST_TEST(note_of(with_bones(k_animated_triangle)).find("puts the movement") != std::string::npos);
 	engine::render::unregister_render_descs(*descs);
 }
 
