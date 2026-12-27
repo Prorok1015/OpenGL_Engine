@@ -7,6 +7,7 @@
 #include <snk/scene/level/scn_world.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_particles.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -142,6 +143,27 @@ BOOST_AUTO_TEST_CASE(AMeshOutOfTheCamerasView_IsNotInTheRenderData)
 	BOOST_REQUIRE(draws.size() == 3u);
 	BOOST_TEST(draws[1] < draws[0]);
 	BOOST_TEST(draws[2] == draws[0]);
+}
+
+// #2040: an emitter with live particles is one transparent draw, and none once the node is hidden.
+BOOST_AUTO_TEST_CASE(AnEmitterWithLiveParticles_IsOneDraw)
+{
+	load_quads_level();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const std::size_t all = draws_per_frame({ nullptr, nullptr, nullptr }).back();
+
+	const entt::entity node = mesh.reg->create();
+	mesh.reg->emplace<scn::world_transform>(node);
+	auto& emitter = mesh.reg->emplace<scn::particle_emitter>(node);
+	emitter.burst = 5;
+	emitter.rate = 0.f;
+	emitter.lifetime = { 100.f, 100.f };
+	test_util::pump(tasks);
+	BOOST_TEST(draws_per_frame({ nullptr, nullptr, nullptr }).back() == all + 1);
+
+	scn::set_visible(*mesh.reg, node, false);
+	BOOST_TEST(draws_per_frame({ nullptr, nullptr, nullptr }).back() == all);
 }
 
 // #2038: what casts is drawn into the shadow list, and nothing is while no light casts.
