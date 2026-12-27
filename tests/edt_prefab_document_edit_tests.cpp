@@ -1288,6 +1288,54 @@ BOOST_AUTO_TEST_CASE(ApplyOverrideRecords_ARecordOfAFieldAfterAMerge_Wins)
 	BOOST_TEST(now.stat.label == "merged");
 }
 
+// The null takes the limits of the prefab away; joined with the later record it would be gone.
+BOOST_AUTO_TEST_CASE(ApplyOverrideRecords_AFieldBuiltAnewAfterItWasSetToNull_KeepsTheReset)
+{
+	const auto now = apply_in_turn(*this, { of_nested_root("stat", "", R"({"hp":5,"limits":null})"), of_nested_root("stat", "", R"({"limits":{"min":4}})"),
+		of_nested_root("stat", "", R"({"label":"last"})") });
+	BOOST_TEST(now.records.size() == 2u);
+	BOOST_TEST(now.stat.hp == 5);
+	BOOST_TEST(now.stat.label == "last");
+	BOOST_TEST(now.stat.limit_min == 4);
+	BOOST_TEST(now.stat.limit_max == 0);
+}
+
+// #2021: the tree of the editor below a nested instance shows the node a record adds there as the scene builds it.
+BOOST_AUTO_TEST_CASE(ListChildren_OfANodeInsideANestedInstance_ShowsTheInstanceARecordAdds)
+{
+	write(res_root, "prefabs/robot.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[{"__id":"00000000000000a1","name":"arm"}]})");
+	write(res_root, "prefabs/squad.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000c1","name":"c1","components":{"body":"res://prefabs/robot.prefab.desc"}}]})");
+	write(res_root, "prefabs/level.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000f1","name":"n","components":{"ref":"res://prefabs/squad.prefab.desc"},"overrides":[
+			{"target":["00000000000000c1","00000000000000a1"],"op":"add_node","value":
+				{"__id":"00000000000000a7","name":"hand","components":{"held":"res://prefabs/squad.prefab.desc"}}}]}]})");
+	const res::tag file = res::tag::make("prefabs/level.prefab.desc");
+	const auto level = require_loaded<scn::prefab_desc>(file);
+	pump();
+	BOOST_REQUIRE(level.is_ready());
+
+	entt::registry reg;
+	const entt::entity root = reg.create();
+	scn::assemble_prefab(*assembler, reg, root, *level, "level", file);
+	entt::entity live = root;
+	for ([[maybe_unused]] const char* step : { "n", "c1", "arm", "hand" }) live = reg.get<scn::children_component>(live).children.at(0);
+	BOOST_TEST(reg.get<scn::name_component>(live).name == "hand");
+	BOOST_TEST(reg.get<scn::children_component>(live).children.size() == 1u);
+
+	const auto& owner = level->get_root().children.at(0);
+	const std::vector<std::uint64_t> arm{ 0xc1, 0xa1 };
+	const std::vector<std::uint64_t> hand{ 0xc1, 0xa1, 0xa7 };
+	const auto below_arm = edt::override_edit::list_children(*assembler, owner, arm, file, 10);
+	BOOST_REQUIRE(below_arm.size() == 1u);
+	BOOST_TEST(below_arm[0].node.name == "hand");
+	BOOST_TEST(below_arm[0].has_children);
+	const auto below_hand = edt::override_edit::list_children(*assembler, owner, hand, file, 10);
+	BOOST_REQUIRE(below_hand.size() == 1u);
+	BOOST_TEST(below_hand[0].node.name == "c1");
+	BOOST_TEST(!edt::override_edit::missing_prefab_on(*assembler, owner, hand, file).has_value());
+}
+
 // The fields of another version of the type may be called otherwise: the records are not joined, the later one still wins.
 BOOST_AUTO_TEST_CASE(FoldRecord_AMergeOfAnotherVersionOfTheType_StaysARecordOfItsOwn)
 {

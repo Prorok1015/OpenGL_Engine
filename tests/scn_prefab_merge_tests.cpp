@@ -3209,7 +3209,54 @@ BOOST_AUTO_TEST_CASE(HotReload_OfAnInstanceNode_RefusesAReferenceBackToTheFileIt
 
 // ---------------------------------------------------------------- what an outer file hands down to a nested instance (#2021)
 
-BOOST_FIXTURE_TEST_SUITE(NestedInstanceRoot, nested_root_fixture)
+namespace {
+
+// A level with one instance of squad, n.
+struct live_level
+{
+	entt::entity top = entt::null;
+
+	entt::entity c1(entt::registry& reg) const
+	{
+		const entt::entity n = child_named(reg, top, "n");
+		BOOST_REQUIRE(reg.valid(n));
+		const entt::entity found = child_named(reg, n, "c1");
+		BOOST_REQUIRE(reg.valid(found));
+		return found;
+	}
+};
+
+struct handed_down_fixture : nested_root_fixture
+{
+	res::tag put_and_signal(std::string_view name, std::string_view text)
+	{
+		const res::tag tag = put(std::string(name), std::string(text));
+		rs->signal_changed(tag);
+		pump();
+		return tag;
+	}
+
+	live_level spawn_level(const std::string& records, bool in_a_file = true)
+	{
+		const res::tag tag = put_and_signal("level.prefab.desc", prefab_with_children(
+			R"({"__id":"00000000000000f1","name":"n","components":{"ref":"memory://t/squad.prefab.desc"},"overrides":[)" + records + "]}"));
+		const auto desc = load<scn::prefab_desc>(tag);
+		BOOST_REQUIRE(desc);
+		live_level level{ reg.create() };
+		scn::assemble_prefab(*assembler, reg, level.top, *desc, "level", in_a_file ? tag : res::tag{});
+		return level;
+	}
+
+	void reload(std::string_view name, std::string_view text)
+	{
+		const res::tag tag = put_and_signal(name, text);
+		scn::trigger_hot_reload(*assembler, reg, require_loaded<desc::desc_base>(tag));
+	}
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(RecordsHandedDown, handed_down_fixture)
 
 // The loader does not see references inside add_node: these two files instantiate each other through them.
 BOOST_AUTO_TEST_CASE(PrefabsThatInstantiateEachOtherThroughAddedNodes_AreBuiltOnce)
@@ -3262,51 +3309,98 @@ BOOST_AUTO_TEST_CASE(ALayerOverManyChildrenOfANestedInstance_ExpandsItOnce)
 	BOOST_TEST(scale_x_of(reg, last) == 2.0f, boost::test_tools::tolerance(1e-5f));
 }
 
-// The record is content of the level, for which squad is not open: it may put squad inside the robot that squad holds.
-BOOST_AUTO_TEST_CASE(ARecordOfTheLevel_PutsThePrefabInBetweenOnANodeOfTheModel_AlsoAfterAReload)
+// The record is content of the level, for which squad is not open: the node it adds inside the robot that squad holds may be a squad.
+BOOST_AUTO_TEST_CASE(ANodeTheLevelAddsInsideTheModel_InstantiatesThePrefabInBetween_AlsoAfterAReload)
 {
-	const std::string squad = R"("memory://t/squad.prefab.desc")";
+	const std::string hand = R"({"__id":"00000000000000a7","name":"hand","components":{"held":"memory://t/squad.prefab.desc"}})";
 	const std::vector<std::string> ways{
-		R"({"target":[],"op":"add_node","value":{"__id":"00000000000000c1","children":[{"__id":"00000000000000a1","components":{"held":)" + squad + "}}]}}",
-		R"({"target":["00000000000000c1","00000000000000a1"],"component":"held","path":"","value":)" + squad + "}",
-		R"({"target":["00000000000000c1"],"op":"add_node","value":{"__id":"00000000000000a1","children":[
-			{"__id":"00000000000000a7","name":"hand","components":{"held":)" + squad + "}}]}}",
+		R"({"target":[],"op":"add_node","value":{"__id":"00000000000000c1","children":[{"__id":"00000000000000a1","children":[)" + hand + "]}]}}",
+		on_c1(R"("op":"add_node","value":{"__id":"00000000000000a1","children":[)" + hand + "]}"),
+		R"({"target":["00000000000000c1","00000000000000a1"],"op":"add_node","value":)" + hand + "}",
 	};
 	for (const std::string& way : ways) {
 		BOOST_TEST_CONTEXT(way) {
-			put("robot.prefab.desc", ROBOT_PREFAB);
-			rs->signal_changed(robot);
-			pump();
-			const auto level = put("level.prefab.desc", prefab_with_children(
-				R"({"__id":"00000000000000f1","name":"n","components":{"ref":)" + squad + R"(},"overrides":[)" + way + "]}"));
-			rs->signal_changed(level);
-			pump();
-			const auto desc = load<scn::prefab_desc>(level);
-			BOOST_REQUIRE(desc);
-			entt::registry world;
-			const entt::entity top = world.create();
-			scn::assemble_prefab(*assembler, world, top, *desc, "level", level);
-
-			const auto holder = [&] {
-				const entt::entity c1 = child_named(world, child_named(world, top, "n"), "c1");
-				BOOST_REQUIRE(world.valid(c1));
-				const entt::entity arm = child_named(world, c1, "arm");
-				BOOST_REQUIRE(world.valid(arm));
-				const entt::entity hand = child_named(world, arm, "hand");
-				return world.valid(hand) ? hand : arm;
+			put_and_signal("robot.prefab.desc", ROBOT_PREFAB);
+			const live_level level = spawn_level(way);
+			const auto held = [&] {
+				const entt::entity arm = child_named(reg, level.c1(reg), "arm");
+				BOOST_REQUIRE(reg.valid(arm));
+				const entt::entity node = child_named(reg, arm, "hand");
+				BOOST_REQUIRE(reg.valid(node));
+				return child_names(reg, node);
 			};
-			BOOST_TEST(world.all_of<scn::prefab_instance>(holder()));
-			BOOST_TEST((child_names(world, holder()) == std::vector<std::string>{ "c1" }));
+			BOOST_TEST((held() == std::vector<std::string>{ "c1" }));
 
-			put("robot.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
-				{"__id":"00000000000000a1","name":"arm","components":{"stat":{"__type":"stat_desc","hp":8}}}]})");
-			rs->signal_changed(robot);
-			pump();
-			scn::trigger_hot_reload(*assembler, world, require_loaded<desc::desc_base>(robot));
-			BOOST_TEST(world.all_of<scn::prefab_instance>(holder()));
-			BOOST_TEST((child_names(world, holder()) == std::vector<std::string>{ "c1" }));
+			reload("robot.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[{"__id":"00000000000000a1","name":"arm"}]})");
+			BOOST_TEST((held() == std::vector<std::string>{ "c1" }));
 		}
 	}
+}
+
+// A prefab put on a node that was there does not take the node out of the prefabs it is inside: what it held would open them again.
+BOOST_AUTO_TEST_CASE(APrefabThatPutsItselfInThroughRecords_Ends)
+{
+	const std::string other = R"("path":"","value":"memory://t/other.prefab.desc"})";
+	const std::string itself = R"([{"target":[],"op":"add_node","value":{"__id":"00000000000000e1","name":"x","components":{"ref":"memory://t/squad.prefab.desc"},"overrides":[)";
+	const std::string on_body = R"({"target":["00000000000000c1"],"component":"body",)" + other;
+	const std::string on_plain = R"({"target":["00000000000000c1"],"component":"held",)" + other;
+	const std::string robot_with = R"("components":{"body":"memory://t/robot.prefab.desc"},"overrides":)";
+	const std::vector<std::pair<std::string, std::string>> cases{
+		{ R"({"__id":"00000000000000c1","name":"c1",)" + robot_with + itself + on_body + "]}}]}", on_body },
+		{ R"({"__id":"00000000000000c1","name":"c1","children":[{"__id":"00000000000000c2","name":"kid",)" + robot_with + itself + on_plain + "]}}]}]}", on_plain },
+	};
+	put("other.prefab.desc", prefab_with_children(R"({"__id":"00000000000000b7","name":"part"})"));
+	scn::spawn_limits few;
+	few.nodes_per_spawn = 200;
+	const spawn_limits_scope limits(few);
+	for (const auto& [content, record] : cases) {
+		BOOST_TEST_CONTEXT(content) {
+			put_and_signal("squad.prefab.desc", prefab_with_children(content));
+			const log_count cut(engine::log_level::error, "builds more than");
+			const live_level level = spawn_level(record);
+			BOOST_TEST(cut.count() == 0u);
+			const entt::entity c1 = level.c1(reg);
+			BOOST_TEST(reg.valid(child_named(reg, c1, "part")));
+			const entt::entity kid = child_named(reg, c1, "kid");
+			const entt::entity x = child_named(reg, reg.valid(kid) ? kid : c1, "x");
+			BOOST_REQUIRE(reg.valid(x));
+			BOOST_TEST(child_names(reg, x).empty());
+		}
+	}
+}
+
+// c1 has a record of squad, which may not instantiate squad, beside one of the level: a reload tells them apart as the spawn does.
+BOOST_AUTO_TEST_CASE(AReloadOfTheModel_WithRecordsOfTwoFiles_RefusesWhatTheSpawnRefused)
+{
+	put_and_signal("squad.prefab.desc", prefab_with_children(R"({"__id":"00000000000000c1","name":"c1","components":{"body":"memory://t/robot.prefab.desc"},
+		"overrides":[{"target":[],"op":"add_node","value":{"__id":"00000000000000e1","name":"x","components":{"ref":"memory://t/squad.prefab.desc"}}}]})"));
+	const live_level level = spawn_level(on_c1(R"("component":"stat","path":"","value":{"hp":5})") + ","
+		+ R"({"target":["00000000000000c1"],"op":"add_node","value":{"__id":"00000000000000e2","name":"y","components":{"ref":"memory://t/squad.prefab.desc"}}})");
+	const auto check = [&] {
+		const entt::entity c1 = level.c1(reg);
+		const entt::entity x = child_named(reg, c1, "x");
+		const entt::entity y = child_named(reg, c1, "y");
+		BOOST_REQUIRE((reg.valid(x) && reg.valid(y)));
+		BOOST_TEST(child_names(reg, x).empty());
+		BOOST_TEST((child_names(reg, y) == std::vector<std::string>{ "c1" }));
+		BOOST_TEST(stat(c1).hp == 5);
+		BOOST_TEST((reg.get<scn::prefab_instance>(c1).content_of == tag_of("squad.prefab.desc")));
+	};
+	check();
+	reload("robot.prefab.desc", R"({"__type":"prefab_desc","__version":3,"components":{"stat":{"__type":"stat_desc","hp":11,"label":"v2"}}})");
+	check();
+	BOOST_TEST(stat(level.c1(reg)).label == "v2");
+}
+
+// A level that was never saved has no file.
+BOOST_AUTO_TEST_CASE(AReloadInALevelWithoutAFile_KeepsTheInstanceARecordOfItAdded)
+{
+	const live_level level = spawn_level(R"({"target":["00000000000000c1","00000000000000a1"],"op":"add_node","value":
+		{"__id":"00000000000000a7","name":"hand","components":{"held":"memory://t/robot.prefab.desc"}}})", false);
+	const auto held = [&] { return child_names(reg, child_named(reg, child_named(reg, level.c1(reg), "arm"), "hand")); };
+	BOOST_TEST((held() == std::vector<std::string>{ "arm" }));
+	reload("robot.prefab.desc", ROBOT_PREFAB);
+	BOOST_TEST((held() == std::vector<std::string>{ "arm" }));
 }
 
 BOOST_AUTO_TEST_CASE(ALayerWithTheTypeOfTheComponent_IsNotStale)

@@ -38,6 +38,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
@@ -1277,14 +1278,14 @@ namespace
 			return one;
 		};
 		std::map<std::vector<std::uint64_t>, std::string> out;
-		pmg::anim::composer composer(pmg::anim::reading::after, open, {});
+		pmg::anim::composer composer(pmg::anim::reading::after, open, { 16, 200, {} });
 		const pmg::anim::prefab_file& top = open(json::value(file));
 		composer.visit(top, *top.root, {}, [&out](const pmg::anim::node_path& path, const pmg::anim::node& now) { out[path] = now.problem; });
 		return out;
 	}
 }
 
-// #2021: the same files as in ScnPrefabMergeTests/NestedInstanceRoot.
+// #2021: the same files as in ScnPrefabMergeTests/RecordsHandedDown.
 BOOST_AUTO_TEST_CASE(TheComposer_EndsOnPrefabsThatInstantiateEachOtherThroughAddedNodes)
 {
 	const auto looped = [](std::string_view other) {
@@ -1301,21 +1302,40 @@ BOOST_AUTO_TEST_CASE(TheComposer_EndsOnPrefabsThatInstantiateEachOtherThroughAdd
 	BOOST_TEST(nodes.contains({ 0xb1, 0xb2 }));
 }
 
-BOOST_AUTO_TEST_CASE(TheComposer_PutsThePrefabInBetweenOnANodeOfTheModel_WhenTheLevelSaysSo)
+BOOST_AUTO_TEST_CASE(TheComposer_LetsANodeTheLevelAddsInsideTheModel_InstantiateThePrefabInBetween)
 {
-	const std::string robot_with_arm = R"({"__type":"prefab_desc","__version":5,"children":[{"__id":"00000000000000a1","name":"arm"}]})";
-	const std::string squad = R"({"__type":"prefab_desc","__version":5,"children":[{"__id":"00000000000000c1","components":{"body":"res://robot.prefab.desc"}}]})";
-	for (const std::string_view record : {
-		R"({"target":[],"op":"add_node","value":{"__id":"00000000000000c1","children":[{"__id":"00000000000000a1","components":{"held":"res://squad.prefab.desc"}}]}})",
-		R"({"target":["00000000000000c1","00000000000000a1"],"component":"held","path":"","value":"res://squad.prefab.desc"})" }) {
-		BOOST_TEST_CONTEXT(record) {
-			const auto nodes = nodes_of({ { "res://robot.prefab.desc", robot_with_arm }, { "res://squad.prefab.desc", squad },
-				{ "res://level.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{{"__id":"00000000000000f1",
-					"components":{{"ref":"res://squad.prefab.desc"}},"overrides":[{}]}}]}})", record) } }, "res://level.prefab.desc");
-			BOOST_REQUIRE(nodes.contains({ 0xf1, 0xc1, 0xa1 }));
-			BOOST_TEST(nodes.at({ 0xf1, 0xc1, 0xa1 }).empty());
-			BOOST_TEST(nodes.contains({ 0xf1, 0xc1, 0xa1, 0xc1, 0xa1 }));
-			BOOST_TEST(nodes.size() == 6u);
+	const auto nodes = nodes_of({ { "res://robot.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[{"__id":"00000000000000a1","name":"arm"}]})" },
+		{ "res://squad.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[{"__id":"00000000000000c1","components":{"body":"res://robot.prefab.desc"}}]})" },
+		{ "res://level.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[{"__id":"00000000000000f1",
+			"components":{"ref":"res://squad.prefab.desc"},"overrides":[{"target":[],"op":"add_node","value":{"__id":"00000000000000c1","children":[
+				{"__id":"00000000000000a1","children":[{"__id":"00000000000000a7","components":{"held":"res://squad.prefab.desc"}}]}]}}]}]})" } },
+		"res://level.prefab.desc");
+	BOOST_TEST(nodes.size() == 7u);
+	BOOST_REQUIRE(nodes.contains({ 0xf1, 0xc1, 0xa1, 0xa7 }));
+	BOOST_TEST(nodes.at({ 0xf1, 0xc1, 0xa1, 0xa7 }).empty());
+	BOOST_TEST(nodes.contains({ 0xf1, 0xc1, 0xa1, 0xa7, 0xc1, 0xa1 }));
+}
+
+BOOST_AUTO_TEST_CASE(TheComposer_EndsOnAPrefabThatPutsItselfInThroughRecords)
+{
+	const std::string itself = R"("components":{"body":"res://robot.prefab.desc"},"overrides":[{"target":[],"op":"add_node","value":
+		{"__id":"00000000000000e1","components":{"ref":"res://squad.prefab.desc"},"overrides":[)";
+	const std::string on_body = R"({"target":["00000000000000c1"],"component":"body","path":"","value":"res://other.prefab.desc"})";
+	const std::string on_plain = R"({"target":["00000000000000c1"],"component":"held","path":"","value":"res://other.prefab.desc"})";
+	const std::vector<std::tuple<std::string, std::string, std::vector<std::uint64_t>>> cases{
+		{ R"({"__id":"00000000000000c1",)" + itself + on_body + "]}}]}", on_body, { 0xf1, 0xc1, 0xe1 } },
+		{ R"({"__id":"00000000000000c1","children":[{"__id":"00000000000000c2",)" + itself + on_plain + "]}}]}]}", on_plain, { 0xf1, 0xc1, 0xc2, 0xe1 } },
+	};
+	for (const auto& [content, record, refused] : cases) {
+		BOOST_TEST_CONTEXT(content) {
+			const auto prefab = [](const std::string& child) { return R"({"__type":"prefab_desc","__version":5,"children":[)" + child + "]}"; };
+			const auto nodes = nodes_of({ { "res://robot.prefab.desc", prefab("") }, { "res://other.prefab.desc", prefab(R"({"__id":"00000000000000b7"})") },
+				{ "res://squad.prefab.desc", prefab(content) },
+				{ "res://level.prefab.desc", prefab(R"({"__id":"00000000000000f1","components":{"ref":"res://squad.prefab.desc"},"overrides":[)" + record + "]}") } },
+				"res://level.prefab.desc");
+			BOOST_REQUIRE(nodes.contains(refused));
+			BOOST_TEST(nodes.at(refused) == "res://squad.prefab.desc is inside itself");
+			BOOST_TEST(nodes.contains({ 0xf1, 0xc1, 0xb7 }));
 		}
 	}
 }

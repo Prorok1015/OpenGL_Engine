@@ -574,10 +574,7 @@ void composer::add_or_merge(node& parent, const node& root, const json::value& w
 			}
 			const auto held = std::ranges::find(there->components, std::string_view{ member.key() }, &component::key);
 			if (held == there->components.end()) {
-				const prefab_file* before = prefab_of(*there);
 				set_component(*there, member.key(), member.value());
-				// The prefab a record puts on a node of an inner file is content of the record's file.
-				if (m_how == reading::after && !before && prefab_of(*there)) there->inside = scope;
 			} else if (member.value().is_object()) {
 				for (const auto& field : member.value().as_object()) {
 					if (!field.key().starts_with("__")) set_field(*held, field.key(), field.value());
@@ -656,12 +653,9 @@ void composer::apply_records(node& root, const std::vector<record>& records, con
 				}
 			}
 			break;
-		case record_op::set: {
-			const prefab_file* before = prefab_of(*on);
+		case record_op::set:
 			apply_set(*on, one, result);
-			if (const prefab_file* now = prefab_of(*on); m_how == reading::after && on != &root && now && now != before) on->inside = scope;
 			break;
-		}
 		}
 		m_records.push_back(std::move(result));
 	}
