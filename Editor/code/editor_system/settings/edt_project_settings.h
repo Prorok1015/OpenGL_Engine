@@ -1,0 +1,72 @@
+#pragma once
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+
+// The Lighting choice of the Project Settings window (#2110): the manifest's `default_pipeline`. No ImGui here.
+namespace edt::project_settings
+{
+	inline constexpr std::string_view k_linear_pipeline = "res://pipelines/linear.pipeline.desc";
+	inline constexpr std::string_view k_engine_pipeline = "res://pipelines/default.pipeline.desc";
+
+	enum class lighting
+	{
+		classic,
+		linear,
+		custom,
+	};
+
+	struct ports
+	{
+		std::function<std::optional<std::filesystem::path>()> project_root;
+		std::function<bool(const std::string& tag)> exists;
+		// Draws with the pipeline at once; an empty text is the engine's.
+		std::function<void(const std::string& tag)> apply;
+		// render/default_pipeline (cfg or --set) wins over the manifest.
+		std::function<bool()> forced;
+		// Why the project may not be written now (a migration); nullopt when it may.
+		std::function<std::optional<std::string>()> write_blocker;
+	};
+
+	struct state
+	{
+		lighting choice = lighting::classic;
+		// The manifest's `default_pipeline`; empty when it has none.
+		std::string pipeline;
+		bool missing = false;
+		bool linear_available = false;
+		bool forced = false;
+		// Why the manifest cannot be edited.
+		std::string error;
+	};
+
+	class model
+	{
+	public:
+		explicit model(ports to) : m_ports(std::move(to)) {}
+
+		// Reads the manifest and remembers its choice as the one revert() puts back.
+		void open();
+		void reload();
+		// Reads the manifest again when the file changed since.
+		void follow_disk();
+		const state& view() const { return m_state; }
+
+		// `custom` is the path of lighting::custom. Returns why nothing was written, empty when it was.
+		std::string choose(lighting choice, std::string_view custom = {});
+		bool can_revert() const { return m_state.error.empty() && m_opened != m_state.pipeline; }
+		std::string revert();
+		const std::string& opened() const { return m_opened; }
+
+	private:
+		std::string write(const std::string& pipeline);
+		void refresh();
+
+		ports m_ports;
+		state m_state;
+		std::string m_text;
+		std::string m_opened;
+	};
+}
