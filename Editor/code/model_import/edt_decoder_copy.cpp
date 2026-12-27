@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <set>
 #include <span>
 #include <string_view>
 #include <system_error>
@@ -113,7 +114,7 @@ bool held_by_an_editor(const fs::path& copies, const std::string& folder_name)
 }
 
 // One editor at a time makes and removes copies. Without it nothing is removed.
-std::optional<platform::file_lock> lock_copies(const fs::path& copies)
+std::optional<platform::file_lock> lock_copies(const fs::path& copies, const edt::copy_wait& wait)
 {
 	const auto started = std::chrono::steady_clock::now();
 	for (;;) {
@@ -124,6 +125,7 @@ std::optional<platform::file_lock> lock_copies(const fs::path& copies)
 				attempt.error.empty() ? std::string("another editor holds it") : attempt.error);
 			return std::nullopt;
 		}
+		if (wait.is_over()) return std::nullopt;
 		std::this_thread::sleep_for(std::chrono::milliseconds(50));
 	}
 }
@@ -146,17 +148,33 @@ bool move_aside_and_remove(const fs::path& folder)
 	return true;
 }
 
+bool named_by_us(const std::string& folder_name)
+{
+	if (folder_name.starts_with("new.") || folder_name.starts_with("gone.")) return true;
+	return folder_name.size() == 64 && folder_name.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
 void remove_copies_nobody_holds(const fs::path& copies, const std::string& but)
 {
 	std::error_code ec;
-	std::vector<fs::path> others;
+	std::vector<std::string> folders;
+	std::set<std::string> held_names;
 	for (const fs::directory_entry& entry : fs::directory_iterator(copies, ec)) {
 		std::error_code ignored;
-		if (entry.is_directory(ignored) && utf8_name(entry.path().filename()) != but) others.push_back(entry.path());
+		std::string name = utf8_name(entry.path().filename());
+		if (entry.is_directory(ignored)) {
+			if (named_by_us(name) && name != but) folders.push_back(std::move(name));
+		} else if (name.ends_with(".lock")) {
+			name.resize(name.size() - std::string_view(".lock").size());
+			name.resize(std::min(name.size(), name.rfind('.')));
+			if (named_by_us(name) && name != but) held_names.insert(std::move(name));
+		}
 	}
-	for (const fs::path& other : others) {
-		const std::string name = utf8_name(other.filename());
-		if (held_by_an_editor(copies, name) || !move_aside_and_remove(other)) continue;
+	for (const std::string& name : folders) {
+		if (!held_by_an_editor(copies, name)) move_aside_and_remove(copies / name);
+	}
+	for (const std::string& name : held_names) {
+		if (fs::exists(copies / name, ec) || held_by_an_editor(copies, name)) continue;
 		for (int i = 0; i < k_holders; ++i) fs::remove(copies / holder_file(name, i), ec);
 	}
 }
@@ -197,9 +215,10 @@ bool edt::decoder_copy::is_there() const
 	});
 }
 
-std::optional<edt::decoder_copy> edt::make_decoder_copy(const fs::path& decoder, const fs::path& base, std::string& error, bool* taken_away)
+std::optional<edt::decoder_copy> edt::make_decoder_copy(const fs::path& decoder, const fs::path& base, std::string& error,
+	copy_failure* failure, const copy_wait& wait)
 {
-	if (taken_away) *taken_away = false;
+	if (failure) *failure = copy_failure::system;
 	// #1158: how long hashing takes in a Debug build, measured before anything is optimized.
 	const auto started = std::chrono::steady_clock::now();
 	std::chrono::steady_clock::duration hashing{};
@@ -249,7 +268,14 @@ std::optional<edt::decoder_copy> edt::make_decoder_copy(const fs::path& decoder,
 	std::vector<listed_file> files;
 	files.reserve(names.size());
 	std::string manifest;
+	const auto refuse = [&](copy_failure why, std::string text) {
+		if (failure) *failure = why;
+		error = std::move(text);
+		return std::nullopt;
+	};
+	const auto stopped = [&] { return refuse(copy_failure::stopped, "the import ended while the decoder was copied"); };
 	for (const std::string& name : names) {
+		if (wait.is_over()) return stopped();
 		std::optional<std::vector<std::byte>> bytes = read_all(source / fs::path(std::u8string(name.begin(), name.end())));
 		if (!bytes) {
 			error = std::format("'{}' beside the decoder cannot be read", name);
@@ -274,12 +300,15 @@ std::optional<edt::decoder_copy> edt::make_decoder_copy(const fs::path& decoder,
 		}
 		return true;
 	};
-	const auto gone = [&] {
-		if (taken_away) *taken_away = true;
-		error = std::format("the copy in '{}' was removed while it was made", utf8_name(folder));
-		return std::nullopt;
+	const auto copy_has_every_file = [&] {
+		return std::all_of(files.begin(), files.end(), [&](const listed_file& file) {
+			std::error_code ignored;
+			return fs::file_size(file_in_copy(file.name), ignored) == file.bytes.size() && !ignored;
+		});
 	};
-	const std::optional<platform::file_lock> only_one = lock_copies(copies);
+	const auto gone = [&] { return refuse(copy_failure::taken_away, std::format("the copy in '{}' was removed while it was made", utf8_name(folder))); };
+	const std::optional<platform::file_lock> only_one = lock_copies(copies, wait);
+	if (wait.is_over()) return stopped();
 	std::optional<platform::file_lock> held = hold(copies, key);
 	if (!copy_is_whole()) {
 		const part_folder part(copies);
@@ -289,30 +318,37 @@ std::optional<edt::decoder_copy> edt::make_decoder_copy(const fs::path& decoder,
 			return std::nullopt;
 		}
 		for (const listed_file& file : files) {
+			if (wait.is_over()) return stopped();
 			const fs::path target = part.folder / fs::path(std::u8string(file.name.begin(), file.name.end()));
 			if (write_all(target, file.bytes)) continue;
 			if (!fs::exists(part.folder, ec)) return gone();
 			error = std::format("cannot write '{}'", utf8_name(target));
 			return std::nullopt;
 		}
-		if (fs::exists(folder, ec) && !move_aside_and_remove(folder)) {
-			error = std::format("the damaged copy in '{}' cannot be replaced", utf8_name(folder));
-			return std::nullopt;
-		}
-		// A virus scanner may hold the new files for a moment, and Windows does not rename their folder then.
+		// Windows renames no folder while a file in it is open: a decoder that runs from the old copy, a virus scanner that
+		// reads the new one for a moment.
 		constexpr int k_attempts = 20;
 		for (int attempt = 1;; ++attempt) {
-			fs::rename(part.folder, folder, ec);
-			if (!ec || copy_is_whole()) break;
+			if (copy_has_every_file() && copy_is_whole()) break;
 			std::error_code ignored;
-			if (!fs::exists(part.folder, ignored)) return gone();
-			if (attempt == k_attempts) {
-				error = std::format("cannot put the copy of the decoder in '{}': {}", utf8_name(folder), ec.message());
-				return std::nullopt;
+			ec.clear();
+			const bool free = !fs::exists(folder, ignored) || move_aside_and_remove(folder);
+			if (free) {
+				fs::rename(part.folder, folder, ec);
+				if (!ec) break;
+				if (!fs::exists(part.folder, ignored)) return gone();
 			}
+			if (attempt == k_attempts) {
+				return refuse(copy_failure::in_use, free ? std::format("the new copy cannot be put in '{}' now: {}", utf8_name(folder), ec.message())
+					: std::format("the copy in '{}' is damaged and in use by another process", utf8_name(folder)));
+			}
+			if (wait.is_over()) return stopped();
 			std::this_thread::sleep_for(std::chrono::milliseconds(100));
 		}
-		if (!copy_is_whole()) return gone();
+		if (!copy_is_whole()) {
+			if (!copy_has_every_file()) return gone();
+			return refuse(copy_failure::in_use, std::format("the copy in '{}' cannot be read now", utf8_name(folder)));
+		}
 	}
 	if (only_one) remove_copies_nobody_holds(copies, key);
 

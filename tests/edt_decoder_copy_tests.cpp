@@ -1,10 +1,12 @@
 #include <boost/test/unit_test.hpp>
 #include "test_temp_dir.hpp"
 #include "edt_decoder_copy.h"
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <utility>
@@ -134,6 +136,48 @@ BOOST_AUTO_TEST_CASE(EditorsThatMakeTheSameCopyAtOnce_AllGetItWhole)
 	for (const fs::directory_entry& entry : fs::directory_iterator(base / "snk_model_decoder")) {
 		BOOST_CHECK_MESSAGE(!entry.path().filename().string().starts_with("new."), entry.path());
 	}
+}
+
+BOOST_AUTO_TEST_CASE(OnlyWhatTheEditorMade_IsRemoved_WithTheLockFilesLeftBehind)
+{
+	const fs::path copies = base / "snk_model_decoder";
+	const std::string old_key(64, 'a');
+	const std::string lone_key(64, 'b');
+	dir.write("copies/snk_model_decoder/" + old_key + "/snk_model_decoder.exe", "old");
+	dir.write("copies/snk_model_decoder/new.0123/snk_model_decoder.exe", "half");
+	dir.write("copies/snk_model_decoder/gone.0123/snk_model_decoder.exe", "half");
+	dir.write("copies/snk_model_decoder/notes/mine.txt", "a person's");
+	dir.write("copies/snk_model_decoder/mine.lock", "a person's");
+	dir.write("copies/snk_model_decoder/" + old_key + ".0.lock", "");
+	dir.write("copies/snk_model_decoder/" + lone_key + ".3.lock", "");
+	std::string error;
+	const auto copy = edt::make_decoder_copy(decoder, base, error);
+	BOOST_REQUIRE_MESSAGE(copy.has_value(), error);
+
+	BOOST_CHECK_EQUAL(folders_of_copies(), 2u);
+	BOOST_CHECK(fs::exists(copies / "notes" / "mine.txt"));
+	BOOST_CHECK(fs::exists(copies / "mine.lock"));
+	BOOST_CHECK(!fs::exists(copies / (old_key + ".0.lock")));
+	BOOST_CHECK(!fs::exists(copies / (lone_key + ".3.lock")));
+}
+
+BOOST_AUTO_TEST_CASE(AnImportThatEnds_DoesNotWaitForAnotherEditorsCopying)
+{
+	const platform::lock_attempt other = platform::file_lock::acquire(base / "snk_model_decoder", ".lock");
+	BOOST_REQUIRE_MESSAGE(other.lock.has_value(), other.error);
+	const auto started = std::chrono::steady_clock::now();
+	edt::copy_wait wait;
+	wait.deadline = started + std::chrono::milliseconds(200);
+	std::string error;
+	edt::copy_failure failure = edt::copy_failure::system;
+	BOOST_CHECK(!edt::make_decoder_copy(decoder, base, error, &failure, wait).has_value());
+	BOOST_CHECK(failure == edt::copy_failure::stopped);
+	BOOST_CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(5));
+
+	std::stop_source stop;
+	stop.request_stop();
+	BOOST_CHECK(!edt::make_decoder_copy(decoder, base, error, &failure, { stop.get_token() }).has_value());
+	BOOST_CHECK(failure == edt::copy_failure::stopped);
 }
 
 BOOST_AUTO_TEST_CASE(ACopyWithAFileGoneOrCut_IsNotThere)
