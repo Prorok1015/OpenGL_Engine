@@ -582,10 +582,10 @@ platform::process_result platform::run_process(const fs::path& program, const st
 	};
 	if (start() == FALSE) {
 		const DWORD code = GetLastError();
-		const bool short_of_resources = code == ERROR_NOT_ENOUGH_MEMORY || code == ERROR_OUTOFMEMORY || code == ERROR_NO_SYSTEM_RESOURCES
-			|| code == ERROR_COMMITMENT_LIMIT;
+		const bool passes_by_itself = code == ERROR_NOT_ENOUGH_MEMORY || code == ERROR_OUTOFMEMORY || code == ERROR_NO_SYSTEM_RESOURCES
+			|| code == ERROR_COMMITMENT_LIMIT || code == ERROR_SHARING_VIOLATION;
 		process_result failed = system_failure(confinement == nullptr ? "cannot start"
-			: short_of_resources ? app_container_setup::start_short_of_resources : app_container_setup::start_refused, program);
+			: passes_by_itself ? app_container_setup::start_not_now : app_container_setup::start_refused, program);
 		failed.confinement_failed = confinement != nullptr;
 		return failed;
 	}

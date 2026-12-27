@@ -1727,18 +1727,30 @@ namespace
 	// another process of the run is in.
 	struct own_container
 	{
-		own_container()
+		// A Debug build copies and hashes the real decoder for seconds. `tiny` is a program of Windows that starts, fails with
+		// k_tiny_failed and decodes nothing: enough where only the copy or a refused start matters.
+		enum class program { real, tiny };
+		static constexpr std::string_view k_tiny_failed = "the decoder failed (more in the editor log)";
+
+		explicit own_container(program which = program::real)
 		{
-			const fs::path built = SNK_MODEL_DECODER_PATH;
 			const std::string stem = std::format("snk_test_{}_decoder", GetCurrentProcessId());
 			config.decoder = dir.path() / (stem + ".exe");
-			fs::copy_file(built, config.decoder);
-			fs::path deps = built;
-			fs::copy_file(deps.replace_extension(".deps"), dir.path() / (stem + ".deps"));
-			std::ifstream names(deps);
-			for (std::string line; std::getline(names, line);) {
-				if (!line.empty() && line.back() == '\r') line.pop_back();
-				if (!line.empty()) fs::copy_file(built.parent_path() / line, dir.path() / line, fs::copy_options::skip_existing);
+			if (which == program::tiny) {
+				std::wstring system(MAX_PATH, L'\0');
+				system.resize(GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size())));
+				fs::copy_file(fs::path(system) / "whoami.exe", config.decoder);
+				dir.write(stem + ".deps", "");
+			} else {
+				const fs::path built = SNK_MODEL_DECODER_PATH;
+				fs::copy_file(built, config.decoder);
+				fs::path deps = built;
+				fs::copy_file(deps.replace_extension(".deps"), dir.path() / (stem + ".deps"));
+				std::ifstream names(deps);
+				for (std::string line; std::getline(names, line);) {
+					if (!line.empty() && line.back() == '\r') line.pop_back();
+					if (!line.empty()) fs::copy_file(built.parent_path() / line, dir.path() / line, fs::copy_options::skip_existing);
+				}
 			}
 			config.container_name = std::format(L"snk.test.decoder.{}", GetCurrentProcessId());
 			config.sandbox = edt::sandbox_mode::best_effort;
@@ -1773,16 +1785,48 @@ namespace
 			BOOST_REQUIRE_EQUAL(RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str()), ERROR_SUCCESS);
 		}
 
-		// What no new profile helps against: Windows refuses to start the copy, and the decoder itself stays whole.
+		// Windows refuses to start the copy as in a damaged profile, and the decoder itself stays whole.
 		void break_the_copy() const
 		{
 			std::size_t broken = 0;
 			for (const fs::directory_entry& entry : fs::recursive_directory_iterator(edt::decoder_copy_base() / config.decoder.stem())) {
 				if (entry.path().filename() != config.decoder.filename()) continue;
-				std::ofstream(entry.path(), std::ios::binary | std::ios::trunc) << "no program";
+				// The size stays: a cut copy is made again.
+				std::fstream(entry.path(), std::ios::binary | std::ios::in | std::ios::out) << "no program";
 				++broken;
 			}
 			BOOST_REQUIRE_EQUAL(broken, 1u);
+		}
+
+		// As an editor from before #2114 does, which knows no locks.
+		void take_the_copies_away() const
+		{
+			std::error_code ec;
+			for (const fs::path& folder : folders_of_copies()) fs::remove_all(folder, ec);
+		}
+		std::vector<fs::path> folders_of_copies() const
+		{
+			std::vector<fs::path> folders;
+			for (const fs::directory_entry& entry : fs::directory_iterator(edt::decoder_copy_base() / config.decoder.stem())) {
+				if (entry.is_directory()) folders.push_back(entry.path());
+			}
+			return folders;
+		}
+		void check_the_copy_is_whole() const
+		{
+			const std::vector<fs::path> folders = folders_of_copies();
+			BOOST_REQUIRE_EQUAL(folders.size(), 1u);
+			const auto bytes_in = [](const fs::path& file) {
+				std::ifstream in(file, std::ios::binary);
+				return std::string(std::istreambuf_iterator<char>(in), {});
+			};
+			BOOST_CHECK(bytes_in(folders.front() / config.decoder.filename()) == bytes_in(config.decoder));
+		}
+		// One more file of the set.
+		static void add_to_the_build(const fs::path& decoder, const std::string& name)
+		{
+			std::ofstream(decoder.parent_path() / name) << "x";
+			std::ofstream(fs::path(decoder).replace_extension(".deps"), std::ios::app) << "\n" << name << "\n";
 		}
 
 		test_util::temp_dir dir{ "own_decoder" };
@@ -1818,6 +1862,7 @@ namespace
 BOOST_AUTO_TEST_CASE(WhileAnotherProcessMakesTheContainer_NothingIsDecodedWithoutIt_AndTheNextImportGoesOn)
 {
 	own_container own;
+	own.config.start_in_place = true;
 	own.config.container_wait = std::chrono::milliseconds(50);
 	const triangle_source source;
 	std::vector<edt::decoder_sandbox_status> heard;
@@ -1891,6 +1936,169 @@ BOOST_AUTO_TEST_CASE(AMakerThatWasStopped_LeavesNoAnswerToTheImportThatWaits)
 	BOOST_TEST(makers == 2);
 }
 
+// #2114: two editors of two builds with one folder of copies, open at once and used in turn.
+BOOST_AUTO_TEST_CASE(DecodersOfTwoBuilds_KeepTheirCopies_AndBothStayConfined)
+{
+	own_container own;
+	own.config.sandbox = edt::sandbox_mode::required;
+	const triangle_source source;
+	test_util::temp_dir other_build("other_build");
+	fs::copy(own.dir.path(), other_build.path(), fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+	auto other_config = own.config;
+	other_config.decoder = other_build.path() / own.config.decoder.filename();
+	own_container::add_to_the_build(other_config.decoder, "another_build.txt");
+
+	std::atomic<int> copies{ 0 };
+	const auto log = engine::add_log_sink([&copies](std::string_view, engine::log_level, std::string_view message) {
+		if (message.starts_with("copy of the decoder:")) ++copies;
+	});
+	const edt::process_decoder one(*rs, *descs, own.config);
+	const edt::process_decoder other(*rs, *descs, other_config);
+	for (int turn = 0; turn < 2; ++turn) {
+		for (const edt::process_decoder* decoder : { &one, &other }) {
+			const std::string refusal = refusal_of(*rs, *decoder, source);
+			BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
+		}
+	}
+	BOOST_TEST(copies == 2);
+}
+
+BOOST_AUTO_TEST_CASE(ACopyThatCouldNotBeMade_IsMadeForALaterImport)
+{
+	own_container own;
+	own.config.ask_again = std::chrono::milliseconds::zero();
+	own.config.sandbox = edt::sandbox_mode::required;
+	const triangle_source source;
+	const fs::path deps = fs::path(own.config.decoder).replace_extension(".deps");
+	const fs::path hidden = own.dir.path() / "hidden";
+	fs::rename(deps, hidden);
+	const edt::process_decoder decoder(*rs, *descs, own.config);
+	const std::string refusal = refusal_of(*rs, decoder, source);
+	BOOST_CHECK_MESSAGE(refusal.find(".deps") != std::string::npos, refusal);
+
+	fs::rename(hidden, deps);
+	const std::string later = refusal_of(*rs, decoder, source);
+	BOOST_CHECK_MESSAGE(later.empty(), later);
+}
+
+// Half of the copy is gone and the rest is open in another process: it cannot be replaced now, which is no reason to go without
+// the sandbox, and nothing is remembered.
+BOOST_AUTO_TEST_CASE(ADamagedCopyInUse_IsRefusedForNow_AlsoUnderOn)
+{
+	own_container own(own_container::program::tiny);
+	own_container::add_to_the_build(own.config.decoder, "held.txt");
+	const triangle_source source;
+	std::vector<edt::decoder_sandbox_status> heard;
+	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+	const std::string first = refusal_of(*rs, decoder, source);
+	BOOST_REQUIRE_EQUAL(first, own_container::k_tiny_failed);
+	heard.clear();
+	const std::vector<fs::path> folders = own.folders_of_copies();
+	BOOST_REQUIRE_EQUAL(folders.size(), 1u);
+	const HANDLE open = CreateFileW((folders.front() / "held.txt").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+		FILE_ATTRIBUTE_NORMAL, nullptr);
+	BOOST_REQUIRE(open != INVALID_HANDLE_VALUE);
+	fs::remove(folders.front() / own.config.decoder.filename());
+
+	const std::string refusal = refusal_of(*rs, decoder, source);
+	CloseHandle(open);
+	BOOST_CHECK_MESSAGE(refusal.find("damaged and in use") != std::string::npos, refusal);
+	BOOST_CHECK_MESSAGE(refusal.find("import/decoder_sandbox") == std::string::npos, refusal);
+	BOOST_CHECK(heard.empty());
+
+	const std::string later = refusal_of(*rs, decoder, source);
+	BOOST_CHECK_EQUAL(later, own_container::k_tiny_failed);
+	own.check_the_copy_is_whole();
+	for (const edt::decoder_sandbox_status& status : heard) {
+		BOOST_CHECK_MESSAGE(status.why.find("could not be started in its AppContainer") == std::string::npos, status.why);
+	}
+}
+
+// Windows refuses to start it as it does in a damaged profile, but it is the copy that is to be made again. Under `required`
+// only a child that did start in its container fails by itself.
+BOOST_AUTO_TEST_CASE(ACopyThatWasCut_IsMadeAgain)
+{
+	own_container own(own_container::program::tiny);
+	own.config.sandbox = edt::sandbox_mode::required;
+	const triangle_source source;
+	const edt::process_decoder decoder(*rs, *descs, own.config);
+	const std::string first = refusal_of(*rs, decoder, source);
+	BOOST_REQUIRE_EQUAL(first, own_container::k_tiny_failed);
+	const std::vector<fs::path> folders = own.folders_of_copies();
+	BOOST_REQUIRE_EQUAL(folders.size(), 1u);
+	fs::resize_file(folders.front() / own.config.decoder.filename(), 100);
+
+	const std::string again = refusal_of(*rs, decoder, source);
+	BOOST_CHECK_EQUAL(again, own_container::k_tiny_failed);
+	own.check_the_copy_is_whole();
+}
+
+// Of the same size, so only its hash tells.
+BOOST_AUTO_TEST_CASE(ACopyWithADamagedStart_IsMadeAgain)
+{
+	own_container own(own_container::program::tiny);
+	own.config.sandbox = edt::sandbox_mode::required;
+	const triangle_source source;
+	const edt::process_decoder decoder(*rs, *descs, own.config);
+	const std::string first = refusal_of(*rs, decoder, source);
+	BOOST_REQUIRE_EQUAL(first, own_container::k_tiny_failed);
+	own.break_the_copy();
+
+	const std::string again = refusal_of(*rs, decoder, source);
+	BOOST_CHECK_EQUAL(again, own_container::k_tiny_failed);
+	own.check_the_copy_is_whole();
+}
+
+// As a virus scanner may have it for a moment: Windows starts no program that is open for writing.
+BOOST_AUTO_TEST_CASE(ADecoderOpenForWriting_IsRefusedForNow_AlsoUnderOn)
+{
+	own_container own(own_container::program::tiny);
+	const triangle_source source;
+	std::vector<edt::decoder_sandbox_status> heard;
+	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+	const std::string first = refusal_of(*rs, decoder, source);
+	BOOST_REQUIRE_EQUAL(first, own_container::k_tiny_failed);
+	heard.clear();
+	const std::vector<fs::path> folders = own.folders_of_copies();
+	BOOST_REQUIRE_EQUAL(folders.size(), 1u);
+	const HANDLE open = CreateFileW((folders.front() / own.config.decoder.filename()).c_str(), GENERIC_READ | GENERIC_WRITE,
+		FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	BOOST_REQUIRE(open != INVALID_HANDLE_VALUE);
+
+	const std::string refusal = refusal_of(*rs, decoder, source);
+	CloseHandle(open);
+	BOOST_CHECK_MESSAGE(refusal.find("cannot start confined now") != std::string::npos, refusal);
+	BOOST_CHECK_MESSAGE(refusal.find("import/decoder_sandbox") == std::string::npos, refusal);
+	BOOST_CHECK(heard.empty());
+}
+
+// A copy taken away between its making and the start says nothing about the sandbox: made again once, never decoded without it.
+BOOST_AUTO_TEST_CASE(ACopyTakenAwayBeforeTheStart_IsMadeAgainOnce_ThenRefused_AlsoUnderOn)
+{
+	for (const int times : { 1, 2 }) {
+		BOOST_TEST_CONTEXT("taken away " << times << " times") {
+			own_container own(times == 1 ? own_container::program::real : own_container::program::tiny);
+			const triangle_source source;
+			int made = 0;
+			const auto log = engine::add_log_sink([&](std::string_view, engine::log_level, std::string_view message) {
+				if (message.starts_with("copy of the decoder:") && ++made <= times) own.take_the_copies_away();
+			});
+			std::vector<edt::decoder_sandbox_status> heard;
+			const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+			const std::string refusal = refusal_of(*rs, decoder, source);
+			BOOST_TEST(made == 2);
+			if (times == 1) {
+				BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
+				BOOST_REQUIRE_EQUAL(heard.size(), 1u);
+				BOOST_CHECK_MESSAGE(heard.front().fs, heard.front().why);
+			} else {
+				BOOST_CHECK_MESSAGE(refusal.find("removed again and again") != std::string::npos, refusal);
+				BOOST_CHECK(heard.empty());
+			}
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE(ImportsThatWaitForTheContainerAtOnce_ShareOneAnswer)
 {
 	own_container own;
@@ -1921,15 +2129,16 @@ BOOST_AUTO_TEST_CASE(AStartThatNoNewProfileHelps_FollowsTheMode_AndIsRefusedWith
 	for (const run_case& one : { run_case{ edt::sandbox_mode::best_effort, false, true }, run_case{ edt::sandbox_mode::required, false, false },
 			run_case{ edt::sandbox_mode::best_effort, true, false } }) {
 		BOOST_TEST_CONTEXT("mode " << edt::sandbox_mode_name(one.mode) << ", lock file taken: " << one.lock_file_taken) {
-			own_container own;
+			own_container own(one.decoded ? own_container::program::real : own_container::program::tiny);
 			own.config.sandbox = one.mode;
 			own.config.container_wait = std::chrono::milliseconds(50);
 			const triangle_source source;
 			std::vector<edt::decoder_sandbox_status> heard;
 			const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
-			for (const res::tag& tag : decoder.import(source, nullptr).created_tags) rs->erase(tag);
-			heard.clear();
-			own.break_the_copy();
+			BOOST_REQUIRE(platform::app_container_setup::lock(own.config.container_name).lock.has_value());
+			const auto log = engine::add_log_sink([&own](std::string_view, engine::log_level, std::string_view message) {
+				if (message.starts_with("copy of the decoder:")) own.break_the_copy();
+			});
 			const HANDLE unshared = one.lock_file_taken
 				? CreateFileW(own.lock_file().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr) : nullptr;
 			BOOST_REQUIRE(unshared != INVALID_HANDLE_VALUE);
@@ -1943,6 +2152,7 @@ BOOST_AUTO_TEST_CASE(AStartThatNoNewProfileHelps_FollowsTheMode_AndIsRefusedWith
 				BOOST_TEST(!heard.front().fs);
 			} else {
 				BOOST_CHECK_MESSAGE(refusal.find("cannot run in its sandbox") != std::string::npos, refusal);
+				BOOST_CHECK_MESSAGE(refusal.find("cannot start confined") != std::string::npos, refusal);
 				BOOST_CHECK(heard.empty());
 			}
 		}
@@ -1952,14 +2162,15 @@ BOOST_AUTO_TEST_CASE(AStartThatNoNewProfileHelps_FollowsTheMode_AndIsRefusedWith
 // Also when another program holds the lock file without sharing it (a scanner): the profile is repaired without the lock then.
 BOOST_AUTO_TEST_CASE(AProfileNoChildStartsIn_IsRepaired_AndTheModelIsDecodedInIt)
 {
+	own_container own;
+	own.config.container_wait = std::chrono::milliseconds(50);
+	const triangle_source source;
+	std::vector<edt::decoder_sandbox_status> heard;
+	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+	const std::string first = refusal_of(*rs, decoder, source);
+	BOOST_REQUIRE_MESSAGE(first.empty(), first);
 	for (const bool lock_file_taken : { false, true }) {
 		BOOST_TEST_CONTEXT("lock file taken: " << lock_file_taken) {
-			own_container own;
-			own.config.container_wait = std::chrono::milliseconds(50);
-			const triangle_source source;
-			std::vector<edt::decoder_sandbox_status> heard;
-			const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
-			for (const res::tag& tag : decoder.import(source, nullptr).created_tags) rs->erase(tag);
 			own.damage_profile();
 			const HANDLE unshared = lock_file_taken
 				? CreateFileW(own.lock_file().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr) : nullptr;
@@ -1974,31 +2185,24 @@ BOOST_AUTO_TEST_CASE(AProfileNoChildStartsIn_IsRepaired_AndTheModelIsDecodedInIt
 
 			BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
 			BOOST_TEST(refused_starts == 1u); // the damage did stop the start
-			BOOST_REQUIRE_EQUAL(heard.size(), 2u);
+			BOOST_REQUIRE_EQUAL(heard.size(), lock_file_taken ? 3u : 2u);
 			for (const edt::decoder_sandbox_status& status : heard) BOOST_CHECK_MESSAGE(status.reported && status.fs && status.syscalls, status.why);
 		}
 	}
 }
 
-// #1054: another editor of another build removes the copies it does not use: a copy that is gone is made again, and
+// #1054: an editor from before #2114 removes the copies of other builds: a copy that is gone is made again, and
 // the decoder still runs in its AppContainer.
 BOOST_AUTO_TEST_CASE(ACopyOfTheDecoderThatWasRemoved_IsMadeAgain)
 {
-	const std::vector<std::byte> bytes = bytes_of(k_triangle_obj);
-	const std::vector<edt::referenced_file> nothing;
-	edt::import_source source;
-	source.path = "x.obj";
-	source.preloaded = &bytes;
-	source.allowed = &nothing;
-	auto config = decoder_config();
-	config.sandbox = edt::sandbox_mode::required;
-	const edt::process_decoder decoder(*rs, *descs, config);
-	const edt::import_intermediate first = decoder.import(source, nullptr);
-	BOOST_REQUIRE_MESSAGE(first.error.empty(), first.error);
-	for (const res::tag& tag : first.created_tags) rs->erase(tag);
+	own_container own;
+	own.config.sandbox = edt::sandbox_mode::required;
+	const triangle_source source;
+	const edt::process_decoder decoder(*rs, *descs, own.config);
+	const std::string first = refusal_of(*rs, decoder, source);
+	BOOST_REQUIRE_MESSAGE(first.empty(), first);
 
-	std::error_code ec;
-	fs::remove_all(edt::decoder_copy_base() / fs::path(config.decoder).stem(), ec);
+	own.take_the_copies_away();
 	const edt::import_intermediate again = decoder.import(source, nullptr);
 	BOOST_REQUIRE_MESSAGE(again.error.empty(), again.error);
 	BOOST_CHECK_MESSAGE(again.sandbox.fs && again.sandbox.syscalls, again.sandbox.why);
