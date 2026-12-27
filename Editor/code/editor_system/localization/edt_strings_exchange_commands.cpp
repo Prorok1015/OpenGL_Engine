@@ -38,6 +38,8 @@ namespace
 	constexpr std::size_t k_refusal_bytes = 1024;
 	constexpr std::size_t k_key_bytes = 256;
 	constexpr std::size_t k_report_names = 100;
+	// The schema subset has no maxLength, so the limit of a path is enforced here.
+	constexpr std::size_t k_path_bytes = 1024;
 
 	std::string utf8_of(const fs::path& path)
 	{
@@ -112,6 +114,7 @@ namespace
 		std::string error;
 		// As it was asked: an agent is not told where the project lies.
 		const std::string name = text_arg(call, "path");
+		if (name.size() > k_path_bytes) return refusal(cmd::codes::invalid_args, "the path is longer than 1024 bytes");
 		const fs::path path = edt::csv_path(name, deps.project_root(), call.from.kind != cmd::origin_kind::ui, error);
 		if (!error.empty()) return refusal(cmd::codes::invalid_args, error);
 		std::error_code ec;
@@ -151,6 +154,10 @@ namespace
 		};
 		std::string error;
 		const std::string name = text_arg(call, "path");
+		if (name.size() > k_path_bytes) {
+			refuse(cmd::codes::invalid_args, "the path is longer than 1024 bytes");
+			return out;
+		}
 		const fs::path path = edt::csv_path(name, deps.project_root(), call.from.kind != cmd::origin_kind::ui, error);
 		if (!error.empty()) {
 			refuse(cmd::codes::invalid_args, error);
@@ -412,7 +419,7 @@ std::string edt::load_project_tables(res::resource_system& resources, const desc
 	exchange::project_tables& out, std::vector<res::tag>& read_only)
 {
 	const res::tag manifest_tag{ std::string(loc::k_manifest) };
-	if (!resources.exists(manifest_tag)) return "the project has no res://locale/localization.desc";
+	if (!resources.exists(manifest_tag)) return std::format("the project has no {}", loc::k_manifest);
 	const auto manifest = resources.require_sync<loc::localization_desc>(manifest_tag).get_sync();
 	if (!manifest) return "res://locale/localization.desc did not load";
 	out.base = manifest->base;
@@ -469,8 +476,8 @@ std::vector<edt::registration> edt::register_strings_exchange(action_registry& a
 	to_csv.id = "localization.export";
 	to_csv.summary = "Write the strings of one language as a CSV (key, form, note, base, language) for a translator. path: a .csv, "
 		"relative to the project's folder (an agent only inside it); an existing file needs overwrite";
-	to_csv.args_schema = json::parse(R"({"type":"object","properties":{"language":{"type":"string","maxLength":15},
-		"path":{"type":"string","maxLength":1024},"overwrite":{"type":"boolean"}},"required":["language","path"],"additionalProperties":false})");
+	to_csv.args_schema = json::parse(R"({"type":"object","properties":{"language":{"type":"string"},
+		"path":{"type":"string"},"overwrite":{"type":"boolean"}},"required":["language","path"],"additionalProperties":false})");
 	to_csv.result_schema = json::parse(R"({"type":"object","properties":{"path":{"type":"string"},"rows":{"type":"integer"},
 		"formula_keys":{"type":"array","items":{"type":"string"}},"rewritten_keys":{"type":"array","items":{"type":"string"}},
 		"too_large":{"type":"boolean"}},"required":["path","rows","formula_keys","rewritten_keys","too_large"],"additionalProperties":false})");
@@ -486,8 +493,8 @@ std::vector<edt::registration> edt::register_strings_exchange(action_registry& a
 	from_csv.summary = "Take the translations of a CSV that localization.export made: only the cells that differ are written, an empty "
 		"cell or a missing row changes nothing. version: of localization.import_check; refused as stale when the .csv or a table "
 		"changed since";
-	from_csv.args_schema = json::parse(R"({"type":"object","properties":{"path":{"type":"string","maxLength":1024},
-		"version":{"type":"string","maxLength":128}},"required":["path","version"],"additionalProperties":false})");
+	from_csv.args_schema = json::parse(R"({"type":"object","properties":{"path":{"type":"string"},
+		"version":{"type":"string"}},"required":["path","version"],"additionalProperties":false})");
 	from_csv.result_schema = json::parse(R"({"type":"object","properties":{"language":{"type":"string"},"changed_keys":{"type":"integer"},
 		"files":{"type":"array","items":{"type":"string"}},"issues":{"type":"array","items":{"type":"object"}},"issue_count":{"type":"integer"},
 		"written":{"type":"boolean"},"version":{"type":"string"}},"required":["language","changed_keys","files","issues","issue_count","written","version"],
@@ -502,7 +509,7 @@ std::vector<edt::registration> edt::register_strings_exchange(action_registry& a
 	cmd::command_desc check;
 	check.id = "localization.import_check";
 	check.summary = "What localization.import of a CSV would write, and what it would not take, with the version to pass to it";
-	check.args_schema = json::parse(R"({"type":"object","properties":{"path":{"type":"string","maxLength":1024}},
+	check.args_schema = json::parse(R"({"type":"object","properties":{"path":{"type":"string"}},
 		"required":["path"],"additionalProperties":false})");
 	check.result_schema = from_csv.result_schema;
 	check.category = cmd::agent_category::read;

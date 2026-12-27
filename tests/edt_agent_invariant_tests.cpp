@@ -21,6 +21,7 @@
 #include <snk/command/cmd_registry.h>
 #include <snk/config/cfg_api.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/editor/edt_asset_kind_registry.h>
@@ -635,6 +636,41 @@ BOOST_FIXTURE_TEST_CASE(OpeningTheAgentsWindow_WritesNoPolicyFile, agent_editor_
 
 	BOOST_TEST(changes_between(before, take_snapshot()) == std::string{});
 	expect_agent_files_absent();
+}
+
+// #2110: the one agent command that writes the project's manifest changes its default_pipeline and nothing else.
+BOOST_FIXTURE_TEST_CASE(ProjectLightingSet_ChangesOnlyTheManifestsDefaultPipeline, agent_editor_fixture)
+{
+	const std::string manifest = "{\n  \"format_version\": 1,\n  \"name\": \"Game\",\n  \"engine_version\": \"0.4.0\"\n}\n";
+	project.write("project.snkproj", manifest);
+	storage.construct<prj::project_context>().root = project.path();
+	person_allows(false);
+
+	const cfg::config_view config;
+	const std::optional<std::string> sandbox = config.value("import/decoder_sandbox");
+	const std::optional<std::string> pipeline = config.value("render/default_pipeline");
+	snapshot before = take_snapshot();
+
+	for (const char* path : { "engine://pipelines/ui.pipeline.desc", "pipelines/ui.pipeline.desc", "/etc/passwd",
+			"res://../project.snkproj" }) {
+		BOOST_TEST_CONTEXT(path) {
+			BOOST_TEST(!invoke_as_agent("project.lighting.set", { { "lighting", "custom" }, { "pipeline", path } }).ok);
+		}
+	}
+	BOOST_TEST(changes_between(before, take_snapshot()) == std::string{});
+
+	const cmd::result set = invoke_as_agent("project.lighting.set",
+		{ { "lighting", "custom" }, { "pipeline", "res://pipelines/ui.pipeline.desc" } });
+	BOOST_REQUIRE_MESSAGE(set.ok, set.error);
+
+	const std::string expected = manifest.substr(0, manifest.size() - 3)
+		+ ",\n  \"default_pipeline\": \"res://pipelines/ui.pipeline.desc\"\n}\n";
+	snapshot after = take_snapshot();
+	BOOST_TEST(after.files["project/project.snkproj"] == expected);
+	before.files["project/project.snkproj"] = expected;
+	BOOST_TEST(changes_between(before, after) == std::string{});
+	BOOST_TEST((config.value("import/decoder_sandbox") == sandbox));
+	BOOST_TEST((config.value("render/default_pipeline") == pipeline));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
@@ -1426,6 +1462,72 @@ BOOST_FIXTURE_TEST_CASE(ARowOfALevelThatIsNoLongerOpen_LoadsAndSelectsNothing, d
 	BOOST_TEST(selection.current().empty());
 }
 
+// #2052: what a double click in the asset browser does with a level.
+struct open_from_browser_fixture : desc_problems_fixture
+{
+	open_from_browser_fixture()
+	{
+		open_level(k_clean_level);
+		store(other, k_clean_level);
+	}
+
+	edt::scene_document& scene() { return static_cast<edt::scene_document&>(editor().context()->documents().scene()); }
+
+	void rename_a_node()
+	{
+		scene().world_descs[0].get_root().children[0].name = "renamed";
+		gui().run_without_drawing([this] { scene().commit("Rename"); });
+		BOOST_REQUIRE(scene().is_dirty());
+	}
+
+	void double_click(const res::tag& tag) { gui().run_without_drawing([&] { editor().asset_open().open_from_browser(tag); }); }
+	std::string current() { return std::string(editor().current_level_tag().relative()); }
+
+	const res::tag other = res::tag::make("levels/desc_problems_other.desc");
+};
+
+BOOST_FIXTURE_TEST_CASE(ADoubleClickOnALevel_OpensIt, open_from_browser_fixture)
+{
+	double_click(other);
+	pump_level_load();
+	BOOST_TEST(current() == other.relative());
+	BOOST_TEST(editor().context()->dialogs().list().empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(ADoubleClickOnALevel_WithUnsavedChanges_AsksFirst, open_from_browser_fixture)
+{
+	auto& dialogs = editor().context()->dialogs();
+	rename_a_node();
+
+	double_click(other);
+	BOOST_TEST(!editor().level_load_in_progress());
+	auto asked = dialogs.list();
+	BOOST_REQUIRE_EQUAL(asked.size(), 1u);
+	BOOST_TEST(asked.front().kind == "unsaved");
+	BOOST_REQUIRE(dialogs.answer(asked.front().id, boost::json::object{ { "choice", "cancel" } }).ok);
+	BOOST_TEST(!editor().level_load_in_progress());
+	BOOST_TEST(current() == level_tag.relative());
+	BOOST_TEST(scene().is_dirty());
+
+	double_click(other);
+	asked = dialogs.list();
+	BOOST_REQUIRE_EQUAL(asked.size(), 1u);
+	gui().run_without_drawing([&] { BOOST_REQUIRE(dialogs.answer(asked.front().id, boost::json::object{ { "choice", "discard" } }).ok); });
+	pump_level_load();
+	BOOST_TEST(current() == other.relative());
+	BOOST_TEST(!scene().is_dirty());
+}
+
+BOOST_FIXTURE_TEST_CASE(ADoubleClickOnTheOpenLevel_LoadsNothing_AndKeepsItsChanges, open_from_browser_fixture)
+{
+	rename_a_node();
+	double_click(level_tag);
+	BOOST_TEST(!editor().level_load_in_progress());
+	BOOST_TEST(editor().context()->dialogs().list().empty());
+	BOOST_TEST(scene().is_dirty());
+	BOOST_TEST(scene().world_descs[0].get_root().children[0].name == "renamed");
+}
+
 BOOST_FIXTURE_TEST_CASE(DuringPlay_GoingToARowSelectsNothing, desc_problems_fixture)
 {
 	open_level(k_level_with_unknown);
@@ -2032,6 +2134,39 @@ struct multi_prefab_fixture : desc_problems_fixture
 	edt::inspector_panel* inspector = nullptr;
 	edt::prefab_editor_panel* window = nullptr;
 };
+
+// #2023: Cyrillic names on Windows without the UTF-8 manifest, as unit_tests runs. No letter of them is in the runner's code
+// page (1252), so path::string() throws there; in 1251 it gives bytes that are no UTF-8, and the tag names no file.
+BOOST_FIXTURE_TEST_CASE(ALevelAndAPrefabWithCyrillicNames_OpenAndSave, multi_prefab_fixture)
+{
+	const std::u8string name = u8"\u0418\u0433\u0440\u0430 \u0410";
+	const std::string text_name = fs_paths::utf8_of(fs::path(name));
+	const fs::path level = project.write(fs::path("res/levels") / (name + u8".desc"),
+		R"json({"__type":"level_desc","__version":2,"name":"other","worlds":[
+			{"__type":"world_desc","__version":4,"name":"cyrillic_world","systems":[],"children":[]}]})json");
+	project.write(fs::path("res/prefabs") / (name + u8".prefab.desc"), k_text);
+
+	// The way of File > Open: a person's call with the path the dialog gave.
+	cmd::result opened;
+	gui().run_without_drawing([&] {
+		opened = registry().invoke("file.open", boost::json::object{ { "path", fs_paths::utf8_of(level) }, { "discard_unsaved", true } }, cmd::origin::ui());
+	});
+	BOOST_REQUIRE_MESSAGE(opened.ok, opened.error);
+	BOOST_REQUIRE(pump_until([this] { return !editor().level_load_in_progress(); }));
+	BOOST_TEST(std::string(editor().current_level_tag().relative()) == "levels/" + text_name + ".desc");
+
+	cmd::result saved;
+	gui().run_without_drawing([&] { saved = registry().invoke("file.save", boost::json::object{}, cmd::origin::ui()); });
+	BOOST_REQUIRE_MESSAGE(saved.ok, saved.error);
+	const auto on_disk = boost::json::parse(read_bytes(level)).as_object();
+	BOOST_TEST(std::string(on_disk.at("name").as_string()) == text_name);
+	BOOST_TEST(on_disk.at("worlds").as_array().at(0).at("name").as_string() == "cyrillic_world");
+
+	const res::tag prefab = res::tag::make("prefabs/" + text_name + ".prefab.desc");
+	open_prefab(prefab);
+	BOOST_TEST(std::ranges::any_of(edt::prefabs_of(documents()),
+		[&prefab](const edt::prefab_document* document) { return document->source_tag() == prefab && document->is_open(); }));
+}
 
 // #1824: an agent's new prefab is a file; a person's opens in the prefab window.
 BOOST_FIXTURE_TEST_CASE(PrefabCreate_ByAnAgent_OpensNoPrefab_ByAPersonItDoes, multi_prefab_fixture)

@@ -1,4 +1,5 @@
 #include "edt_data_document_host.h"
+#include "edt_imported_clip.h"
 #include "edt_render_pipeline_problems.h"
 #include "edt_breadcrumbs.h"
 #include "edt_data_document.h"
@@ -9,7 +10,10 @@
 #include "edt_texture_window_panel.h"
 #include "edt_font_window_panel.h"
 #include "edt_timeline_window_panel.h"
+#include "../audio/edt_sound_window_panel.h"
+#include "edt_timeline_node_preview.h"
 #include "edt_pipeline_window_panel.h"
+#include <snk/desc/desc_node_id.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/editor/edt_action_registry.h>
@@ -36,10 +40,12 @@ edt::data_document_host::data_document_host(editor_context& context, editor_serv
 	, m_focus_other(std::move(focus_other))
 	, m_live_pipelines(live_pipeline_ports())
 {
+	m_timeline_preview = std::make_unique<timeline_node_preview>(m_services, [this] { return m_edits_locked && m_edits_locked(); });
 	m_closed = m_context.events().document_closed.subscribe([this](document_id id) {
 		const auto found = m_windows.find(id);
 		const res::tag source = found != m_windows.end() ? found->second.data->source() : res::tag{};
 		m_live_pipelines.forget(id);
+		m_timeline_preview->stop(id);
 		m_windows.erase(id);
 		m_asset_questions.erase(id);
 		m_waiting_count.erase(id);
@@ -202,6 +208,7 @@ constexpr std::string_view k_texture_type = "texture_2d_desc";
 constexpr std::string_view k_font_type = "font_desc";
 constexpr std::string_view k_pipeline_type = "pipeline_desc";
 constexpr std::string_view k_timeline_type = "timeline_desc";
+constexpr std::string_view k_sound_type = "sound_desc";
 // The problems of the open pipeline windows (the renderer's own rows of a pipeline file are another source).
 constexpr const char* k_pipeline_problem_source = "render.pipeline";
 
@@ -220,7 +227,8 @@ std::string orphan_note(edt::orphan_reason reason)
 
 bool has_window_of_its_own(std::string_view type)
 {
-	return type == rnd::material_desc::__type || type == k_texture_type || type == k_font_type || type == k_timeline_type;
+	return type == rnd::material_desc::__type || type == k_texture_type || type == k_font_type || type == k_timeline_type
+		|| type == k_sound_type;
 }
 
 edt::preview_stage* stage_of(edt::data_document_panel& panel)
@@ -407,8 +415,42 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 	} else if (kind == data_window_kind::by_type && data.type() == k_timeline_type) {
 		auto timeline = std::make_shared<timeline_window_panel>(data, m_services, id, quiet);
 		timeline->set_snap_port({ m_timeline_snap, m_set_timeline_snap });
+		timeline->set_width_port({ m_timeline_widths, m_set_timeline_widths });
+		timeline->set_clipboard(m_timeline_clipboard);
+		const auto node_of_clip = [this, &data]() -> std::optional<timeline_node_preview::target> {
+			const selection& selected = m_context.selection().current();
+			// Nothing of the level selected: the node that plays this clip.
+			if (selected.empty() || selected.document != m_context.documents().scene().id() || !selected.target.empty()) {
+				return m_timeline_preview->node_playing(data.source());
+			}
+			return timeline_node_preview::target{ selected.world, { selected.path.begin(), selected.path.end() } };
+		};
+		timeline->set_preview_port({ m_timeline_preview.get(),
+			node_of_clip,
+			[&data] {
+				const std::string text = boost::json::serialize(data.own());
+				const std::byte* first = reinterpret_cast<const std::byte*>(text.data());
+				return std::vector<std::byte>(first, first + text.size());
+			},
+			[this, &data, id](const scn::timeline_desc& clip) {
+				const selection& selected = m_context.selection().current();
+				std::optional<timeline_node_preview::target> level_node;
+				if (!selected.empty() && selected.document == m_context.documents().scene().id()) {
+					level_node = timeline_node_preview::target{ selected.world, selected.path };
+				}
+				return timeline_offer_of(m_services, *m_timeline_preview, id, data.source(), level_node, clip);
+			},
+			[this, node_of_clip](const std::vector<std::string>& below) -> std::optional<std::string> {
+				std::optional<timeline_node_preview::target> node = node_of_clip();
+				if (!node) return std::nullopt;
+				for (const std::string& id : below) node->path.push_back(desc::parse_node_id(id).value_or(0));
+				return m_timeline_preview->node_name(*node);
+			} });
+		timeline->set_copy_port([this, id, node_of_clip] { offer_own_clip(id, node_of_clip()); return std::string{}; });
 		panel = std::move(timeline);
-	} else if (kind == data_window_kind::by_type && has_window_of_its_own(data.type())) {
+	} else if (kind == data_window_kind::by_type && data.type() == k_sound_type && m_sound_preview && m_services.writable_resources()) {
+		panel = std::make_shared<sound_window_panel>(data, m_services, *m_sound_preview, *m_services.writable_resources(), id, quiet);
+	} else if (kind == data_window_kind::by_type && data.type() == rnd::material_desc::__type) {
 		auto material = std::make_shared<material_window_panel>(data, m_services, id, quiet, view);
 		material->set_picture_texture(m_picture_texture);
 		panel = std::move(material);
@@ -467,8 +509,92 @@ std::uint64_t edt::data_document_host::title_revision(document_id id, const data
 	return link_title_revision(m_context.documents(), id) ^ (data.generation() * 0x9e3779b97f4a7c15ull);
 }
 
+void edt::data_document_host::end_timeline_previews(std::string_view reason)
+{
+	if (m_timeline_preview) m_timeline_preview->end_all(reason);
+}
+
+bool edt::data_document_host::person_is_typing_in(document_id id) const
+{
+	const auto found = m_windows.find(id);
+	if (found == m_windows.end()) return false;
+	const auto* timeline = dynamic_cast<const timeline_window_panel*>(found->second.panel.get());
+	return timeline && timeline->has_typed_text();
+}
+
+void edt::data_document_host::offer_own_clip(document_id id, const std::optional<timeline_node_preview::target>& node)
+{
+	const auto found = m_windows.find(id);
+	if (found == m_windows.end() || asks(id)) return;
+	const res::tag original = found->second.data->source();
+	const std::optional<timeline_node_preview::target> player =
+		node ? m_timeline_preview->player_above(original, *node) : std::nullopt;
+	std::vector<std::string> options{ "Make a copy", "Cancel" };
+	std::string text = std::format("Copy '{}' into a file of your own, beside it?", original.view());
+	if (player) {
+		options = { "Copy and switch the player", "Copy only", "Cancel" };
+		text += std::format("\n\n'{}' plays the imported clip: it can play the copy instead (undo switches it back).",
+			m_timeline_preview->node_name(*player));
+	}
+	// A dialog, so the new window opens outside the drawing of this one.
+	const std::uint64_t serial = serial_of(id);
+	const std::size_t cancel = options.size() - 1;
+	const dialog_service::dialog_id asked = m_context.dialogs().choose("Make my own copy", std::move(text), std::move(options),
+		[this, id, serial, player, cancel, alive = std::weak_ptr<int>(m_alive)](std::optional<std::size_t> answer) {
+			if (!alive.lock() || !answered(id, serial) || !answer || *answer == cancel) return;
+			make_own_clip(id, player && *answer == 0 ? player : std::nullopt);
+		});
+	m_asset_questions[id] = asset_question{ serial, asked };
+}
+
+void edt::data_document_host::make_own_clip(document_id id, const std::optional<timeline_node_preview::target>& player)
+{
+	const auto found = m_windows.find(id);
+	res::resource_system* writer = m_services.writable_resources();
+	const desc::desc_system* descs = m_services.descs();
+	if (found == m_windows.end() || !writer || !descs) return;
+	const data_document& original = *found->second.data;
+	const clip_copy copy = edt::make_own_clip(*writer, *descs, m_layout(), m_context.actions().commands(), original.source(),
+		original.own(), player);
+	if (!copy.error.empty()) {
+		m_context.dialogs().message(message_level::error, copy.error);
+		return;
+	}
+	open(copy.file, false);
+	if (!copy.switch_error.empty()) {
+		m_context.dialogs().message(message_level::error,
+			std::format("The copy is made; the player was not switched: {}", copy.switch_error));
+	}
+}
+
+void edt::data_document_host::draw_animate_menu(std::string_view component, std::string_view pointer)
+{
+	const selection& selected = m_context.selection().current();
+	// The popup is open already: it says why when there is nothing to animate, never stays empty.
+	if (selected.empty() || selected.document != m_context.documents().scene().id()) {
+		ImGui::MenuItem("Animate", nullptr, false, false);
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("Only a node of the level can be animated.");
+		return;
+	}
+	if (!ImGui::BeginMenu("Animate")) return;
+	bool any = false;
+	std::optional<document_id> added;
+	for (const auto& [id, shown] : m_windows) {
+		if (auto* timeline = dynamic_cast<timeline_window_panel*>(shown.panel.get())) {
+			ImGui::PushID(static_cast<int>(id));
+			if (timeline->draw_animate_item(selected.path, component, pointer)) added = id;
+			ImGui::PopID();
+			any = true;
+		}
+	}
+	if (!any) ImGui::TextDisabled("Open the timeline of a clip first.");
+	ImGui::EndMenu();
+	if (added) show_link(*added);
+}
+
 void edt::data_document_host::release_previews()
 {
+	end_timeline_previews("the game module changed");
 	for (auto& [id, open] : m_windows) {
 		if (preview_stage* stage = stage_of(*open.panel)) stage->release_world();
 	}
@@ -618,6 +744,7 @@ void edt::data_document_host::request_save_to_asset(document_id id)
 
 void edt::data_document_host::tick()
 {
+	if (m_timeline_preview) m_timeline_preview->tick();
 	refresh_pipeline_problems();
 	// The pipeline windows' checks follow their documents drawn or not: a window in a hidden tab keeps its Problems rows right.
 	for (const auto& [id, shown] : m_windows) {

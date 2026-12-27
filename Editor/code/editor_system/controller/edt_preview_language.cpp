@@ -73,7 +73,7 @@ edt::registration edt::register_preview_language_command(action_registry& action
 		"35 % longer base strings) or \"\" for the project's setting. language: the one to show until the editor closes, default "
 		"nothing changes. Nothing is written: the choice the person keeps is the one of the Viewport toolbar";
 	choose.category = cmd::agent_category::read;
-	choose.args_schema = json::parse(R"({"type":"object","properties":{"language":{"type":"string","maxLength":15}},"additionalProperties":false})");
+	choose.args_schema = json::parse(R"({"type":"object","properties":{"language":{"type":"string"}},"additionalProperties":false})");
 	choose.result_schema = json::parse(R"({"type":"object","properties":{"chosen":{"type":"string"},"shown":{"type":"string"},
 		"languages":{"type":"array","items":{"type":"string"}}},"required":["chosen","shown","languages"],"additionalProperties":false})");
 	choose.mutates = false;

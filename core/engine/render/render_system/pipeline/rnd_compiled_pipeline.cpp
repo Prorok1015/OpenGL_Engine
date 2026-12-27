@@ -107,7 +107,7 @@ namespace
 			return "a target bound to the camera cannot be swapped";
 		}
 		if (first->second.format != second->second.format || first->second.size != second->second.size
-			|| first->second.sampler != second->second.sampler) {
+			|| first->second.resolution != second->second.resolution || first->second.sampler != second->second.sampler) {
 			return "swapped targets have one format, size and sampler";
 		}
 		return {};
@@ -191,6 +191,27 @@ namespace
 			if (tname.empty() || tname.starts_with("view.")) {
 				problems.push_back(make_problem(scope, "pipeline/invalid_target_name", tptr,
 					std::format("pipeline target name '{}' is reserved", tname)));
+			}
+			const bool fixed = tdesc.size == rnd::pipeline_target_size_mode::fixed;
+			if (fixed && (tdesc.resolution < 1 || tdesc.resolution > rnd::k_max_target_resolution)) {
+				problems.push_back(make_problem(scope, "pipeline/target_size", tptr + "/resolution",
+					std::format("fixed target '{}' needs a resolution of 1 to {}", tname, rnd::k_max_target_resolution)));
+			} else if (!fixed && tdesc.resolution != 0) {
+				problems.push_back(make_problem(scope, "pipeline/target_size", tptr + "/resolution",
+					std::format("target '{}' has a resolution and the size of the view: say \"size\": \"fixed\"", tname)));
+			}
+			// A camera's own targets are as large as its view.
+			if (fixed && tdesc.camera.has_value()) {
+				problems.push_back(make_problem(scope, "pipeline/target_size", tptr + "/camera",
+					std::format("fixed target '{}' cannot be bound to the camera", tname)));
+			}
+			if (tdesc.sampler && tdesc.sampler->compare && tdesc.camera.has_value()) {
+				problems.push_back(make_problem(scope, "pipeline/target_format", tptr + "/sampler/compare",
+					std::format("target '{}' compares depth: it cannot be the camera's own depth", tname)));
+			}
+			if (tdesc.sampler && tdesc.sampler->compare && !rnd::is_depth_target_format(tdesc.format)) {
+				problems.push_back(make_problem(scope, "pipeline/target_format", tptr + "/sampler/compare",
+					std::format("target '{}' compares depth and has no depth format", tname)));
 			}
 			if (tdesc.camera.has_value()) {
 				const bool wants_depth = *tdesc.camera == rnd::pipeline_camera_target_slot::depth_target;
@@ -318,6 +339,57 @@ namespace
 					}
 					sampled_in_pass.insert(input.name);
 					check_written(input.name, iptr, "reads target");
+				}
+			}
+
+			// The attachments of one pass are of one size; 0 is the size of the view.
+			std::optional<std::uint32_t> attached_side;
+			const auto check_side = [&](std::string_view target, const std::string& ptr) {
+				const auto found = pipeline.targets.find(target);
+				const std::uint32_t side = found != pipeline.targets.end() ? found->second.resolution : 0u;
+				if (attached_side && *attached_side != side) {
+					problems.push_back(make_problem(scope, "pipeline/target_size", ptr,
+						std::format("pass '{}' attaches targets of different sizes", name)));
+				}
+				attached_side = side;
+			};
+			if (pass.targets && pass.targets->color) {
+				for (std::size_t m = 0; m < pass.targets->color->size(); ++m) {
+					check_side((*pass.targets->color)[m].name, std::format("{}/targets/color/{}/name", pass_ptr, m));
+				}
+			}
+			if (pass.targets && pass.targets->depth && pass.targets->depth->name) {
+				check_side(*pass.targets->depth->name, pass_ptr + "/targets/depth/name");
+			}
+
+			// "camera" keeps what is there when the camera clears nothing, and a fixed target holds another view's picture.
+			const auto check_clear = [&](std::string_view target, rnd::pass_load_op load, const std::string& ptr) {
+				const auto found = pipeline.targets.find(target);
+				if (load == rnd::pass_load_op::camera && found != pipeline.targets.end() && found->second.resolution != 0) {
+					problems.push_back(make_problem(scope, "pipeline/target_size", ptr,
+						std::format("pass '{}' loads a fixed target by the camera's clear: say \"clear\" or \"load\"", name)));
+				}
+			};
+			if (pass.targets && pass.targets->color) {
+				for (std::size_t m = 0; m < pass.targets->color->size(); ++m) {
+					const rnd::pass_color_target_desc& color = (*pass.targets->color)[m];
+					check_clear(color.name, color.load, std::format("{}/targets/color/{}/load", pass_ptr, m));
+				}
+			}
+			if (pass.targets && pass.targets->depth && pass.targets->depth->name) {
+				check_clear(*pass.targets->depth->name, pass.targets->depth->load.value_or(rnd::pass_load_op::load),
+					pass_ptr + "/targets/depth/load");
+			}
+
+			// The shadow queue is drawn with the light's matrices: into a map of its own size, never into a view.
+			if (pass.filter && pass.filter->queue == rnd::pass_filter_queue::shadow) {
+				const bool into_fixed = pass.targets && pass.targets->depth && pass.targets->depth->name && [&] {
+					const auto found = pipeline.targets.find(*pass.targets->depth->name);
+					return found != pipeline.targets.end() && found->second.size == rnd::pipeline_target_size_mode::fixed;
+				}();
+				if (!into_fixed) {
+					problems.push_back(make_problem(scope, "pipeline/target_size", pass_ptr + "/targets",
+						std::format("pass '{}' draws the shadow queue: its depth target has to be a \"size\": \"fixed\" one", name)));
 				}
 			}
 

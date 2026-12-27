@@ -26,6 +26,7 @@
 #include <snk/scene/level/scn_world_desc.h>
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_timeline_player_desc.h>
 #include <boost/json.hpp>
 #include <glm/vec3.hpp>
 #include <algorithm>
@@ -1056,6 +1057,44 @@ namespace {
 		});
 	}
 
+	// The clip of the node's player, set in the component that holds it; a node without one (a model played by its clip
+	// collection) gets a player of its own.
+	cmd::result player_set_clip(context& ctx, const cmd::call& call)
+	{
+		const json::object& args = call.args.as_object();
+		mutable_location at;
+		cmd::result error;
+		edt::scene_document& scene = edt::scene_of(ctx.sources.documents);
+		if (!ctx.locate(scene, args.at("ref"), at, error)) return error;
+		const std::string_view player = scn::timeline_player_desc::__type;
+		std::string key;
+		if (at.target.empty()) {
+			for (const auto& [name, component] : at.owner->components) {
+				if (type_of(component) == player) key = name;
+			}
+		} else {
+			scn::ecs_assembler* assembler = ctx.sources.services.assembler();
+			if (!assembler) return failure(cmd::codes::failed, "no assembler to expand the prefab instance");
+			const auto base = edt::override_edit::find_base_node(*assembler, *at.owner, at.target,
+				scene.world_tag(at.world));
+			if (!base) return failure(cmd::codes::not_found, "no node at that path inside the instance");
+			for (const auto& [name, component] : base->components) {
+				if (type_of(component) == player) key = name;
+			}
+			if (key.empty()) return failure(cmd::codes::not_found, "the node has no timeline player: add one in the prefab");
+		}
+
+		cmd::call inner = call;
+		if (!key.empty()) {
+			inner.args = json::object{ { "ref", args.at("ref") }, { "key", key }, { "patch", json::object{ { "clip", args.at("clip") } } } };
+			return component_set(ctx, inner);
+		}
+		key = "timeline_player";
+		for (int number = 2; at.owner->components.contains(key); ++number) key = std::format("timeline_player_{}", number);
+		inner.args = json::object{ { "ref", args.at("ref") }, { "key", key }, { "type", player }, { "fields", json::object{ { "clip", args.at("clip") } } } };
+		return component_add(ctx, inner);
+	}
+
 	// ---- transform.set ----------------------------------------------------------------------------------------
 
 	cmd::result transform_set(context& ctx, const cmd::call& call)
@@ -1274,6 +1313,10 @@ namespace {
 		if (scene.edits_locked()) {
 			return failure(cmd::codes::busy, "the scene is playing: timeline.preview works in Edit only, stop play first");
 		}
+		// A pose put under a drag in progress would be written into the level when it is let go.
+		if (call.from.kind == cmd::origin_kind::agent && ctx.sources.gesture_active && ctx.sources.gesture_active()) {
+			return failure(cmd::codes::busy, "a person is in the middle of an edit; call again when it ends");
+		}
 		edt::scene_ref::location<const prefab_node> at;
 		cmd::result error;
 		if (!edt::scene_ref::locate(std::as_const(scene), args.at("ref"), at, error)) return error;
@@ -1311,11 +1354,7 @@ namespace {
 			if (!timeline) {
 				return failure(cmd::codes::failed, std::format("the clip '{}' did not load: there is nothing of it to show", clip.view()));
 			}
-			const double duration = timeline->duration;
-			if (at_time && *at_time >= duration) {
-				// A loop at its duration is at its start again: the moment just before it shows the end pose.
-				at_time = scn::wrap_of(wrap, timeline->wrap) == scn::timeline_wrap::loop ? std::nextafter(duration, 0.0) : duration;
-			}
+			if (at_time) at_time = edt::held_time(scn::wrap_of(wrap, timeline->wrap), timeline->duration, *at_time);
 		}
 		// Every start plays the clip from its beginning with a binding of its own: a once clip that ended previews again. The
 		// old binding is let go first (the world's replace signal), which puts back what it wrote.
@@ -1330,6 +1369,7 @@ namespace {
 				player.runtime.reset();
 			}
 		});
+		if (!on) edt::drop_temporary_player(*found.registry, found.entity);
 		if (at_time) {
 			// A scrub: the paused player writes the pose of that time once and holds it, without events.
 			scn::pause_timeline(*found.registry, found.entity);
@@ -1420,6 +1460,9 @@ std::vector<edt::registration> edt::register_scene_commands(cmd::command_registr
 		"A reference with a guid is answered `busy` while the editor's asset index is still being built",
 		args_with(R"("ref":@REF@,"key":{"type":"string","minLength":1},"patch":{"type":"object"})", R"("ref","key","patch")"),
 		generation_result, &component_set);
+	add("timeline.player.set_clip", "Make the timeline player of a node play `clip` (a res:// .anim.desc): one step of undo. A node "
+			"without a timeline_player_desc component gets one; inside a prefab instance the change is an override record and the player must be there",
+		args_with(R"("ref":@REF@,"clip":{"type":"string","minLength":1})", R"("ref","clip")"), generation_result, &player_set_clip);
 	add("timeline.preview", "Turn the editor's preview of the timeline player of a node on or off (Edit only, refused in Play and in a "
 			"world without scn::timeline). On plays the clip from its start in the editor, or with `time` holds the pose of that moment "
 			"(paused); `clip` shows another clip than the player's while the preview lasts; off, or the end of a once clip, puts back every value it wrote. Nothing of it is saved or recorded for undo, and "
@@ -1482,13 +1525,16 @@ std::size_t edt::end_finished_previews(scn::context_set& level)
 	std::size_t ended = 0;
 	level.for_each([&ended](scn::world_context& context) {
 		entt::registry& reg = context.state();
-		reg.view<scn::timeline_player>().each([&ended, &reg](entt::entity entity, scn::timeline_player& player) {
+		std::vector<entt::entity> finished;
+		reg.view<scn::timeline_player>().each([&finished, &reg](entt::entity entity, scn::timeline_player& player) {
 			if (player.preview && !player.playing) {
 				player.preview = false;
 				edt::put_own_clip_back(reg, entity, player);
-				++ended;
+				finished.push_back(entity);
 			}
 		});
+		for (const entt::entity entity : finished) edt::drop_temporary_player(reg, entity);
+		ended += finished.size();
 	});
 	return ended;
 }

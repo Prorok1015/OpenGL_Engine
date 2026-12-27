@@ -175,4 +175,16 @@ namespace gs {
 		struct impl;
 		std::unique_ptr<impl> m_impl;
 	};
+
+	// The id of the setting `name` (without game/), 0 when there is none. With it a setting somebody else declared is set, those of
+	// the engine for example, which are there once the module has loaded:
+	//   settings.set(gs::setting_float{ gs::find_setting(settings, "audio/music") }, 0.5f);
+	inline std::uint32_t find_setting(const game_settings& settings, std::string_view name)
+	{
+		setting_info info;
+		for (std::uint32_t id = 1; id <= settings.count(); ++id) {
+			if (settings.describe(id, info) && name == info.name) return id;
+		}
+		return 0;
+	}
 }

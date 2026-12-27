@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/driver/rnd_bind_group.h>
+#include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/texture/rnd_texture_id.h>
 
 #include <cstddef>
@@ -15,6 +16,9 @@ namespace rnd::bindings
 	// Set 0, frame and view: uniform blocks.
 	inline constexpr std::uint32_t matrices_slot = 0;
 	inline constexpr std::uint32_t lights_slot = 1;
+	inline constexpr std::uint32_t shadow_slot = 2;
+	// Set 0: textures.
+	inline constexpr std::uint32_t shadow_map_slot = 0;
 
 	// Set 1, inputs of a pass: textures. The composition reads two, the skybox one.
 	inline constexpr std::uint32_t accum_slot = 0;
@@ -37,23 +41,26 @@ namespace rnd::bindings
 
 namespace rnd
 {
-	// The material parameters one object may set for itself (#1473, EPIC-83 section 7): the slots of object_data::params,
-	// each a vec4 (a float parameter in .x), and the bits of object_data::param_mask. The fixed list of phong_params.
-	namespace object_param
-	{
-		inline constexpr std::uint32_t albedo = 0;
-		inline constexpr std::uint32_t emissive = 1;
-		inline constexpr std::uint32_t shininess = 2;
-		inline constexpr std::uint32_t alpha_cutoff = 3;
-		inline constexpr std::uint32_t count = 4;
-	}
-
-	// The values one draw takes over its material's: those whose bit (1 << object_param) is in `mask`.
+	// The values one draw takes over its material's (#1473, EPIC-83 section 17): `values` are the first bytes of the
+	// MaterialParams block of the material's shader, at the block's own offsets; a member counts where `mask` has its bit
+	// (object_param_place_of).
 	struct object_params
 	{
 		std::uint32_t mask = 0;
-		glm::vec4 values[object_param::count]{};
+		glm::vec4 values[object_param_vectors]{};
 	};
+
+	// std140 block Shadows of phong_model_lib.frag.
+	struct shadow_params
+	{
+		// From the world relative to the camera to the clip space of the light the map was drawn with.
+		glm::mat4 matrix{ 1.0f };
+		// x: the side of the map in texels, y: the depth bias, z: the index of the light, w: 1 while there is a map.
+		glm::vec4 values{ 0.0f };
+	};
+
+	static_assert(offsetof(shadow_params, values) == 64);
+	static_assert(sizeof(shadow_params) == 80);
 
 	// std140 block ObjectData of snk_common.glsl. A shader reads `params` only where `param_mask` has the bit.
 	struct object_data
@@ -62,7 +69,7 @@ namespace rnd
 		std::uint32_t bone_offset = 0;
 		std::uint32_t param_mask = 0;
 		std::uint32_t pad0[2]{};
-		glm::vec4 params[object_param::count]{};
+		glm::vec4 params[object_param_vectors]{};
 		// The draw's own values (per_draw_params); the defaults change nothing.
 		glm::vec4 uv_rect = whole_uv_rect;
 		glm::vec4 tint{ 1.0f };
@@ -74,11 +81,12 @@ namespace rnd
 	static_assert(offsetof(object_data, bone_offset) == 64);
 	static_assert(offsetof(object_data, param_mask) == 68);
 	static_assert(offsetof(object_data, params) == 80);
-	static_assert(offsetof(object_data, uv_rect) == 144);
-	static_assert(offsetof(object_data, tint) == 160);
-	static_assert(offsetof(object_data, slice) == 176);
-	static_assert(offsetof(object_data, slice_uv) == 192);
-	static_assert(sizeof(object_data) == 208);
+	static_assert(offsetof(object_data, uv_rect) == 192);
+	static_assert(offsetof(object_data, tint) == 208);
+	static_assert(offsetof(object_data, slice) == 224);
+	static_assert(offsetof(object_data, slice_uv) == 240);
+	// The stride of the ring at the uniform offset alignments of 64 and 256 already: a byte more doubles it there.
+	static_assert(sizeof(object_data) == 256);
 
 	// std140 block MaterialUv of per_draw_lib.glsl: which part of its texture each slot of set 2 reads.
 	struct material_uv
@@ -95,6 +103,8 @@ namespace rnd
 		driver::bind_group_layout_desc desc;
 		desc.entries.push_back({ driver::binding_type::ubo, bindings::matrices_slot, driver::shader_stage::all, false });
 		desc.entries.push_back({ driver::binding_type::ubo, bindings::lights_slot, driver::shader_stage::all, false });
+		desc.entries.push_back({ driver::binding_type::ubo, bindings::shadow_slot, driver::shader_stage::fragment, false });
+		desc.entries.push_back({ driver::binding_type::texture, bindings::shadow_map_slot, driver::shader_stage::fragment, false });
 		return desc;
 	}
 

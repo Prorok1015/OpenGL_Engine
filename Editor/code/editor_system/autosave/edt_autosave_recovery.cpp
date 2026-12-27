@@ -1,6 +1,7 @@
 #include "edt_autosave_recovery.h"
 #include "edt_code_commands.h"
 #include "edt_file_identity.h"
+#include "edt_level_load_component.h"
 #include "edt_shader_problems.h"
 #include <snk/common/fs_paths.h>
 #include <snk/common/hash/sha256.h>
@@ -80,19 +81,6 @@ namespace
 		if (status != pb::read_status::ok) return out;
 		out.info = edt::parse_autosave_session(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
 		return out;
-	}
-
-	// Whether the bytes are a JSON object whose root __type is the level desc type.
-	bool is_level_text(std::span<const std::byte> bytes)
-	{
-		boost::json::error_code ec;
-		boost::json::parse_options options;
-		options.max_depth = 4096;
-		const boost::json::value parsed = boost::json::parse(
-			std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), ec, {}, options);
-		if (ec || !parsed.is_object()) return false;
-		const boost::json::value* type = parsed.as_object().if_contains("__type");
-		return type && type->is_string() && std::string_view(type->as_string()) == scn::level_desc::__type;
 	}
 
 	struct source_state
@@ -415,7 +403,7 @@ namespace
 				if (!now.exists && record.not_restorable.empty()) record.not_restorable = "source missing: can only be discarded";
 			}
 			if (kind == edt::k_autosave_kind_scene && record.not_restorable.empty()) {
-				if (!is_level_text(*record.bytes)) {
+				if (!edt::is_level_text(*record.bytes)) {
 					record.not_restorable = "the autosave is not a level";
 				} else if (source) {
 					record.not_restorable = source_level_problem(*source);
@@ -443,7 +431,7 @@ namespace
 				m_used += stamped.stamp->size;
 				request.stamp_only = false;
 				if (pb::read_beneath(request, bytes).status != pb::read_status::ok) return "its source could not be read to check it is a level";
-				return is_level_text(bytes) ? std::string{} : std::string{ "its source is not a level file" };
+				return edt::is_level_text(bytes) ? std::string{} : std::string{ "its source is not a level file" };
 			}
 			return "source missing: can only be discarded";
 		}

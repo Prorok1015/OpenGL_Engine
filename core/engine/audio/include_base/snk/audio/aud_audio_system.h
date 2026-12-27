@@ -1,14 +1,18 @@
 #pragma once
 #include <snk/audio/aud_audio_source.h>
+#include <snk/audio/aud_category.h>
 #include <snk/audio/aud_command_queue.h>
 #include <snk/audio/aud_mixer.h>
 #include <snk/common/snk_api.h>
+#include <snk/model_codec/res_tag.h>
 #include <entt/entity/entity.hpp>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace ds { class task_system; }
@@ -17,6 +21,8 @@ namespace res { class resource_system; }
 // Base only (include_base/, not installed in the SDK).
 namespace aud
 {
+	class clip_resource;
+
 	enum class device_state : std::uint8_t
 	{
 		// This output uses no device.
@@ -82,6 +88,39 @@ namespace aud
 		std::span<const world_sound_state> worlds;
 	};
 
+	// What the player chose, 0 to 1 each.
+	struct player_volumes
+	{
+		float master = 1.f;
+		// By category.
+		std::array<float, k_category_count> groups{ 1.f, 1.f, 1.f, 1.f };
+
+		bool operator==(const player_volumes&) const = default;
+	};
+
+	struct preview_options
+	{
+		// At most 1 is taken: the player's volumes do not soften a preview.
+		float volume = 1.f;
+		float pitch = 1.f;
+		bool loop = false;
+	};
+
+	enum class preview_state : std::uint8_t { none, loading, playing, failed };
+
+	struct preview_status
+	{
+		preview_state state = preview_state::none;
+		// In the file, whatever the pitch.
+		double position_seconds = 0.0;
+		double length_seconds = 0.0;
+		// A part of the file was skipped so far.
+		bool damaged = false;
+	};
+
+	// Voices started since the start, by category; a preview is none of them.
+	using sound_starts = std::array<std::uint64_t, k_category_count>;
+
 	struct audio_stats
 	{
 		// Without those fading out.
@@ -127,8 +166,12 @@ namespace aud
 
 		// Null: a null_output.
 		void set_output(std::unique_ptr<sound_output> output);
-		// Everything goes on unheard; a change is spread over 20 ms.
+		// The gain is the square of a volume: the ear hears steps of a slider as more even then. A change is spread over 20 ms.
+		void set_volumes(const player_volumes& volumes);
+		// Everything goes on unheard, whatever the volumes; spread over 20 ms too.
 		void set_muted(bool muted);
+		const player_volumes& volumes() const;
+		bool is_muted() const;
 		// Whether the person is at the program's window. Without them no sound is expected, and the device stops after silence.
 		void set_focused(bool focused);
 		// Of all decoded sound together. Sounds that do not play go first; one that still does not fit is decoded while it
@@ -143,7 +186,22 @@ namespace aud
 		void update_source(const world_sound_state& world, entt::entity entity, const audio_source& source);
 		void end_frame(float seconds);
 
+		// Plays one file to the person who works on it (EPIC-75 section 11, #1976): one at a time, a new one ends the old one. It
+		// belongs to no set, takes no place of the game's sounds, is in none of audio_stats, and is heard whatever set_volumes()
+		// and set_muted() say. It starts within a few frames; the file on the disk is not touched.
+		void play_preview(const clip_resource& clip, const preview_options& options);
+		// Of the preview that plays or loads; its loop stays as it started.
+		void change_preview(float volume, float pitch);
+		void stop_preview();
+		// A preview that ended is `none`; a failed one stays so until the next call of the two above.
+		preview_status preview() const;
+
 		audio_stats stats() const;
+		sound_starts starts() const;
+		// One line in the log, for the end of a program: what was started and through which device. Nothing when nothing was.
+		void log_summary() const;
+		// Of which a broken part was skipped since the start, a preview's too; one repaired since stays among them.
+		const std::unordered_set<res::tag>& damaged_files() const;
 		device_status device() const;
 
 	private:

@@ -175,7 +175,8 @@ namespace
 		"getMaterialSpecular", "getMeshMatrix", "getNormalVector", "getTBNMatrix", "GlobalLights", "IndexesBuffer", "main",
 		"matAlphaCutoff", "matDiffuse", "matEmissive", "MaterialParams", "MaterialUv", "Matrices", "matShininess", "normalTxm", "ObjectData",
 		"objParams", "objSlice", "objSliceUv", "objTint", "objUvRect", "paramMask", "PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS",
-		"samplerUv", "samplerUvRects", "specularTxm", "time", "view", "world",
+		"samplerUv", "samplerUvRects", "shadowMap", "shadowMatrix", "Shadows", "shadowValues", "shadowVisibility", "specularTxm",
+		"time", "view", "world",
 	};
 
 	// The macros the engine and the materials define: a member named like one would be replaced by its value. USE_* are
@@ -226,6 +227,12 @@ namespace
 	{
 		if (starts_with_ignoring_case(name, "snk_")) {
 			return std::format("'{}': names that start with snk_ are the engine's", name);
+		}
+		if (name.starts_with('_')) {
+			return std::format("'{}' starts with _: param_{} would hold __, which GLSL keeps for itself", name, name);
+		}
+		if (name.starts_with(rnd::param_reader_prefix) || name.starts_with(rnd::own_param_reader_prefix)) {
+			return std::format("'{}': names that start with param_ and own_param_ are the engine's functions", name);
 		}
 		if (std::ranges::find(glsl_words, name) != std::end(glsl_words) || is_glsl_type_family(name)) {
 			return std::format("'{}' is a GLSL keyword", name);
@@ -625,6 +632,8 @@ rnd::shader_config rnd::shader_desc::config(const std::vector<std::string>& extr
 void rnd::shader_desc::deserialize(desc::desc_system& desc_system, const json::object& data)
 {
 	desc::schema_desc<shader_desc, desc::schema_kind::desc>::deserialize(desc_system, data);
+	// The promise is about a vertex stage: one of its own does not inherit what a __parent said of another.
+	if ((data.contains("vertex") || data.contains("geometry")) && !data.contains("culling")) culling = shader_culling::none;
 	check_stage(vertex, "/vertex", "vertex", "vert", true);
 	check_stage(fragment, "/fragment", "fragment", "frag", true);
 	check_stage(geometry, "/geometry", "geometry", "geom", false);

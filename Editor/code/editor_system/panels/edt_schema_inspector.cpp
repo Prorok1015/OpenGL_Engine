@@ -696,6 +696,7 @@ namespace
 		std::string typed_text;
 		if (multiline && !asset) {
 			ImGui::TextUnformatted(label);
+			ctx.label_clicked = edt::schema_ui::label_right_clicked(label);
 			const std::string box_id = std::string("##") + label;
 			typed_text = current;
 			typed = ImGui::InputTextMultiline(box_id.c_str(), &typed_text, ImVec2(-FLT_MIN, edt::em(78.0f)));
@@ -703,6 +704,7 @@ namespace
 			std::vector<char> buffer(std::max<std::size_t>(current.size() + 256, 512), '\0');
 			std::copy(current.begin(), current.end(), buffer.begin());
 			typed = ImGui::InputText(label, buffer.data(), buffer.size());
+			ctx.label_clicked = edt::schema_ui::label_right_clicked(label);
 			if (typed) typed_text = buffer.data();
 		}
 		report_target(ctx, pointer + "#value");
@@ -1276,6 +1278,7 @@ namespace
 		}
 
 		const std::string label = edt::schema_ui::display_label(field);
+		ctx.label_clicked = false;
 		bool changed = false;
 		draw_origin_mark(ctx, field, pointer, &value);
 		if (spec.disabled) {
@@ -1312,6 +1315,19 @@ namespace
 		}
 		if (spec.disabled) {
 			ImGui::EndDisabled();
+		}
+		if (ctx.field_menu && spec.kind != widget::group && spec.kind != widget::list && spec.kind != widget::map
+			&& spec.kind != widget::named) {
+			// A text field has its label noted where it is drawn: buttons may follow it.
+			if (spec.kind != widget::text && spec.kind != widget::asset) {
+				ctx.label_clicked = edt::schema_ui::label_right_clicked(label.c_str());
+			}
+			const std::string menu = pointer + "#menu";
+			if (ctx.label_clicked) ImGui::OpenPopup(menu.c_str());
+			if (ImGui::BeginPopup(menu.c_str())) {
+				ctx.field_menu(pointer);
+				ImGui::EndPopup();
+			}
 		}
 		if (spec.kind != widget::group && spec.kind != widget::list && spec.kind != widget::map) {
 			show_tooltip(field, spec);
@@ -1354,6 +1370,15 @@ json::value edt::schema_ui::with_argument_kind(const json::value& value, argumen
 	case argument_kind::real: return json::value(number);
 	}
 	return value;
+}
+
+bool edt::schema_ui::label_right_clicked(const char* label)
+{
+	const float width = ImGui::CalcTextSize(label, nullptr, true).x;
+	const ImVec2 min = ImGui::GetItemRectMin();
+	const ImVec2 max = ImGui::GetItemRectMax();
+	return width > 0.0f && ImGui::IsMouseReleased(ImGuiMouseButton_Right) && ImGui::IsWindowHovered()
+		&& ImGui::IsMouseHoveringRect({ max.x - width, min.y }, max);
 }
 
 edt::schema_ui::widget_spec edt::schema_ui::describe_widget(const desc::field_schema& field, bool enum_known, bool nested_known)

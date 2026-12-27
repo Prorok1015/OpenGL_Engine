@@ -1,4 +1,5 @@
 #pragma once
+#include "../settings/edt_project_settings.h"
 #include "edt_timeline_settings.h"
 #include "edt_world_problems.h"
 #include "edt_desc_problems.h"
@@ -84,6 +85,7 @@ namespace edt {
 	class editor_context;
 	class editor_layer;
 	class asset_open_component;
+	class audio_component;
 	class import_component;
 	class scene_hierarchy_panel;
 	class inspector_panel;
@@ -243,6 +245,9 @@ namespace edt {
 		// editor, the loads and the drop, which report into them, so it goes after them.
 		std::unique_ptr<problems_component> m_problems;
 
+		// The sound of the editor (#1976): the Inspector, the Game View and the asset windows point at it, so it goes after them.
+		std::unique_ptr<audio_component> m_audio;
+
 		// The editor's panels (#1004): made, wired to the controllers and registered by panels_component, in the View menu order.
 		// The agent's camera (#1513): editor state the panels (the viewport's camera list, the "agent" capture view) read; before m_panels, which points at it.
 		agent_camera m_agent_camera;
@@ -271,6 +276,7 @@ namespace edt {
 		std::optional<std::string> migration_blocker() const;
 		// What refuses a write into the project: a migration that runs, else one that stopped half way and is not rolled back.
 		std::optional<std::string> project_write_blocker();
+		project_settings::ports project_settings_ports(ds::app_data_storage& data);
 		// A level or a dropped asset is loading: Play does not start and a module reload waits (#600).
 		std::optional<std::string> load_in_progress() const;
 

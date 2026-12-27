@@ -19,6 +19,7 @@
 #include "edt_save_all.h"
 #include "edt_scene_document.h"
 #include "edt_template_ids.h"
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/editor/edt_action_registry.h>
@@ -153,7 +154,7 @@ edt::file_menu_component::file_menu_component(ports from)
 	};
 	hooks.load_level = [this](const std::filesystem::path& abs_path) {
 		const auto relative = abs_path.lexically_relative(m_ports.resources.get_resources_path());
-		m_ports.level_load.begin_and_watch(res::tag::make(relative.string()));
+		m_ports.level_load.begin_and_watch(res::tag::make(fs_paths::utf8_of(relative)));
 	};
 	// The commands an agent calls name a level by its project path: no file system path in between.
 	hooks.load_level_tag = [this](const std::string& relative) -> std::optional<std::string> {
@@ -227,6 +228,7 @@ edt::file_menu_component::file_menu_component(ports from)
 	hooks.agent_import = m_ports.import.agent_import();
 	hooks.image_import = m_ports.import.image_import();
 	hooks.font_import = m_ports.import.font_import();
+	hooks.sound_import = m_ports.import.sound_import();
 	hooks.exit = m_ports.exit;
 	hooks.exit_blocker = [this] { return migration_blocker(); };
 	hooks.resources_path = m_ports.resources.get_resources_path();
@@ -303,6 +305,15 @@ edt::document_focus_ports edt::file_menu_component::focus_ports()
 edt::link_namer edt::file_menu_component::node_namer()
 {
 	return [this](document_id id) { return m_ports.asset_open.node_name_of(id); };
+}
+
+void edt::file_menu_component::open_level(const res::tag& level)
+{
+	if (level == m_ports.state.level_tag) {
+		m_ports.context.documents().set_active(m_ports.context.documents().scene().id());
+		return;
+	}
+	m_menu->open_level_file(m_ports.resources.get_resources_path() / fs_paths::path_from_utf8(level.relative()));
 }
 
 void edt::file_menu_component::focus_unsaved(document_id id)

@@ -1,4 +1,5 @@
 #include "edt_thumbnail_service.h"
+#include <snk/common/fs_paths.h>
 #include <algorithm>
 #include <utility>
 
@@ -32,7 +33,7 @@ void edt::thumbnail_service::flush_graveyard()
 
 std::string edt::thumbnail_service::key_of(const std::filesystem::path& root, const std::filesystem::path& relative)
 {
-	return (root / relative).generic_string();
+	return fs_paths::generic_utf8_of(root / relative);
 }
 
 edt::thumbnail_service::view edt::thumbnail_service::view_of(const entry& e) const

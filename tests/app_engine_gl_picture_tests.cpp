@@ -6,6 +6,7 @@
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
+#include <snk/scene/scn_particles.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_text.h>
@@ -19,12 +20,15 @@
 #include <snk/render/rnd_material_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/resource/res_system.h>
+#include <snk/resource/resources/res_resource_text.h>
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -167,6 +171,14 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		reg.emplace<scn::mesh_component>(e, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 6 } });
 		reg.emplace<scn::material_desc_component>(e, scn::material_desc_component{ rs.require<scn::material_desc>(tag), true });
 		return e;
+	}
+
+	// add_quad turns the plane's normal away from the camera, which the light of a shadow test must not: a quad of `width` by
+	// `height` in the same place with the normal towards it.
+	void face_the_camera(entt::entity quad, float width, float height)
+	{
+		glm::mat4& at = world->state().get<scn::world_transform>(quad).world;
+		at = glm::mat4{ glm::vec4{ width, 0.f, 0.f, 0.f }, glm::vec4{ 0.f, 0.f, 1.f, 0.f }, glm::vec4{ 0.f, -height, 0.f, 0.f }, at[3] };
 	}
 
 	// A world whose camera sees the same square as the picture's, and draws it into `viewport` of `texture`.
@@ -485,6 +497,170 @@ BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt
 	BOOST_TEST_CONTEXT("the face to the light") { check_point({ 0.f, 0.f }, { 191, 191, 191 }); }
 	read_picture(back);
 	BOOST_TEST_CONTEXT("the face away from it") { check_point({ 0.f, 0.f }, { 64, 64, 64 }); }
+}
+
+// #2038: a face the light grazes (N.L 0.15) has no stripes and a card above it still shades it, with the texels of a short and
+// of the default shadow distance, at the origin and 500 m from it.
+BOOST_AUTO_TEST_CASE(AFaceTheLightGrazes_HasNoStripes_AndIsShadedByWhatStandsAboveIt, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	const entt::entity face = add_quad({ 0.f, 0.f, -2.f }, white);
+	const entt::entity card = add_quad({ -0.5f, 0.5f, -1.95f }, white);
+	face_the_camera(face, 2.f, 2.f);
+	face_the_camera(card, 0.5f, 0.25f);
+	const entt::entity camera = reg.view<scn::camera_component>().front();
+	// Past the default shadow distance, which then decides the size of a texel.
+	reg.get<scn::camera_component>(camera).far_distance = 100.f;
+	const entt::entity sun = reg.create();
+	auto& light = reg.emplace<scn::directional_light>(sun, scn::directional_light{ .direction = { 0.98869f, 0.f, -0.15f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f },
+		.cast_shadows = true });
+
+	glm::vec3 placed_at{ 0.f };
+	const auto move_to = [&](const glm::vec3& origin) {
+		for (const entt::entity e : { face, card, camera }) {
+			reg.get<scn::world_transform>(e).world[3] += glm::vec4{ origin - placed_at, 0.f };
+		}
+		placed_at = origin;
+	};
+	struct setup { float distance; float origin; };
+	for (const setup each : { setup{ 3.f, 0.f }, setup{ 30.f, 0.f }, setup{ 30.f, 500.f } }) {
+		light.shadow_distance = each.distance;
+		move_to({ each.origin, each.origin * 0.3f, -each.origin });
+		draw();
+		BOOST_TEST_CONTEXT("shadow distance " << each.distance << " at " << each.origin) {
+			for (const float x : { -0.85f, -0.45f, -0.05f, 0.35f, 0.75f }) {
+				for (const float y : { -0.8f, -0.4f, 0.f }) check_point({ x, y }, { 83, 83, 83 });
+			}
+			check_point({ 0.6f, 0.5f }, { 83, 83, 83 });
+			BOOST_TEST_CONTEXT("in the card's shadow") { check_point({ -0.15f, 0.5f }, { 64, 64, 64 }); }
+		}
+	}
+}
+
+// #2038: a card lying 2 mm above a table keeps its shadow: on a flat face the lookup is hardly lifted off it.
+BOOST_AUTO_TEST_CASE(ACardLyingOnATable_ShadesIt, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	face_the_camera(add_quad({ 0.f, 0.f, -2.f }, white), 1.f, 1.f);
+	// The card ends at the middle of the picture and throws 8 mm of shadow to the right of it.
+	const entt::entity card = add_quad({ -0.25f, 0.f, -1.998f }, white);
+	face_the_camera(card, 0.5f, 0.5f);
+	reg.get<scn::camera_component>(reg.view<scn::camera_component>().front()).ortho_size = 0.1f;
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.970143f, 0.f, -0.242536f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f },
+		.cast_shadows = true, .shadow_distance = 3.f });
+
+	draw();
+	BOOST_TEST_CONTEXT("the lit table") { check_point({ 0.6f, 0.f }, { 95, 95, 95 }); }
+	// 4 mm past the edge of the card, x of the picture being 5 cm a unit: between the ambient 64 and the lit 95.
+	BOOST_TEST(pixel_at({ 0.08f, 0.f })[0] <= 80);
+}
+
+// #2040: a particle is a round dot of its colour that faces the camera, as large as its size says.
+BOOST_AUTO_TEST_CASE(AParticle_IsARoundDotOfItsColour, * tt::disabled())
+{
+	auto& reg = world->state();
+	const entt::entity node = reg.create();
+	auto& transform = reg.emplace<scn::world_transform>(node);
+	transform.world[3] = glm::vec4{ k_bottom_left, 1.f };
+	auto& emitter = reg.emplace<scn::particle_emitter>(node);
+	emitter.rate = 0.f;
+	emitter.burst = 1;
+	emitter.speed = { 0.f, 0.f };
+	emitter.lifetime = { 100.f, 100.f };
+	emitter.size = { 0.8f, 0.8f };
+	emitter.color_start = emitter.color_end = glm::vec4{ 1.f, 0.f, 0.f, 1.f };
+
+	draw();
+	BOOST_TEST_CONTEXT("the middle") { check_point(glm::vec2{ k_bottom_left }, { 255, 0, 0 }); }
+	// The corner of the quad is outside the dot: what is behind stays.
+	BOOST_TEST(pixel_at(glm::vec2{ k_bottom_left } + glm::vec2{ 0.36f, 0.36f })[0] < 128);
+}
+
+// #2039, #2071: the engine's transparent material lets half of what is behind it through, and the light a face turns to
+// changes its colour, not how much it lets through.
+BOOST_AUTO_TEST_CASE(TheTransparentMaterial_IsDrawnHalfOverWhatIsBehindIt, * tt::disabled())
+{
+	add_quad({ -0.5f, -0.5f, -2.5f }, res::tag::make("materials/unlit.mat.desc"));
+	face_the_camera(add_quad(k_bottom_left, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
+	// Only the transparent path reads the material's alpha so: a lit opaque material a little under 1 stays drawn.
+	scn::material_desc solid = material({ "LIGHTS_ENABLED" });
+	solid.set_uniform("albedo", boost::json::array{ 0.75f, 0.75f, 0.75f, 0.9f });
+	face_the_camera(add_quad(k_bottom_right, std::move(solid)), 1.f, 1.f);
+	auto& reg = world->state();
+
+	draw();
+	// Without a light it is black, and half of the unlit 0.75 is left.
+	BOOST_TEST_CONTEXT("no light") { check_point(glm::vec2{ k_bottom_left }, { 96, 96, 96 }); }
+
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f } });
+	draw();
+	// Half of 0.75 * 0.75 over half of 0.75.
+	BOOST_TEST_CONTEXT("facing the light") { check_point(glm::vec2{ k_bottom_left }, { 167, 167, 167 }); }
+	BOOST_TEST_CONTEXT("opaque of alpha 0.9") { check_point(glm::vec2{ k_bottom_right }, { 143, 143, 143 }); }
+}
+
+// #2039: the engine's unlit material keeps its colour under a light that leaves the lit one the ambient part alone.
+BOOST_AUTO_TEST_CASE(AnUnlitMaterial_KeepsItsColour_WhereTheLitOneIsDark, * tt::disabled())
+{
+	add_quad(k_bottom_left, res::tag::make("materials/unlit.mat.desc"));
+	add_quad(k_bottom_right, res::tag::make("materials/default_lit.mat.desc"));
+	auto& reg = world->state();
+	// Along the plane of the quads: nothing of it falls on them.
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 1.f, 0.f, 0.f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f } });
+
+	draw();
+	BOOST_TEST_CONTEXT("unlit") { check_point(glm::vec2{ k_bottom_left }, { 191, 191, 191 }); }
+	BOOST_TEST_CONTEXT("lit") { check_point(glm::vec2{ k_bottom_right }, { 48, 48, 48 }); }
+}
+
+// #1676: a project's own shader reads its parameter with param_<name>(), the engine's common file included before the
+// parameters or after them: of two objects of one material only the one with its own value changes.
+BOOST_AUTO_TEST_CASE(AParameterOfAProjectsShader_IsTheObjectsOwn_InEitherIncludeOrder, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	const auto common = rs.require_sync<res::text_resource>(res::tag::make("shaders/snk_common.glsl")).get_sync();
+	BOOST_REQUIRE(common);
+	const auto put = [&](const std::string& name, const std::string& text) {
+		const res::tag tag{ "memory://gl_params/" + name };
+		memory_files->files[tag] = test_util::to_bytes(text);
+		return tag;
+	};
+	put("snk_common.glsl", common->str());
+	const auto shader = [&](const std::string& name, const std::string& includes) {
+		put(name + ".frag", "#version 450 core\n" + includes + "out vec4 fragColor;\nvoid main()\n{\n    float glow = param_glow();\n"
+			"    fragColor = vec4(own_param_glow() ? 1.0 : 0.0, glow, tone, 1.0);\n}\n");
+		put(name + ".shader.desc", R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"memory://gl_params/)"
+			+ name + R"(.frag","parameters":[{"name":"tone","type":"float","default":0.5},{"name":"glow","type":"float","default":0.25}]})");
+		return res::tag{ "memory://gl_params/" + name + ".shader.desc" };
+	};
+	const std::string first = "#include \"snk_common.glsl\"\n";
+	const std::string parameters = "#include \"snk_material_params.glsl\"\n";
+	const auto pair = [&](const res::tag& desc, glm::vec3 plain_at, glm::vec3 own_at) {
+		scn::material_desc made;
+		made.queue = scn::pass_queue::OPAQUE;
+		made.shader = rs.require<rnd::shader_desc>(desc);
+		const res::tag shared = pin_material(std::move(made));
+		add_quad(plain_at, shared);
+		scn::material_params_override own;
+		own.block = std::make_shared<const rnd::material_block>(rnd::layout_material_block({ { "glow", rnd::param_type::f32, 0 } }));
+		own.mask = 1u;
+		own.values[0].x = 0.75f;
+		world->state().emplace<scn::material_params_override>(add_quad(own_at, shared), own);
+	};
+	pair(shader("common_first", first + parameters), k_bottom_left, k_bottom_right);
+	pair(shader("common_last", parameters + first), k_top_left, k_top_right);
+
+	draw();
+	for (const glm::vec3& at : { k_bottom_left, k_top_left }) check_point(glm::vec2{ at }, { 0, 64, 128 });
+	for (const glm::vec3& at : { k_bottom_right, k_top_right }) check_point(glm::vec2{ at }, { 255, 191, 128 });
 }
 
 // #1880: a sloping plane squeezed along the view faces the light more than it did, and is lit so, mirrored or not and by a

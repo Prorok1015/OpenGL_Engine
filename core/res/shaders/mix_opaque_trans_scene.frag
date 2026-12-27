@@ -29,7 +29,14 @@ layout (location = 1) out float fragWeight;
 void main()
 {    
     vec3 norm = getNormalVector();
-    vec4 result = calculatePhongModel(norm, getMaterialColor(PS.UV), getMaterialSpecular(PS.UV), PS.FragPos);
+#ifdef USE_NORMAL_MAP
+    vec3 surfaceNorm = PS.TBN[2];
+#else
+    vec3 surfaceNorm = PS.Normal;
+#endif
+    vec4 result = calculatePhongModel(norm, surfaceNorm, getMaterialColor(PS.UV), getMaterialSpecular(PS.UV), PS.FragPos);
+    // Light changes the colour alone: the material's alpha says what is seen through, as in z_prepass.frag (#2071).
+    result.a = getMaterialColor(PS.UV).a;
     if (result.a < 1.0) {
 #ifndef OPAQUE
         vec4 color = result;

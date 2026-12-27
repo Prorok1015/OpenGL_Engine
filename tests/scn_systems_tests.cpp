@@ -7,14 +7,22 @@
 #include <snk/scene/scn_geometry_holds.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include "test_quad_geometry.hpp"
+#include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_animation_job.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_camera_controller_system.h>
 #include <snk/scene/scn_camera_controller_component.hpp>
 #include <snk/scene/scn_mesh_nodes.hpp>
 #include <snk/input/inp_events.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
+#include <random>
 
 // The REAL transform / animation / camera systems, scheduled by scn::context_set exactly like at
 // runtime (no copies of the system code). Headless: only registries and a system_factory.
@@ -48,9 +56,10 @@ struct systems_fixture : test_util::scene_env
 	{
 		scn::init_transform_system(sf);
 		scn::init_animation_system(sf);
+		scn::init_timeline_system(sf);
 		scn::init_mouse_controller_system(sf);
 		sf.register_system<&despawn_system>("test::despawn",
-			{ .phase = ecs::phase::update, .after = { "scn::animation_system_node" }, .run_in_edit = true });
+			{ .phase = ecs::phase::update, .after = { "scn::timeline_trs" }, .run_in_edit = true });
 	}
 
 	scn::world_context& make_world(std::vector<std::string> systems)
@@ -92,6 +101,8 @@ struct systems_fixture : test_util::scene_env
 	static void emit_hierarchy(entt::registry& reg, entt::entity e) { reg.ctx().emplace<ecs::event<scn::hierarchy_updated>>().emit(e); }
 	static void emit_transform(entt::registry& reg, entt::entity e) { reg.ctx().emplace<ecs::event<scn::transform_updated>>().emit(e); }
 
+	// Outlives the worlds whose timeline players bind against it.
+	scn::component_catalog catalog;
 	scn::context_set lvl;
 	ecs::system_factory sf;
 };
@@ -271,6 +282,138 @@ BOOST_AUTO_TEST_CASE(TransformSystem_ChildEventAloneUsesCurrentParentWorld)
 	BOOST_TEST((world_pos(reg, child) == glm::vec3{ 5, 7, 0 }));
 }
 
+// ---------------------------------------------------------------- each node once, from the shallow ones down (#2005)
+
+struct moving_tree_fixture : systems_fixture
+{
+	moving_tree_fixture() : reg(make_world({ "scn::depth_system", "scn::transform_system" }).state()) {}
+
+	entt::entity add(entt::entity parent)
+	{
+		const entt::entity e = node(reg, parent, {});
+		turn(e);
+		nodes.push_back(e);
+		return e;
+	}
+
+	void turn(entt::entity e)
+	{
+		std::uniform_real_distribution<float> at(-2.0f, 2.0f);
+		reg.get<scn::local_transform>(e).local = glm::rotate(glm::translate(glm::mat4(1.0f), { at(random), at(random), at(random) }),
+			at(random), glm::normalize(glm::vec3(at(random), at(random), 2.5f)));
+	}
+
+	void settle()
+	{
+		emit_hierarchy(reg, nodes.front());
+		emit_transform(reg, nodes.front());
+		step(0.016f);
+	}
+
+	// `nodes` lists every parent before its children.
+	bool as_multiplied_down_the_tree()
+	{
+		std::vector<glm::mat4> expected(nodes.size());
+		for (std::size_t i = 0; i < nodes.size(); ++i) {
+			const auto* parent = reg.try_get<scn::parent_component>(nodes[i]);
+			const glm::mat4 above = parent ? expected[static_cast<std::size_t>(std::ranges::find(nodes, parent->parent) - nodes.begin())] : glm::mat4(1.0f);
+			expected[i] = above * reg.get<scn::local_transform>(nodes[i]).local;
+			if (std::memcmp(&expected[i], &reg.get<scn::world_transform>(nodes[i]).world, sizeof(glm::mat4)) != 0) return false;
+		}
+		return true;
+	}
+
+	entt::registry& reg;
+	std::vector<entt::entity> nodes;
+	std::mt19937 random{ 2005 };
+};
+
+BOOST_FIXTURE_TEST_CASE(TransformSystem_ParentAndChildMoved_InAnyOrderAndTwice_GiveTheSameBits, moving_tree_fixture)
+{
+	const entt::entity root = add(entt::null);
+	const entt::entity child = add(root);
+	const entt::entity grandchild = add(child);
+	add(grandchild);
+	settle();
+	BOOST_TEST(as_multiplied_down_the_tree());
+
+	std::vector<entt::entity> moved{ root, child, grandchild };
+	std::ranges::sort(moved);
+	do {
+		for (const entt::entity e : moved) turn(e);
+		for (int twice = 0; twice < 2; ++twice) {
+			for (const entt::entity e : moved) emit_transform(reg, e);
+		}
+		step(0.016f);
+		BOOST_TEST(as_multiplied_down_the_tree());
+	} while (std::ranges::next_permutation(moved).found);
+}
+
+BOOST_FIXTURE_TEST_CASE(TransformSystem_RandomMovesInARandomTree_GiveTheBitsOfThePlainProduct, moving_tree_fixture)
+{
+	add(entt::null);
+	for (std::size_t i = 1; i < 200; ++i) {
+		// Mostly under a recent node: long chains with branches.
+		const std::size_t back = std::min<std::size_t>(i, 1 + random() % (random() % 4 == 0 ? i : 2));
+		add(nodes[i - back]);
+	}
+	settle();
+	BOOST_TEST(as_multiplied_down_the_tree());
+
+	for (int frame = 0; frame < 60; ++frame) {
+		const std::size_t moves = 1 + random() % (frame % 3 == 0 ? nodes.size() : 5);
+		for (std::size_t i = 0; i < moves; ++i) {
+			const entt::entity e = nodes[random() % nodes.size()];
+			turn(e);
+			emit_transform(reg, e);
+		}
+		step(0.016f);
+		BOOST_TEST_CONTEXT("frame " << frame) { BOOST_TEST(as_multiplied_down_the_tree()); }
+	}
+}
+
+// Nothing but a hierarchy event refreshes depth_level: it can be stale, missing or broken.
+BOOST_FIXTURE_TEST_CASE(TransformSystem_WrongDepths_LoseNoMove_AndTakeNoMemoryByTheirValue, moving_tree_fixture)
+{
+	add(entt::null);
+	for (std::size_t i = 1; i < 12; ++i) add(nodes[i - 1]);
+	settle();
+
+	const auto move_all = [&] {
+		for (const entt::entity e : nodes) {
+			turn(e);
+			emit_transform(reg, e);
+		}
+		step(0.016f);
+		return as_multiplied_down_the_tree();
+	};
+	const auto depth = [&](std::size_t i) -> std::uint32_t& { return reg.get<scn::depth_level>(nodes[i]).value; };
+
+	for (std::size_t i = 0; i < nodes.size(); ++i) depth(i) = static_cast<std::uint32_t>(nodes.size() - i);
+	BOOST_TEST(move_all());
+	depth(0) = std::numeric_limits<std::uint32_t>::max();
+	depth(5) = std::numeric_limits<std::uint32_t>::max() - 1;
+	BOOST_TEST(move_all());
+	reg.remove<scn::depth_level>(nodes[0]);
+	reg.remove<scn::depth_level>(nodes[7]);
+	BOOST_TEST(move_all());
+}
+
+BOOST_FIXTURE_TEST_CASE(TransformSystem_ANodeAtTheIndexOfADestroyedOne_IsRecomputedOnItsOwn, moving_tree_fixture)
+{
+	const entt::entity root = add(entt::null);
+	const entt::entity gone = add(root);
+	settle();
+	reg.destroy(gone);
+	nodes.pop_back();
+	const entt::entity fresh = add(root);
+	BOOST_REQUIRE(entt::to_entity(fresh) == entt::to_entity(gone));
+	emit_transform(reg, gone);
+	emit_transform(reg, fresh);
+	step(0.016f);
+	BOOST_TEST(as_multiplied_down_the_tree());
+}
+
 // ---------------------------------------------------------------- entities destroyed before phase::transform (#543)
 
 BOOST_AUTO_TEST_CASE(TransformSystem_SkipsEntityDestroyedAfterItsEvent)
@@ -382,75 +525,45 @@ struct anim_fixture : systems_fixture
 
 	explicit anim_fixture(bool with_despawn)
 	{
-		auto coll = load<scn::animation_collection_desc>(put("anims.desc", R"({"__type":"animation_collection_desc","clips":[
-			{"__type":"animation_clip_desc","name":"Walk","duration":10.0,"ticks_per_second":10.0,
-			 "channels":{"Bone":{"position":[{"value":[0,0,0],"time":0.0},{"value":[10,0,0],"time":10.0}],"rotation":[],"scale":[]}}}]})"));
-		collection = coll;
-		std::vector<std::string> systems{ "scn::animation_controller_update", "scn::animation_system_node",
+		scn::register_engine_components(catalog);
+		std::vector<std::string> systems{ "scn::timeline", "scn::timeline_trs",
 			"scn::depth_system", "scn::transform_system", "scn::animation_system_matrix" };
 		if (with_despawn) systems.insert(systems.begin() + 2, "test::despawn");
 		auto& world = make_world(std::move(systems));
 		reg = &world.state();
+		scn::node_index::get(*reg);
+		scn::attach_timeline_services(*reg, { &catalog, rs.get(), descs.get(), nullptr });
 
 		root = node(*reg, entt::null, {});
-		bone = node(*reg, root, {});
-		scn::animation_collection_component comp;
-		comp.clips = coll->clips;
-		reg->emplace<scn::animation_collection_component>(root, std::move(comp));
-		auto& ctrl = reg->emplace<scn::animation_controller_component>(root);
-		ctrl.current_animation = "Walk";
-		ctrl.duration = 10.0f;
-		ctrl.ticks_per_second = 10.0f;
-		ctrl.playing = true;
-		reg->emplace<scn::animated_node_component>(bone, scn::animated_node_component{ "Bone" });
+		bone = add_model(root, 1);
 		reg->emplace<scn::bone_component>(bone, scn::bone_component{ glm::translate(glm::mat4(1.0f), glm::vec3{ 0, 0, 1 }), 1 });
 		reg->emplace<scn::bone_matrices_component>(root).matrices.resize(2, glm::mat4(0.0f));
 		emit_hierarchy(*reg, root);
 		emit_transform(*reg, root);
 	}
 
-	scn::animation_controller_component& ctrl() { return reg->get<scn::animation_controller_component>(root); }
+	// A bone under `model`, which plays the clip that moves it.
+	entt::entity add_model(entt::entity model, std::uint64_t id)
+	{
+		const entt::entity moved = node(*reg, model, {});
+		reg->emplace<scn::node_id_component>(model, scn::node_id_component{ { id } });
+		reg->emplace<scn::node_id_component>(moved, scn::node_id_component{ { id, 0xb } });
+		reg->emplace<scn::animation_collection_component>(model, scn::animation_collection_component{ { walk } });
+		BOOST_REQUIRE(scn::play_timeline(*reg, model, walk.timeline.get_tag()));
+		return moved;
+	}
 
-	std::shared_ptr<scn::animation_collection_desc> collection;
+	// 0 to 10 along x in a second.
+	const scn::animation_clip_ref walk = clip("Walk", 1.0f, R"([{"target":["000000000000000b"],"component":"transform","path":"/position",
+		"type":"vec3","times":[0.0,1.0],"values":[0,0,0,10,0,0]}])");
 	entt::registry* reg = nullptr;
 	entt::entity root = entt::null;
 	entt::entity bone = entt::null;
 };
 
-BOOST_FIXTURE_TEST_CASE(Anim_ControllerAdvancesTimeBySpeedTimesDelta, anim_fixture)
+BOOST_FIXTURE_TEST_CASE(Anim_AClipMovesTheLocalAndTheWorldTransformOfItsBone, anim_fixture)
 {
-	ctrl().speed = 2.0f;
-	step(0.25f);
-	BOOST_TEST(ctrl().current_time == 0.5f, boost::test_tools::tolerance(1e-5f));
-	step(0.25f);
-	BOOST_TEST(ctrl().current_time == 1.0f, boost::test_tools::tolerance(1e-5f)); // exactly the end: not past it yet
-}
-
-BOOST_FIXTURE_TEST_CASE(Anim_PausedControllerDoesNotAdvance, anim_fixture)
-{
-	ctrl().playing = false;
-	step(0.5f);
-	BOOST_TEST(ctrl().current_time == 0.0f);
-}
-
-BOOST_FIXTURE_TEST_CASE(Anim_LoopingControllerWrapsToZeroPastTheEnd, anim_fixture)
-{
-	run_for(1.2f); // 12 ticks > 10
-	BOOST_TEST(ctrl().current_time == 0.0f);
-	BOOST_TEST(ctrl().playing);
-}
-
-BOOST_FIXTURE_TEST_CASE(Anim_NonLoopingControllerStopsAtTheEnd, anim_fixture)
-{
-	ctrl().loop = false;
-	run_for(1.5f);
-	BOOST_TEST(ctrl().current_time == 1.0f, boost::test_tools::tolerance(1e-5f)); // duration / tps
-	BOOST_TEST(!ctrl().playing);
-}
-
-BOOST_FIXTURE_TEST_CASE(Anim_NodeSystemInterpolatesChannelIntoLocalAndWorldTransform, anim_fixture)
-{
-	run_for(0.5f); // 5 ticks -> halfway along the 0..10 position track
+	run_for(0.5f); // halfway
 	BOOST_TEST((glm::vec3(reg->get<scn::local_transform>(bone).local[3]) == glm::vec3{ 5, 0, 0 }));
 	BOOST_TEST((world_pos(*reg, bone) == glm::vec3{ 5, 0, 0 })); // transform system ran after it in the same frame
 }
@@ -517,62 +630,85 @@ BOOST_FIXTURE_TEST_CASE(Anim_BoneWithOutOfRangeIndexIsIgnored, anim_fixture)
 	BOOST_TEST(reg->get<scn::bone_matrices_component>(root).matrices.size() == 2u);
 }
 
-BOOST_FIXTURE_TEST_CASE(Anim_UnknownClipNameLeavesNodesUntouched, anim_fixture)
+// Each model finds the bones below itself, wherever it stands: a model inside another node plays too (#1474).
+BOOST_FIXTURE_TEST_CASE(Anim_TwoModelsOfOneClip_MoveTheirOwnBones_AlsoInsideAnotherNode, anim_fixture)
 {
-	ctrl().current_animation = "Run";
-	step(0.5f);
-	BOOST_TEST((glm::vec3(reg->get<scn::local_transform>(bone).local[3]) == glm::vec3{ 0, 0, 0 }));
+	const entt::entity holder = node(*reg, entt::null, { 0, 3, 0 });
+	const entt::entity other_root = node(*reg, holder, {});
+	const entt::entity other_bone = add_model(other_root, 2);
+	reg->get<scn::timeline_player>(other_root).speed = 0.5f;
+	emit_hierarchy(*reg, holder);
+	emit_transform(*reg, holder);
+
+	run_for(0.5f);
+	BOOST_TEST((world_pos(*reg, bone) == glm::vec3{ 5, 0, 0 }));
+	BOOST_TEST((world_pos(*reg, other_bone) == glm::vec3{ 2.5f, 3, 0 }));
 }
 
-BOOST_FIXTURE_TEST_CASE(Anim_NodeWithoutChannelInClipIsSkipped, anim_fixture)
+// #1475: the bones of a model on their way from one clip to another.
+struct skeleton_blend_fixture : anim_fixture
 {
-	reg->get<scn::animated_node_component>(bone).node_name = "Other";
-	step(0.5f);
-	BOOST_TEST((glm::vec3(reg->get<scn::local_transform>(bone).local[3]) == glm::vec3{ 0, 0, 0 }));
+	skeleton_blend_fixture()
+	{
+		hand = node(*reg, bone, {});
+		reg->emplace<scn::node_id_component>(hand, scn::node_id_component{ { 1, 0xb, 0xc } });
+		reg->emplace<scn::bone_component>(hand, scn::bone_component{ glm::mat4(1.0f), 0 });
+		emit_hierarchy(*reg, root);
+		emit_transform(*reg, root);
+		BOOST_REQUIRE(scn::play_timeline(*reg, root, rest.timeline.get_tag()));
+		step(0.1f);
+	}
+
+	static glm::mat4 turned(float degrees, const glm::vec3& axis) { return glm::rotate(glm::mat4(1.0f), glm::radians(degrees), axis); }
+
+	static bool same_pose(const glm::mat4& a, const glm::mat4& b)
+	{
+		for (glm::length_t column = 0; column < 4; ++column) {
+			for (glm::length_t row = 0; row < 4; ++row) {
+				if (std::fabs(a[column][row] - b[column][row]) > 1e-4f) return false;
+			}
+		}
+		return true;
+	}
+
+	const std::vector<glm::mat4>& matrices() const { return reg->get<scn::bone_matrices_component>(root).matrices; }
+
+	const scn::animation_clip_ref rest = clip("Rest", 1.0f, R"([{"target":["000000000000000b"],"component":"transform","path":"/rotation",
+		"type":"quat","times":[0.0],"values":[1,0,0,0]},{"target":["000000000000000b","000000000000000c"],"component":"transform",
+		"path":"/rotation","type":"quat","times":[0.0],"values":[1,0,0,0]}])");
+	// The arm a quarter turn about z, the hand about x.
+	const scn::animation_clip_ref bent = clip("Bent", 1.0f, R"([{"target":["000000000000000b"],"component":"transform","path":"/rotation",
+		"type":"quat","times":[0.0],"values":[0.70710678,0,0,0.70710678]},{"target":["000000000000000b","000000000000000c"],
+		"component":"transform","path":"/rotation","type":"quat","times":[0.0],"values":[0.70710678,0.70710678,0,0]}])");
+	entt::entity hand = entt::null;
+};
+
+BOOST_FIXTURE_TEST_CASE(Anim_HalfwayThroughABlend_EachBoneIsHalfwayBetweenTheClips, skeleton_blend_fixture)
+{
+	BOOST_REQUIRE(scn::play_timeline(*reg, root, bent.timeline.get_tag(), 1.0f, 0.4f));
+	step(0.2f);
+	const glm::mat4 arm = turned(45.0f, { 0, 0, 1 });
+	const glm::mat4 fingers = turned(45.0f, { 1, 0, 0 });
+	BOOST_TEST(same_pose(reg->get<scn::local_transform>(bone).local, arm));
+	BOOST_TEST(same_pose(reg->get<scn::local_transform>(hand).local, fingers));
+	BOOST_TEST(same_pose(matrices()[1], arm * reg->get<scn::bone_component>(bone).offset));
+	BOOST_TEST(same_pose(matrices()[0], arm * fingers));
+
+	step(0.2f);
+	BOOST_TEST(same_pose(matrices()[0], turned(90.0f, { 0, 0, 1 }) * turned(90.0f, { 1, 0, 0 })));
 }
 
-// #742: the clip is looked up once per skeleton root in a pass; each root keeps its own answer, a missing clip included.
-BOOST_AUTO_TEST_CASE(Anim_ClipPerRoot_LooksUpOncePerRoot)
+BOOST_AUTO_TEST_CASE(Anim_TheBonesOfABlend_AreTheSameHoweverTheFramesAreCut)
 {
-	entt::registry r;
-	const entt::entity a = r.create();
-	const entt::entity b = r.create();
-	const int clip_a = 1;
-	int lookups = 0;
-	scn::clip_per_root<int> clips(2);
-	const auto found = [&](const int* clip) { return [&lookups, clip] { ++lookups; return clip; }; };
-	BOOST_TEST(clips.get(a, found(&clip_a)) == &clip_a);
-	BOOST_TEST(clips.get(a, found(nullptr)) == &clip_a);
-	BOOST_TEST(lookups == 1);
-	BOOST_TEST(clips.get(b, found(nullptr)) == nullptr);
-	BOOST_TEST(clips.get(b, found(&clip_a)) == nullptr);
-	BOOST_TEST(lookups == 2);
-}
-
-// Two nodes of one skeleton play its clip; a second skeleton whose clip is missing leaves its node alone.
-BOOST_FIXTURE_TEST_CASE(Anim_NodesOfOneSkeletonShareItsClip_AnotherSkeletonKeepsItsOwn, anim_fixture)
-{
-	const entt::entity twin = node(*reg, root, {});
-	reg->emplace<scn::animated_node_component>(twin, scn::animated_node_component{ "Bone" });
-	const entt::entity other_root = node(*reg, entt::null, {});
-	const entt::entity other_bone = node(*reg, other_root, {});
-	scn::animation_collection_component other_clips;
-	other_clips.clips = collection->clips;
-	reg->emplace<scn::animation_collection_component>(other_root, std::move(other_clips));
-	auto& other = reg->emplace<scn::animation_controller_component>(other_root);
-	other.current_animation = "Run";
-	other.duration = 10.0f;
-	other.ticks_per_second = 10.0f;
-	other.playing = true;
-	reg->emplace<scn::animated_node_component>(other_bone, scn::animated_node_component{ "Bone" });
-	emit_hierarchy(*reg, root);
-	emit_hierarchy(*reg, other_root);
-	emit_transform(*reg, other_root);
-
-	run_for(0.5f); // 5 ticks -> halfway along the 0..10 position track
-	BOOST_TEST((glm::vec3(reg->get<scn::local_transform>(bone).local[3]) == glm::vec3{ 5, 0, 0 }));
-	BOOST_TEST((glm::vec3(reg->get<scn::local_transform>(twin).local[3]) == glm::vec3{ 5, 0, 0 }));
-	BOOST_TEST((glm::vec3(reg->get<scn::local_transform>(other_bone).local[3]) == glm::vec3{ 0, 0, 0 }));
+	skeleton_blend_fixture whole;
+	skeleton_blend_fixture cut;
+	for (skeleton_blend_fixture* one : { &whole, &cut }) {
+		BOOST_REQUIRE(scn::play_timeline(*one->reg, one->root, one->bent.timeline.get_tag(), 1.0f, 0.5f));
+	}
+	whole.step(0.2f);
+	for (int i = 0; i < 10; ++i) cut.step(0.02f);
+	BOOST_TEST(skeleton_blend_fixture::same_pose(whole.matrices()[0], cut.matrices()[0]));
+	BOOST_TEST(skeleton_blend_fixture::same_pose(whole.matrices()[1], cut.matrices()[1]));
 }
 
 struct anim_despawn_fixture : anim_fixture

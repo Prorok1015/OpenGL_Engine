@@ -1,7 +1,9 @@
 #pragma once
 #include "edt_data_document.h"
+#include "edt_timeline_clipboard.h"
 #include "edt_desc_file_commands.h"
 #include "edt_pipeline_live.h"
+#include "edt_timeline_node_preview.h"
 #include "edt_window_host.h"
 #include "edt_asset_usages.h"
 #include "edt_document_toolbar_model.h"
@@ -32,6 +34,7 @@ namespace edt
 	class data_document;
 	class data_document_panel;
 	class editor_context;
+	class sound_preview;
 	namespace picker { class catalog; }
 	struct editor_services;
 
@@ -142,7 +145,15 @@ namespace edt
 		void set_picture_texture(std::function<res::tag(const res::tag& picture)> lookup) { m_picture_texture = std::move(lookup); }
 		// The text services whose glyph atlas a font window shows (#1658); null at a call: none.
 		void set_text_services(std::function<const rnd::text_services*()> source) { m_text_services = std::move(source); }
+		// What the sound windows listen with (#1976); null: a sound opens as plain data. For the windows opened after; outlives them.
+		void set_sound_preview(sound_preview* preview) { m_sound_preview = preview; }
 		// The snap step of the timeline windows (#1989); unset: each window keeps its own.
+		// The widths of the timeline windows' columns (names, key panel), shared the same way.
+		void set_timeline_widths(std::function<std::pair<float, float>()> get, std::function<std::string(float, float)> set)
+		{
+			m_timeline_widths = std::move(get);
+			m_set_timeline_widths = std::move(set);
+		}
 		void set_timeline_snap(std::function<float()> get, std::function<std::string(float)> set)
 		{
 			m_timeline_snap = std::move(get);
@@ -185,14 +196,23 @@ namespace edt
 		// The game layer goes / came: the material and texture windows' preview stages (sets of its context manager) are dropped and made
 		// again, as the modeller's (modeller_component::park_for_layer_change).
 		void release_previews();
+		// Nothing of a timeline preview stays in the live worlds: Play starts, the game module changes.
+		void end_timeline_previews(std::string_view reason);
+		// The timeline window of the document holds typed text it has not written (#1993).
+		bool person_is_typing_in(document_id id) const;
+		// "Animate" of the Inspector's field menu (#1991): one item for every open timeline window, for the selected node.
+		void draw_animate_menu(std::string_view component, std::string_view pointer);
 		void rebuild_previews();
 
 	private:
 		std::function<const picker::catalog*()> m_asset_source;
 		std::function<res::tag(const res::tag& picture)> m_picture_texture;
 		std::function<const rnd::text_services*()> m_text_services;
+		sound_preview* m_sound_preview = nullptr;
 		std::function<float()> m_timeline_snap;
 		std::function<std::string(float)> m_set_timeline_snap;
+		std::function<std::pair<float, float>()> m_timeline_widths;
+		std::function<std::string(float, float)> m_set_timeline_widths;
 
 		struct window
 		{
@@ -244,6 +264,9 @@ namespace edt
 		void confirm_save_to_asset(document_id id, const res::tag& asset, const usage_answer& users, bool counted);
 		void run_save_to_asset(document_id id);
 		std::uint64_t serial_of(document_id id) const;
+		// "Make my own copy" of an imported clip: asks, then copies, opens the copy and switches `player` to it.
+		void offer_own_clip(document_id id, const std::optional<timeline_node_preview::target>& node);
+		void make_own_clip(document_id id, const std::optional<timeline_node_preview::target>& player);
 		// Whether `id` has a Save to asset / Save as new... question on screen or queued (a cancelled Save as path
 		// dialog says nothing: it is seen gone here).
 		bool asks(document_id id);
@@ -263,6 +286,9 @@ namespace edt
 		std::function<document_id()> m_shown_strings;
 		inp::input_router* m_input_router = nullptr;
 		std::function<bool()> m_edits_locked;
+		// Before the windows: a window stops its preview through it.
+		std::unique_ptr<timeline_node_preview> m_timeline_preview;
+		std::shared_ptr<timeline_clipboard> m_timeline_clipboard = std::make_shared<timeline_clipboard>();
 		std::function<std::optional<std::string>(document_id)> m_instance_write_blocker;
 		std::function<std::optional<std::string>(document_id)> m_instance_revert;
 		link_namer m_link_namer;

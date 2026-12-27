@@ -270,11 +270,15 @@ std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
 	auto out = std::make_shared<compiled_material>();
 	out->source = mat;
 	out->skinned = skinned;
+	out->culled_by_bounds = shader.desc && shader.desc->culling == shader_culling::bounds;
 	out->texture_generation = textures.generation();
 
 	rnd::shader_config cfg = compiler.compile(*mat, material_compile_context{ &textures, skinned, shader });
 	fill_material_params(cfg.rdata.material_params, cfg.cdata.material, shader.desc.get(), mat->get_tag().view());
 	add_alpha_test(cfg.cdata, *mat, shader.desc.get());
+	if (!cfg.cdata.material.empty()) {
+		out->params_block = std::make_shared<const material_block>(cfg.cdata.material);
+	}
 	out->base = variants.intern(cfg.cdata);
 	out->opaque = variants.intern(cfg.cdata, pass_define_opaque);
 	out->runtime = std::move(cfg.rdata);

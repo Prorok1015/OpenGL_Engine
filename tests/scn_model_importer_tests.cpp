@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include <snk/desc/desc_node_id.h>
 #include <snk/model_import/mdl_import.h>
 #include <snk/model_import/mdl_model_adapter.h>
 #include <snk/model_codec/scn_glm_json_convert.h>
@@ -363,12 +364,15 @@ BOOST_AUTO_TEST_CASE(Gltf_NodeTransformsAndHierarchyAreImported)
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	BOOST_REQUIRE(prefab);
 	auto out = serialized(*prefab);
+	// The animated root of the file is below the prefab's root, which keeps its rest pose: that node rests in place (#2107).
 	BOOST_TEST((json::value_to<glm::vec3>(out.at("transform").at("position")) == glm::vec3{ 1, 2, 3 }));
 	auto scale = json::value_to<glm::vec3>(out.at("transform").at("scale"));
 	BOOST_TEST(scale.y == 2.0f, boost::test_tools::tolerance(1e-4f));
-	BOOST_TEST(has_child(out, "Child"));
-	BOOST_TEST(has_child(out, "Tilted"));
-	const auto& child = child_named(out, "Child");
+	const json::object& animated = child_named(out, "Parent").as_object();
+	BOOST_TEST(!animated.contains("transform"));
+	BOOST_TEST(has_child(animated, "Child"));
+	BOOST_TEST(has_child(animated, "Tilted"));
+	const auto& child = child_named(animated, "Child");
 	BOOST_TEST((json::value_to<glm::vec3>(child.at("transform").at("position")) == glm::vec3{ 0, 5, 0 }));
 	BOOST_TEST(child_named(child, "mesh_TriMesh").at("components").at("mesh_node_desc").at("material").at("name").as_string() == "Red");
 }
@@ -377,27 +381,20 @@ BOOST_AUTO_TEST_CASE(Gltf_MaterialColorBecomesAlbedoUniform)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	auto out = serialized(*prefab);
-	const auto& mat = child_named(child_named(out, "Child"), "mesh_TriMesh").at("components").at("mesh_node_desc").at("material");
+	const auto& mat = child_named(child_named(child_named(out, "Parent"), "Child"), "mesh_TriMesh").at("components").at("mesh_node_desc").at("material");
 	BOOST_TEST((json::value_to<glm::vec4>(mat.at("uniforms").at("albedo")) == glm::vec4{ 1, 0, 0, 1 }));
 }
 
-BOOST_AUTO_TEST_CASE(Gltf_AnimationBecomesInlineClipAndMarksAnimatedNodes)
+BOOST_AUTO_TEST_CASE(Gltf_AnimationMarksAnimatedNodes)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	auto out = serialized(*prefab);
-	const auto& comps = out.at("components").as_object();
-	BOOST_TEST(comps.contains("animated_node_desc"));   // root "Parent" is the animated node
-	const auto& clip = comps.at("animation_collection_desc").at("clips").at(0).as_object();
-	BOOST_TEST(clip.at("name").as_string() == "Move");
-	BOOST_TEST(clip.at("channels").as_object().contains("Parent"));
-	const auto& pos = clip.at("channels").at("Parent").at("position").as_array();
-	BOOST_REQUIRE(pos.size() == 2u);
-	BOOST_TEST((json::value_to<glm::vec3>(pos[1].at("value")) == glm::vec3{ 10, 0, 0 }));
-	BOOST_TEST(pos[1].at("time").to_number<double>() == clip.at("duration").to_number<double>());
+	BOOST_TEST(!out.at("components").as_object().contains("animated_node_desc"));
+	BOOST_TEST(child_named(out, "Parent").at("components").as_object().contains("animated_node_desc"));
 }
 
 // EPIC-83 US-83-C (#1474): the clip is also a .anim.desc beside the prefab that loads without a problem, its track on the
-// animated node by node id (the root "Parent" here: the player's own node, an empty target), its time in seconds.
+// animated node by node id (the root "Parent" here, a node below the player's own), its time in seconds.
 BOOST_AUTO_TEST_CASE(Gltf_AnimationIsAlsoATimelineBesideThePrefab)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
@@ -419,27 +416,77 @@ BOOST_AUTO_TEST_CASE(Gltf_AnimationIsAlsoATimelineBesideThePrefab)
 		BOOST_REQUIRE(found != timeline->tracks.end());
 		return *found;
 	};
+	const std::uint64_t animated = prefab->get_root().children.front().node_id;
 	for (const scn::timeline_track& any : timeline->tracks) {
 		BOOST_TEST(any.component == "transform");
-		BOOST_TEST(any.target.empty());
+		BOOST_TEST((any.target == std::vector<std::string>{ desc::format_node_id(animated) }));
 	}
 	const scn::timeline_track& rotation = track_at("/rotation");
 	BOOST_REQUIRE_EQUAL(rotation.values.size(), 4u);
-	BOOST_TEST(std::abs(std::abs(rotation.values[0]) - 0.7071068f) < 1e-5f);
-	BOOST_TEST(std::abs(std::abs(rotation.values[2]) - 0.7071068f) < 1e-5f);
+	// Relative to the rest pose the prefab's root keeps: the rest is the identity.
+	BOOST_TEST(std::abs(std::abs(rotation.values[0]) - 1.0f) < 1e-5f);
+	BOOST_TEST(std::abs(rotation.values[2]) < 1e-5f);
 	const scn::timeline_track& scale = track_at("/scale");
-	BOOST_TEST((scale.values == std::vector<float>{ 2.0f, 2.0f, 2.0f }), boost::test_tools::per_element());
+	for (const float axis : scale.values) BOOST_TEST(axis == 1.0f, boost::test_tools::tolerance(1e-5f));
 	const scn::timeline_track& track = track_at("/position");
 	BOOST_REQUIRE_EQUAL(track.times.size(), 2u);
 	BOOST_TEST(track.times[1] == timeline->duration);
-	BOOST_TEST(track.values[3] == 10.0f);
+	// The key at x = 10, seen from the rest (position 1 2 3, a quarter turn about y, scale 2).
+	BOOST_TEST(track.values[3] == 1.5f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(track.values[5] == 4.5f, boost::test_tools::tolerance(1e-5f));
+}
+
+// A rest scale that differs by axis has no exact keys relative to it: the pose stays on the node that moves (#2107).
+BOOST_AUTO_TEST_CASE(Gltf_AnAnimatedRootOfUnevenScale_KeepsItsRestOnTheMovingNode)
+{
+	std::string uneven = GLTF_TRIANGLE;
+	const std::string_view scale = R"("scale":[2,2,2])";
+	uneven.replace(uneven.find(scale), scale.size(), R"("scale":[2,1,2])");
+	auto prefab = import("tri.gltf", uneven.c_str());
+	BOOST_REQUIRE(prefab);
+	auto out = serialized(*prefab);
+	BOOST_TEST(!out.contains("transform"));
+	BOOST_TEST(child_named(out, "Parent").as_object().contains("transform"));
+}
+
+// A turntable of half turns, relative to the rest pose (a quarter turn about y), still turns the model's way (#2107).
+BOOST_AUTO_TEST_CASE(Gltf_HalfTurnsOfAnAnimatedRoot_GetAKeyBetween)
+{
+	json::object gltf = json::parse(GLTF_TRIANGLE).as_object();
+	// Times 0 and 1, then the rotations identity and half a turn about y.
+	gltf.at("buffers").as_array().push_back(json::object{ { "byteLength", 40 },
+		{ "uri", "data:application/octet-stream;base64,AAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAgD8AAAAAAAAAAA==" } });
+	json::array& views = gltf.at("bufferViews").as_array();
+	const std::size_t view = views.size();
+	views.push_back(json::object{ { "buffer", 1 }, { "byteOffset", 0 }, { "byteLength", 8 } });
+	views.push_back(json::object{ { "buffer", 1 }, { "byteOffset", 8 }, { "byteLength", 32 } });
+	json::array& accessors = gltf.at("accessors").as_array();
+	const std::size_t accessor = accessors.size();
+	accessors.push_back(json::object{ { "bufferView", view }, { "componentType", 5126 }, { "count", 2 }, { "type", "SCALAR" },
+		{ "min", json::array{ 0 } }, { "max", json::array{ 1 } } });
+	accessors.push_back(json::object{ { "bufferView", view + 1 }, { "componentType", 5126 }, { "count", 2 }, { "type", "VEC4" } });
+	gltf["animations"] = json::array{ json::object{ { "name", "Turn" },
+		{ "samplers", json::array{ json::object{ { "input", accessor }, { "output", accessor + 1 }, { "interpolation", "LINEAR" } } } },
+		{ "channels", json::array{ json::object{ { "sampler", 0 }, { "target", json::object{ { "node", 0 }, { "path", "rotation" } } } } } } } };
+	const std::string text = json::serialize(gltf);
+	BOOST_REQUIRE(import("turn.gltf", text.c_str()));
+
+	const auto file = std::ranges::find_if(ram->files, [](const auto& stored) { return stored.first.view().ends_with("turn.Turn.anim.desc"); });
+	BOOST_REQUIRE(file != ram->files.end());
+	const auto timeline = require_loaded<scn::timeline_desc>(file->first).get_sync();
+	BOOST_REQUIRE(timeline);
+	const auto rotation = std::ranges::find_if(timeline->tracks, [](const scn::timeline_track& t) { return t.path == "/rotation"; });
+	BOOST_REQUIRE(rotation != timeline->tracks.end());
+	BOOST_REQUIRE_EQUAL(rotation->values.size(), 12u);
+	// From the rest's quarter turn back, through the rest, to the quarter turn on.
+	BOOST_TEST(std::abs(rotation->values[4]) == 1.0f, boost::test_tools::tolerance(1e-5f));
 }
 
 BOOST_AUTO_TEST_CASE(Gltf_CombinedRotationRoundTripsThroughPrefabTransform)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	const scn::prefab_desc::prefab_node* tilted = nullptr;
-	for (auto& c : prefab->get_root().children) if (c.name == "Tilted") tilted = &c;
+	for (auto& c : prefab->get_root().children.front().children) if (c.name == "Tilted") tilted = &c;
 	BOOST_REQUIRE(tilted);
 	glm::quat q(0.8923991f, 0.2391176f, 0.3696438f, -0.0990458f);
 	glm::mat3 expected = glm::mat3_cast(q);
@@ -515,7 +562,7 @@ BOOST_AUTO_TEST_CASE(Gltf_ABufferNextToTheModel_IsRead_OneAboveTheRootIsNot)
 	rs->store(res::tag{ "memory://models/g0/data/tri.bin" }, test_util::to_bytes(bin));
 	const auto beside = import("g0/tri.gltf", gltf_with_buffer_uri("data/tri.bin").c_str());
 	BOOST_REQUIRE(beside);
-	BOOST_TEST(has_child(serialized(*beside), "Child"));
+	BOOST_TEST(has_child(child_named(serialized(*beside), "Parent").as_object(), "Child"));
 
 	rs->store(res::tag{ "memory://tri.bin" }, test_util::to_bytes(bin));
 	BOOST_TEST(!import("g1/tri.gltf", gltf_with_buffer_uri("../../../tri.bin").c_str()));

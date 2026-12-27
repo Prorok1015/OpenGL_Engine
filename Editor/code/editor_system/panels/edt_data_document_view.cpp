@@ -47,6 +47,7 @@ edt::data_document_status edt::status_of(const data_document& document, bool pro
 	out.chain_problem = document.chain_problem();
 	out.history_problem = document.history_problem();
 	out.record_changed = document.embedded_stale();
+	out.imported_from = std::string{ document.imported_from().view() };
 	return out;
 }
 

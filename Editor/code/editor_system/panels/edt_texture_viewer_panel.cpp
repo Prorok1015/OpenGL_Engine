@@ -1,6 +1,7 @@
 #include "edt_texture_viewer_panel.h"
 #include "edt_texture_window_panel.h"
 #include "edt_ui_metrics.h"
+#include <snk/common/fs_paths.h>
 #include <snk/gui/gui_theme.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/texture/rnd_texture_manager.h>
@@ -12,7 +13,7 @@ namespace
 {
 	std::string viewer_title(const res::tag& source, const std::string& id)
 	{
-		const std::string name = std::filesystem::path(std::string(source.relative())).filename().generic_string();
+		const std::string name = fs_paths::utf8_of(fs_paths::path_from_utf8(source.relative()).filename());
 		return std::format("{} (read-only)###{}", name, id);
 	}
 }

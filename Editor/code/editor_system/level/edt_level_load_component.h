@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,9 @@ namespace edt
 	// Where the diagnostics of a load of the level lead, by that load (`copy` is its working copy, `file` its own file); also used
 	// when a level is reloaded in place.
 	desc_problem_publisher::locator level_locator(const res::res_handle<scn::level_desc>& handle, const res::tag& copy, const res::tag& file);
+
+	// Whether the bytes are a JSON object whose root __type is the level desc type.
+	bool is_level_text(std::span<const std::byte> bytes);
 
 	// The load of a level, whole: the working copy it is read from, the "Loading Level" window and its Esc, level.cancel_load, the
 	// notice of a slow load, and the settle that follows (the level waits for the loads it started before "level loaded" and the

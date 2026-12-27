@@ -39,17 +39,6 @@ namespace scn {
 		res::tag geom_tag;
 	};
 
-    struct animation_controller_component {
-        std::string current_animation;
-        float current_time = 0.f;
-        float speed = 1.f;
-        bool playing = false;
-        bool loop = true;
-        // Cached from animation metadata when animation is selected:
-        float duration = 0.f;
-        float ticks_per_second = 25.f;
-    };
-
 	struct object_component {
 	};
 
@@ -148,5 +137,9 @@ namespace scn {
         glm::vec4 diffuse;
         glm::vec4 ambient;
         glm::vec4 specular;
+        bool cast_shadows = false;
+        // How far from the camera shadows are drawn.
+        float shadow_distance = 30.f;
+        float shadow_bias = 0.0005f;
     };
 }

@@ -5,14 +5,14 @@
     "worlds" : [
         {
             "__type" : "world_desc",
-            "__version" : 5,
+            "__version" : 6,
             "name" : "3d_scene",
             "systems" : [
                 "inp::update_input_state",
                 "inp::update_actions",
                 "game::spin",
-                "scn::animation_controller_update",
-                "scn::animation_system_node",
+                "scn::timeline",
+                "scn::timeline_trs",
                 "scn::depth_system",
                 "scn::transform_system",
                 "scn::localize_text",
@@ -49,9 +49,10 @@
                         "Directional Light" : {
                             "__type" : "directional_light_desc",
                             "__version" : 1,
-                            "direction" : [-0.15, -0.8, -0.55, 0.0],
+                            "direction" : [-0.5, -0.8, -0.2, 0.0],
                             "diffuse" : [0.9, 0.9, 0.9, 1.0],
-                            "ambient" : [0.25, 0.25, 0.25, 1.0]
+                            "ambient" : [0.25, 0.25, 0.25, 1.0],
+                            "cast_shadows" : true
                         }
                     }
                 },
@@ -63,6 +64,26 @@
                             "__type" : "skybox_desc",
                             "__version" : 1,
                             "material" : "res://skybox/sky_material.desc"
+                        }
+                    }
+                },
+                {
+                    "__id" : "e1f0a6b84c3d5297",
+                    "name" : "Floor",
+                    "transform" : {
+                        "position" : [0.0, -1.125, -3.0],
+                        "scale" : [6.0, 1.0, 6.0]
+                    },
+                    "components" : {
+                        "mesh" : {
+                            "__type" : "mesh_node_desc",
+                            "__version" : 1,
+                            "geometry" : "res://shapes/plane.geom.desc",
+                            "vx_begin" : 0,
+                            "vx_end" : 4,
+                            "ind_begin" : 0,
+                            "ind_end" : 6,
+                            "material" : "res://materials/default_lit.mat.desc"
                         }
                     }
                 },

@@ -516,6 +516,45 @@ BOOST_AUTO_TEST_CASE(TheBinaryFileOfAGeometryIsCheckedAndPacked)
 	BOOST_TEST((only_error(missing).kind == gck::problem_kind::missing_reference));
 }
 
+// #2047: a pack has no layers, so the cook writes down that a replaced vertex stage takes the culling promise back.
+BOOST_AUTO_TEST_CASE(AShaderWhoseVertexStageTheProjectReplacesIsPackedWithoutCulling)
+{
+	engine_file("shaders/a.vert", "#version 450 core\nvoid main() {}\n");
+	engine_file("shaders/b.vert", "#version 450 core\nvoid main() {}\n");
+	engine_file("shaders/a.frag", "#version 450 core\nvoid main() {}\n");
+	const std::string frag = R"("fragment": "res://shaders/a.frag", "culling": "bounds")";
+	engine_file("shaders/replaced.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/a.vert", )" + frag));
+	engine_file("shaders/kept.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/b.vert", )" + frag));
+	engine_file("shaders/move.glsl", "float moved;\n");
+	engine_file("shaders/c.vert", "#version 450 core\n#include \"move.glsl\"\nvoid main() {}\n");
+	engine_file("shaders/included.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/c.vert", )" + frag));
+	asset("shaders/move.glsl", "float moved_far;\n");
+	asset("shaders/a.vert", "#version 450 core\nvoid main() {}\n");
+	// By its ID: the path written beside it is stale.
+	asset("child.shader.desc", desc_text("shader_desc", std::format(
+		R"("__parent": {{ "guid": "{}", "path": "res://shaders/moved.shader.desc" }}, "culling": "bounds")",
+		id_of("engine/shaders/replaced.shader.desc"))));
+	level(R"("first": "res://shaders/replaced.shader.desc", "second": "res://shaders/kept.shader.desc", "third": "res://child.shader.desc", "fourth": "res://shaders/included.shader.desc")");
+
+	const gck::cook_report report = cook();
+
+	check_ok(report);
+	const auto pack = res::pack_file::open(output).file;
+	BOOST_REQUIRE(pack);
+	const auto culling_of = [&](std::string_view path) {
+		const res::pack_entry* entry = pack->find(res::tag{ path });
+		BOOST_REQUIRE(entry);
+		std::vector<std::byte> bytes;
+		BOOST_REQUIRE(pack->read(*entry, bytes).empty());
+		const boost::json::value desc = boost::json::parse(std::string_view{ reinterpret_cast<const char*>(bytes.data()), bytes.size() });
+		return std::string{ desc.as_object().at("culling").as_string() };
+	};
+	BOOST_TEST(culling_of("res://shaders/replaced.shader.desc") == "none");
+	BOOST_TEST(culling_of("res://child.shader.desc") == "none");
+	BOOST_TEST(culling_of("res://shaders/included.shader.desc") == "none");
+	BOOST_TEST(culling_of("res://shaders/kept.shader.desc") == "bounds");
+}
+
 BOOST_AUTO_TEST_CASE(AFontBringsItsFileAndItsFallback)
 {
 	asset("fonts/a.ttf", "a");
@@ -553,6 +592,34 @@ BOOST_AUTO_TEST_CASE(ASoundBringsItsFiles_AsTheyAre)
 	std::vector<std::byte> bytes;
 	BOOST_REQUIRE(pack->read(*file, bytes).empty());
 	BOOST_TEST((std::string{ reinterpret_cast<const char*>(bytes.data()), bytes.size() } == "first file"));
+}
+
+// #1474: the clips of a model are files of their own. One that is left out is a model that stands still in the built game.
+BOOST_AUTO_TEST_CASE(AModelBringsTheFilesOfItsClips_AlsoThoseItsInstancesName)
+{
+	const auto clip = [this](const std::string& name) {
+		asset(name, desc_text("timeline_desc", R"("duration": 1.0, "tracks": [])"));
+	};
+	for (const char* name : { "models/robot.Idle.anim.desc", "models/robot.Run.anim.desc", "anim/own.anim.desc", "anim/chosen.anim.desc", "anim/unused.anim.desc" }) clip(name);
+	asset("models/robot.prefab.desc", desc_text("prefab_desc", std::format(R"("components": {{ "animation_collection_desc": {{
+		"__type": "animation_collection_desc", "__version": {}, "clips": [{{ "name": "Idle", "timeline": "res://models/robot.Idle.anim.desc" }},
+			{{ "name": "Run", "timeline": {{ "guid": "{}", "path": "res://models/robot.Run.anim.desc" }} }}] }},
+		"timeline_player_desc": {{ "__type": "timeline_player_desc", "clip": "res://models/robot.Idle.anim.desc" }} }})",
+		descs->current_version("animation_collection_desc"), id_of("project/res/models/robot.Run.anim.desc"))));
+	const auto instance = [this](std::string_view id, std::string_view more) {
+		return std::format(R"({{ "__id": "{}", "name": "robot", "components": {{ "model": {{ "__type": "prefab_desc", "__version": {},
+			"__parent": "res://models/robot.prefab.desc" }}{} }})", id, descs->current_version("prefab_desc"), more);
+	};
+	scene_leads_to("prefabs/crowd.prefab.desc", "prefab_desc", std::format(R"("children": [{}, {}])",
+		instance("00000000000000c1", R"(, "timeline_player_desc": { "__type": "timeline_player_desc", "clip": "res://anim/own.anim.desc" } })"),
+		instance("00000000000000c2", R"( }, "overrides": [{ "target": [], "component": "timeline_player_desc", "path": "/clip",
+			"value": "res://anim/chosen.anim.desc", "version": 1 }])")));
+	const gck::cook_report report = cook();
+	check_ok(report);
+	for (const char* name : { "res://models/robot.Idle.anim.desc", "res://models/robot.Run.anim.desc", "res://anim/own.anim.desc", "res://anim/chosen.anim.desc" }) {
+		BOOST_TEST(packed(report, name), name);
+	}
+	BOOST_TEST(!packed(report, "res://anim/unused.anim.desc"));
 }
 
 BOOST_AUTO_TEST_CASE(AFieldThatTakesAReferenceTakesNothingElse)

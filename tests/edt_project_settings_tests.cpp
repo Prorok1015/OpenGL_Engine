@@ -1,0 +1,237 @@
+#include <boost/test/unit_test.hpp>
+#include "test_temp_dir.hpp"
+#include "settings/edt_manifest_patch.h"
+#include "settings/edt_project_settings.h"
+
+#include <fstream>
+#include <iterator>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using namespace edt::project_settings;
+
+namespace
+{
+	constexpr const char* k_own = "res://pipelines/own.pipeline.desc";
+
+	std::string patched(std::string_view text, std::optional<std::string_view> value)
+	{
+		const edt::manifest_patch_result result = edt::set_manifest_string(text, "default_pipeline", value);
+		BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
+		return result.text;
+	}
+
+	std::string manifest(std::string_view extra = {})
+	{
+		std::string out = "{\n\t\"format_version\": 1,\n\t\"name\": \"Game\",\n\t\"engine_version\": \"0.4.0\",\n\t\"mine\": [1, 2]";
+		out += extra;
+		return out + "\n}\n";
+	}
+
+	struct settings_fixture
+	{
+		test_util::temp_dir dir{ "edt_project_settings" };
+		std::set<std::string> files{ std::string(k_linear_pipeline), k_own };
+		std::vector<std::string> applied;
+		std::string drawn;
+		bool forced = false;
+		std::optional<std::string> blocker;
+
+		ports make_ports()
+		{
+			return {
+				.project_root = [this]() -> std::optional<fs::path> { return dir.path(); },
+				.exists = [this](const std::string& tag) { return files.contains(tag); },
+				.apply = [this](const std::string& tag) {
+					applied.push_back(tag);
+					drawn = tag;
+				},
+				.drawn = [this] { return drawn; },
+				.forced = [this] { return forced; },
+				.write_blocker = [this] { return blocker; },
+			};
+		}
+
+		void write(const std::string& text) const
+		{
+			dir.write("project.snkproj", text);
+		}
+
+		std::string read() const
+		{
+			std::ifstream in(dir.path() / "project.snkproj", std::ios::binary);
+			return std::string(std::istreambuf_iterator<char>(in), {});
+		}
+	};
+}
+
+BOOST_AUTO_TEST_SUITE(EdtManifestPatch)
+
+BOOST_AUTO_TEST_CASE(AMemberIsAdded_AfterTheLastOne_AndTheRestIsKept)
+{
+	BOOST_TEST(patched(manifest(), k_own) == manifest(std::string(",\n\t\"default_pipeline\": \"") + k_own + "\""));
+}
+
+BOOST_AUTO_TEST_CASE(AValueIsReplaced_WhereItIs)
+{
+	const std::string before = "{ \"default_pipeline\" :  \"res://a.pipeline.desc\" , \"name\": \"x\" }";
+	BOOST_TEST(patched(before, k_own) == std::string("{ \"default_pipeline\" :  \"") + k_own + "\" , \"name\": \"x\" }");
+}
+
+BOOST_AUTO_TEST_CASE(RemovingTheMember_GivesTheOriginalBack)
+{
+	BOOST_TEST(patched(patched(manifest(), k_own), std::nullopt) == manifest());
+	BOOST_TEST(patched("{\"default_pipeline\": \"a\", \"name\": \"x\"}", std::nullopt) == "{\"name\": \"x\"}");
+	BOOST_TEST(patched("{\n  \"default_pipeline\": \"a\"\n}", std::nullopt) == "{}");
+}
+
+BOOST_AUTO_TEST_CASE(LineEndsAndTheBom_AreKept)
+{
+	const std::string before = "\xEF\xBB\xBF{\r\n    \"name\": \"x\"\r\n}\r\n";
+	BOOST_TEST(patched(before, "res://a") == "\xEF\xBB\xBF{\r\n    \"name\": \"x\",\r\n    \"default_pipeline\": \"res://a\"\r\n}\r\n");
+}
+
+BOOST_AUTO_TEST_CASE(AMemberOfANestedObject_IsLeftAlone)
+{
+	const std::string before = "{\"package\": {\"default_pipeline\": \"keep\", \"s\": \"}\\\"\"}, \"name\": \"x\"}";
+	BOOST_TEST(patched(before, std::nullopt) == before);
+	BOOST_TEST(patched(before, "res://a")
+		== "{\"package\": {\"default_pipeline\": \"keep\", \"s\": \"}\\\"\"}, \"name\": \"x\", \"default_pipeline\": \"res://a\"}");
+}
+
+BOOST_AUTO_TEST_CASE(AnEmptyObject_TakesTheFirstMember)
+{
+	BOOST_TEST(patched("{}", "res://a") == "{\n    \"default_pipeline\": \"res://a\"\n}");
+}
+
+BOOST_AUTO_TEST_CASE(OfADuplicatedKey_TheLastIsReplaced_AndAllAreRemoved)
+{
+	const std::string before = "{\"default_pipeline\": \"a\", \"name\": \"x\", \"default_pipeline\": \"b\"}";
+	BOOST_TEST(patched(before, "c") == "{\"default_pipeline\": \"a\", \"name\": \"x\", \"default_pipeline\": \"c\"}");
+	BOOST_TEST(patched(before, std::nullopt) == "{\"name\": \"x\"}");
+}
+
+BOOST_AUTO_TEST_CASE(ATextThatIsNoObject_IsRefused)
+{
+	BOOST_TEST(!edt::set_manifest_string("[1]", "a", "b").error.empty());
+	BOOST_TEST(!edt::set_manifest_string("{", "a", "b").error.empty());
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_FIXTURE_TEST_SUITE(EdtProjectSettings, settings_fixture)
+
+BOOST_AUTO_TEST_CASE(AChoiceIsWrittenAndApplied_AndRevertPutsTheFirstOneBack)
+{
+	write(manifest());
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST((settings.view().choice == lighting::classic));
+	BOOST_TEST(!settings.can_revert());
+
+	BOOST_TEST(settings.choose(lighting::linear) == "");
+	BOOST_TEST((settings.view().choice == lighting::linear));
+	BOOST_TEST(read() == manifest(std::string(",\n\t\"default_pipeline\": \"") + std::string(k_linear_pipeline) + "\""));
+	BOOST_TEST(settings.can_revert());
+
+	BOOST_TEST(settings.revert() == "");
+	BOOST_TEST(read() == manifest());
+	BOOST_TEST((applied == std::vector<std::string>{ std::string(k_linear_pipeline), "" }));
+}
+
+BOOST_AUTO_TEST_CASE(WithoutTheLinearPipeline_LinearIsNotOffered)
+{
+	files.erase(std::string(k_linear_pipeline));
+	write(manifest());
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST(!settings.view().linear_available);
+	BOOST_TEST(settings.choose(lighting::linear) != "");
+	BOOST_TEST(read() == manifest());
+}
+
+BOOST_AUTO_TEST_CASE(APipelineThatIsGone_IsShownAsCustomAndMissing_AndStays)
+{
+	const std::string before = manifest(",\n\t\"default_pipeline\": \"res://gone.pipeline.desc\"");
+	write(before);
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST((settings.view().choice == lighting::custom));
+	BOOST_TEST(settings.view().missing);
+	BOOST_TEST(settings.view().pipeline == "res://gone.pipeline.desc");
+	BOOST_TEST(read() == before);
+}
+
+BOOST_AUTO_TEST_CASE(TheEnginesDefaultPipeline_IsClassic)
+{
+	write(manifest(std::string(",\n\t\"default_pipeline\": \"") + std::string(k_engine_pipeline) + "\""));
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST((settings.view().choice == lighting::classic));
+}
+
+BOOST_AUTO_TEST_CASE(AFileChangedOnDisk_IsReadAgainAndNotWrittenOver)
+{
+	write(manifest());
+	model settings(make_ports());
+	settings.open();
+	const std::string outside = manifest(",\n\t\"start_scene\": \"res://a.level.desc\"");
+	write(outside);
+
+	BOOST_TEST(settings.choose(lighting::linear) != "");
+	BOOST_TEST(read() == outside);
+	BOOST_TEST(applied.empty());
+
+	BOOST_TEST(settings.choose(lighting::linear) == "");
+	BOOST_TEST(read().find("start_scene") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(AChoiceMadeOutside_IsDrawn_UnlessTheLaunchParameterWins)
+{
+	write(manifest());
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST(applied.empty());
+
+	write(manifest(std::string(",\n\t\"default_pipeline\": \"") + k_own + "\""));
+	settings.follow_disk();
+	settings.follow_disk();
+	BOOST_TEST((applied == std::vector<std::string>{ k_own }));
+
+	forced = true;
+	write(manifest());
+	settings.follow_disk();
+	BOOST_TEST((applied == std::vector<std::string>{ k_own }));
+}
+
+BOOST_AUTO_TEST_CASE(NothingIsWritten_ForABadPath_ALaunchParameter_OrABlockedProject)
+{
+	write(manifest());
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST(settings.choose(lighting::custom, "engine://pipelines/x.pipeline.desc") != "");
+	BOOST_TEST(settings.choose(lighting::custom, "res://nowhere.pipeline.desc") != "");
+
+	blocker = "migrating";
+	BOOST_TEST(settings.choose(lighting::custom, k_own) == "migrating");
+	blocker.reset();
+
+	forced = true;
+	BOOST_TEST(settings.choose(lighting::custom, k_own) != "");
+	BOOST_TEST(read() == manifest());
+	BOOST_TEST(applied.empty());
+}
+
+BOOST_AUTO_TEST_CASE(ABrokenManifest_SaysWhy_AndIsNotTouched)
+{
+	write("{ \"name\": ");
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST(!settings.view().error.empty());
+	BOOST_TEST(settings.choose(lighting::classic) != "");
+	BOOST_TEST(read() == "{ \"name\": ");
+}
+
+BOOST_AUTO_TEST_SUITE_END()

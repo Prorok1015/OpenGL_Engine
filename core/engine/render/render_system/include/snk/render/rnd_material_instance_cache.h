@@ -19,6 +19,8 @@ namespace res { class resource_system; }
 
 namespace rnd
 {
+	class shader_object_params;
+
 	class texture_manager;
 	struct material_compiler_interface;
 	struct material_shader_state;
@@ -73,8 +75,12 @@ namespace rnd
 		// `compiler` is held until the next begin_frame: render_system::set_material_compiler runs between frames. Another
 		// compiler than the last frame's compiles every instance again when it is asked for (#1542).
 		void begin_frame(material_compiler_interface* compiler);
+		// The renderer's own: where each compile leaves the block of its shader for the timeline binding (#1676).
+		void set_object_params(shader_object_params* params) noexcept;
 		// Every instance compiles again when it is next asked for: the compiler changed, maybe at the same address.
 		void invalidate_compiled() noexcept;
+		// A shader file changed: one may have been put over the file a material's culling promise was made for, or taken away.
+		void recheck_culling();
 		// Drops every instance now, between frames: an instance holds its material and shader for grace_frames, and
 		// those may be of a resource layer that is about to go. What is still drawn compiles again at its next acquire.
 		void release_instances();
@@ -213,8 +219,12 @@ namespace rnd
 		std::uint64_t m_compilations = 0;
 		// Slots per watched shader tag.
 		std::unordered_map<res::tag, std::size_t> m_shader_users;
+		// Per stage file: whether it, or a file it includes, is put over another layer's. Until a shader file changes.
+		std::unordered_map<res::tag, bool> m_put_over_stages;
+		bool moves_by_a_put_over_file(const shader_desc& desc);
 		std::vector<shader_problem> m_problems;
 		std::uint64_t m_problems_generation = 0;
 		std::uint64_t m_compiler_epoch = 0;
+		shader_object_params* m_object_params = nullptr;
 	};
 }

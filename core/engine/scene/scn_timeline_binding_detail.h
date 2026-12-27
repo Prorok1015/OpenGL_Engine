@@ -11,4 +11,8 @@ namespace scn::detail {
 	// from what it wrote this frame. Without it every field takes a start value (a transition that interrupts another).
 	void begin_blend_bases(bound_timeline& incoming, std::shared_ptr<const bound_timeline> against);
 	void end_blend_bases(bound_timeline& incoming);
+
+	// Whether what the track's field holds now is not known yet: a parameter of a material that loads, which the object has no
+	// value of its own for. After read_track, which places the track. A tween takes its start value once it is known.
+	bool start_waits_for_material(bound_timeline& bound, const timeline_bind_context& ctx, std::size_t track);
 }

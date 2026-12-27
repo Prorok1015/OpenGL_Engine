@@ -34,7 +34,9 @@
 			"wrap": "loop",
 			"tracks": [
 				{
-					"target": [],
+					"target": [
+						"3ba2a75f817ec112"
+					],
 					"component": "transform",
 					"path": "/position",
 					"type": "vec3",
@@ -43,17 +45,19 @@
 						2E0
 					],
 					"values": [
-						0E0,
-						0E0,
-						0E0,
-						1E1,
-						0E0,
-						0E0
+						1.4999998807907104E0,
+						-9.9999988079071045E-1,
+						-4.9999970197677612E-1,
+						1.4999994039535522E0,
+						-9.9999988079071045E-1,
+						4.499999523162842E0
 					],
 					"interp": "linear"
 				},
 				{
-					"target": [],
+					"target": [
+						"3ba2a75f817ec112"
+					],
 					"component": "transform",
 					"path": "/rotation",
 					"type": "quat",
@@ -61,15 +65,17 @@
 						0E0
 					],
 					"values": [
-						7.071068286895752E-1,
+						1E0,
 						0E0,
-						7.071068286895752E-1,
+						-8.940696716308594E-8,
 						0E0
 					],
 					"interp": "slerp"
 				},
 				{
-					"target": [],
+					"target": [
+						"3ba2a75f817ec112"
+					],
 					"component": "transform",
 					"path": "/scale",
 					"type": "vec3",
@@ -77,9 +83,9 @@
 						0E0
 					],
 					"values": [
-						2E0,
-						2E0,
-						2E0
+						9.9999988079071045E-1,
+						9.9999988079071045E-1,
+						9.9999988079071045E-1
 					],
 					"interp": "linear"
 				}
@@ -231,94 +237,56 @@
 				]
 			},
 			"components": {
-				"animated_node_desc": {
-					"__type": "animated_node_desc",
-					"__version": 1
-				},
 				"animation_collection_desc": {
 					"__type": "animation_collection_desc",
-					"__version": 1,
+					"__version": 2,
 					"clips": [
 						{
-							"__type": "animation_clip_desc",
-							"__version": 1,
 							"name": "Move",
-							"duration": 2E3,
-							"ticks_per_second": 1E3,
-							"channels": {
-								"Parent": {
-									"position": [
-										{
-											"value": [
-												0E0,
-												0E0,
-												0E0
-											],
-											"time": 0E0
-										},
-										{
-											"value": [
-												1E1,
-												0E0,
-												0E0
-											],
-											"time": 2E3
-										}
-									],
-									"rotation": [
-										{
-											"value": [
-												7.071068286895752E-1,
-												0E0,
-												7.071068286895752E-1,
-												0E0
-											],
-											"time": 0E0
-										}
-									],
-									"scale": [
-										{
-											"value": [
-												2E0,
-												2E0,
-												2E0
-											],
-											"time": 0E0
-										}
-									]
-								}
-							}
+							"timeline": "memory://tri/tri.Move.anim.desc"
 						}
 					]
 				}
 			},
 			"children": [
 				{
-					"__id": "dfc80d0b6c56ee34",
-					"name": "Child",
-					"transform": {
-						"position": [
-							0E0,
-							5E0,
-							0E0
-						]
+					"__id": "3ba2a75f817ec112",
+					"name": "Parent",
+					"components": {
+						"animated_node_desc": {
+							"__type": "animated_node_desc",
+							"__version": 1
+						}
 					},
 					"children": [
 						{
-							"__id": "d7c0e685f8027127",
-							"name": "mesh_TriMesh",
-							"components": {
-								"mesh_node_desc": {
-									"__type": "mesh_node_desc",
-									"__version": 1,
-									"geometry": "memory://tri/tri.geom.desc",
-									"vx_begin": 0,
-									"vx_end": 3,
-									"ind_begin": 0,
-									"ind_end": 3,
-									"material": "memory://tri/materials/Red.mat.desc"
+							"__id": "dfc80d0b6c56ee34",
+							"name": "Child",
+							"transform": {
+								"position": [
+									0E0,
+									5E0,
+									0E0
+								]
+							},
+							"children": [
+								{
+									"__id": "d7c0e685f8027127",
+									"name": "mesh_TriMesh",
+									"components": {
+										"mesh_node_desc": {
+											"__type": "mesh_node_desc",
+											"__version": 1,
+											"geometry": "memory://tri/tri.geom.desc",
+											"vx_begin": 0,
+											"vx_end": 3,
+											"ind_begin": 0,
+											"ind_end": 3,
+											"material": "memory://tri/materials/Red.mat.desc"
+										}
+									}
 								}
-							}
+							]
 						}
 					]
 				}
@@ -363,94 +331,56 @@
 				]
 			},
 			"components": {
-				"animated_node_desc": {
-					"__type": "animated_node_desc",
-					"__version": 1
-				},
 				"animation_collection_desc": {
 					"__type": "animation_collection_desc",
-					"__version": 1,
+					"__version": 2,
 					"clips": [
 						{
-							"__type": "animation_clip_desc",
-							"__version": 1,
 							"name": "Move",
-							"duration": 2E3,
-							"ticks_per_second": 1E3,
-							"channels": {
-								"Parent": {
-									"position": [
-										{
-											"value": [
-												0E0,
-												0E0,
-												0E0
-											],
-											"time": 0E0
-										},
-										{
-											"value": [
-												1E1,
-												0E0,
-												0E0
-											],
-											"time": 2E3
-										}
-									],
-									"rotation": [
-										{
-											"value": [
-												7.071068286895752E-1,
-												0E0,
-												7.071068286895752E-1,
-												0E0
-											],
-											"time": 0E0
-										}
-									],
-									"scale": [
-										{
-											"value": [
-												2E0,
-												2E0,
-												2E0
-											],
-											"time": 0E0
-										}
-									]
-								}
-							}
+							"timeline": "memory://tri/tri.Move.anim.desc"
 						}
 					]
 				}
 			},
 			"children": [
 				{
-					"__id": "dfc80d0b6c56ee34",
-					"name": "Child",
-					"transform": {
-						"position": [
-							0E0,
-							5E0,
-							0E0
-						]
+					"__id": "3ba2a75f817ec112",
+					"name": "Parent",
+					"components": {
+						"animated_node_desc": {
+							"__type": "animated_node_desc",
+							"__version": 1
+						}
 					},
 					"children": [
 						{
-							"__id": "d7c0e685f8027127",
-							"name": "mesh_TriMesh",
-							"components": {
-								"mesh_node_desc": {
-									"__type": "mesh_node_desc",
-									"__version": 1,
-									"geometry": "memory://tri/tri.geom.desc",
-									"vx_begin": 0,
-									"vx_end": 3,
-									"ind_begin": 0,
-									"ind_end": 3,
-									"material": "memory://tri/materials/Red.mat.desc"
+							"__id": "dfc80d0b6c56ee34",
+							"name": "Child",
+							"transform": {
+								"position": [
+									0E0,
+									5E0,
+									0E0
+								]
+							},
+							"children": [
+								{
+									"__id": "d7c0e685f8027127",
+									"name": "mesh_TriMesh",
+									"components": {
+										"mesh_node_desc": {
+											"__type": "mesh_node_desc",
+											"__version": 1,
+											"geometry": "memory://tri/tri.geom.desc",
+											"vx_begin": 0,
+											"vx_end": 3,
+											"ind_begin": 0,
+											"ind_end": 3,
+											"material": "memory://tri/materials/Red.mat.desc"
+										}
+									}
 								}
-							}
+							]
 						}
 					]
 				}

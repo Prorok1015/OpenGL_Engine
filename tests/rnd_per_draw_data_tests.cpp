@@ -90,10 +90,10 @@ BOOST_AUTO_TEST_CASE(ElementsAreAlignedToTheUniformOffsetAlignment)
 
 BOOST_AUTO_TEST_CASE(StrideRoundsUpToTheAlignmentOfAnyBackend)
 {
-	// A GPU with 64 byte alignment: 208 bytes of ObjectData take four alignment units, as many as one of 256.
+	// A GPU with 64 byte alignment: 256 bytes of ObjectData take four alignment units, as many as one of 256.
 	BOOST_TEST((sizeof(rnd::object_data) + 63) / 64 * 64 == 256u);
 	BOOST_TEST((sizeof(rnd::object_data) + 255) / 256 * 256 == 256u);
-	BOOST_TEST(sizeof(rnd::object_data) == 208u);
+	BOOST_TEST(sizeof(rnd::object_data) == 256u);
 }
 
 BOOST_AUTO_TEST_CASE(UploadWritesEveryElementAtItsStride)
@@ -568,9 +568,9 @@ BOOST_AUTO_TEST_CASE(ADrawsOwnMaterialParameters_ReachItsObjectData_OthersReadNo
 	rnd::render_packet_t packet;
 	packet.params.reserve(1);
 	rnd::object_params own;
-	own.mask = (1u << rnd::object_param::emissive) | (1u << rnd::object_param::shininess);
-	own.values[rnd::object_param::emissive] = glm::vec4{ 0.5f, 0.25f, 0.125f, 1.0f };
-	own.values[rnd::object_param::shininess] = glm::vec4{ 64.0f, 0.0f, 0.0f, 0.0f };
+	own.mask = (1u << 1) | (1u << 6);
+	own.values[1] = glm::vec4{ 0.5f, 0.25f, 0.125f, 1.0f };
+	own.values[6] = glm::vec4{ 0.0f, 0.0f, 0.0f, 64.0f };
 	rnd::draw_call_t glowing;
 	glowing.transform = at_x(1.f);
 	glowing.params.index = 0;
@@ -588,12 +588,12 @@ BOOST_AUTO_TEST_CASE(ADrawsOwnMaterialParameters_ReachItsObjectData_OthersReadNo
 	const buffer_handle objects = ring();
 	const rnd::object_data first = object(objects, 0);
 	BOOST_TEST(first.param_mask == own.mask);
-	BOOST_TEST(first.params[rnd::object_param::emissive].y == 0.25f);
-	BOOST_TEST(first.params[rnd::object_param::shininess].x == 64.0f);
+	BOOST_TEST(first.params[1].y == 0.25f);
+	BOOST_TEST(first.params[6].w == 64.0f);
 	const rnd::object_data second = object(objects, 1);
 	BOOST_TEST(second.world[3][0] == 2.f);
 	BOOST_TEST(second.param_mask == 0u);
-	BOOST_TEST(second.params[rnd::object_param::emissive].y == 0.0f);
+	BOOST_TEST(second.params[1].y == 0.0f);
 	// Nothing fills the per-draw values yet: every element carries the ones that change nothing.
 	for (const rnd::object_data& each : { first, second }) {
 		BOOST_CHECK(each.uv_rect == rnd::whole_uv_rect);

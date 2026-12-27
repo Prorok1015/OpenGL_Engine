@@ -5,6 +5,7 @@
 #include "test_temp_dir.hpp"
 #include "edt_builtin_asset_kinds.h"
 #include "edt_data_document.h"
+#include <snk/resource/res_json_body.h>
 #include "edt_document_creator.h"
 #include "edt_material_creator.h"
 #include "edt_texture_viewer_host.h"
@@ -78,6 +79,12 @@ constexpr const char* k_linked_schema = R"({
 		{ "name": "material", "kind": "desc_ref", "ref_type": "test.plain", "default": "" } ]
 })";
 
+constexpr const char* k_pair_schema = R"({
+	"name": "test.pair", "kind": "desc", "is_document": true,
+	"fields": [ { "name": "speed", "kind": "f32", "default": 1.0 }, { "name": "texture", "kind": "res_tag", "default": "" },
+		{ "name": "detail", "kind": "res_tag", "default": "" } ]
+})";
+
 // Path <-> ID both ways, as the editor's asset database answers.
 struct ids_index final : res::asset_index
 {
@@ -131,6 +138,9 @@ struct document_fixture : test_util::scene_env
 	}
 
 	edt::data_document make() { return edt::data_document(services, layout()); }
+
+	// Not in the constructor: the tests of the document creator list every type registered there.
+	void register_pair() { descs->register_schema(desc::parse_type_schema(json::parse(k_pair_schema).as_object())); }
 
 	res::tag write(const fs::path& root, std::string_view name, std::string_view content) const
 	{
@@ -492,6 +502,31 @@ BOOST_AUTO_TEST_CASE(AFileOverTheLimit_IsRefusedBeforeItIsRead)
 	BOOST_TEST(opened.error.find("bytes") != std::string::npos);
 }
 
+// A clip the model import writes is far over the limit of desc.*: a timeline takes what its loader takes.
+BOOST_AUTO_TEST_CASE(ATimelineFileOverTheLimitOfDescCalls_OpensAndSaves)
+{
+	std::string big = R"({"__type":"test.config","goals":[)";
+	while (big.size() < edt::k_desc_file_limit + 16) big += "1,";
+	big += "1]}";
+	const res::tag file = put("big.anim.desc", big);
+	edt::data_document document = make();
+	const edt::open_result opened = document.open(file);
+	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		shown.as_object()["speed"] = 3.0;
+		return true;
+	}));
+	const edt::save_result saved = document.save();
+	BOOST_TEST(saved.saved, saved.error);
+	BOOST_TEST(text_of("big.anim.desc").size() > edt::k_desc_file_limit);
+
+	const std::size_t before = res::detail::set_json_byte_limit_for_tests(1000);
+	const edt::open_result refused = make().open(file);
+	res::detail::set_json_byte_limit_for_tests(before);
+	BOOST_TEST(!refused.opened);
+	BOOST_TEST(refused.error.find("at most 1000 are opened") != std::string::npos, refused.error);
+}
+
 BOOST_AUTO_TEST_CASE(AFileOfAnOlderVersion_IsMigratedInMemoryAndWrittenInTheCurrentOne)
 {
 	descs->register_migration("test.config", 1, [](json::object& object) {
@@ -574,6 +609,85 @@ BOOST_AUTO_TEST_CASE(RestoreOwn_BringsASnapshotBackAndTracksTheSavedState)
 	BOOST_TEST(document.restore_own(snapshot));
 	BOOST_TEST(!document.is_dirty());
 	BOOST_TEST(document.own().at("speed").to_number<double>() == 2.0);
+}
+
+// is_dirty and has_pending_edit are remembered between changes: every path that changes the document is asked about
+// before and after, so a remembered answer of the state before cannot pass.
+BOOST_AUTO_TEST_CASE(WhatIsDirtyAndPending_IsAnsweredAnew_AfterEveryPathThatChangesTheDocument)
+{
+	const res::tag file = put("config.desc", R"({"__type":"test.config","speed":2.0})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const auto state = [&](bool dirty, bool pending) {
+		BOOST_TEST(document.is_dirty() == dirty);
+		BOOST_TEST(document.has_pending_edit() == pending);
+	};
+	const auto speed = [&](double to) {
+		BOOST_REQUIRE(document.edit([to](json::value& shown) {
+			shown.as_object()["speed"] = to;
+			return true;
+		}));
+	};
+	const json::object opened = document.own();
+
+	state(false, false);
+	speed(3.0);
+	state(true, true);
+	document.commit_pending();
+	state(true, false);
+	BOOST_REQUIRE(document.undo());
+	state(false, false);
+	BOOST_REQUIRE(document.redo());
+	state(true, false);
+	BOOST_REQUIRE(document.save().saved);
+	state(false, false);
+	speed(4.0);
+	state(true, true);
+	BOOST_REQUIRE(document.reload().opened);
+	state(false, false);
+	speed(5.0);
+	state(true, true);
+	BOOST_REQUIRE(document.save_over().saved);
+	state(false, false);
+	BOOST_REQUIRE(document.restore_own(opened));
+	state(true, true);
+	speed(5.0);
+	state(false, false);
+
+	put("config.desc", R"({"__type":"test.config","speed":7.0})");
+	rs->signal_changed(file);
+	pump();
+	state(false, false);
+	speed(8.0);
+	state(true, true);
+}
+
+BOOST_AUTO_TEST_CASE(SetOwnList_WritesTheListAsOneStepOfUndo_AndNotIntoAFileWithAParent)
+{
+	const res::tag file = put("config.desc", R"({"__type":"test.config","speed":2.0,"goals":[1]})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const std::uint64_t opened = document.generation();
+	BOOST_TEST(!document.set_own_list("goals", json::array{ 1 }));
+	BOOST_TEST(!document.set_own_list("goals", json::array{ 1.0 }), "the same number, spelled otherwise");
+	BOOST_TEST(!document.set_own_list("goals", json::array{}));
+	BOOST_TEST(document.generation() == opened);
+	BOOST_TEST(!document.is_dirty());
+	BOOST_TEST(document.set_own_list("goals", json::array{ 3 }));
+	BOOST_TEST(document.generation() == opened + 1);
+	BOOST_TEST(document.set_own_list("goals", json::array{ 3, 4 }));
+	BOOST_TEST(document.generation() == opened + 2);
+	BOOST_TEST(document.is_dirty());
+	document.commit_pending();
+	BOOST_TEST(json::serialize(document.shown().at("goals")) == "[3,4]");
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(!document.is_dirty());
+
+	put("parent.desc", k_parent);
+	edt::data_document inheriting = make();
+	BOOST_REQUIRE(inheriting.open(put("child.desc", k_child)).opened);
+	BOOST_TEST(!inheriting.set_own_list("goals", json::array{ 3 }));
+	BOOST_TEST(!inheriting.is_dirty());
 }
 
 BOOST_AUTO_TEST_CASE(RestoreOwn_RefusesASnapshotOfAnotherTypeOrParent)
@@ -2731,6 +2845,219 @@ BOOST_AUTO_TEST_CASE(NewMaterial_AVariantOfAnEngineMaterial_LandsInTheProjectLay
 	BOOST_TEST(material.get()->shader.get_tag().view() == "res://shaders/scene.shader.desc");
 }
 
+// A save between two edits of a person rewrites the reference an agent set as a path into {guid, path}: the agent's value
+// is still there in another form, so its rollback takes it out and leaves the person's edits.
+BOOST_AUTO_TEST_CASE(Rollback_AfterASaveThatRewroteTheAgentsReference_IsNoConflict)
+{
+	const res::asset_id id = *res::asset_id_from_text("3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f");
+	auto index = std::make_shared<ids_index>();
+	index->hold(id, "res://textures/a.png");
+	rs->set_asset_index(index);
+	const res::tag linked = put("linked.desc", R"({"__type":"test.linked","speed":2.0})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(linked).opened);
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const auto set_speed = [&document](double speed) {
+		BOOST_REQUIRE(document.edit([speed](json::value& shown) {
+			shown.as_object()["speed"] = speed;
+			return true;
+		}));
+		document.commit_pending();
+	};
+
+	const std::uint64_t group = document.begin_group("session", agent);
+	BOOST_REQUIRE(document.edit_as(agent, "Set texture", [](json::value& shown) {
+		shown.as_object()["texture"] = "res://textures/a.png";
+		return true;
+	}));
+	set_speed(3.0);
+	const edt::save_result saved = document.save();
+	set_speed(4.0);
+	const edt::rollback_result result = document.rollback_group(group);
+	rs->set_asset_index(nullptr);
+
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_TEST(result.rolled_back == 1u);
+	BOOST_TEST(!result.conflict_key.has_value());
+	BOOST_TEST(!document.own().contains("texture"));
+	BOOST_TEST(document.own().at("speed").to_number<double>() == 4.0);
+}
+
+namespace {
+
+	std::string referenced_path(const json::object& own, std::string_view field)
+	{
+		const json::value* value = own.if_contains(field);
+		if (!value) return {};
+		return std::string{ value->is_object() ? value->at("path").as_string() : value->as_string() };
+	}
+
+	std::shared_ptr<ids_index> two_textures()
+	{
+		auto index = std::make_shared<ids_index>();
+		index->hold(*res::asset_id_from_text("3f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"), "res://textures/a.png");
+		index->hold(*res::asset_id_from_text("4f2a9c1e-7b4d-4e8a-9c0f-1a2b3c4d5e6f"), "res://textures/b.png");
+		return index;
+	}
+
+	bool set_field(edt::data_document& document, const cmd::origin& origin, const char* field, const json::value& value)
+	{
+		return document.edit_as(origin, field, [&](json::value& shown) {
+			shown.as_object()[field] = value;
+			return true;
+		});
+	}
+}
+
+// One save rewrote two references; a person changed one of them since. The other is still taken back, so the rollback
+// reaches it and stops at the one the person changed (#2016).
+BOOST_AUTO_TEST_CASE(Rollback_AfterAPersonChangedOneOfTwoRewrittenReferences_TakesTheOtherOut)
+{
+	register_pair();
+	rs->set_asset_index(two_textures());
+	const res::tag file = put("pair.desc", R"({"__type":"test.pair","speed":2.0})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const std::uint64_t group = document.begin_group("session", agent);
+	BOOST_REQUIRE(set_field(document, agent, "detail", "res://textures/a.png"));
+	BOOST_REQUIRE(set_field(document, agent, "texture", "res://textures/a.png"));
+	const edt::save_result saved = document.save();
+	BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+	BOOST_REQUIRE(set_field(document, cmd::origin::ui(), "speed", 3.0));
+	BOOST_REQUIRE(set_field(document, cmd::origin::ui(), "detail", "res://textures/b.png"));
+
+	const edt::rollback_result result = document.rollback_group(group);
+	BOOST_TEST(result.rolled_back == 1u);
+	BOOST_TEST(result.conflict_key.value_or("") == "/detail");
+	BOOST_TEST(!document.own().contains("texture"));
+	BOOST_TEST(referenced_path(document.own(), "detail") == "res://textures/b.png");
+	BOOST_TEST(document.own().at("speed").to_number<double>() == 3.0);
+	rs->set_asset_index(nullptr);
+}
+
+// Two authors edit and save at random; the rollback of the agent's session gives back exactly what the agent's edits
+// changed, or stops at a real conflict, and never touches what the person wrote last.
+BOOST_AUTO_TEST_CASE(Rollback_OfRandomEditsWithSaves_NeverChangesWhatTheOtherAuthorWrote)
+{
+	register_pair();
+	rs->set_asset_index(two_textures());
+	std::mt19937 rng{ 2016 };
+	const auto below = [&rng](int n) { return std::uniform_int_distribution<int>(0, n - 1)(rng); };
+	const std::array<const char*, 3> fields{ "speed", "texture", "detail" };
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const auto read = [&fields](const edt::data_document& document) {
+		std::array<std::string, 3> out;
+		const json::object& own = document.own();
+		out[0] = own.contains("speed") ? std::to_string(own.at("speed").to_number<double>()) : std::string{};
+		out[1] = referenced_path(own, fields[1]);
+		out[2] = referenced_path(own, fields[2]);
+		return out;
+	};
+
+	for (int run = 0; run < 100; ++run) {
+		BOOST_TEST_CONTEXT("run " << run)
+		{
+			const res::tag file = put("random" + std::to_string(run) + ".desc", R"({"__type":"test.pair","speed":1.0})");
+			edt::data_document document = make();
+			BOOST_REQUIRE(document.open(file).opened);
+			const std::uint64_t group = document.begin_group("session", agent);
+			std::array<std::optional<std::string>, 3> before_agent;
+			std::array<bool, 3> agent_wrote_last{};
+			bool person_wrote_over_agent = false;
+			std::string steps;
+			for (int step = 0; step < 24; ++step) {
+				if (below(5) == 0) {
+					const edt::save_result saved = document.save();
+					BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+					steps += "save; ";
+					continue;
+				}
+				const bool by_agent = below(2) == 0;
+				const std::size_t field = static_cast<std::size_t>(below(3));
+				const json::value value = field == 0 ? json::value(static_cast<double>(2 + below(4)))
+					: json::value(below(2) == 0 ? "res://textures/a.png" : "res://textures/b.png");
+				const std::string was = read(document)[field];
+				const std::string wanted = field == 0 ? std::to_string(value.to_number<double>()) : std::string{ value.as_string() };
+				if (was == wanted) continue;
+				steps += std::string{ by_agent ? "agent " : "person " } + fields[field] + " = " + wanted + "; ";
+				BOOST_REQUIRE(set_field(document, by_agent ? agent : cmd::origin::ui(), fields[field], value));
+				if (by_agent && !before_agent[field]) before_agent[field] = was;
+				if (!by_agent && before_agent[field]) person_wrote_over_agent = true;
+				agent_wrote_last[field] = by_agent;
+			}
+
+			BOOST_TEST_CONTEXT("steps: " << steps)
+			{
+				const std::array<std::string, 3> last = read(document);
+				const edt::rollback_result result = document.rollback_group(group);
+				const std::array<std::string, 3> after = read(document);
+				if (!person_wrote_over_agent) {
+					BOOST_TEST(!result.conflict_key.has_value());
+				}
+				for (std::size_t field = 0; field < fields.size(); ++field) {
+					if (!agent_wrote_last[field]) {
+						BOOST_TEST(after[field] == last[field]);
+					} else if (!result.conflict_key) {
+						BOOST_TEST(after[field] == *before_agent[field]);
+					}
+				}
+
+				while (document.history().can_undo()) {
+					BOOST_REQUIRE(document.undo());
+					const std::string undone = json::serialize(document.own());
+					BOOST_REQUIRE(document.redo());
+					BOOST_REQUIRE(document.undo());
+					BOOST_TEST(json::serialize(document.own()) == undone);
+					if (below(4) == 0) {
+						const edt::save_result saved = document.save();
+						BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+					}
+				}
+			}
+		}
+	}
+	rs->set_asset_index(nullptr);
+}
+
+// A person who removed what holds the agent's value and made it again changed it: the keys differ, one holds the other.
+BOOST_AUTO_TEST_CASE(Rollback_AfterAPersonMadeAnewWhatHoldsTheAgentsValue_StopsThere)
+{
+	const res::tag file = put("held.desc", R"({"__type":"test.config","limits":{"min":1.0}})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const std::uint64_t group = document.begin_group("session", agent);
+	edt::data_document_test_access::agent_edit(document, [](json::object& own) { own["limits"] = json::object{ { "min", 2.0 } }; });
+	edt::data_document_test_access::agent_edit(document, [](json::object& own) { own.erase("limits"); }, cmd::origin::ui());
+	edt::data_document_test_access::agent_edit(document, [](json::object& own) { own["limits"] = json::object{ { "min", 7.0 } }; },
+		cmd::origin::ui());
+
+	const edt::rollback_result result = document.rollback_group(group);
+	BOOST_TEST(result.rolled_back == 0u);
+	BOOST_TEST(result.conflict_key.has_value());
+	BOOST_TEST(document.own().at("limits").as_object().at("min").to_number<double>() == 7.0);
+}
+
+// The same agent's later step put an element at the front: the earlier step's index names another element now.
+BOOST_AUTO_TEST_CASE(Rollback_OfAStepUnderALaterInsertion_StopsThere)
+{
+	const res::tag file = put("list.desc", R"({"__type":"test.config","goals":[1,2,3,4]})");
+	edt::data_document document = make();
+	BOOST_REQUIRE(document.open(file).opened);
+	const cmd::origin agent = cmd::origin::agent("s1");
+	const std::uint64_t first = document.begin_group("first", agent);
+	edt::data_document_test_access::agent_edit(document, [](json::object& own) { own["goals"] = json::array{ 1, 20, 3, 4 }; });
+	document.end_group(first);
+	(void)document.begin_group("second", agent);
+	edt::data_document_test_access::agent_edit(document, [](json::object& own) { own["goals"] = json::array{ 0, 1, 20, 3, 4 }; });
+
+	const edt::rollback_result result = document.rollback_group(first);
+	BOOST_TEST(result.rolled_back == 0u);
+	BOOST_TEST(result.conflict_key.has_value());
+	BOOST_TEST((document.own().at("goals") == json::value(json::array{ 0, 1, 20, 3, 4 })));
+}
+
 // #773: a save writes a reference as {guid, path} when its target has an ID, and the document holds what the file does; the
 // next save keeps it.
 BOOST_AUTO_TEST_CASE(Save_WritesTheIdOfAReferencedFile)
@@ -2873,6 +3200,43 @@ BOOST_AUTO_TEST_CASE(Embedded_ShowsTheParentUnderTheValue_HasNoFile_AndIsNotDirt
 	BOOST_TEST(document.shown().at("speed").to_number<double>() == 3.0);
 	BOOST_TEST(document.shown().at("limits").at("min").to_number<double>() == 5.0);
 	BOOST_TEST(document.chain_problem().empty());
+}
+
+BOOST_AUTO_TEST_CASE(Embedded_WhatIsDirtyAndPending_IsAnsweredAnew_AfterEveryPathThatChangesTheValue)
+{
+	put("parent.desc", k_parent);
+	sink_log log;
+	edt::data_document document = make();
+	const json::object held = embedded_config();
+	edt::data_document::embedded_value from{ held, "Face", log.sink() };
+	from.reread = [held](std::string&) { return std::optional{ held }; };
+	BOOST_REQUIRE(document.open_embedded(std::move(from)).opened);
+	const auto state = [&](bool dirty, bool pending) {
+		BOOST_TEST(document.is_dirty() == dirty);
+		BOOST_TEST(document.has_pending_edit() == pending);
+	};
+	const auto speed = [&](double to) {
+		BOOST_REQUIRE(document.edit([to](json::value& shown) {
+			shown.as_object()["speed"] = to;
+			return true;
+		}));
+	};
+
+	state(false, false);
+	speed(4.0);
+	state(true, true);
+	document.commit_pending();
+	state(true, false);
+	BOOST_REQUIRE(document.undo());
+	state(false, false);
+	BOOST_REQUIRE(document.redo());
+	state(true, false);
+	BOOST_REQUIRE(document.save().saved);
+	state(false, false);
+	speed(5.0);
+	state(true, true);
+	BOOST_REQUIRE(document.reload().opened);
+	state(false, false);
 }
 
 BOOST_AUTO_TEST_CASE(Embedded_Save_HandsTheCanonicalValueToTheOwner_AndWritesNoFile)

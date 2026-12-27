@@ -70,6 +70,8 @@ namespace edt
 		// Stop, for that reason, is about to destroy the set "play": what reads its worlds a last time (a recording, #567).
 		// Null: nothing.
 		std::function<void(play_reason)> before_worlds_go{};
+		// Play passed its checks and is about to take the level as it is.
+		std::function<void()> before_start{};
 		// A break of the person paused Play, from inside the update: a recording has to say so, a replay has no breaks (#567).
 		std::function<void()> paused_by_break{};
 		// The breaks count and do not pause: a recording drives Play. Null: never.

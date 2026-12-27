@@ -14,6 +14,9 @@ The layers above core/model_import are not checked against each other.
 
 It also fails when a public header of a target under core/ includes a component its target does not reach through
 PUBLIC/INTERFACE links (a hidden dependency: it builds only through the aggregates core_api/engine_api).
+
+It also fails when a header under include/ includes one that lives only under include_base/: include_base is not
+installed, so the header does not compile against the SDK while the tree, which has both folders, builds (#2040).
 """
 import re
 import sys
@@ -29,6 +32,11 @@ ALIAS = re.compile(r'add_library\(\s*(snk::[A-Za-z0-9_]+)\s+ALIAS\b')
 LINKS = re.compile(r'target_link_libraries\s*\((.*?)\)', re.S)
 INCLUDE_DIRS = re.compile(r'target_include_directories\s*\((.*?)\)', re.S)
 TARGET = re.compile(r'snk::[A-Za-z0-9_]+')
+ANY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
+# Components whose include/ is not installed either; each must still say SDK_INTERNAL in its CMakeLists.txt.
+NOT_IN_SDK = {
+    'core/font_rasterizer/': 'snk_component_headers(SDK_INTERNAL): its headers name include_base types and stay in the tree',
+}
 # ${ENGINE_CORE_PATH} is <repo>/core: a path written under it names its layer by what follows.
 CORE_PATH = re.compile(r'\$\{ENGINE_CORE_PATH\}/(core|engine|model_import)/')
 
@@ -63,6 +71,33 @@ def include_problems(path, text, owners):
         if owner is not None and owner > own:
             out.append(f'{path}:{number}: includes <snk/{match.group(1)}/...> of {layer_name(owner)} '
                        f'from {layer_name(own)}')
+    return out
+
+
+def base_only_headers(paths):
+    """The names, as included, of the headers that only an include_base/ folder holds."""
+    public = {path.split('/include/', 1)[1] for path in paths if '/include/' in path}
+    return {path.split('/include_base/', 1)[1] for path in paths if '/include_base/' in path} - public
+
+
+def sdk_header_problems(path, text, base_only, not_in_sdk):
+    if '/include/' not in path or any(path.startswith(prefix) for prefix in not_in_sdk):
+        return []
+    out = []
+    for number, line in code_lines(text):
+        match = ANY_INCLUDE.match(line)
+        if match and match.group(1) in base_only:
+            out.append(f'{path}:{number}: a public header includes <{match.group(1)}>, which only include_base/ holds and '
+                       'the SDK does not install')
+    return out
+
+
+def stale_sdk_exceptions(root, not_in_sdk):
+    out = []
+    for prefix in not_in_sdk:
+        cmake = root / prefix / 'CMakeLists.txt'
+        if not cmake.is_file() or 'SDK_INTERNAL' not in cmake.read_text(encoding='utf-8', errors='replace'):
+            out.append(f'{prefix}: listed as not installed, but its CMakeLists.txt does not say SDK_INTERNAL')
     return out
 
 
@@ -205,9 +240,14 @@ def targets_of(root):
 def check(root):
     root = Path(root)
     owners, targets = owners_of(root), targets_of(root)
-    problems = []
-    for path in walk(root):
+    problems = stale_sdk_exceptions(root, NOT_IN_SDK)
+    files = list(walk(root))
+    base_only = base_only_headers([path.relative_to(root).as_posix() for path in files])
+    for path in files:
         relative = path.relative_to(root).as_posix()
+        if path.suffix in ('.h', '.hpp', '.inl'):
+            text = path.read_text(encoding='utf-8', errors='replace')
+            problems += sdk_header_problems(relative, text, base_only, NOT_IN_SDK)
         if not relative.startswith('core/'):
             continue
         text = path.read_text(encoding='utf-8', errors='replace')
@@ -256,6 +296,20 @@ def self_test():
             'target_link_libraries(x PRIVATE snk::b PUBLIC snk::c $<BUILD_LOCAL_INTERFACE:snk::d>)') ==
             {'snk::b': 'PRIVATE', 'snk::c': 'PUBLIC', 'snk::d': 'PUBLIC'} else ['wrong'], 0),
     ]
+    base_only = base_only_headers(['core/a/include/snk/a/a.h', 'core/a/include_base/snk/a/b.h',
+                                   'core/a/include_base/snk/a/both.h', 'core/c/include/snk/a/both.h'])
+    not_in_sdk = {'core/f/': 'a reason'}
+    includes_base = '#include <snk/a/b.h>\n'
+    cases += [
+        ('a public header includes a base one', sdk_header_problems('core/a/include/snk/a/a.h', includes_base, base_only, {}), 1),
+        ('in quotes too', sdk_header_problems('core/a/include/snk/a/a.h', '#include "snk/a/b.h"\n', base_only, {}), 1),
+        ('a source may', sdk_header_problems('core/a/x.cpp', includes_base, base_only, {}), 0),
+        ('a base header may', sdk_header_problems('core/a/include_base/snk/a/c.h', includes_base, base_only, {}), 0),
+        ('a public one of the same name', sdk_header_problems('core/a/include/snk/a/a.h', '#include <snk/a/both.h>\n',
+                                                              base_only, {}), 0),
+        ('a component outside the SDK', sdk_header_problems('core/f/include/snk/f/f.h', includes_base, base_only, not_in_sdk), 0),
+        ('a commented include', sdk_header_problems('core/a/include/snk/a/a.h', '// ' + includes_base, base_only, {}), 0),
+    ]
     failed = 0
     for name, problems, expected in cases:
         if len(problems) != expected:
@@ -276,10 +330,11 @@ def main(argv):
         print(f'check_layers: {problem}')
     if problems:
         print(f'check_layers: {len(problems)} problem(s): an edge from a lower layer to a higher one, or a public header '
-              f'including what its target does not link PUBLIC; layers: '
+              f'including what its target does not link PUBLIC or what the SDK does not install; layers: '
               f'{" < ".join(layer_name(index) for index in range(TOP + 1))}')
         return 1
-    print('check_layers: no lower layer includes or links a higher one, no hidden public dependency')
+    print('check_layers: no lower layer includes or links a higher one, no hidden public dependency, '
+          'no public header includes include_base')
     return 0
 
 

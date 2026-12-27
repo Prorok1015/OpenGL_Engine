@@ -85,6 +85,7 @@ build/dev-debug/Editor/editor --config Editor/config/editor.cfg --project projec
 ### Guides for game authors (in Russian)
 
 - [How to build the game](docs/guides/build-game.md): what to install, configurations, common errors
+- [Sound in a game](docs/guides/sound.md): import, sounds in levels and from code, music, volumes, what to do when it is silent
 - [How to package a game](docs/guides/package-game.md): the command, what a package holds, forgotten resources
 - [How to upgrade a project](docs/guides/upgrade-project.md): a newer editor, the backup, the rollback
 - [How to find a bug in the game](docs/guides/find-bugs.md): pauses, debug drawing, a recording of the input
@@ -383,7 +384,7 @@ TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1 suppressions=../../.github
 | `ds_bit_frags_tests` | bitwise ops, has_flag, clear |
 | `ds_polymorphic_cast_tests` | raw/shared_ptr downcasting |
 | `transform_3d_tests` | TRS composition, decomposition |
-| `transform_system_tests` | hierarchy depth, world matrix propagation |
+| `scn_systems_tests` | the real depth, transform, animation and camera systems of a world |
 | `timer_tests` | monotonic clock precision |
 
 ---
@@ -421,7 +422,8 @@ The main branch is `main`; pull requests target `main`.
 
 CI (`.github/workflows/build.yml`) runs 6 fast jobs on every PR: Coverage (Linux GCC Debug), Linux Clang Debug,
 Windows MSVC Debug, Linux ASan+UBSan, Linux GCC no Assimp, Editor visual smoke (Linux). A non-draft PR that touches
-headers, CMake files or workflows also runs Windows MSVC Shared+PCH and Linux GCC Shared.
+headers, CMake files or workflows also runs Linux GCC Shared; one that touches CMake files or workflows, and every push
+to main, Windows MSVC Shared+PCH.
 `.github/workflows/nightly.yml` runs on a schedule (23:37 UTC).
 
 - Agent documentation index: [docs/agent/README.toon](docs/agent/README.toon)

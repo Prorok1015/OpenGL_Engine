@@ -56,6 +56,8 @@ namespace scn
 	// Resolves every track of ctx.timeline. A track whose node or component is missing now is parked: it writes nothing.
 	// Its node is looked up again only after a node was spawned (node_index::spawn_generation), once per distinct target
 	// of the timeline; a known node is asked once per apply whether it has the component (one contains() of the pool).
+	// The clip must not change in place while it is bound: what is resolved here is not checked again and is shared by the
+	// clip's bindings in the world. An edited clip is another timeline_desc.
 	SNK_API std::shared_ptr<bound_timeline> bind_timeline(const timeline_bind_context& ctx);
 
 	// Writes every live track at time `t` (seconds, clamped to the keys). Float, vector, color, quat and bool fields are

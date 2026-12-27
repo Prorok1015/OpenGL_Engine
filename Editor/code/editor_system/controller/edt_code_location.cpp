@@ -1,4 +1,5 @@
 #include "edt_code_location.h"
+#include "edt_code_commands.h"
 #include "edt_path_text.h"
 #include <snk/common/fs_paths.h>
 #include <snk/project/prj_code.h>
@@ -25,6 +26,7 @@ std::string edt::open_code_row(const problem& row, const fs::path& code_dir,
 	const std::function<std::string(const fs::path&)>& open_file)
 {
 	if (row.file.empty()) return "this row names no file";
+	if (!is_valid_utf8(row.file)) return "the file of this row is not named in UTF-8, so it cannot be found";
 	fs::path named = fs_paths::path_from_utf8(row.file);
 	if (named.is_relative()) named = code_dir / named;
 	std::error_code ec;

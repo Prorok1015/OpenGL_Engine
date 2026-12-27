@@ -26,9 +26,10 @@ on:
 #     the source gates), Linux Clang Debug, Windows MSVC Debug, Linux ASan+UBSan, Linux GCC no Assimp, Editor visual
 #     smoke. Marking a draft ready does not run them again on a head SHA where they all passed. A PR of docs/** and
 #     *.md only runs none of them: Plan and CI summary alone.
-#   a PR that is not a draft and touches a header, CMake or workflows, every push and by hand - also Windows MSVC
-#     Shared+PCH (#557) and Linux GCC Shared (the project template's game module, #434): the engine as a shared library.
-#     A draft and a PR that touches none of them no longer build Linux GCC Shared.
+#   a PR that is not a draft and touches a header, CMake or workflows, every push and by hand - also Linux GCC Shared
+#     (the project template's game module, #434): the engine as a shared library.
+#   the same without the headers - also Windows MSVC Shared+PCH (#557). In ten days it found no error of a PR that Windows
+#     MSVC Debug had not (#2066); one that only a PCH build shows is red on main, and the PR's author fixes it first.
 #   CI summary - the last job: red when the plan or any job the plan asked for did not pass. Plan and CI summary are
 #     the required checks that guard against a run where everything was skipped.
 #   nightly.yml, on main once a night and by hand - Linux TSan, the SDK packages (Linux, with and without assimp),
@@ -56,12 +57,15 @@ jobs:
   #   base - the base the run checks: the first parent of the merge commit GitHub built for the PR. Not
   #          pull_request.base.sha, which GitHub refreshes only on a push to the PR. Both can lag behind the branch:
   #          GitHub does not rebuild the merge commit on ready_for_review.
-  #   abi  - Windows MSVC Shared+PCH and Linux GCC Shared, the builds of the engine as a shared library. On a PR that is
+  #   abi  - Linux GCC Shared, the engine as a shared library. On a PR that is
   #          not a draft (as the PR is when Plan runs, not as the event saw it: #1268) and
   #          touches any header (.h, .hpp, .inl: SNK_API headers live outside include/ too), CMake
   #          (CMakeLists.txt, *.cmake, *.cmake.in, cmake/**, CMakePresets.json), a workflow (.github/**) or the project template
   #          and its two-editors check (which only this build runs); always on a
   #          push and by hand. A PR whose file list is cut off at GitHub's 3000 files counts as touching them.
+  #   build_matrix - the jobs of `build`: the two of `fast`, and Windows MSVC Shared+PCH where `abi` is asked for by CMake,
+  #          a preset or a workflow, on a push, by hand, or because the file list is cut off (#2066).
+  # tools/ci/check_build_plan.py runs the script below on a table of changes: what changed, and which jobs that asks for.
   # The changed files are read here, not through `paths:` on the trigger, so the workflow always starts and a required
   # check never waits for a run that does not come. The slow jobs (TSan, the packages, the benchmark) are nightly.yml.
   plan:
@@ -85,9 +89,11 @@ jobs:
               'Coverage (Linux GCC Debug)', 'Editor visual smoke (Linux)'];
             const ABI_PATHS = [/\.(h|hpp|inl)$/, /(^|\/)CMakeLists\.txt$/, /\.cmake(\.in)?$/, /^cmake\//, /^CMakePresets\.json$/,
               /^\.github\//, /^Editor\/data\/templates\//, /^tools\/ci\/check_two_editors\.py$/];
+            const PCH_PATHS = [/(^|\/)CMakeLists\.txt$/, /\.cmake(\.in)?$/, /^cmake\//, /^CMakePresets\.json$/, /^\.github\//];
             const LIST_FILES_LIMIT = 3000;
             let fast = true;
             let abi = true;
+            let pch = true;
             const DOCS_PATHS = [/^docs\//, /\.md$/];
             if (context.eventName === 'pull_request') {
               const pr = context.payload.pull_request;
@@ -107,9 +113,11 @@ jobs:
               } catch (error) {
                 core.warning(`could not read the PR (${error.message}): built as not a draft`);
               }
-              abi = !draft && (cut_off || touched.some(path => ABI_PATHS.some(re => re.test(path))));
+              const touches = paths => !draft && (cut_off || touched.some(path => paths.some(re => re.test(path))));
+              abi = touches(ABI_PATHS);
+              pch = touches(PCH_PATHS);
               core.info(`${files.length} files changed; docs only: ${docs_only}; `
-                + `draft: payload ${pr.draft}, now ${draft}; shared-engine builds: ${abi}`);
+                + `draft: payload ${pr.draft}, now ${draft}; Linux GCC Shared: ${abi}, Windows MSVC Shared+PCH: ${pch}`);
               if (docs_only) {
                 fast = false;
               } else if (context.payload.action === 'ready_for_review') {
@@ -137,7 +145,7 @@ jobs:
               matrix.push({ name: 'Windows MSVC Debug', os: 'windows-2025', preset: 'ci-windows-msvc-debug' });
               matrix.push({ name: 'Linux Clang Debug', os: 'ubuntu-latest', preset: 'ci-linux-clang-debug', targets: 'unit_tests game test_static_game_host test_cook_project' });
             }
-            if (abi) {
+            if (pch) {
               matrix.push({ name: 'Windows MSVC Shared+PCH', os: 'windows-2025', preset: 'ci-windows-msvc-pch-debug' });
             }
             core.setOutput('fast', String(fast));
@@ -149,6 +157,14 @@ jobs:
       # The pins are also compared with the base's (the PR's base, the commit before a push), so a pin edited by hand to
       # match changed headers fails too. By hand there is no base: the headers alone.
       - uses: actions/checkout@v4
+      # #2066: no job but old-caches may write to Actions, and that one is the reviewed text; what it deletes is tested.
+      - name: Check the job that deletes old compiler caches
+        run: |
+          python3 -m pip install --user --break-system-packages --quiet --require-hashes --only-binary :all: -r tools/ci/check_requirements.txt
+          python3 tools/ci/check_old_compiler_caches.py --self-test
+          python3 tools/ci/check_old_compiler_caches.py --repo .
+      - name: Check what the plan asks for
+        run: python3 tools/ci/check_build_plan.py
       - name: Check the pinned vtables of the module interfaces
         env:
           EVENT: ${{ github.event_name }}
@@ -220,6 +236,24 @@ jobs:
           python3 tools/ci/check_ui_sizes.py --self-test
           python3 tools/ci/check_ui_sizes.py
 
+      # A .desc written by hand in another style fails Coverage an hour later; this takes seconds. Fields and defaults stay there.
+      - name: Check the .desc files are in the engine's style
+        run: |
+          python3 tools/ci/check_desc_format.py --self-test
+          python3 tools/ci/check_desc_format.py --repo .
+
+      # A command with a schema the registry refuses is only left out, and a test notices where one registers it.
+      - name: Check the command schemas use known keywords
+        run: |
+          python3 tools/ci/check_command_schemas.py --self-test
+          python3 tools/ci/check_command_schemas.py --repo .
+
+      # #2023: a tag's path through the code page of a Windows machine is garbled, or the call throws.
+      - name: Check no tag's path goes through the code page
+        run: |
+          python3 tools/ci/check_path_text.py --self-test
+          python3 tools/ci/check_path_text.py
+
       # #1684: a component include directory added after tools/dev/syntax_check_targets.json was regenerated is unknown
       # to syntax_check.sh, which then fails on every file that includes a header from there.
       - name: Check the syntax check table knows every include directory
@@ -269,7 +303,7 @@ jobs:
       # It is also the one static-engine build with the unit tests (#223); a static build has no editor executable, but it
       # has the shipping host `game` (#591), which runs the sandbox's start level headless below.
       # The Windows Release builds moved to the Windows package jobs (#223).
-      # Full adds Windows MSVC Shared+PCH (#557): the only Windows build that compiles through the precompiled header
+      # Windows MSVC Shared+PCH (#557) runs where the plan asks for it: the only Windows build that compiles through the precompiled header
       # (sccache cannot cache /Yu, so it is a cold build), with the shared engine where core/ exports IMGUI_API.
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
@@ -302,9 +336,10 @@ jobs:
         with:
           key: cc-${{ matrix.preset }}
 
-      # Boost 1.84 is downloaded by FetchContent (cmake/ThirdParty.cmake); cache its
-      # base dir so the tarball is not re-downloaded/re-extracted on every run.
+      # The unpacked Boost 1.84 of FetchContent (cmake/ThirdParty.cmake). Windows only: on Linux unpacking the tarball below
+      # takes as long as restoring this (#2066).
       - name: Cache FetchContent (Boost)
+        if: runner.os == 'Windows'
         uses: actions/cache@v4
         with:
           path: ${{ env.FC_DIR }}
@@ -339,6 +374,11 @@ jobs:
           if command -v sccache >/dev/null; then sccache --show-stats; fi
           if command -v ccache >/dev/null; then ccache -s; fi
 
+      # sccache does not cache compilations with a PCH: a cache of the PCH build saves it no time.
+      - name: Save compiler cache
+        if: matrix.preset != 'ci-windows-msvc-pch-debug'
+        uses: ./.github/actions/compiler-cache-save
+
       # #1077: the model decoder imports no window, GDI, GL or engine DLL directly. Only its direct imports are checked: a
       # system DLL it imports (shell32) may still load user32/gdi32, which win32k lockdown (#1054) must rule out. unit_tests
       # builds both decoders; the shipped one is copied next to it, the self-test build stays in tools/model_decoder.
@@ -353,29 +393,19 @@ jobs:
       # NOTE: some suites (edt_*) may touch the resource system; there is no GPU on
       # hosted runners, so this relies on the tests being headless.
       # 20 min on Windows Debug until #898 makes the null-backend suites cheaper (#892): a slow runner took 600 s.
-      # Windows (#977): EdtVcsServiceTests (~90 s, a git process per step) runs in a second process beside the rest; the
-      # two share no folder, port or variable. Either failing fails the step; the logs are printed once both ended.
+      # Windows (#977, #2066): three processes at once, each with folders of its own; tools/ci/run_test_shards.py says which
+      # suites may run beside others, and fails unless the three are one whole run. The logs are printed once all ended.
       - name: Run unit tests
         timeout-minutes: ${{ contains(matrix.preset, 'windows') && 20 || 10 }}
         working-directory: build/${{ matrix.preset }}
         shell: bash
-        env:
-          SPLIT_VCS_TESTS: ${{ contains(matrix.preset, 'windows') }}
         run: |
           set -o pipefail
-          if [ "$SPLIT_VCS_TESTS" != true ]; then
+          if [ "$RUNNER_OS" = Windows ]; then
+            python "$GITHUB_WORKSPACE/tools/ci/run_test_shards.py" --binary unit_tests.exe --out . --minutes 15
+          else
             ./unit_tests --log_level=test_suite 2>&1 | tee unit_tests.log
-            exit
           fi
-          ./unit_tests --log_level=test_suite '--run_test=!EdtVcsServiceTests' > unit_tests_rest.log 2>&1 &
-          rest=$!
-          ./unit_tests --log_level=test_suite --run_test=EdtVcsServiceTests > unit_tests_vcs.log 2>&1 &
-          vcs=$!
-          failed=0
-          wait "$rest" || { echo "::error::unit tests (all but EdtVcsServiceTests) failed"; failed=1; }
-          wait "$vcs" || { echo "::error::unit tests (EdtVcsServiceTests) failed"; failed=1; }
-          cat unit_tests_rest.log unit_tests_vcs.log | tee unit_tests.log
-          exit "$failed"
 
       # #1623: the only run of the engine's shaders whose colours are checked: unit_tests on a real GL driver (Mesa's software
       # one under Xvfb). Off by default, for the other runs have no display. It runs after failed unit tests too (#1638): a
@@ -442,10 +472,10 @@ jobs:
         run: |
           # A split run stopped by the timeout left only its parts, not printed yet: their ends show where it hung.
           if [ ! -f unit_tests.log ]; then
-            for part in unit_tests_rest.log unit_tests_vcs.log; do
+            for part in unit_tests_*.log; do
               [ -f "$part" ] && { echo "Last lines of $part:"; tail -n 40 "$part"; }
             done
-            cat unit_tests_rest.log unit_tests_vcs.log > unit_tests.log 2>/dev/null || true
+            cat unit_tests_*.log > unit_tests.log 2>/dev/null || true
           fi
           [ -s unit_tests.log ] || exit 0
           # The failed checks too: a long log buries them far above the end that a log viewer or tool shows.
@@ -604,6 +634,9 @@ jobs:
           if ! grep -q "level loaded: .*editor_level.desc" "$log"; then echo "::error::the start level did not load"; exit 1; fi
           if grep -E '\[(error|critical)\]' "$log"; then echo "::error::errors in the packed game's log"; exit 1; fi
           if grep -F "is not in the pack" "$log"; then echo "::error::the game asked for a file the pack lacks"; exit 1; fi
+          sound_check="$PWD/tools/ci/check_packed_sound.sh"
+          sound_log="$PWD/game_out/packed_sound.log"
+          (cd "$RUNNER_TEMP" && "$sound_check" "$package/SandboxGame" "$user_dir" "$sound_log")
           after=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
           if [ "$before" != "$after" ]; then echo "::error::the run changed the package folder"; echo "$after"; exit 1; fi
           # EPIC-76: the pack holds the manifest of the strings and its tables without package_asset.
@@ -750,14 +783,8 @@ jobs:
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
         with:
-          # Not the smoke job's key, though it builds the same preset: two jobs saving one key in a run collide (#582).
-          key: cc-ci-linux-gcc-shared
-
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
+          # The smoke job reads the same cache: it builds a part of this preset's targets.
+          key: cc-ci-linux-gcc-debug
 
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
@@ -787,6 +814,9 @@ jobs:
       - name: Compiler cache statistics
         if: always()
         run: ccache -s
+
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
 
       - name: Run unit tests
         timeout-minutes: 10
@@ -850,7 +880,8 @@ jobs:
           for language in en ru; do
             run="sandbox_ui_language_$language"
             tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
-              -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set engine/language "$language"
+              -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set engine/language "$language" \
+                 editor/show_game_view true
             grep -q "level loaded: .*ui_language.desc" "headless_out/$run/editor.log"
             grep -q "the language shown is '$language'" "headless_out/$run/editor.log"
             if errors "$run"; then exit 1; fi
@@ -860,10 +891,22 @@ jobs:
           # The pseudo-locale of the editor's preview, to see what a longer translation does to the layout.
           run="sandbox_ui_language_qps"
           tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
-            -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set editor/preview_language qps
+            -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set editor/preview_language qps \
+               editor/show_game_view true
           grep -q "the language shown is 'qps'" "headless_out/$run/editor.log"
           if errors "$run"; then exit 1; fi
           if grep -E '\[warning\] \[loc' "headless_out/$run/editor.log"; then exit 1; fi
+          # The UI of the level is on the screen only, so in the Game view: its texts must differ from language to language.
+          for language in en ru qps; do
+            convert "headless_out/sandbox_ui_language_$language/final.png" -crop 540x600+975+150 +repage "${RUNNER_TEMP}/ui_$language.png"
+          done
+          for pair in "en ru" "en qps" "ru qps"; do
+            read -r one other <<< "$pair"
+            changed="$(compare -metric AE -fuzz 5% "${RUNNER_TEMP}/ui_$one.png" "${RUNNER_TEMP}/ui_$other.png" null: 2>&1 || true)"
+            echo "Game view, $one against $other: $changed pixels differ"
+            awk -v n="$changed" 'BEGIN { exit !(n + 0 >= 500) }' || { echo "::error::the pictures of $one and $other show the same texts"; exit 1; }
+          done
+
           # #2034: the Strings window over a project with languages, and over one without.
           no_locale="$RUNNER_TEMP/no_locale"
           cp -r "$proj" "$no_locale"
@@ -874,6 +917,15 @@ jobs:
               -- --project "$shown" --trust-project --set editor/startup_level levels/smoke_level.desc editor/show_strings "$window"
             if errors "$run"; then exit 1; fi
           done
+
+      # EPIC-76: the pictures of the level in each language, to be looked at.
+      - name: Upload the pictures of the languages
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-language-review
+          path: headless_out/sandbox_ui_language_*/final.png
+          if-no-files-found: ignore
 
       # #567: the project and its module of the step before.
       - name: Input recorded in one editor, replayed in another
@@ -1108,12 +1160,6 @@ jobs:
         with:
           key: cc-ci-linux-no-assimp
 
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
-
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
@@ -1140,6 +1186,9 @@ jobs:
       - name: Compiler cache statistics
         if: always()
         run: ccache -s
+
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
 
       - name: Run unit tests
         timeout-minutes: 10
@@ -1179,12 +1228,6 @@ jobs:
         with:
           key: cc-${{ matrix.preset }}
 
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
-
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
@@ -1205,6 +1248,9 @@ jobs:
       - name: Compiler cache statistics
         if: always()
         run: ccache -s
+
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
 
       - name: Run unit tests under sanitizer
         # TSan runs the null-backend scene tests ~10x slower (about 30-60 s each) and the whole run took 23 of the former
@@ -1273,9 +1319,11 @@ jobs:
           python3 tools/ci/check_ascii_headers.py --self-test
           python3 tools/ci/check_ascii_headers.py --repo .
 
-      # #1741: the check that the split unit_tests run below is one whole run.
+      # #1741, #2066: the check that the split unit_tests runs of Coverage and Windows are whole runs, and what splits the latter.
       - name: Check test shards self-test
-        run: python3 tools/ci/check_test_shards.py --self-test
+        run: |
+          python3 tools/ci/check_test_shards.py --self-test
+          python3 tools/ci/run_test_shards.py --self-test
 
       # AI A6a: the MCP server module (snk_mcp_server) is wired into the editor and its tests only, never into the engine, a
       # game or the SDK, and it stays free of the engine; also runs first. The same rule is a CMake check in every configure
@@ -1316,12 +1364,6 @@ jobs:
         with:
           key: cc-ci-linux-coverage
 
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-coverage-${{ hashFiles('cmake/ThirdParty.cmake') }}
-
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
@@ -1356,10 +1398,13 @@ jobs:
         if: always()
         run: ccache -s
 
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
+
       # Keep going when a test fails: a coverage report of a red run is still useful, and the
       # step fails at the end so the job is red. The job is blocking: it carries the GL-only and desc byte-stability gates; only the report steps are continue-on-error.
-      # #1741: EdtVcsServiceTests (~225 s of git processes) and ScnSpatial run in a second process beside the rest, as on
-      # Windows (#977); ScnSpatial goes with it to even out the halves (~288 s the rest, ~274 s these two). libgcov merges
+      # #1741: EdtVcsServiceTests (~225 s of git processes) and ScnSpatial run in a second process beside the
+      # rest; ScnSpatial goes with it to even out the halves (~288 s the rest, ~274 s these two). libgcov merges
       # the .gcda files under a file lock, so the counts of both add up. check_test_shards.py proves the two runs are one
       # whole run: every suite in exactly one of them, each running exactly the enabled cases of its suites.
       - name: Run unit tests
@@ -1511,17 +1556,11 @@ jobs:
         with:
           packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick
 
-      # Own ccache key; the preset is the one the removed Linux GCC Debug build job used.
+      # Linux GCC Shared builds the same preset with more targets and stores this cache; two jobs must not (#582).
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
         with:
           key: cc-ci-linux-gcc-debug
-
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
 
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
@@ -1661,6 +1700,21 @@ jobs:
           grep -q "agent server: MCP over stdin/stdout" "$err"
           if grep -E '\[(error|critical)\]' "$err"; then echo "::error::errors in the headless MCP migration log"; exit 1; fi
 
+      # timeline.* over MCP (#1993): a clip made, edited, saved and previewed in a copy of tools/headless/card_glow. Under
+      # Xvfb: the pictures of the viewport show that the preview moved the node and put it back.
+      - name: MCP timeline
+        run: |
+          mkdir -p headless_out/mcp_timeline
+          err=headless_out/mcp_timeline/stderr.log
+          rc=0
+          LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1600x900x24 -noreset -nolisten tcp" \
+            timeout 420 python3 tools/headless_mcp_smoke.py --editor "$EDITOR_BIN" \
+            --stderr "$err" --timeline tools/headless/card_glow -- --config Editor/config/editor.cfg \
+            --set editor/startup_level levels/flip_cards.desc || rc=$?
+          tail -n 30 "$err" "$err.window" || true
+          if [ "$rc" -ne 0 ]; then echo "::error::the MCP timeline smoke failed (rc $rc, 124 = timed out)"; exit 1; fi
+          if grep -E '\[(error|critical)\]' "$err" "$err.window"; then echo "::error::errors in the headless MCP timeline log"; exit 1; fi
+
       - name: Smoke run (smoke_level)
         run: |
           tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot headless_out/smoke/final.png \
@@ -1764,6 +1818,16 @@ jobs:
             -- --project projects/sandbox --set editor/startup_level levels/smoke_level.desc editor/ui_probe true
           tools/headless/check_smoke.sh headless_out/drag_drop/final.png headless_out/drag_drop/editor.log 200x200+860+450 0
           tools/headless/check_log.sh headless_out/drag_drop/editor.log 'Editor/Drop' "Added 'base_material' to scene"
+
+      # Its own user folder: the run switches the sound of the game off, which the editor remembers.
+      - name: Smoke run (listening to a sound)
+        run: |
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --actions tools/headless/sound.actions --size 1920x1080 \
+            --shot headless_out/sound/final.png \
+            -- --project projects/sandbox --set editor/startup_level levels/sound_check.desc editor/ui_probe true \
+            editor/show_game_view true editor/user_data_path "${RUNNER_TEMP}/sound_user"
+          tools/headless/check_smoke.sh headless_out/sound/final.png headless_out/sound/editor.log 200x200+860+450 0
+          grep -q '"game_is_muted":true' "${RUNNER_TEMP}/sound_user/settings/audio.json"
 
       # #1109: the same tour under every shipped theme preset (engine://themes/<variant>.desc), kept in the artifact
       # (headless_out/themes/<variant>/). No reference: only a crash or an error in the log fails a run.
@@ -1876,6 +1940,21 @@ jobs:
           tools/headless/check_card_glow.sh headless_out/card_glow/glow_cards_plain/scene.png headless_out/card_glow/glow_cards/scene.png \
             headless_out/card_glow/flip_cards/scene.png
 
+      # #2038: a card 2 mm above a table, with and without a light that casts shadows.
+      - name: Capture run (shadows)
+        run: |
+          for level in shadow_off shadow_on; do
+            out="$PWD/headless_out/shadows/$level"
+            HEADLESS_USER_DIR="$out/user" \
+            tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot "$out/final.png" \
+              --wait-for-log 'captured viewport' \
+              -- --project tools/headless/card_glow --set editor/startup_level "levels/$level.desc" capture/on_settled "$out/scene.png"
+            if ! grep -q "level loaded: .*$level.desc" "$out/editor.log"; then
+              echo "::error::the level $level did not load"; tail -20 "$out/editor.log"; exit 1
+            fi
+          done
+          tools/headless/check_shadows.sh headless_out/shadows/shadow_off/scene.png headless_out/shadows/shadow_on/scene.png
+
       # #713: every run above started with the repository root as the working directory (a GL backend under Xvfb included):
       # none of them may have left the layout file or a log folder there.
       - name: Smoke runs leave nothing in the working directory
@@ -1891,6 +1970,175 @@ jobs:
           name: editor-smoke
           path: headless_out
           if-no-files-found: warn
+
+  # #2066: every run of main stores its caches beside the previous ones, and two generations do not fit the repository's
+  # 10 GB: GitHub then throws out caches PRs still use. This job deletes a cache of main as soon as this run stored a newer
+  # one of the same configuration. The only job that may write to Actions (the repository's owner agreed to it for this
+  # alone), so it has no checkout and no action, and its text is checked in Plan. CI summary does not wait for it.
+  old-caches:
+    name: Old compiler caches
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Delete the compiler caches this run replaces
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: 'true'
+        run: |
+          """Deletes the compiler caches of main that a newer one has replaced (#2066). Runs only inside the job `old-caches` of
+          .github/workflows/build.yml, which holds a copy of this file and has no checkout: check_old_compiler_caches.py --write
+          puts the copy there, and Plan fails when the two differ. The job may write to Actions, so nothing but the two lists and
+          the one deletion below may be asked of the API; the same check guards that.
+          """
+          import json
+          import os
+          import re
+          import time
+          import urllib.parse
+          import urllib.request
+
+          # The cache of a configuration and the job that stores it.
+          CONFIGS = {
+              'v2-cc-ci-linux-gcc-debug': 'Linux GCC Shared',
+              'v2-cc-ci-linux-coverage': 'Coverage (Linux GCC Debug)',
+              'v2-cc-ci-linux-no-assimp': 'Linux GCC no Assimp',
+              'v2-cc-ci-linux-asan': 'Linux ASan+UBSan',
+              'v2-cc-ci-linux-clang-debug': 'Linux Clang Debug',
+              'v2-cc-ci-windows-msvc-debug': 'Windows MSVC Debug',
+          }
+          LAST_JOB = 'CI summary'
+          MAIN = 'refs/heads/main'
+          POLL_SECONDS = 30
+          LIMIT_SECONDS = 170 * 60
+          FAILURES_IN_A_ROW = 10
+
+
+          def config_of(entry):
+              """The configuration of a cache entry of main, None for every other entry."""
+              match = re.fullmatch(r'(.+)-[0-9a-f]{40}', entry['key'])
+              return match[1] if match and match[1] in CONFIGS and entry['ref'] == MAIN else None
+
+
+          def created(entry):
+              seconds, _, fraction = entry['created_at'].rstrip('Z').partition('.')
+              return seconds, fraction.ljust(9, '0')
+
+
+          def replaced(entries, config, sha):
+              """The entries that the one stored by the commit `sha` replaces; None while that one is not in the list."""
+              mine = [entry for entry in entries if config_of(entry) == config]
+              new = [entry for entry in mine if entry['key'] == f'{config}-{sha}']
+              if not new:
+                  return None
+              first = min(map(created, new))
+              return [entry for entry in mine if entry not in new and created(entry) < first]
+
+
+          def over(jobs, config):
+              """Whether the run can no longer store the cache of `config`."""
+              done = {job['name'] for job in jobs if job['status'] == 'completed'}
+              return CONFIGS[config] in done or LAST_JOB in done
+
+
+          def warn(text):
+              print(f'::warning title=Old compiler caches::{text}', flush=True)
+
+
+          def poll(api, waiting, jobs, entries, sha, dry_run):
+              """Handles the configurations whose new entry is there, or will not come, and takes them out of `waiting`."""
+              for config in list(waiting):
+                  old = replaced(entries, config, sha)
+                  if old is None:
+                      if over(jobs, config):
+                          print(f'{config}: this run stored none, the previous one stays', flush=True)
+                          waiting.remove(config)
+                      continue
+                  for entry in old:
+                      what = f"{entry['key']} ({(entry.get('size_in_bytes') or 0) / 2**20:.0f} MB, {entry['created_at']})"
+                      if dry_run:
+                          print(f'would delete {what}', flush=True)
+                          continue
+                      try:
+                          api.delete(entry)
+                          print(f'deleted {what}', flush=True)
+                      except Exception as error:
+                          warn(f'could not delete {what}: {error!r}')
+                  if not old:
+                      print(f'{config}: nothing older', flush=True)
+                  waiting.remove(config)
+
+
+          def watch(api, sha, dry_run, clock=time.monotonic, sleep=time.sleep):
+              started = clock()
+              waiting = list(CONFIGS)
+              failures = 0
+              while waiting:
+                  if clock() - started > LIMIT_SECONDS:
+                      warn('stopped by the time limit, still waiting for ' + ', '.join(waiting))
+                      return
+                  try:
+                      # The jobs first: a cache is stored before its job ends, so an ended job without one in the list has none.
+                      jobs = api.jobs()
+                      poll(api, waiting, jobs, api.caches(), sha, dry_run)
+                      failures = 0
+                  except Exception as error:
+                      failures += 1
+                      if failures == FAILURES_IN_A_ROW:
+                          warn(f'the API does not answer as expected, nothing more is deleted: {error!r}')
+                          return
+                  if waiting:
+                      sleep(POLL_SECONDS)
+
+
+          class NoRedirects(urllib.request.HTTPRedirectHandler):
+              """urllib would send the token on to wherever a redirect points."""
+
+              def redirect_request(self, *_):
+                  return None
+
+
+          class Api:
+              def __init__(self, env):
+                  self.root = f"{env['GITHUB_API_URL']}/repos/{env['GITHUB_REPOSITORY']}"
+                  self.run = int(env['GITHUB_RUN_ID'])
+                  self.token = env['GH_TOKEN']
+                  self.http = urllib.request.build_opener(NoRedirects)
+
+              def _ask(self, path, method='GET'):
+                  request = urllib.request.Request(self.root + path, method=method, headers={
+                      'Authorization': f'Bearer {self.token}', 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'})
+                  with self.http.open(request, timeout=30) as answer:
+                      return answer.read()
+
+              def jobs(self):
+                  return json.loads(self._ask(f'/actions/runs/{self.run}/jobs?per_page=100'))['jobs']
+
+              def caches(self):
+                  query = urllib.parse.urlencode({'key': 'v2-cc-ci-', 'ref': MAIN, 'sort': 'created_at', 'direction': 'desc', 'per_page': 100})
+                  return json.loads(self._ask(f'/actions/caches?{query}'))['actions_caches']
+
+              def delete(self, entry):
+                  self._ask(f"/actions/caches/{int(entry['id'])}", 'DELETE')
+
+
+          def main(env):
+              if env['GITHUB_REF'] != MAIN or env['GITHUB_EVENT_NAME'] != 'push':
+                  warn('not a push to main, nothing is deleted')
+                  return
+              # A run of an old commit started again stores a cache newer than those of the commits after it.
+              if env['GITHUB_RUN_ATTEMPT'] != '1':
+                  print('not the first attempt of this run, nothing is deleted')
+                  return
+              watch(Api(env), env['GITHUB_SHA'], env['DRY_RUN'] != 'false')
+
+
+          if __name__ == '__main__':
+              main(os.environ)
 
   # The required check besides Plan (#830): a job skipped by `if` counts as passed for branch protection, so a failed
   # plan would otherwise leave nothing red. Skipped is accepted only where the plan decided to skip.

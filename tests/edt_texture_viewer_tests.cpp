@@ -6,6 +6,7 @@
 #include "edt_scene_document.h"
 #include "edt_texture_viewer_host.h"
 #include "edt_texture_viewer_panel.h"
+#include <snk/common/fs_paths.h>
 #include <snk/desc/desc_system.h>
 #include <snk/ecs/ecs_system.h>
 #include <snk/editor/edt_editor_context.h>
@@ -123,6 +124,24 @@ BOOST_AUTO_TEST_CASE(ThePlannedTexture_IsBesideThePicture_ANameOfItsStem_NamingT
 	BOOST_TEST(planned.fields.at("__parent").as_string() == "res://base_texture.desc");
 	BOOST_TEST(planned.fields.at("data").as_string() == "res://pictures/stone/rock.png");
 	BOOST_TEST(edt::picture_texture_of(res::tag{ "res://top.pct" }).folder.empty());
+}
+
+// #2023: read in the code page of the machine, the tag names no file: the picture was "not in the project's own layer".
+BOOST_AUTO_TEST_CASE(APictureWithACyrillicName_IsFoundInTheProject_AndItsTextureIsNamedAfterIt)
+{
+	const std::u8string name = u8"\u0418\u0433\u0440\u0430 \u0410";
+	const std::string text_name = fs_paths::utf8_of(fs::path(name));
+	dir.write(fs::path("res/pictures") / (name + u8".png"), "not decoded here");
+	const res::tag picture{ "res://pictures/" + text_name + ".png" };
+
+	const edt::picture_texture planned = edt::picture_texture_of(picture);
+	BOOST_TEST(planned.folder == "pictures");
+	BOOST_TEST(planned.name == text_name + ".txm.desc");
+
+	host->open_picture(picture);
+	edt::texture_viewer_panel* viewer = host->find(picture);
+	BOOST_REQUIRE(viewer != nullptr);
+	BOOST_TEST(viewer->refusal().empty(), viewer->refusal());
 }
 
 BOOST_AUTO_TEST_CASE(CreateTexture_WritesTheDescBesideThePicture_ThenOpensIt_AndIsNotOfferedTwice)

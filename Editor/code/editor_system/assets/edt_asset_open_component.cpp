@@ -8,9 +8,11 @@
 #include "edt_document_creator.h"
 #include "edt_editor_layer.h"
 #include "edt_level_controller.h"
+#include "edt_level_load_component.h"
 #include "edt_prefab_variant_creator.h"
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/editor/edt_editor_context.h>
@@ -40,6 +42,15 @@ namespace {
 }
 
 namespace {
+
+// Levels have no suffix of their own: the file says it.
+bool is_level_file(const res::resource_system& resources, const res::tag& tag)
+{
+	const auto raw = resources.fetch_data(tag);
+	if (!raw) return false;
+	raw->wait();
+	return raw->is_ready() && edt::is_level_text(raw->data);
+}
 
 // The panel's buttons ask for a reason or nothing: a save that failed halfway is a reason there, whatever it did before.
 std::optional<std::string> failure_of(const edt::save_outcome& done)
@@ -108,6 +119,7 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 	asset_hooks.open_desc = [this](const res::tag& tag) { m_open_refused = !m_data_documents->open(tag, m_open_quiet); };
 	asset_hooks.open_texture = [this](const res::tag& tag) { open_texture(tag); };
 	asset_hooks.open_picture = [this](const res::tag& tag) { m_texture_viewers->open_picture(tag); };
+	asset_hooks.open_sound = m_ports.open_sound_file;
 	for (auto& kind : register_builtin_asset_kinds(m_ports.context.asset_kinds(), std::move(asset_hooks))) out.push_back(std::move(kind));
 	register_nested_edit_commands(m_ports.context.actions().commands(),
 		nested_edit_ports{ .documents = m_ports.context.documents(),
@@ -141,7 +153,7 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 	});
 	m_ports.browser.set_document_creator(m_creator, [this](const res::tag& tag) { open(tag, false); });
 	m_ports.browser.set_on_file_double_clicked([this](const std::filesystem::path& res_rel) {
-		open(res::tag::make(res_rel.generic_string()), false);
+		open_from_browser(res::tag::make(fs_paths::generic_utf8_of(res_rel)));
 	});
 	// A material opens in the material window (#1196); this is the way to its generic data window.
 	m_ports.browser.set_open_as_data([this](const res::tag& tag) { return m_data_documents->has_own_window(tag); },
@@ -461,6 +473,16 @@ bool edt::asset_open_component::open(const res::tag& tag, bool quiet)
 	return m_data_documents->open(tag, quiet);
 }
 
+void edt::asset_open_component::open_from_browser(const res::tag& tag)
+{
+	const bool may_be_level = tag.relative().ends_with(".desc") && !m_ports.context.asset_kinds().kind_for_open(tag.relative());
+	if (may_be_level && m_ports.open_level && is_level_file(m_ports.resources, tag)) {
+		m_ports.open_level(tag);
+		return;
+	}
+	open(tag, false);
+}
+
 void edt::asset_open_component::open_texture(const res::tag& tag)
 {
 	// An engine or package texture is no data document of the project: it is shown, not refused with a message.
@@ -510,7 +532,7 @@ edt::desc_file_layout edt::asset_open_component::desc_layout() const
 void edt::asset_open_component::add_to_scene(const res::tag& tag)
 {
 	if (m_ports.refused_during_play("Stop Play to add an asset to the scene.")) return;
-	const std::string stem = std::filesystem::path(std::string(tag.relative())).stem().string();
+	const std::string stem = fs_paths::utf8_of(fs_paths::path_from_utf8(tag.relative()).stem());
 	start_pending(tag, m_ports.scene.make_unique_key(stem.empty() ? "Asset" : stem), "edt/drop_loading");
 }
 

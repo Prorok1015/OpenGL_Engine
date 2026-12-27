@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "edt_imported_clip.h"
 #include "test_scene_env.hpp"
 #include "test_manual_tasks.hpp"
 #include "edt_asset_database.h"
@@ -6,6 +7,12 @@
 #include "edt_async_import_task.h"
 #include "edt_model_import_meta.h"
 #include "edt_model_importer.h"
+#include <snk/scene/scn_transform_system.h>
+#include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/level/scn_prefab_spawn.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/ecs/ecs_system.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_job_service.h>
@@ -78,6 +85,9 @@ Kd 0.25 0.5 1
 Ns 32
 )";
 
+// The triangle of the importer's tests: a mesh and one clip, "Move".
+constexpr const char* k_animated_triangle = R"GLTF({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Parent","translation":[1,2,3],"rotation":[0,0.7071068,0,0.7071068],"scale":[2,2,2],"children":[1,2]},{"name":"Child","mesh":0,"translation":[0,5,0]},{"name":"Tilted","rotation":[0.23911761839433449,0.3696438106143861,-0.09904576054128762,0.8923991008325228]}],"meshes":[{"name":"TriMesh","primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2},"indices":3,"material":0}]}],"materials":[{"name":"Red","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}}],"animations":[{"name":"Move","samplers":[{"input":4,"output":5,"interpolation":"LINEAR"}],"channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]}],"buffers":[{"byteLength":136,"uri":"data:application/octet-stream;base64,AACAvwAAgL8AAAAAAACAPwAAgL8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAD8AAIA/AAABAAIAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAIEEAAAAAAAAAAA=="}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},{"buffer":0,"byteOffset":72,"byteLength":24},{"buffer":0,"byteOffset":96,"byteLength":6},{"buffer":0,"byteOffset":104,"byteLength":8},{"buffer":0,"byteOffset":112,"byteLength":24}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1,-1,0],"max":[1,1,0]},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},{"bufferView":3,"componentType":5123,"count":3,"type":"SCALAR"},{"bufferView":4,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[2]},{"bufferView":5,"componentType":5126,"count":2,"type":"VEC3"}]})GLTF";
+
 std::string text_of(const std::vector<std::byte>& bytes)
 {
 	return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
@@ -115,7 +125,8 @@ struct export_format_fixture : test_util::scene_env
 	}
 
 	// Imports the model and exports it into res://<folder>/; `written` gets the files the export wrote.
-	void import_and_export(std::vector<res::tag>& written)
+	// With `source_sha256` the export also records what it made in the prefab's `.resource`, as the editor's imports do.
+	void import_and_export(std::vector<res::tag>& written, const std::string& source_sha256 = {})
 	{
 		const edt::import_intermediate imported = import_model();
 		BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
@@ -123,6 +134,7 @@ struct export_format_fixture : test_util::scene_env
 		result.root_tag = imported.prefab_tag;
 		result.all_tags = imported.all_tags;
 		result.source_path = imported.source_path;
+		result.source_sha256 = source_sha256;
 
 		edt::asset_exporter exporter(*rs, descs.get());
 		const auto remap = exporter.build_remap(result, model.stem().string(), folder);
@@ -392,6 +404,150 @@ BOOST_AUTO_TEST_CASE(AResourceLeftWithoutItsFile_GivesItsIdToAReimport)
 }
 
 // An import made before references carried IDs: untouched it is no edit; migrated or edited, a person is asked.
+// A copy of an imported clip (#1995) is the person's own: no re-import writes it, also one whose clips are now named otherwise.
+BOOST_AUTO_TEST_CASE(AReimport_LeavesTheCopyOfAnImportedClipAsItIs)
+{
+	engine::render::register_render_descs(*descs);
+	const auto with_clip = [](std::string_view name) {
+		std::string text = k_animated_triangle;
+		const std::string_view named = R"("name":"Move")";
+		text.replace(text.find(named), named.size(), R"("name":")" + std::string(name) + '"');
+		return text;
+	};
+	model = dir / "walker.gltf";
+	std::ofstream(model, std::ios::binary) << with_clip("Move");
+	std::vector<res::tag> written;
+	const std::string source_sha256(64, 'a');
+	import_and_export(written, source_sha256);
+	const res::tag clip{ "res://" + folder + "/walker.Move.anim.desc" };
+	BOOST_REQUIRE(std::filesystem::exists(folder_on_disk() / "walker.Move.anim.desc"));
+	BOOST_REQUIRE(edt::imported_with(std::filesystem::path{ "res" }, clip).is_valid());
+
+	edt::desc_file_layout layout;
+	layout.top_layer = [] { return std::filesystem::path{ "res" }; };
+	layout.layers = [] { return std::vector<std::filesystem::path>{ "res" }; };
+	json::object content = json::parse(read(folder_on_disk() / "walker.Move.anim.desc")).as_object();
+	content["duration"] = 7.0;
+	const edt::clip_copy copy = edt::copy_imported_clip(*rs, *descs, layout, clip, content);
+	BOOST_REQUIRE_MESSAGE(copy.error.empty(), copy.error);
+	const std::filesystem::path copied = std::filesystem::path{ "res" } / std::string(copy.file.relative());
+	const std::string kept = read(copied);
+
+	const auto untouched = [&] {
+		BOOST_TEST(read(copied) == kept);
+		BOOST_TEST(!edt::imported_with(std::filesystem::path{ "res" }, copy.file).is_valid());
+		BOOST_TEST((std::ranges::find(written, copy.file) == written.end()));
+	};
+	written.clear();
+	import_and_export(written, source_sha256);
+	untouched();
+
+	// Another set of clips, one of them named as a copy might be.
+	std::ofstream(model, std::ios::binary) << with_clip("Move_copy");
+	written.clear();
+	import_and_export(written, source_sha256);
+	BOOST_TEST(std::filesystem::exists(folder_on_disk() / "walker.Move_copy.anim.desc"));
+	untouched();
+	engine::render::unregister_render_descs(*descs);
+}
+
+// #2107: the clip of a model whose root node is animated moves the model inside its instance, never the instance.
+BOOST_AUTO_TEST_CASE(AnInstanceOfAModelWithAnAnimatedRoot_KeepsItsPlacementWhileItPlays)
+{
+	engine::render::register_render_descs(*descs);
+	model = dir / "walker.gltf";
+	std::ofstream(model, std::ios::binary) << k_animated_triangle;
+	std::vector<res::tag> written;
+	import_and_export(written);
+	const res::tag prefab{ "res://" + folder + "/walker.prefab.desc" };
+	BOOST_REQUIRE(std::filesystem::exists(folder_on_disk() / "walker.prefab.desc"));
+
+	scn::component_catalog catalog;
+	scn::register_engine_components(catalog);
+	ecs::system_factory sf;
+	scn::init_transform_system(sf);
+	scn::init_timeline_system(sf);
+	scn::context_set level("level", nullptr);
+	const auto desc = load<scn::level_desc>(put("placed.desc", R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+		{"__type":"world_desc","__version":6,"name":"w",
+		"systems":["scn::timeline","scn::timeline_trs","scn::depth_system","scn::transform_system"]}]})"));
+	level.load_from_desc(*desc, sf, *assembler);
+	entt::registry& world = level.get("w").state();
+	scn::attach_timeline_services(world, { &catalog, rs.get(), descs.get(), nullptr });
+
+	eng::transform3d placed;
+	placed.set_pos({ 5.0f, 0.0f, 0.0f });
+	const entt::entity root = scn::spawn_prefab(world, prefab, placed);
+	BOOST_REQUIRE((root != entt::null));
+	for (int frame = 0; frame < 4; ++frame) {
+		pump();
+		level.update(std::chrono::duration<float>(0.25f));
+	}
+	BOOST_REQUIRE(world.all_of<scn::timeline_player>(root));
+	BOOST_REQUIRE(world.get<scn::timeline_player>(root).time > 0.0);
+
+	const glm::vec3 position{ world.get<scn::local_transform>(root).local[3] };
+	BOOST_TEST(position.x == 5.0f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(position.y == 0.0f, boost::test_tools::tolerance(1e-5f));
+	// The node below moves instead.
+	const std::vector<entt::entity>& below = world.get<scn::children_component>(root).children;
+	BOOST_REQUIRE(below.size() == 1u);
+	BOOST_TEST(glm::length(glm::vec3{ world.get<scn::local_transform>(below.front()).local[3] }) > 0.1f);
+	engine::render::unregister_render_descs(*descs);
+}
+
+// #2107: a model whose root becomes animated gets a node below the prefab's root; a re-import says so before it writes.
+BOOST_AUTO_TEST_CASE(AReimportThatMovesTheAnimatedRootBelow_SaysSo)
+{
+	engine::render::register_render_descs(*descs);
+	std::string still = k_animated_triangle;
+	const std::string_view root_channel = R"("target":{"node":0,)";
+	still.replace(still.find(root_channel), root_channel.size(), R"("target":{"node":2,)");
+	model = dir / "walker.gltf";
+	std::ofstream(model, std::ios::binary) << still;
+	std::vector<res::tag> written;
+	import_and_export(written);
+
+	edt::asset_exporter exporter(*rs, descs.get());
+	const auto note_of = [&](std::string_view text) {
+		std::ofstream(model, std::ios::binary) << text;
+		const edt::import_intermediate imported = import_model();
+		BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
+		edt::import_result result;
+		result.root_tag = imported.prefab_tag;
+		result.all_tags = imported.all_tags;
+		result.source_path = imported.source_path;
+		const auto remap = exporter.build_remap(result, "walker", folder);
+		return exporter.scan_reimport(remap, std::filesystem::path{ "res" }, folder, std::nullopt).note;
+	};
+	BOOST_TEST(note_of(still).empty());
+	BOOST_TEST(note_of(k_animated_triangle).find("puts the movement of the model's root in a node 'Parent'") != std::string::npos);
+
+	// And back: the model on disk has the node, the new one does not.
+	std::ofstream(model, std::ios::binary) << k_animated_triangle;
+	written.clear();
+	import_and_export(written);
+	BOOST_TEST(note_of(still).find("no longer puts") != std::string::npos);
+
+	// A tree deeper than Boost.JSON reads by default, as a skeleton is.
+	const auto with_bones = [](std::string_view text) {
+		json::object gltf = json::parse(text).as_object();
+		json::array& nodes = gltf.at("nodes").as_array();
+		std::size_t last = 1;
+		for (int bone = 0; bone < 24; ++bone) {
+			nodes[last].as_object()["children"] = json::array{ nodes.size() };
+			last = nodes.size();
+			nodes.push_back(json::object{ { "name", "Bone" + std::to_string(bone) } });
+		}
+		return json::serialize(gltf);
+	};
+	std::ofstream(model, std::ios::binary) << with_bones(still);
+	written.clear();
+	import_and_export(written);
+	BOOST_TEST(note_of(with_bones(k_animated_triangle)).find("puts the movement") != std::string::npos);
+	engine::render::unregister_render_descs(*descs);
+}
+
 BOOST_AUTO_TEST_CASE(AReimportOverAnImportWithPaths_AsksAboutWhatWasChangedSince)
 {
 	engine::render::register_render_descs(*descs);

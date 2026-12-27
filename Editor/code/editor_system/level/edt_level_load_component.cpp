@@ -6,6 +6,7 @@
 #include "edt_level_controller.h"
 #include "edt_scene_document.h"
 #include <snk/common/engine_assert.h>
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/editor/edt_editor_context.h>
@@ -31,6 +32,18 @@ namespace
 		const boost::json::value* type = parsed.as_object().if_contains("__type");
 		return type != nullptr && type->is_string() && std::string_view(type->as_string()) != scn::level_desc::__type;
 	}
+}
+
+bool edt::is_level_text(std::span<const std::byte> bytes)
+{
+	boost::json::error_code ec;
+	boost::json::parse_options options;
+	options.max_depth = 4096;
+	const boost::json::value parsed = boost::json::parse(
+		std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), ec, {}, options);
+	if (ec || !parsed.is_object()) return false;
+	const boost::json::value* type = parsed.as_object().if_contains("__type");
+	return type && type->is_string() && std::string_view(type->as_string()) == scn::level_desc::__type;
 }
 
 edt::desc_problem_publisher::locator edt::level_locator(const res::res_handle<scn::level_desc>& handle, const res::tag& copy,
@@ -98,7 +111,7 @@ bool edt::level_load_component::begin(const res::tag& original_tag, std::optiona
 	m_ports.stop_play();
 	m_ports.level_ctrl.unwatch_level();
 
-	std::string stem = original_tag.is_valid() ? std::filesystem::path(std::string(original_tag.relative())).stem().string() : std::string{};
+	std::string stem = original_tag.is_valid() ? fs_paths::utf8_of(fs_paths::path_from_utf8(original_tag.relative()).stem()) : std::string{};
 	if (stem.empty()) stem = "untitled";
 	// A load that was never finished (begin called again): its copy goes.
 	if (m_loading) abandon();

@@ -338,5 +338,7 @@ void edt::end_timeline_previews(entt::registry& reg)
 			put_own_clip_back(reg, entity, player);
 			player.runtime.reset();
 		});
+		// Before anything is assembled over the node: a player added by the edit is a fresh one.
+		drop_temporary_player(reg, entity);
 	}
 }

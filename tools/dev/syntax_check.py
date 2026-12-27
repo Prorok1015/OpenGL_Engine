@@ -12,6 +12,9 @@ Run through tools/dev/syntax_check.sh (it installs Boost headers and submodules 
 
 The table is taken from a Linux GCC configuration with SNK_WITH_ASSIMP=OFF and SNK_WITH_FREETYPE=ON: files that need assimp are not in it,
 the font rasterizer library (FreeType) is.
+--tsan compiles the .cpp files with the flags of the preset ci-linux-tsan instead: warnings of the optimizer
+(-Wmaybe-uninitialized...) come only then, and only the nightly build has those flags. Needs g++-15, the compiler of CI.
+
 Regenerate the table (after a CMake target changes its include dirs or defines):
   cmake -S . -B <dir outside the repo> -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
         -DCMAKE_BUILD_TYPE=Debug -DSNK_WITH_ASSIMP=OFF -DSNK_PCH=OFF && tools/dev/syntax_check.py --regen <dir>/compile_commands.json
@@ -20,6 +23,7 @@ import argparse
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -28,6 +32,9 @@ ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "syntax_check_targets.json")
 ROOT_TOKEN = "@ROOT@"
 WARNINGS = ["-Wall", "-Wextra", "-Wpedantic", "-Wno-unused-parameter", "-Werror"]
+SYNTAX_MODE = ["-fsyntax-only"]
+TSAN_MODE = ["-O1", "-fsanitize=thread", "-g", "-c", "-o", os.devnull]
+TSAN_COMPILER = "g++-15"
 SOURCE_SUFFIXES = (".cpp",)
 HEADER_SUFFIXES = (".h", ".hpp", ".inl")
 
@@ -135,8 +142,8 @@ def profile_of_header(table, rel):
 	return best
 
 
-def command_for(profile, boost_dir, build_root):
-	flags = ["-std=c++20", "-fsyntax-only", "-fno-diagnostics-color", *WARNINGS]
+def command_for(profile, boost_dir, build_root, mode):
+	flags = ["-std=c++20", *mode, "-fno-diagnostics-color", *WARNINGS]
 	flags += [f"-I{os.path.join(ROOT, p)}" for p in profile["I"]]
 	for p in profile["S"]:
 		flags += ["-isystem", os.path.join(ROOT, p)]
@@ -169,11 +176,18 @@ def main():
 	parser.add_argument("files", nargs="*")
 	parser.add_argument("--regen", metavar="COMPILE_COMMANDS_JSON")
 	parser.add_argument("--boost-dir", default=os.environ.get("SNK_BOOST_HEADERS", ""))
+	parser.add_argument("--tsan", action="store_true", help="compile as the nightly TSan build does (.cpp only)")
 	parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
 	args = parser.parse_args()
 	if args.regen:
 		regen(args.regen)
 		return 0
+
+	compiler = os.environ.get("CXX", TSAN_COMPILER if args.tsan else "g++")
+	if not shutil.which(compiler):
+		hint = " (add-apt-repository -y ppa:ubuntu-toolchain-r/test && apt-get install -y g++-15)" if compiler == TSAN_COMPILER else ""
+		print(f"syntax_check: {compiler} is not installed{hint}", file=sys.stderr)
+		return 2
 
 	with open(TABLE) as f:
 		table = json.load(f)
@@ -184,6 +198,8 @@ def main():
 		if not os.path.isfile(os.path.join(ROOT, rel)):
 			continue
 		is_header = rel.endswith(HEADER_SUFFIXES)
+		if is_header and args.tsan:
+			continue
 		if not is_header and not rel.endswith(SOURCE_SUFFIXES):
 			continue
 		name = profile_of_header(table, rel) if is_header else profile_of_source(table, rel)
@@ -197,10 +213,10 @@ def main():
 		print("syntax_check: nothing to check")
 		return 0
 
-	compiler = os.environ.get("CXX", "g++")
+	mode = TSAN_MODE if args.tsan else SYNTAX_MODE
 	build_root = os.path.join(ROOT, "build", "syntax-check")
 	with ThreadPoolExecutor(args.jobs) as pool:
-		futures = [pool.submit(check_one, compiler, command_for(table["profiles"][name], args.boost_dir, build_root), rel, is_header)
+		futures = [pool.submit(check_one, compiler, command_for(table["profiles"][name], args.boost_dir, build_root, mode), rel, is_header)
 			for rel, name, is_header in jobs]
 		failed = 0
 		for future in futures:

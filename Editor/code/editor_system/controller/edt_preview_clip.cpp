@@ -1,6 +1,7 @@
 #include "edt_preview_clip.h"
 #include <snk/scene/scn_timeline_player.h>
 #include <entt/entt.hpp>
+#include <cmath>
 #include <unordered_map>
 
 namespace
@@ -41,4 +42,21 @@ void edt::put_own_clip_back(entt::registry& reg, entt::entity entity, scn::timel
 	if (!clips) return;
 	player.clip = own_clip_of(reg, entity, player);
 	clips->by_entity.erase(entity);
+}
+
+void edt::drop_temporary_player(entt::registry& reg, entt::entity entity)
+{
+	if (!reg.all_of<preview_temporary_player>(entity)) return;
+	reg.remove<preview_temporary_player>(entity);
+	const auto* player = reg.try_get<scn::timeline_player>(entity);
+	// One with a clip of its own is not the preview's any more: a component of the level took its place.
+	if (player && (!player->clip.is_valid() || player->clip.view().starts_with("memory://editor/timeline/"))) {
+		reg.remove<scn::timeline_player>(entity);
+	}
+}
+
+double edt::held_time(scn::timeline_wrap wrap, float duration, double at)
+{
+	if (at < duration) return at;
+	return wrap == scn::timeline_wrap::loop ? std::nextafter(static_cast<double>(duration), 0.0) : duration;
 }

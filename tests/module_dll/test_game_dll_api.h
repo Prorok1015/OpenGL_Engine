@@ -44,6 +44,8 @@ namespace dll_game {
 	struct dll_timeline_request {
 		std::string clip;
 		bool started = false;
+		// Played once whatever the clip's file says, with a blend (#1475).
+		bool once = false;
 	};
 	// Before the players: the module tweens the position of each request's entity to (to, 0, 0) in 0.4 s with scn::tween
 	// (#1472 PR 3b).

@@ -2,6 +2,7 @@
 // only header-only declarations here (scn_timeline_limits.h, the JSON writer), never an include of engine-only code.
 #include <snk/scene/scn_clip_timeline.h>
 #include <snk/desc/desc_pretty_json.h>
+#include <snk/resource/res_path_sanitize.h>
 #include <snk/scene/scn_timeline_limits.h>
 #include <algorithm>
 #include <cmath>
@@ -128,6 +129,42 @@ namespace
 		json::array values_json(values.begin(), values.end());
 		return json::object{ { "target", std::move(target_ids) }, { "component", "transform" }, { "path", kind.path },
 			{ "type", kind.type }, { "times", std::move(times_json) }, { "values", std::move(values_json) }, { "interp", kind.interp } };
+	}
+}
+
+std::string scn::clip_timeline_stem(std::string_view owner_file, std::string_view clip_name)
+{
+	for (const std::string_view own : { std::string_view{ ".prefab.desc" }, std::string_view{ ".desc" } }) {
+		if (owner_file.size() > own.size() && owner_file.ends_with(own)) {
+			owner_file.remove_suffix(own.size());
+			break;
+		}
+	}
+	constexpr std::string_view suffix = ".anim.desc";
+	// "_" and a number of up to 4 digits after the clip's name.
+	constexpr std::size_t numbering = 5;
+	const std::size_t used = owner_file.size() + 1 + suffix.size() + numbering;
+	if (used >= res::max_sanitized_part_length) return {};
+	std::string clip;
+	for (const char c : clip_name) {
+		if (clip.size() == res::max_sanitized_part_length - used) break;
+		const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+		clip += plain ? c : '_';
+	}
+	return std::format("{}.{}", owner_file, clip.empty() ? std::string_view{ "clip" } : std::string_view{ clip });
+}
+
+void scn::migrate_animation_collection_v1(json::object& collection)
+{
+	json::value* clips = collection.if_contains("clips");
+	if (!clips || !clips->is_array()) return;
+	for (json::value& clip : clips->as_array()) {
+		const json::object* old = clip.if_object();
+		if (old && (old->contains("timeline") || old->contains("inline"))) continue;
+		const json::value* name = old ? old->if_contains("name") : nullptr;
+		json::object entry{ { "name", name && name->is_string() ? *name : json::value("") } };
+		entry["inline"] = std::move(clip);
+		clip = std::move(entry);
 	}
 }
 

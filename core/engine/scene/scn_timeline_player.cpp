@@ -1,5 +1,8 @@
 #include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_animation.h>
+#include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/common/ds/ds_task_system.hpp>
+#include <snk/common/deprecated_use.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/ecs/ecs_bus.hpp>
@@ -56,6 +59,8 @@ struct scn::timeline_player_runtime
 		double time = 0.0;
 		// When it started, against the clip's start (`clip_started`): the later one writes later.
 		std::uint64_t started = 0;
+		// The start value is the material's, which was still loading: taken once it is there.
+		bool start_waits = false;
 		// It wrote its last value: it goes on the next frame, once the transform phase built that pose.
 		bool done = false;
 		// What its binding warns about (fingerprint_of; 0: nothing), shown in Problems while it lives (#1537).
@@ -96,6 +101,8 @@ struct scn::timeline_player_runtime
 		std::uint64_t started = 0;
 		// seek_timeline called meanwhile: the new clip starts there.
 		std::optional<double> seek{};
+		// The player's wrap from the frame the clip is handed over (none: it stays).
+		std::optional<scn::timeline_player_wrap> wrap{};
 	};
 
 	// A blend whose clip did not load: the transition was given up (the Problems source "anim").
@@ -110,8 +117,8 @@ struct scn::timeline_player_runtime
 	// transition and a blend still loading go on.
 	bool ended = false;
 	std::optional<transition_problem> transition_error{};
-	// The transition the clip that plays is in, with the clip it leaves (none: it interrupted another transition and
-	// blends from the values that one left).
+	// The transition the clip that plays is in, with the clip it leaves (none: it interrupted another transition or came
+	// after a clip that had ended, and blends from the values the fields held).
 	bool blending = false;
 	std::optional<outgoing_clip> outgoing{};
 	// The length of the transition and how much of it has gone (seconds of the world's or the unscaled clock).
@@ -435,9 +442,9 @@ namespace
 		return weight;
 	}
 
-	// The clip a blend asked for is loaded: it becomes the clip that plays, the one that played is left (or, when it was in
-	// a transition itself, both clips of that one are let go after the new clip's first frame, which blends from the values
-	// they left).
+	// The clip a blend asked for is loaded: it becomes the clip that plays, the one that played is left. A clip that had
+	// ended, or was in a transition itself (then both clips of that one), is let go after the new clip's first frame, which
+	// blends from the values the fields hold: a game may have moved them since the end.
 	void start_transition(scn::timeline_player& player, scn::timeline_player_runtime& runtime)
 	{
 		scn::timeline_player_runtime::pending_clip next = std::move(*runtime.pending);
@@ -445,7 +452,7 @@ namespace
 		scn::timeline_player_runtime::outgoing_clip current{ player.clip, runtime.handle, runtime.bound, player.time, player.speed, runtime.previewing,
 			player.wrap };
 		std::shared_ptr<const scn::bound_timeline> against;
-		if (runtime.blending) {
+		if (runtime.blending || runtime.ended) {
 			if (runtime.outgoing) {
 				runtime.retiring.push_back(std::move(*runtime.outgoing));
 				runtime.outgoing.reset();
@@ -459,6 +466,9 @@ namespace
 		player.clip = next.clip;
 		player.speed = next.speed;
 		player.time = next.seek.value_or(0.0);
+		if (next.wrap) {
+			player.wrap = *next.wrap;
+		}
 		player.playing = true;
 		runtime.ended = false;
 		runtime.loaded_clip = next.clip;
@@ -760,6 +770,17 @@ namespace
 		return ctx;
 	}
 
+	void take_start(scn::timeline_player_runtime::tween_state& tween, const scn::timeline_bind_context& ctx)
+	{
+		scn::timeline_track& track = tween.timeline->tracks.front();
+		std::array<float, 4> now{};
+		const std::size_t stride = scn::stride_of(track.type);
+		if (scn::read_track(*tween.bound, ctx, 0, std::span<float>(now.data(), stride)) && !scn::detail::start_waits_for_material(*tween.bound, ctx, 0)) {
+			std::copy_n(now.begin(), stride, track.values.begin());
+			tween.start_waits = false;
+		}
+	}
+
 	// The tweens of a player that started before its clip (`before_clip`) or after it. Play only: in Edit they hold.
 	void run_tweens(entt::registry& reg, const timeline_world& world, entt::entity entity, scn::timeline_player& player,
 		const scn::timeline_frame& frame, bool before_clip)
@@ -781,7 +802,14 @@ namespace
 			}
 			const double duration = tween.timeline->tracks.front().times.back();
 			tween.time = std::min(tween.time + static_cast<double>(dt), duration);
-			scn::apply_timeline(*tween.bound, tween_context(reg, world, entity, tween.timeline), static_cast<float>(tween.time));
+			const scn::timeline_bind_context ctx = tween_context(reg, world, entity, tween.timeline);
+			if (tween.start_waits) {
+				take_start(tween, ctx);
+			}
+			// Its last value needs no start.
+			if (!tween.start_waits || tween.time >= duration) {
+				scn::apply_timeline(*tween.bound, ctx, static_cast<float>(tween.time));
+			}
 			// A material track warns or stops warning as the object's material changes (check_material).
 			const std::size_t fingerprint = fingerprint_of(scn::bind_errors(*tween.bound));
 			if (fingerprint != tween.errors_fingerprint) {
@@ -793,9 +821,10 @@ namespace
 		}
 	}
 
+	SNK_DEPRECATED_USE_BEGIN
 	void timeline_system(entt::registry& reg, const scn::delta_time& dt, const scn::unscaled_delta_time& unscaled,
 		const scn::world_run_mode& mode, ecs::event_writer<scn::timeline_event>& events,
-		ecs::event_writer<scn::timeline_finished>& finished)
+		ecs::event_writer<scn::timeline_finished>& finished, ecs::event_writer<scn::animation_finished>& animations)
 	{
 		scn::timeline_frame frame;
 		frame.dt = dt.dt;
@@ -810,12 +839,25 @@ namespace
 				events.emit(std::move(event));
 			}
 		}
+		if (animations.bound()) {
+			for (const auto& event : out.finished) {
+				const auto* model = reg.try_get<scn::animation_collection_component>(event.entity);
+				if (!model) {
+					continue;
+				}
+				const auto clip = std::ranges::find_if(model->clips, [&](const scn::animation_clip_ref& one) { return one.timeline.get_tag() == event.clip; });
+				if (clip != model->clips.end()) {
+					animations.emit({ event.entity, clip->name });
+				}
+			}
+		}
 		if (finished.bound()) {
 			for (auto& event : out.finished) {
 				finished.emit(std::move(event));
 			}
 		}
 	}
+	SNK_DEPRECATED_USE_END
 
 	void timeline_trs_system(entt::registry& reg, ecs::event<scn::transform_updated>& updated)
 	{
@@ -917,34 +959,66 @@ bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag
 	return true;
 }
 
+namespace
+{
+	// A transition into `clip` is asked for; false: no bound clip plays or holds its end, so there is nothing to blend from.
+	bool ask_transition(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend, std::optional<scn::timeline_player_wrap> wrap)
+	{
+		auto* player = reg.valid(entity) ? reg.try_get<scn::timeline_player>(entity) : nullptr;
+		scn::timeline_player_runtime* runtime = player ? player->runtime.get() : nullptr;
+		if (!runtime || !(blend > 0.0f) || !std::isfinite(blend) || !std::isfinite(speed) || !clip.is_valid()) {
+			return false;
+		}
+		// The same blend asked again while its clip loads (a game may call it every frame).
+		if (runtime->pending && runtime->pending->clip == clip) {
+			runtime->pending->speed = speed;
+			runtime->pending->blend = blend;
+			if (wrap) {
+				runtime->pending->wrap = wrap;
+			}
+			return true;
+		}
+		// Only a clip bound under its own name is left: a play of another clip this frame has not been.
+		if (!(player->playing || runtime->ended) || player->clip == clip || !runtime->bound || !(runtime->loaded_clip == player->clip)) {
+			return false;
+		}
+		if (runtime->transition_error) {
+			runtime->transition_error.reset();
+			problems_changed(*runtime);
+		}
+		scn::timeline_player_runtime::pending_clip next;
+		next.clip = clip;
+		next.speed = speed;
+		next.blend = blend;
+		next.wrap = wrap;
+		next.started = ++runtime->starts;
+		runtime->pending = std::move(next);
+		return true;
+	}
+}
+
 bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend)
 {
 	ASSERT_MSG(main_thread(), "play_timeline: main thread only");
-	auto* player = reg.valid(entity) ? reg.try_get<timeline_player>(entity) : nullptr;
-	timeline_player_runtime* runtime = player ? player->runtime.get() : nullptr;
-	const bool valid = blend > 0.0f && std::isfinite(blend) && std::isfinite(speed) && clip.is_valid();
-	// The same blend asked again while its clip loads (a game may call it every frame).
-	if (valid && runtime && runtime->pending && runtime->pending->clip == clip) {
-		runtime->pending->speed = speed;
-		runtime->pending->blend = blend;
+	return ask_transition(reg, entity, clip, speed, blend, {}) || play_timeline(reg, entity, clip, speed);
+}
+
+bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend, timeline_player_wrap wrap)
+{
+	ASSERT_MSG(main_thread(), "play_timeline: main thread only");
+	if (ask_transition(reg, entity, clip, speed, blend, wrap)) {
 		return true;
 	}
-	// Only a clip that plays and was bound under its own name is left: a play of another clip this frame has not been.
-	const bool hand_over = valid && player && player->playing && !(player->clip == clip) && runtime && runtime->bound
-		&& runtime->loaded_clip == player->clip;
-	if (!hand_over) {
-		return play_timeline(reg, entity, clip, speed);
+	if (!play_timeline(reg, entity, clip, speed)) {
+		return false;
 	}
-	if (runtime->transition_error) {
-		runtime->transition_error.reset();
-		problems_changed(*runtime);
+	timeline_player& player = reg.get<timeline_player>(entity);
+	const std::shared_ptr<timeline_desc> timeline = player.runtime && player.runtime->loaded_clip == clip ? player.runtime->handle.get() : nullptr;
+	if (timeline && wrap_of(wrap, timeline->wrap) == timeline_wrap::once) {
+		// The time played counts every round: as it is, the last round of a loop would be over at once.
+		player.time = timeline_local_time(wrap_of(player.wrap, timeline->wrap), timeline->duration, player.time);
 	}
-	timeline_player_runtime::pending_clip next;
-	next.clip = clip;
-	next.speed = speed;
-	next.blend = blend;
-	next.started = ++runtime->starts;
-	runtime->pending = std::move(next);
+	player.wrap = wrap;
 	return true;
 }
 
@@ -961,6 +1035,7 @@ bool scn::stop_timeline(entt::registry& reg, entt::entity entity)
 		timeline_player_runtime& runtime = *player->runtime;
 		runtime.scrub = false;
 		runtime.scrubbed = false;
+		runtime.ended = false;
 		runtime.pending.reset();
 		// The clip a transition leaves goes now; the new clip stops where it is.
 		if (const auto* world = reg.ctx().find<timeline_world>(); world && runtime.blending) {
@@ -1208,6 +1283,8 @@ scn::tween_id scn::tween(entt::registry& reg, entt::entity entity, std::string_v
 	if (!read_track(*bound, ctx, 0, std::span<float>(now.data(), stride))) {
 		return refuse(error, std::format("the entity has no '{}' to tween", component));
 	}
+	// The one clip that changes while it is bound: no other binding has it, and with too few values for its times it was
+	// bound outside the one-pass runs, so its size is checked on every write.
 	std::vector<float>& values = timeline->tracks.front().values;
 	if (duration > 0.0f) {
 		std::vector<float> start;
@@ -1240,6 +1317,7 @@ scn::tween_id scn::tween(entt::registry& reg, entt::entity entity, std::string_v
 	state.bound = std::move(bound);
 	state.started = ++runtime.starts;
 	state.errors_fingerprint = warnings;
+	state.start_waits = !from && duration > 0.0f && detail::start_waits_for_material(*state.bound, tween_context(reg, *world, entity, state.timeline), 0);
 	runtime.tweens.push_back(std::move(state));
 	if (problems_moved) {
 		problems_changed(runtime);

@@ -7,6 +7,7 @@
 #include <snk/platform/plt_random_access_file.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_localization.h>
+#include <snk/scene/scn_particles.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_world_context.h>
@@ -83,6 +84,11 @@ namespace
 			entry.write(*entry.schema, reg, entt::null, value);
 			parts[entry.name].add(json::serialize(value));
 		});
+		// The particles themselves are not saved: their count tells a replay that went another way.
+		for (const auto [entity, runtime] : reg.view<const scn::particle_runtime>().each()) {
+			parts["particles"].add(std::to_string(entt::to_integral(entity)));
+			parts["particles"].add(std::to_string(runtime.emitter.living().size()));
+		}
 		parts["time"].add(json::serialize(json::array{ reg.ctx().get<scn::world_time>().seconds, world.stepper().accumulator() }));
 		if (const auto* random = reg.ctx().find<ecs::rng>()) {
 			const auto at = random->save();

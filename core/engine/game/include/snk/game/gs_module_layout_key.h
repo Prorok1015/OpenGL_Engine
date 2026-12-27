@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <initializer_list>
 #include <type_traits>
 #include <boost/json/value.hpp>
 #include <boost/version.hpp>
@@ -13,6 +14,7 @@
 #include <snk/command/cmd_types.h>
 #include <snk/common/ds/ds_store.hpp>
 #include <snk/common/ds/ds_task_system.hpp>
+#include <snk/common/deprecated_use.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/desc/desc_dynamic.h>
 #include <snk/desc/desc_schema.h>
@@ -78,9 +80,7 @@
 #include <snk/scene/scn_anchor_desc.h>
 #include <snk/scene/scn_animated_node_desc.h>
 #include <snk/scene/scn_animation.h>
-#include <snk/scene/scn_animation_clip_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
-#include <snk/scene/scn_animation_controller_desc.h>
 #include <snk/scene/scn_blackboard_catalog.h>
 #include <snk/scene/scn_bone_desc.h>
 #include <snk/scene/scn_camera_desc.h>
@@ -110,6 +110,7 @@
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
+#include <snk/scene/scn_particles.h>
 #include <snk/scene/scn_text_key.h>
 #include <snk/scene/scn_localization.h>
 #include <snk/scene/scn_strings_desc.h>
@@ -154,6 +155,7 @@ namespace gs
 
 		// The one list of the key, in order. A scn::type_list mixes in as its types written out (layout_part), so naming
 		// the list leaves the key as it was.
+		SNK_DEPRECATED_USE_BEGIN
 		using module_layout_types = scn::type_list<
 			// register_system builds the parts of an entry in module code: the desc, the access list and the instance its
 			// factory makes. The entry and the registry's map node are the engine's (system_registry::add, #785).
@@ -252,8 +254,8 @@ namespace gs
 			scn::mesh_node_desc, scn::camera_desc, scn::camera_viewport, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc, scn::camera_pipeline_desc,
 			scn::camera_refresh, scn::ortho_rect, scn::world_display_desc, scn::display_output, scn::display_anchors, scn::display_camera_path,
 			scn::display_input_desc, scn::display_input_mode, scn::display_fit_desc, scn::display_fit_mode,
-			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
-			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
+			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc,
+			scn::animation_collection_desc, scn::animation_collection_desc::entry, scn::animation_clip_ref, scn::animated_node_desc, scn::scene_anchor_desc,
 			scn::timeline_desc, scn::timeline_player_desc, desc::dynamic_desc, gui::theme_desc,
 			// #1630: the desc of an embedded world; context_set::embedded_world_problems hands out its rows by reference.
 			scn::embedded_world_desc, scn::embedded_world_problem, scn::world_time_scale,
@@ -271,17 +273,20 @@ namespace gs
 			scn::text_effects_desc,
 			// aud::play takes the parameters by reference and returns the id by value (#1972).
 			aud::audio_source_desc, aud::play_params, aud::voice_id,
+			// #2040: the emitter desc and its shape (the components come with engine_component_types).
+			scn::particle_emitter_desc, scn::particles::emitter_shape,
+			// What scn::params_of returns by value and what a module reads of a world's live particles.
+			scn::particles::emitter_params, scn::particles::look, scn::particles::burst_on_death, scn::particles::particle,
 			// #1964: the text key and string table descs, and the elements of their lists and of scn::text_key's arguments.
 			scn::text_key_desc, loc::argument, loc::string_table_desc, loc::string_entry, loc::localization_desc,
 			loc::localization_language,
 			// #1965: the event a module reads.
 			loc::strings_changed,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
-			// clip channels (animation_node and its keys; scale_key is pos_key's type), the input action entries, a world's
-			// input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:
+			// the input action entries, a world's input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:
 			// res::tag, res_handle<int> (every res_handle member), driver::texture_header, prefab_node and its parts,
 			// override_record, inp::gamepad_config, desc::dyn_blob, desc::schema_binding, glm::mat4, boost::json::value.
-			scn::animation_node, scn::animation_pos_key, scn::animation_rotate_key, scn::input_action_list,
+			scn::input_action_list,
 			scn::input_action_entry, scn::input_binding_entry, scn::input_gamepad_settings, scn::input_stack_desc,
 			// A material's sampler list and their uv rects (the types of their json_codecs); a timeline's tracks, events and the parts of their codecs.
 			rnd::material_texture_list, rnd::material_uv_rect_list, scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
@@ -294,10 +299,10 @@ namespace gs
 			scn::timeline_frame_output, scn::timeline_player_problem,
 			// A tween's value, id and ease are passed by value to and from scn::tween (#1472 PR 3b).
 			scn::tween_value, scn::tween_id, scn::tween_ease,
-			// material_param_of returns it by value; a draw's own material parameters and the ObjectData block they reach
+			// object_param_place_of returns it by value; a draw's own material parameters and the ObjectData block they reach
 			// the shaders in (#1473). A module's render pass walks a packet's draws by value: the packet, its draws and the
 			// element types of its lists are frozen by size. render_system::material_params hands out its state by reference.
-			scn::material_param_slot, rnd::object_params, rnd::object_data, rnd::material_params_state,
+			rnd::object_param_place, rnd::object_params, rnd::object_data, rnd::material_params_state,
 			rnd::render_packet_t, rnd::draw_call_t, rnd::camera_render_data_t, rnd::scene_lights_t,
 			rnd::scene_lights_t::directional_light_t, rnd::skybox_draw_t, rnd::debug_draw_data_t, rnd::debug_line_t, rnd::debug_glyph_t,
 			rnd::bone_palette_t,
@@ -331,14 +336,25 @@ namespace gs
 			// The third-party types every module holds or passes: the registry of a world, a JSON value, a transform.
 			entt::registry, boost::json::value, glm::mat4,
 			interface_abi_revisions, third_party_versions>;
+		SNK_DEPRECATED_USE_END
 
 		template<class T, class List>
 		struct list_contains : std::false_type
 		{
 		};
 
+		// Over an array, not a fold: a fold of this many types is past the nesting limit of older clang (#2037).
 		template<class T, class... Types>
-		struct list_contains<T, scn::type_list<Types...>> : std::bool_constant<(std::is_same_v<T, Types> || ...)>
+		consteval bool is_one_of()
+		{
+			for (const bool matches : { std::is_same_v<T, Types>... }) {
+				if (matches) return true;
+			}
+			return false;
+		}
+
+		template<class T, class... Types>
+		struct list_contains<T, scn::type_list<Types...>> : std::bool_constant<is_one_of<T, Types...>()>
 		{
 		};
 

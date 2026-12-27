@@ -2,12 +2,15 @@
 #include "null_engine_fixture.hpp"
 #include "geom/rnd_geom_manager.h"
 #include <snk/render/geom/rnd_geometry_desc.h>
+#include <snk/render/geom/rnd_geometry_files.h>
+#include <snk/resource/res_desc_binary.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -298,6 +301,93 @@ BOOST_AUTO_TEST_CASE(AGeometryAModuleRewrites_IsDrawnAnew)
 		BOOST_TEST(geometry.draw_fits(tag, 6, 0, 0));
 	}
 	storage.require<scn::context_manager>().destroy_layer(module);
+}
+
+// #1778: a geometry that does not load is asked for on every draw: it is read once and said once until something changes.
+BOOST_AUTO_TEST_CASE(AGeometryThatDoesNotLoad_IsReadAndSaidOnce_AndDrawnOnceItIsMended)
+{
+	for (const bool missing : { true, false }) {
+		BOOST_TEST_CONTEXT((missing ? "missing" : "broken")) {
+			const std::string name = missing ? "missing_file.geom.desc" : "broken_file.geom.desc";
+			const res::tag tag{ "memory://geom_reload/" + name };
+			if (!missing) write(tag, "not a desc");
+			rnd::geom_manager geometry(gpu(), root());
+			std::mutex said_mutex;
+			std::size_t said = 0;
+			const auto sink = engine::add_log_sink([&](std::string_view category, engine::log_level, std::string_view message) {
+				if (category != "render/geometry" || message.find(name) == std::string_view::npos) return;
+				std::lock_guard lock(said_mutex);
+				++said;
+			});
+			for (int i = 0; i < 200; ++i) {
+				BOOST_REQUIRE(frame(geometry, tag) == nullptr);
+			}
+			BOOST_TEST(reads(tag) == 1u);
+			{
+				std::lock_guard lock(said_mutex);
+				BOOST_TEST(said == 1u);
+			}
+
+			change(tag, triangles_text(1));
+			BOOST_TEST(build(geometry, tag) != nullptr);
+			BOOST_TEST(reads(tag) == 2u);
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AGeometryWhoseBinaryFileIsMissing_IsDrawnOnceThatFileIsThere)
+{
+	const res::tag tag{ "memory://geom_reload/halved.geom.desc" };
+	rnd::geometry_desc whole;
+	whole.layout = rnd::driver::BufferLayout{ { rnd::driver::SHADER_DATA_TYPE::VEC3_F, "position" } };
+	whole.vertices.resize(3 * 3 * sizeof(float));
+	whole.indices = { 0u, 1u, 2u };
+	const rnd::geometry_files files = rnd::encode_geometry_files(tag, whole);
+	BOOST_REQUIRE(files);
+	BOOST_REQUIRE(root().store(tag, files.desc));
+	rnd::geom_manager geometry(gpu(), root());
+	for (int i = 0; i < 20; ++i) {
+		BOOST_REQUIRE(frame(geometry, tag) == nullptr);
+	}
+	BOOST_TEST(reads(tag) == 1u);
+
+	const std::optional<res::tag> binary = res::desc_binary::binary_tag(tag);
+	BOOST_REQUIRE(binary);
+	BOOST_REQUIRE(root().store(*binary, files.binary));
+	root().signal_changed(*binary);
+	BOOST_TEST(build(geometry, tag) != nullptr);
+}
+
+// What code writes into memory:// is not signalled unless the code does it: the file is looked for now and then.
+BOOST_AUTO_TEST_CASE(AMissingGeometryThatAppearsWithoutASignal_IsDrawnSoon)
+{
+	const res::tag tag{ "memory://geom_reload/silent.geom.desc" };
+	// As a mesh's entity holds it.
+	const auto held = root().require<rnd::geometry_desc>(tag);
+	rnd::geom_manager geometry(gpu(), root());
+	for (int i = 0; i < 10; ++i) {
+		BOOST_REQUIRE(frame(geometry, tag) == nullptr);
+	}
+	write(tag, triangles_text(1));
+	rnd::driver::vertex_array_interface* built = nullptr;
+	for (int i = 0; i < 200 && !built; ++i) built = frame(geometry, tag);
+	BOOST_TEST(built != nullptr);
+	BOOST_TEST(reads(tag) == 2u);
+}
+
+BOOST_AUTO_TEST_CASE(AGeometryThatDidNotLoadAndIsNotDrawnAnyMore_IsLetGo)
+{
+	const res::tag tag{ "memory://geom_reload/forgotten.geom.desc" };
+	const std::size_t watched = root().watched_tag_count();
+	rnd::geom_manager geometry(gpu(), root());
+	for (int i = 0; i < 10; ++i) {
+		BOOST_REQUIRE(frame(geometry, tag) == nullptr);
+	}
+	BOOST_TEST(root().watched_tag_count() == watched + 1u);
+	for (std::uint64_t i = 0; i <= rnd::k_unused_frames_kept; ++i) {
+		geometry.begin_frame();
+	}
+	BOOST_TEST(root().watched_tag_count() == watched);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

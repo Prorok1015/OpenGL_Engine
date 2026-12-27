@@ -11,6 +11,7 @@
 #include "edt_git_panel.h"
 #include "edt_game_settings_panel.h"
 #include "edt_input_actions_panel.h"
+#include "edt_project_settings_panel.h"
 #include "edt_input_target.h"
 #include "edt_inspector_panel.h"
 #include "edt_override_edit.h"
@@ -364,6 +365,8 @@ void edt::panels_component::install(std::vector<registration>& out, const std::f
 	m_build_settings = std::make_shared<build_settings_panel>(m_ports.project_root, m_ports.default_configuration, m_ports.manual_build_running);
 	m_build_settings->set_stop_background(m_ports.stop_live_build);
 	add(out, m_build_settings, dock_slot::floating, false);
+	m_project_settings = std::make_shared<project_settings_panel>(m_ports.project_settings, m_ports.asset_catalog);
+	add(out, m_project_settings, dock_slot::floating, false);
 	// #456: through the vcs.* commands as the person's calls; closed by default, so it reads nothing until opened.
 	git_panel_model::ports git_ports;
 	git_ports.invoke = [this](std::string_view id, boost::json::value args) { return m_ports.context.actions().invoke(id, args); };
