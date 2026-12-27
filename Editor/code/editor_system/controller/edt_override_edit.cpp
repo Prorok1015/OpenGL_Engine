@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -757,17 +758,59 @@ namespace
 
 namespace
 {
-	// The record replaces the one of the same field: a second apply of a field changes its value, it does not add a record.
+	// Merges into `held`, a record at a pointer, what a later merge of the whole component says of its place. False: nothing of
+	// the record is left, the merge sets that place itself.
+	bool take_from_merge(scn::override_record& held, const json::object& merge)
+	{
+		std::vector<std::string> tokens;
+		if (!desc::json_pointer_tokens(held.path, tokens)) return true;
+		const json::object* at = &merge;
+		const json::value* said = nullptr;
+		for (std::size_t i = 0; i < tokens.size(); ++i) {
+			said = at->if_contains(tokens[i]);
+			if (!said) return true;
+			if (i + 1 == tokens.size()) break;
+			if (!said->is_object()) return false;
+			at = &said->as_object();
+		}
+		if (!said->is_object()) return false;
+		if (held.value.is_object()) desc::json_deep_merge(held.value.as_object(), said->as_object());
+		else held.value = *said;
+		return true;
+	}
+
+	// Adds a change made now, after all that is there, without piling up records: a second change of a field replaces the first, a
+	// merge of some fields of a component joins the merge before it (#2021).
 	void put_record(std::vector<scn::override_record>& records, scn::override_record record)
 	{
-		const auto same = std::ranges::find_if(records, [&record] (const scn::override_record& held) {
-			return held.op == record.op && held.component == record.component && held.path == record.path && held.target == record.target;
+		const auto same_place = [&record] (const scn::override_record& held) {
+			return held.op == record.op && held.component == record.component && held.target == record.target;
+		};
+		// Up to the last record of another kind (it may take away what is before it) or of another version of the type, which may
+		// call the fields otherwise, the records stay as they are.
+		const auto fixed = std::ranges::find_if(records.rbegin(), records.rend(), [&] (const scn::override_record& held) {
+			return held.op != scn::override_op::set || (same_place(held) && held.type_version != record.type_version);
 		});
-		if (same != records.end()) {
-			record.type_version = std::max(record.type_version, same->type_version);
-			*same = std::move(record);
-		} else {
+		const auto open = fixed.base();
+		if (!record.path.empty() || !record.value.is_object()) {
+			const std::string below = record.path + "/";
+			records.erase(std::remove_if(open, records.end(), [&] (const scn::override_record& held) {
+				return same_place(held) && (record.path.empty() || held.path == record.path || held.path.starts_with(below));
+			}), records.end());
 			records.push_back(std::move(record));
+			return;
+		}
+		const auto merges_before = std::ranges::find_if(records.rbegin(), std::make_reverse_iterator(open), [&] (const scn::override_record& held) {
+			return same_place(held) && held.path.empty();
+		});
+		if (merges_before == std::make_reverse_iterator(open) || !merges_before->value.is_object()) {
+			records.push_back(std::move(record));
+			return;
+		}
+		desc::json_deep_merge(merges_before->value.as_object(), record.value.as_object());
+		for (auto held = open; held != records.end();) {
+			const bool replaced = same_place(*held) && !held->path.empty() && !take_from_merge(*held, record.value.as_object());
+			held = replaced ? records.erase(held) : std::next(held);
 		}
 	}
 

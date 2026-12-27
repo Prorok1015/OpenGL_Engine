@@ -1210,6 +1210,95 @@ BOOST_AUTO_TEST_CASE(FoldRecord_TheSameFieldTwice_IsOneRecordOfTheInstanceNodeWi
 	BOOST_TEST(inst.overrides[0].value.to_number<int>() == 11);
 }
 
+namespace
+{
+	// What the root of the nested instance in user.prefab.desc holds after these records are applied to it one by one.
+	struct applied_to_nested_root
+	{
+		std::vector<scn::override_record> records;
+		test_util::stat_component stat;
+		glm::mat4 local{ 1.0f };
+	};
+
+	scn::override_record of_nested_root(std::string component, std::string path, std::string_view value, int version = 0)
+	{
+		return { { 0xb1 }, std::move(component), std::move(path), boost::json::parse(value), scn::override_op::set, version };
+	}
+
+	applied_to_nested_root apply_in_turn(prefab_edit_fixture& f, const std::vector<scn::override_record>& changes)
+	{
+		prefab_edit_fixture::write(f.res_root, "prefabs/placed.prefab.desc", R"({"__type":"prefab_desc","__version":5,
+			"transform":{"position":[1,2,3],"scale":[2,2,2]},"components":{"stat":{"__type":"stat_desc","hp":10,"label":"placed","limits":{"min":1,"max":9}}}})");
+		prefab_edit_fixture::write(f.res_root, "prefabs/user.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+			{"__id":"00000000000000b1","name":"Inst","components":{"inst":{"__type":"prefab_desc","__parent":"res://prefabs/placed.prefab.desc"}}}]})");
+		const res::tag user = res::tag::make("prefabs/user.prefab.desc");
+		for (const scn::override_record& change : changes) {
+			const std::string error = edt::apply_override_records(f.services, f.layout(), user, { change }, nullptr);
+			BOOST_REQUIRE_MESSAGE(error.empty(), error);
+			f.pump();
+		}
+		const auto handle = f.require_loaded<scn::prefab_desc>(user);
+		BOOST_REQUIRE(handle.is_ready());
+		entt::registry reg;
+		const entt::entity root = reg.create();
+		scn::assemble_prefab(*f.assembler, reg, root, *handle, "user", user);
+		const entt::entity live = reg.get<scn::children_component>(root).children.at(0);
+		return { handle->get_root().children.at(0).overrides, reg.get<test_util::stat_component>(live), reg.get<scn::local_transform>(live).local };
+	}
+}
+
+// #2021: each Apply to Prefab brings only the fields that changed since the last one.
+BOOST_AUTO_TEST_CASE(ApplyOverrideRecords_ASecondTransformChangeOnANestedRoot_KeepsTheFirst)
+{
+	const auto now = apply_in_turn(*this, {
+		of_nested_root(std::string(scn::transform_pseudo_component), "", R"({"position":[7,0,0]})"),
+		of_nested_root(std::string(scn::transform_pseudo_component), "", R"({"scale":[3,3,3]})") });
+	BOOST_TEST(now.records.size() == 1u);
+	BOOST_TEST(now.local[3].x == 7.0f);
+	BOOST_TEST(now.local[0].x == 3.0f);
+}
+
+BOOST_AUTO_TEST_CASE(ApplyOverrideRecords_ASecondComponentChangeOnANestedRoot_KeepsTheFirst_AndTheLaterValueWins)
+{
+	const auto now = apply_in_turn(*this, { of_nested_root("stat", "", R"({"hp":5,"limits":{"min":4}})"),
+		of_nested_root("stat", "", R"({"label":"second"})"), of_nested_root("stat", "", R"({"hp":6,"limits":{"max":8}})") });
+	BOOST_TEST(now.records.size() == 1u);
+	BOOST_TEST(now.stat.hp == 6);
+	BOOST_TEST(now.stat.label == "second");
+	BOOST_TEST(now.stat.limit_min == 4);
+	BOOST_TEST(now.stat.limit_max == 8);
+}
+
+BOOST_AUTO_TEST_CASE(ApplyOverrideRecords_AMergeAfterARecordOfAField_Wins)
+{
+	const auto now = apply_in_turn(*this, { of_nested_root("stat", "", R"({"label":"first"})"), of_nested_root("stat", "/hp", "5"),
+		of_nested_root("stat", "/limits", R"({"min":2,"max":3})"), of_nested_root("stat", "", R"({"hp":6,"limits":{"max":8}})") });
+	BOOST_TEST(now.stat.hp == 6);
+	BOOST_TEST(now.stat.label == "first");
+	BOOST_TEST(now.stat.limit_min == 2);
+	BOOST_TEST(now.stat.limit_max == 8);
+	BOOST_TEST(now.records.size() == 2u); // the merge and /limits
+}
+
+BOOST_AUTO_TEST_CASE(ApplyOverrideRecords_ARecordOfAFieldAfterAMerge_Wins)
+{
+	const auto now = apply_in_turn(*this, { of_nested_root("stat", "/hp", "4"), of_nested_root("stat", "", R"({"hp":5,"label":"merged"})"),
+		of_nested_root("stat", "/hp", "6") });
+	BOOST_TEST(now.stat.hp == 6);
+	BOOST_TEST(now.stat.label == "merged");
+}
+
+// The fields of another version of the type may be called otherwise: the records are not joined, the later one still wins.
+BOOST_AUTO_TEST_CASE(FoldRecord_AMergeOfAnotherVersionOfTheType_StaysARecordOfItsOwn)
+{
+	std::vector<scn::override_record> changes{ of_nested_root("stat", "", R"({"hp":5})"), of_nested_root("stat", "", R"({"label":"new"})", 1),
+		of_nested_root("stat", "", R"({"hp":6})", 1) };
+	const auto now = apply_in_turn(*this, changes);
+	BOOST_TEST(now.records.size() == 2u);
+	BOOST_TEST(now.stat.hp == 6);
+	BOOST_TEST(now.stat.label == "new");
+}
+
 BOOST_AUTO_TEST_CASE(CreateVariant_WritesOnlyTheParent_NextToTheBase)
 {
 	const auto made = variant_creator().create(res::tag::make("prefabs/a.prefab.desc"), "");

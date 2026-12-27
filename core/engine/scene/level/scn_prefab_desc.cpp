@@ -732,6 +732,8 @@ namespace {
 		std::vector<std::size_t> path;
 		// How many of the open prefabs the node is inside; its subtree is inside as many unless marked again.
 		std::size_t depth = 0;
+		// Set: the mark is of this one of the node's override records, not of the node. An outer file handed it down.
+		std::optional<std::size_t> record;
 	};
 
 	// Marks sorted by path, seen from the node `skip` levels below the root they were made for.
@@ -740,14 +742,35 @@ namespace {
 		std::span<const scope_mark> marks;
 		std::size_t skip = 0;
 
-		const scope_mark* here() const
+		// The marks of the node itself and of its records: a path sorts before the longer ones it begins.
+		std::span<const scope_mark> here() const
 		{
-			return !marks.empty() && marks.front().path.size() == skip ? &marks.front() : nullptr;
+			const auto end = std::ranges::partition_point(marks, [this] (const scope_mark& mark) { return mark.path.size() == skip; });
+			return marks.first(static_cast<std::size_t>(end - marks.begin()));
+		}
+
+		std::optional<std::size_t> node_depth() const
+		{
+			std::optional<std::size_t> depth;
+			for (const scope_mark& mark : here()) {
+				if (!mark.record) depth = std::min(mark.depth, depth.value_or(mark.depth));
+			}
+			return depth;
+		}
+
+		// How much the files of the node's `count` records are inside; one without a mark is written where the node is.
+		std::vector<std::size_t> record_depths(std::size_t count, std::size_t depth_of_node) const
+		{
+			std::vector<std::size_t> depths(count, depth_of_node);
+			for (const scope_mark& mark : here()) {
+				if (mark.record && *mark.record < count) depths[*mark.record] = std::min(mark.depth, depth_of_node);
+			}
+			return depths;
 		}
 
 		marks_view child(std::size_t index) const
 		{
-			const std::span<const scope_mark> below = here() ? marks.subspan(1) : marks;
+			const std::span<const scope_mark> below = marks.subspan(here().size());
 			const auto less = [at = skip] (const scope_mark& mark, std::size_t value) { return mark.path[at] < value; };
 			const auto first = std::lower_bound(below.begin(), below.end(), index, less);
 			const auto last = std::lower_bound(first, below.end(), index + 1, less);
@@ -763,7 +786,7 @@ namespace {
 			if (mark.path.size() <= from.skip) continue;
 			scope_mark moved{
 				std::vector<std::size_t>(mark.path.begin() + static_cast<std::ptrdiff_t>(from.skip), mark.path.end()),
-				std::min(mark.depth, deepest) };
+				std::min(mark.depth, deepest), mark.record };
 			moved.path.front() += first_child;
 			marks.push_back(std::move(moved));
 		}
@@ -788,15 +811,25 @@ namespace {
 		std::vector<scope_mark> marks;
 	};
 
+	using node_ids = std::unordered_set<std::uint64_t>;
+
 	// Where add_node records put their nodes: each is content of the file the records are from.
 	struct added_nodes
 	{
 		std::vector<scope_mark>& marks;
+		// The children of the prefabs instantiated below the node the records are on, by the prefab's tag; collected once.
+		std::unordered_map<std::string, node_ids>& children_of;
 		// The node whose children are being added to.
 		std::vector<std::size_t> at;
 		std::size_t depth = 0;
 		// The node the records are written on: it stands for its prefab already.
 		const prefab_node* expanded = nullptr;
+
+		void hand_down(prefab_node& instance, scn::override_record record)
+		{
+			marks.push_back({ at, depth, instance.overrides.size() });
+			instance.overrides.push_back(std::move(record));
+		}
 	};
 
 	struct prefab_ref {
@@ -843,7 +876,58 @@ namespace {
 		return component != scn::transform_pseudo_component || !node.has_transform;
 	}
 
-	bool instance_has_child(const scn::ecs_assembler& assembler, const prefab_node& instance, std::uint64_t id);
+	std::optional<std::uint64_t> added_id(const json::object& node)
+	{
+		const auto* raw = node.if_contains("__id");
+		return raw && raw->is_string() ? desc::parse_node_id(raw->as_string()) : std::nullopt;
+	}
+
+	// The records on `node` itself that add a child to it.
+	void for_each_added_id(const prefab_node& node, const std::function<void(std::uint64_t)>& call)
+	{
+		for (const scn::override_record& record : node.overrides) {
+			if (record.op != scn::override_op::add_node || !record.target.empty() || !record.value.is_object()) continue;
+			if (const auto id = added_id(record.value.as_object())) call(*id);
+		}
+	}
+
+	// Without expanding anything. A child that a record removes counts too: add_node, handed down, puts it back.
+	void collect_child_ids(const scn::ecs_assembler& assembler, const prefab_node& root, std::vector<res::tag>& opened, node_ids& ids)
+	{
+		for (const prefab_node& child : root.children) ids.insert(child.node_id);
+		for_each_added_id(root, [&ids] (std::uint64_t id) { ids.insert(id); });
+		const std::optional<prefab_ref> ref = find_prefab_ref(assembler, root);
+		if (!ref || is_open(opened, ref->prefab->get_tag()) || opened.size() >= g_spawn_limits.nesting_depth) return;
+		opened.push_back(ref->prefab->get_tag());
+		collect_child_ids(assembler, ref->prefab->get_root(), opened, ids);
+	}
+
+	bool instance_has_child(const scn::ecs_assembler& assembler, const prefab_node& instance, std::uint64_t id, added_nodes& added)
+	{
+		const std::optional<prefab_ref> ref = find_prefab_ref(assembler, instance);
+		if (!ref) return false;
+		const auto [known, first] = added.children_of.try_emplace(ref->prefab->get_tag().string());
+		if (first) {
+			std::vector<res::tag> opened{ ref->prefab->get_tag() };
+			collect_child_ids(assembler, ref->prefab->get_root(), opened, known->second);
+		}
+		if (known->second.contains(id)) return true;
+		bool found = false;
+		for_each_added_id(instance, [&found, id] (std::uint64_t added_by_record) { found = found || added_by_record == id; });
+		return found;
+	}
+
+	// The records handed down so far that change component `key` of `instance`: what comes now replaces it whole.
+	void drop_handed_changes(prefab_node& instance, std::string_view key, const added_nodes& added)
+	{
+		if (instance.overrides.empty()) return;
+		for (const scope_mark& mark : added.marks) {
+			if (!mark.record || mark.path != added.at) continue;
+			scn::override_record& record = instance.overrides[*mark.record];
+			// Emptied, not erased: the marks and the stale sink know the records by their number.
+			if (record.target.empty() && record.component == key) record = { {}, std::string(key), {}, json::object{} };
+		}
+	}
 
 	void add_or_merge_node(const scn::ecs_assembler& assembler, const desc::desc_base& owner, prefab_node& parent,
 		const json::object& value, added_nodes& added);
@@ -854,8 +938,8 @@ namespace {
 	{
 		prefab_node parsed = scn::parse_node(assembler.get_desc_system(), owner, src, false);
 		const std::optional<prefab_ref> instance = find_prefab_ref(assembler, dst);
-		const auto hand_down = [&dst](std::string_view component, json::value changes) {
-			dst.overrides.push_back({ {}, std::string(component), {}, std::move(changes) });
+		const auto hand_down = [&dst, &added](std::string_view component, json::value changes) {
+			added.hand_down(dst, { {}, std::string(component), {}, std::move(changes) });
 		};
 		if (src.contains("name")) dst.name = parsed.name;
 		if (auto* transform = src.if_contains("transform"); transform && transform->is_object()) {
@@ -873,20 +957,27 @@ namespace {
 				if (t_obj.contains("scale"))    dst.scale = parsed.scale;
 			}
 		}
+		bool refers_to_a_file = false;
 		for (auto& [key, comp] : parsed.components) {
-			// One that names a parent is spelled out whole: it does replace the prefab's.
-			if (!comp.parent_desc.is_valid() && changes_the_instance(instance, dst, key)) {
-				hand_down(key, json::value(src.at("components").at(key), json::storage_ptr{}));
-				continue;
+			if (changes_the_instance(instance, dst, key)) {
+				// One that names a parent is spelled out whole: it does replace the prefab's.
+				if (!comp.parent_desc.is_valid()) {
+					hand_down(key, json::value(src.at("components").at(key), json::storage_ptr{}));
+					continue;
+				}
+				drop_handed_changes(dst, key, added);
 			}
 			auto it = dst.components.find(key);
 			if (it == dst.components.end()) {
+				refers_to_a_file = refers_to_a_file || comp.parent_desc.is_valid();
 				dst.components.emplace(key, std::move(comp));
 			} else if (!comp.overrides.empty()) {
 				it->second.edits.push_back({ "", json::value(json::object(comp.overrides, json::storage_ptr{})) });
 			}
 		}
-		dst.overrides.insert(dst.overrides.end(), std::make_move_iterator(parsed.overrides.begin()), std::make_move_iterator(parsed.overrides.end()));
+		// The prefab a record puts on a node of an inner file is content of the record's file: the inner ones are not open for it.
+		if (refers_to_a_file && !instance && find_prefab_ref(assembler, dst)) added.marks.push_back({ added.at, added.depth, std::nullopt });
+		for (scn::override_record& record : parsed.overrides) added.hand_down(dst, std::move(record));
 		if (auto* children = src.if_contains("children"); children && children->is_array()) {
 			for (const auto& child : children->as_array()) {
 				if (child.is_object()) add_or_merge_node(assembler, owner, dst, child.as_object(), added);
@@ -898,10 +989,7 @@ namespace {
 		const json::object& value, added_nodes& into)
 	{
 		std::vector<prefab_node>& siblings = parent.children;
-		std::optional<uint64_t> id;
-		if (const auto* raw = value.if_contains("__id"); raw && raw->is_string()) {
-			id = desc::parse_node_id(raw->as_string());
-		}
+		const std::optional<uint64_t> id = added_id(value);
 		if (id) {
 			if (auto existing = std::ranges::find(siblings, *id, &prefab_node::node_id); existing != siblings.end()) {
 				into.at.push_back(static_cast<std::size_t>(existing - siblings.begin()));
@@ -909,12 +997,12 @@ namespace {
 				into.at.pop_back();
 				return;
 			}
-			if (&parent != into.expanded && instance_has_child(assembler, parent, *id)) {
-				parent.overrides.push_back({ {}, {}, {}, json::value(value, json::storage_ptr{}), scn::override_op::add_node });
+			if (&parent != into.expanded && instance_has_child(assembler, parent, *id, into)) {
+				into.hand_down(parent, { {}, {}, {}, json::value(value, json::storage_ptr{}), scn::override_op::add_node });
 				return;
 			}
 		}
-		scope_mark mark{ into.at, into.depth };
+		scope_mark mark{ into.at, into.depth, std::nullopt };
 		mark.path.push_back(siblings.size());
 		into.marks.push_back(std::move(mark));
 		prefab_node added = scn::parse_node(assembler.get_desc_system(), owner, value, false);
@@ -1074,6 +1162,12 @@ namespace {
 		return true;
 	}
 
+	res::tag parent_of(const prefab_node& node, const std::string& component)
+	{
+		const auto held = node.components.find(component);
+		return held != node.components.end() && held->second.parent_desc.is_valid() ? held->second.parent_desc.get_tag() : res::tag{};
+	}
+
 	void report_component_gone(const scn::ecs_assembler& assembler, const prefab_node& node, const scn::override_record& record,
 		std::size_t index, stale_sink& sink)
 	{
@@ -1087,26 +1181,45 @@ namespace {
 			std::format("component '{}' is not on '{}' any more", record.component, name) });
 	}
 
-	// Applies the records to a tree that is already a private copy. A record that targets a node below an
+	// Stands for the file records are written in: get_field_desc reads no more of an owner than its tag.
+	class written_in_file final : public scn::prefab_desc
+	{
+	public:
+		explicit written_in_file(const res::tag& file) { set_tag(file); }
+	};
+
+	// Applies the records of `from` to `root`, a private copy that stands for it. A record that targets a node below an
 	// instance of another prefab, or changes what that prefab gives the instance itself, is handed down to that
 	// instance, which resolves it once it is expanded.
-	// `marks` follows what the records do to the tree; a node they add is inside `depth_of_records` open prefabs.
+	// `depths`: how many of the `opened` files the file of each record is inside, itself the last of them (#952). A node a
+	// record adds is inside as many; `marks` follows what the records do to the tree.
 	// With a `sink`, a record whose node or component is gone is reported there instead of logged.
-	void apply_records(const scn::ecs_assembler& assembler, const desc::desc_base& owner, prefab_node& root,
-		const std::vector<scn::override_record>& records, std::vector<scope_mark>& marks, std::size_t depth_of_records,
+	void apply_records(const scn::ecs_assembler& assembler, const std::vector<res::tag>& opened, prefab_node& root,
+		const std::vector<scn::override_record>& records, const std::vector<std::size_t>& depths, std::vector<scope_mark>& marks,
 		stale_sink* sink = nullptr)
 	{
+		std::unordered_map<std::string, node_ids> children_of;
+		std::optional<written_in_file> file;
+		std::optional<std::size_t> depth_of_file;
 		auto& desc_system = assembler.get_desc_system();
 		for (std::size_t index = 0; index < records.size(); ++index) {
 			const auto& record = records[index];
+			if (depth_of_file != depths[index]) {
+				depth_of_file = depths[index];
+				// A call that names no file (the old reconcile / expand_instance, lower override_edit nodes, #995) has records of
+				// depth 0: they are read as the outermost prefab's own, so one that instantiates it again is refused.
+				const std::size_t at = std::max<std::size_t>(depths[index], 1) - 1;
+				file.emplace(at < opened.size() ? opened[at] : res::tag{});
+			}
+			const desc::desc_base& owner = *file;
 			prefab_node* parent = nullptr;
 			prefab_node* node = &root;
-			added_nodes added{ marks, {}, depth_of_records, &root };
+			added_nodes added{ marks, children_of, {}, depths[index], &root };
 			bool resolved = true;
 			const auto hand_down = [&](std::size_t depth) {
 				scn::override_record forwarded = record;
 				forwarded.target.erase(forwarded.target.begin(), forwarded.target.begin() + static_cast<std::ptrdiff_t>(depth));
-				node->overrides.push_back(std::move(forwarded));
+				added.hand_down(*node, std::move(forwarded));
 				if (sink) {
 					sink->forwarded.push_back({ index,
 						std::vector<uint64_t>(record.target.begin(), record.target.begin() + static_cast<std::ptrdiff_t>(depth)),
@@ -1168,21 +1281,21 @@ namespace {
 				}
 				break;
 
-			case scn::override_op::set:
-				if (!apply_set_record(desc_system, owner, *node, record, index, sink) && sink) {
-					report_component_gone(assembler, *node, record, index, *sink);
+			case scn::override_op::set: {
+				const res::tag before = parent_of(*node, record.component);
+				if (!apply_set_record(desc_system, owner, *node, record, index, sink)) {
+					if (sink) report_component_gone(assembler, *node, record, index, *sink);
+				} else if (node != &root && parent_of(*node, record.component) != before) {
+					// As in merge_into_node: a prefab the record puts here is content of the record's file.
+					if (const auto ref = find_prefab_ref(assembler, *node); ref && ref->key == record.component) {
+						marks.push_back({ added.at, added.depth, std::nullopt });
+					}
 				}
 				break;
 			}
+			}
 		}
 	}
-
-	// Stands for the file records are written in: get_field_desc reads no more of an owner than its tag.
-	class written_in_file final : public scn::prefab_desc
-	{
-	public:
-		explicit written_in_file(const res::tag& file) { set_tag(file); }
-	};
 
 	// What `node` stands for when it is more than its own fields: the prefab it references (itself expanded)
 	// plus the node's own extra components and children, then the node's override records. False for a plain
@@ -1197,9 +1310,6 @@ namespace {
 	{
 		// Taken before this call opens anything: `node` is content of a file that is inside this much.
 		const std::size_t depth = open.size() + made.chain.size();
-		// That file, the last one open (none for a node handed in alone): its records are written there (#952).
-		const bool file_known = !made.chain.empty() || !open.empty();
-		const res::tag written_in = !made.chain.empty() ? made.chain.back() : (file_known ? open.back() : res::tag{});
 		std::optional<prefab_ref> ref = find_prefab_ref(assembler, node);
 		std::optional<std::string> ignored;
 		if (ref) {
@@ -1217,12 +1327,6 @@ namespace {
 		}
 		if (!ref && !ignored && node.overrides.empty()) return false;
 
-		// The records may instantiate the prefab `node` instantiates: only the file they are written in refers to itself.
-		const written_in_file file_owner(written_in);
-		const desc::desc_base* owner = &file_owner;
-		// Only for a call that names no file (the old reconcile / expand_instance, lower override_edit nodes, #995):
-		// the instance's prefab, so a record that instantiates it again is refused (#952).
-		if (ref && !file_known) owner = ref->prefab.get();
 		if (ref) {
 			source = ref->prefab->get_tag();
 			made.chain.push_back(ref->prefab->get_tag());
@@ -1237,7 +1341,7 @@ namespace {
 			out.children.insert(out.children.end(), node.children.begin(), node.children.end());
 			graft_marks(made.marks, own, first_own, depth);
 			for (std::size_t i = 0; i < node.children.size(); ++i) {
-				if (!own.child(i).here()) made.marks.push_back(scope_mark{ { first_own + i }, depth });
+				if (!own.child(i).node_depth()) made.marks.push_back(scope_mark{ { first_own + i }, depth, std::nullopt });
 			}
 		} else {
 			out = node;
@@ -1246,19 +1350,12 @@ namespace {
 			if (ignored) out.components.erase(*ignored);
 		}
 		out.overrides.clear();
-		apply_records(assembler, *owner, out, node.overrides, made.marks, depth, sink);
+		if (!node.overrides.empty()) {
+			std::vector<res::tag> opened(open.begin(), open.end());
+			opened.insert(opened.end(), made.chain.begin(), made.chain.end());
+			apply_records(assembler, opened, out, node.overrides, own.record_depths(node.overrides.size(), depth), made.marks, sink);
+		}
 		return true;
-	}
-
-	bool instance_has_child(const scn::ecs_assembler& assembler, const prefab_node& instance, std::uint64_t id)
-	{
-		if (!find_prefab_ref(assembler, instance)) return false;
-		prefab_node expanded;
-		res::tag source;
-		expansion made;
-		stale_sink quiet;
-		return materialize(assembler, instance, expanded, source, {}, 0, made, {}, &quiet)
-			&& std::ranges::find(expanded.children, id, &prefab_node::node_id) != expanded.children.end();
 	}
 
 	// One warning per (type, path): an instance spawned again and again with the same edit says it once.
@@ -1565,7 +1662,7 @@ judged_records judge_node(const scn::ecs_assembler& assembler, const prefab_node
 			auto child = std::ranges::find(nested->children, id, &prefab_node::node_id);
 			if (child == nested->children.end()) { nested = nullptr; break; }
 			marks = marks.child(static_cast<std::size_t>(child - nested->children.begin()));
-			if (const scope_mark* outer = marks.here()) nested_open = nested_open.first(std::min(outer->depth, nested_open.size()));
+			if (const auto outer = marks.node_depth()) nested_open = nested_open.first(std::min(*outer, nested_open.size()));
 			nested = &*child;
 		}
 		if (!nested) continue;
@@ -1755,8 +1852,13 @@ void reconcile_node(const scn::ecs_assembler& assembler, entt::registry& reg, en
 			if (!kept_by_game && (!node.has_transform || !reg.all_of<scn::local_transform>(live))) {
 				reg.emplace_or_replace<scn::local_transform>(live, placement);
 			}
-			// `node` is content of the last file open on entry, not of the prefabs it opens itself.
-			const res::tag content_of = walk.open.empty() ? res::tag{} : walk.open.back();
+			// `node` is content of the last file open on entry, not of the prefabs it opens itself. With records handed down to it
+			// a reload opens the outermost file that wrote one instead: it may instantiate the files between (#2021).
+			res::tag content_of = walk.open.empty() ? res::tag{} : walk.open.back();
+			const std::vector<std::size_t> depths = own.record_depths(node.overrides.size(), walk.open.size());
+			if (const auto outermost = std::ranges::min_element(depths); outermost != depths.end() && *outermost > 0) {
+				content_of = walk.open[*outermost - 1];
+			}
 			reg.emplace_or_replace<scn::prefab_instance>(live, scn::prefab_instance{ source, kept_copy(node), content_of });
 			emit_event<scn::transform_updated>(reg, live);
 		}
@@ -1802,8 +1904,8 @@ void reconcile_node(const scn::ecs_assembler& assembler, entt::registry& reg, en
 		}
 		// A child an outer file put here is content of that file: the prefabs opened since are not open for it.
 		const marks_view child_marks = marks.child(index);
-		const scope_mark* outer = child_marks.here();
-		const open_scope child_open(walk, outer ? inside.first(std::min(outer->depth, inside.size())) : inside);
+		const std::optional<std::size_t> outer = child_marks.node_depth();
+		const open_scope child_open(walk, outer ? inside.first(std::min(*outer, inside.size())) : inside);
 		const uint64_t node_id = child_node.node_id;
 		std::string_view name = child_node.name.empty() ? std::string_view{ "unnamed_child" } : std::string_view{ child_node.name };
 		const glm::mat4 local = child_node.get_local_transform();

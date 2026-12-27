@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -50,6 +51,14 @@ namespace prj::migration::anim
 
 	enum class record_op { set, remove, add_node };
 
+	// The files a node is content of, the innermost first.
+	struct file_scope
+	{
+		std::string file;
+		std::shared_ptr<const file_scope> outer;
+		std::size_t depth = 0;
+	};
+
 	struct record
 	{
 		record_op op = record_op::set;
@@ -58,16 +67,10 @@ namespace prj::migration::anim
 		std::string path;
 		const boost::json::value* value = nullptr;
 		const boost::json::value* source = nullptr;
+		// The file of a record that was handed down to a nested instance; null: the node's own.
+		std::shared_ptr<const file_scope> written_in;
 		// It may mean the player of a base that was migrated before its file (reading::before).
 		bool old_file = true;
-	};
-
-	// The files a node is content of, the innermost first.
-	struct file_scope
-	{
-		std::string file;
-		std::shared_ptr<const file_scope> outer;
-		std::size_t depth = 0;
 	};
 
 	struct node
@@ -169,7 +172,11 @@ namespace prj::migration::anim
 		const std::map<const boost::json::value*, bool>& taken_away() const { return m_taken_away; }
 
 		// The JSON of the file changed.
-		void forget(const std::string& file) { m_trees.erase(file); }
+		void forget(const std::string& file)
+		{
+			m_trees.erase(file);
+			m_child_ids.clear();
+		}
 
 	private:
 		struct tree
@@ -194,7 +201,9 @@ namespace prj::migration::anim
 		// `root`: the node the records are on, which is expanded.
 		void add_or_merge(node& parent, const node& root, const boost::json::value& value, bool old_file, const std::shared_ptr<const file_scope>& scope);
 		bool changes_the_instance(const node& on, std::string_view key);
-		bool instance_has_child(const node& instance, std::uint64_t id, const std::shared_ptr<const file_scope>& scope);
+		const prefab_file* prefab_of(const node& on);
+		const std::set<std::uint64_t>& child_ids(const prefab_file& prefab);
+		bool instance_has_child(const node& instance, std::uint64_t id);
 		void walk(const node& raw, const node_path& at, const std::shared_ptr<const file_scope>& scope,
 			const skipper& skip, const visitor& call);
 
@@ -203,6 +212,8 @@ namespace prj::migration::anim
 		limits m_limits;
 		std::size_t m_nodes = 0;
 		std::map<std::string, std::shared_ptr<const tree>> m_trees;
+		// The children of a prefab, those of the prefabs its root stands for included.
+		std::map<std::string, std::set<std::uint64_t>> m_child_ids;
 		std::vector<std::string> m_reading;
 		std::vector<applied_record> m_records;
 		std::map<const boost::json::value*, node_path> m_controllers;
