@@ -58,32 +58,32 @@
             "__version" : 1,
             "name" : "opaque_screen",
             "__parent" : "engine://passes/opaque_screen.pass.desc",
-            "inputs" : [
-                {
-                    "name" : "shadow"
-                }
-            ],
             "when" : {
                 "view" : {
                     "target_is_texture" : false
                 }
-            }
+            },
+            "inputs" : [
+                {
+                    "name" : "shadow"
+                }
+            ]
         },
         {
             "__type" : "pass_desc",
             "__version" : 1,
             "name" : "opaque_texture",
             "__parent" : "engine://passes/opaque_texture.pass.desc",
-            "inputs" : [
-                {
-                    "name" : "shadow"
-                }
-            ],
             "when" : {
                 "view" : {
                     "target_is_texture" : true
                 }
-            }
+            },
+            "inputs" : [
+                {
+                    "name" : "shadow"
+                }
+            ]
         },
         {
             "__type" : "pass_desc",
