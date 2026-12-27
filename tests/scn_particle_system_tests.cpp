@@ -1,8 +1,11 @@
 #include <boost/test/unit_test.hpp>
 #include <snk/scene/scn_particles.h>
 #include <snk/scene/scn_particle_system.h>
+#include <snk/scene/scn_particle_quads.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_time.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_pipeline.h>
 #include <snk/ecs/ecs_event.hpp>
 
 #include <entt/entt.hpp>
@@ -119,6 +122,27 @@ BOOST_AUTO_TEST_CASE(InEdit_OnlyAPreviewedEmitterPlays)
 	BOOST_TEST(world.alive(shown) == 0u);
 }
 
+BOOST_AUTO_TEST_CASE(AQuadFacesTheCamera_AndItsBoxHoldsItsCorners)
+{
+	scn::particles::emitter_params params;
+	params.appearance.size_start = params.appearance.size_end = 2.f;
+	params.appearance.color_start = params.appearance.color_end = glm::vec4{ 1.f, 0.f, 0.f, 0.5f };
+	const scn::particles::particle one{ .position = { 1.f, 0.f, 0.f }, .lifetime = 1.f };
+	std::pmr::vector<rnd::stream_quad> quads;
+
+	scn::particles::build_quads(params, { &one, 1 }, glm::mat4{ 1.f }, { 0.f, 0.f, -1.f }, { 0.f, 1.f, 0.f }, quads);
+	const ds::aabb3 box = scn::particles::bounds_of(params, { &one, 1 }, glm::mat4{ 1.f });
+
+	BOOST_REQUIRE_EQUAL(quads.size(), 1u);
+	BOOST_TEST(quads[0][0].position.z == 1.f);
+	BOOST_TEST(quads[0][2].position.z == -1.f);
+	BOOST_TEST(quads[0][2].position.y == 1.f);
+	// Premultiplied, red in the lowest byte.
+	BOOST_TEST((quads[0][0].color & 0xffu) == 128u);
+	BOOST_TEST((quads[0][0].color >> 24u) == 128u);
+	for (const rnd::stream_vertex& corner : quads[0]) BOOST_TEST(ds::contains(box, corner.position));
+}
+
 BOOST_AUTO_TEST_CASE(AnEmitterWhoseNodeAwaitsItsTransform_StartsTheFrameAfter)
 {
 	particle_world world;
@@ -186,6 +210,93 @@ BOOST_AUTO_TEST_CASE(AHiddenEmitter_HoldsNoParticles)
 	world.advance();
 
 	BOOST_TEST(world.alive(e) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(OnlyACameraThatSeesTheParticles_IsAskedToDrawAgain)
+{
+	particle_world world;
+	world.add(still(3), { 0.f, 0.f, -5.f });
+	const auto add_camera = [&](float x) {
+		const entt::entity e = world.reg.create();
+		world.reg.emplace<scn::world_transform>(e).world[3].x = x;
+		world.reg.emplace<scn::camera_component>(e);
+		world.reg.emplace<scn::camera_pipeline>(e).refresh = scn::camera_refresh::on_request;
+		return e;
+	};
+	const entt::entity sees = add_camera(0.f);
+	const entt::entity away = add_camera(1000.f);
+
+	world.advance();
+
+	BOOST_TEST(world.reg.get<scn::camera_pipeline>(sees).redraw);
+	BOOST_TEST(!world.reg.get<scn::camera_pipeline>(away).redraw);
+}
+
+BOOST_AUTO_TEST_CASE(ParticlesOfARemovedEmitter_LiveOutInTheWorld_ButNotThoseThatFollowedIt)
+{
+	particle_world world;
+	scn::keep_particles_of_removed_emitters(world.reg);
+	const entt::entity stays = world.add(still(3));
+	scn::particle_emitter local = still(2);
+	local.follow_node = true;
+	const entt::entity follows = world.add(local);
+	world.advance();
+
+	world.reg.destroy(stays);
+	world.reg.destroy(follows);
+	world.advance();
+
+	BOOST_TEST(scn::living_particles(world.reg) == 3u);
+	for (int i = 0; i < 200; ++i) world.advance();
+	BOOST_TEST(scn::living_particles(world.reg) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(APausedEmitter_StandsStill_AndAStartFieldAskesForARestart)
+{
+	particle_world world;
+	world.reg.ctx().emplace<scn::world_run_mode>(scn::world_run_mode{ ecs::run_mode::edit });
+	const entt::entity e = world.add(still(3));
+	world.reg.emplace<scn::particle_runtime>(e).preview = true;
+	world.advance();
+	auto& runtime = world.reg.get<scn::particle_runtime>(e);
+	runtime.paused = true;
+	const float age = runtime.emitter.living()[0].age;
+
+	world.advance();
+
+	BOOST_TEST(runtime.emitter.living()[0].age == age);
+	scn::particle_emitter changed = runtime.started_with;
+	changed.color_start = glm::vec4{ 0.f };
+	BOOST_TEST(scn::same_start(runtime.started_with, changed));
+	changed.burst = 7;
+	BOOST_TEST(!scn::same_start(runtime.started_with, changed));
+	scn::restart_particles(world.reg, e);
+	BOOST_TEST(world.alive(e) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ACameraOnRequest_SleepsOnceThePreviewIsOff)
+{
+	particle_world world;
+	world.reg.ctx().emplace<scn::world_run_mode>(scn::world_run_mode{ ecs::run_mode::edit });
+	const entt::entity e = world.add(still(3), { 0.f, 0.f, -5.f });
+	world.reg.emplace<scn::particle_runtime>(e).preview = true;
+	const entt::entity camera = world.reg.create();
+	world.reg.emplace<scn::world_transform>(camera);
+	world.reg.emplace<scn::camera_component>(camera);
+	auto& view = world.reg.emplace<scn::camera_pipeline>(camera);
+	view.refresh = scn::camera_refresh::on_request;
+	world.advance();
+	BOOST_TEST(view.redraw);
+
+	world.reg.get<scn::particle_runtime>(e).preview = false;
+	view.redraw = false;
+	world.advance();
+	// Once more, to take the particles off its picture.
+	BOOST_TEST(view.redraw);
+
+	view.redraw = false;
+	world.advance();
+	BOOST_TEST(!view.redraw);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

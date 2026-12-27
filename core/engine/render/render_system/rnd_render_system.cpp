@@ -248,10 +248,10 @@ struct rnd::render_system::pipeline_parts
 	}
 
 	// The modes of the engine's own pipelines that have no program in `fallbacks` on purpose: only the shaders can say what
-	// they draw there (`ui`: one premultiplied output).
+	// they draw there (`ui`: one premultiplied output; `additive`: what a draw adds to the picture).
 	static bool is_declared_by_shaders(std::string_view mode)
 	{
-		return mode == "ui";
+		return mode == "ui" || mode == "additive";
 	}
 
 	// A mode keeps its index while the renderer lives, since the draw passes of every built pipeline hold theirs: the list

@@ -59,7 +59,8 @@ void frame_upload_pass::execute(render_context &context,
   std::size_t object_count = 0;
   std::size_t bone_count = 0;
   const auto draws_of = [](const rnd::render_packet_t &packet) {
-    return packet.opaque_draws.size() + packet.transparent_draws.size() + packet.shadow_draws.size();
+    return packet.opaque_draws.size() + packet.transparent_draws.size() + packet.shadow_draws.size() +
+           packet.additive_draws.size();
   };
   for (const auto &packet : packets) {
     object_count += draws_of(packet) * (packet.has_display_objects ? 2 : 1);
@@ -86,7 +87,7 @@ void frame_upload_pass::execute(render_context &context,
                  packet.bones.matrices.end());
 
     const auto push_draws = [&](bool linear) {
-      for (const auto *draws : {&packet.opaque_draws, &packet.transparent_draws, &packet.shadow_draws}) {
+      for (const auto *draws : {&packet.opaque_draws, &packet.transparent_draws, &packet.shadow_draws, &packet.additive_draws}) {
         for (const auto &dc : *draws) {
           objects.push_back(object_of(context, packet, dc, linear));
         }

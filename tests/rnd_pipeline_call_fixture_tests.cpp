@@ -1500,25 +1500,33 @@ BOOST_AUTO_TEST_CASE(APassAddedOverALinearView_ReadsTheColoursOfTheScreen)
 // #2042: which colours a pass of a linear pipeline reads is said by where it draws, for the engine's passes and a module's.
 BOOST_AUTO_TEST_CASE(APassOfALinearPipeline_ReadsLinearColoursOnlyForTargetsOfThePipeline)
 {
-	constexpr std::string_view draw = R"({"__type":"pass_desc","__version":1,"name":"last","primitive":"draw","filter":{"queue":"opaque"},"shader":{"source":"material"},)";
-	constexpr std::string_view module_pass = R"({"__type":"pass_desc","__version":1,"name":"last","primitive":"game.read",)";
+	struct last_pass { const char* name; std::string_view start; };
+	constexpr last_pass kinds[]{
+		{ "a draw pass", R"({"__type":"pass_desc","__version":1,"name":"last","primitive":"draw","filter":{"queue":"opaque"},"shader":{"source":"material"},)" },
+		{ "a pass of the additive queue", R"({"__type":"pass_desc","__version":1,"name":"last","primitive":"draw","filter":{"queue":"additive"},"shader":{"source":"material"},)" },
+		{ "a module's pass", R"({"__type":"pass_desc","__version":1,"name":"last","primitive":"game.read",)" },
+	};
 	constexpr std::string_view into_view = R"("targets":{"color":[{"name":"view.color","load":"load"}]}})";
 	constexpr std::string_view into_target = R"("targets":{"color":[{"name":"lit","load":"load"}]}})";
-	for (const bool of_module : { false, true }) {
+	for (const last_pass& last : kinds) {
 		for (const bool shows : { false, true }) {
-			BOOST_TEST_CONTEXT((of_module ? "a module's pass" : "a draw pass") << (shows ? " into view.color" : " into a target")) {
+			BOOST_TEST_CONTEXT(last.name << (shows ? " into view.color" : " into a target")) {
 				const res::tag tag = res::tag::make("pipelines/__by_target__.pipeline.desc");
 				half_scene fx(tag);
+				const auto editor = std::make_shared<packet_editor>();
+				editor->edit = [](rnd::frame_context&, rnd::render_packet_t& packet) { packet.additive_draws = packet.opaque_draws; };
+				fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
 				const rnd::pass_type_registration type = fx.storage.require<rnd::render_system>().pass_registry().add(std::make_shared<reading_pass_type>());
 				BOOST_REQUIRE(fx.storage.require<res::resource_system>().store(tag, test_util::to_bytes(std::format(
 					R"({{"__type":"pipeline_desc","__version":1,"color":"linear","targets":{{"lit":{{"format":"RGBA16F","size":"view"}}}},"passes":[
 					{{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{{"color":[{{"name":"view.color","load":"clear"}}]}}}},
 					{{"__type":"pass_desc","__version":1,"name":"first","primitive":"draw","filter":{{"queue":"opaque"}},"shader":{{"source":"material"}},
 						"targets":{{"color":[{{"name":"lit","load":"clear"}}]}}}},{}{}]}})",
-					of_module ? module_pass : draw, shows ? into_view : into_target))));
+					last.start, shows ? into_view : into_target))));
 				const recorded_frame frame = fx.draw();
 				BOOST_REQUIRE(!frame.passes.empty());
 				BOOST_TEST(frame.passes.back().name == "last");
+				if (last.start.find("additive") != std::string_view::npos) BOOST_TEST(frame.passes.back().draws.size() == 1u);
 				BOOST_TEST(same_colors(fx.read_last(), shows ? k_screen_colors : k_linear_colors));
 			}
 		}

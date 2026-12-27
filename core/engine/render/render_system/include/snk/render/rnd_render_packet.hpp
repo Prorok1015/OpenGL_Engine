@@ -471,6 +471,13 @@ namespace rnd {
 			return object_base + static_cast<uint32_t>(opaque_draws.size() + transparent_draws.size() + draw);
 		}
 
+		// Appended (#2040): the draws of pass_filter_queue::additive; their objects follow the shadow ones.
+		std::pmr::vector<draw_call_t> additive_draws{ds::frame_allocator()};
+		uint32_t additive_object(std::size_t draw) const
+		{
+			return object_base + static_cast<uint32_t>(opaque_draws.size() + transparent_draws.size() + shadow_draws.size() + draw);
+		}
+
 		// Appended (#2042), set by the renderer: the pass being drawn reads linear colours.
 		bool linear_color = false;
 		// A linear view some of whose passes draw objects into the finished picture: their elements lie in the ring a second time,

@@ -7,6 +7,8 @@
 
 namespace scn
 {
+	// The particles of a removed emitter go on in the world's particle_orphans from now.
+	SNK_API void keep_particles_of_removed_emitters(entt::registry& world);
 	SNK_API std::size_t living_particles(const entt::registry& world);
 	// How many may still be born when `alive` live: the setting particles/max_alive, for all the worlds of a set together.
 	SNK_API std::size_t particle_budget(std::size_t alive);
