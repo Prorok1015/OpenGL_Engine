@@ -29,6 +29,17 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <userenv.h>
+#pragma comment(lib, "userenv")
+#endif
 
 // What the editor accepts of the decoder process's answer (#647 PR 2): checked before anything is stored, and what the
 // process-backed import does with a decoder that is missing, slow, cancelled or lied to.
@@ -1702,6 +1713,44 @@ BOOST_AUTO_TEST_CASE(WhereNoContainerCanStart_OnDecodesWithoutIt_AndTheEditorSay
 	BOOST_REQUIRE_EQUAL(heard.size(), 1u);
 	BOOST_CHECK(!heard.front().fs);
 	for (const res::tag& tag : imported.created_tags) rs->erase(tag);
+}
+
+// #2113: while another process makes the profile the decoder waits and then refuses, also under `on`: this system can have the
+// container, so nothing is decoded without it. The next import finds it.
+BOOST_AUTO_TEST_CASE(WhileAnotherProcessMakesTheContainer_NothingIsDecodedWithoutIt_AndTheNextImportGoesOn)
+{
+	const std::vector<std::byte> bytes = bytes_of(k_triangle_obj);
+	const std::vector<edt::referenced_file> nothing;
+	edt::import_source source;
+	source.path = "x.obj";
+	source.preloaded = &bytes;
+	source.allowed = &nothing;
+	auto config = decoder_config();
+	config.sandbox = edt::sandbox_mode::best_effort;
+	// Not the profile of the other tests: another process of the test run may be making that one.
+	config.container_name = std::format(L"snk.test.decoder.{}", GetCurrentProcessId());
+	config.container_wait = std::chrono::milliseconds(50);
+	std::vector<edt::decoder_sandbox_status> heard;
+	const edt::process_decoder decoder(*rs, *descs, config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+	{
+		const platform::lock_attempt other = platform::app_container_setup::lock(config.container_name);
+		BOOST_REQUIRE_MESSAGE(other.lock.has_value(), other.error);
+		try {
+			decoder.import(source, nullptr);
+			BOOST_FAIL("a model was decoded while the container was not there");
+		} catch (const std::runtime_error& e) {
+			BOOST_CHECK_MESSAGE(std::string(e.what()).find("another process") != std::string::npos, e.what());
+			BOOST_CHECK_MESSAGE(std::string(e.what()).find("import/decoder_sandbox") == std::string::npos, e.what());
+		}
+		BOOST_CHECK(heard.empty());
+	}
+	const edt::import_intermediate imported = decoder.import(source, nullptr);
+	BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
+	BOOST_CHECK_MESSAGE(imported.sandbox.reported && imported.sandbox.fs && imported.sandbox.syscalls, imported.sandbox.why);
+	for (const res::tag& tag : imported.created_tags) rs->erase(tag);
+	DeleteAppContainerProfile(config.container_name.c_str());
+	std::error_code ec;
+	fs::remove(edt::decoder_copy_base().parent_path() / "app_container" / (config.container_name + L".lock"), ec);
 }
 
 // #1054: another editor of another build removes the copies it does not use: a copy that is gone is made again, and

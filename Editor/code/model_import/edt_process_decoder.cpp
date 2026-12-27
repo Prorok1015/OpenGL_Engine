@@ -7,6 +7,7 @@
 #include <snk/command/cmd_base64.h>
 #include <snk/desc/desc_pretty_json.h>
 #include <snk/desc/desc_system.h>
+#include <snk/platform/plt_app_container_setup.h>
 #include <snk/platform/plt_process.h>
 #include <snk/render/geom/rnd_geometry_files.h>
 #include <snk/resource/res_desc_binary.h>
@@ -938,7 +939,7 @@ edt::decode_outcome edt::process_decoder::run(const decode_request& request, con
 	if (outcome.sandbox_refused) {
 		// Outside `required` the child refuses only when a sandbox the system has failed to set up: a defect, so the person
 		// is told how to go on without it.
-		if (mode != sandbox_mode::required) outcome.error += "; the sandbox can be turned off in the setting import/decoder_sandbox";
+		if (mode != sandbox_mode::required && !outcome.sandbox_busy) outcome.error += "; the sandbox can be turned off in the setting import/decoder_sandbox";
 		egLOG_WARN("edt/decoder", "{}", outcome.error);
 		throw std::runtime_error(outcome.error);
 	}
@@ -957,7 +958,15 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 #if defined(_WIN32)
 	if (config.sandbox == sandbox_mode::off) return run_once(config);
 	config.confine = true;
-	config.container = container(config.container_name);
+	config.container = container(config);
+	// Never without the container then, whatever the mode: this system can have it (#2113).
+	if (platform::app_container_setup::busy(*config.container)) {
+		decode_outcome refused;
+		refused.sandbox_refused = true;
+		refused.sandbox_busy = true;
+		refused.error = "the model decoder cannot run in its sandbox now: " + config.container->error();
+		return refused;
+	}
 	// The container could not be set up, or the child could not load its DLLs where it is (a folder no container reads).
 	const auto failed_where_it_is = [](const decode_outcome& outcome) {
 		return outcome.confinement_failed
@@ -1016,10 +1025,12 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 #endif
 }
 
-std::shared_ptr<const platform::app_container> edt::process_decoder::container(const std::wstring& name) const
+std::shared_ptr<const platform::app_container> edt::process_decoder::container(const decode_runner_config& config) const
 {
 	const std::lock_guard lock(m_container_mutex);
-	if (!m_container || m_container->name() != name) m_container = platform::app_container::ensure(name);
+	if (!m_container || m_container->name() != config.container_name || platform::app_container_setup::busy(*m_container)) {
+		m_container = platform::app_container_setup::ensure(config.container_name, config.container_wait);
+	}
 	return m_container;
 }
 

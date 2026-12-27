@@ -111,7 +111,7 @@ namespace edt {
 		// `stale` did not run: another editor of another build may have removed it. Made again, once per failure.
 		std::optional<decoder_copy> renew_copy(const std::filesystem::path& decoder, const decoder_copy& stale, std::string& why) const;
 		// The AppContainer of `name`, made (or found) on first use and kept for the life of this decoder (#1099).
-		std::shared_ptr<const platform::app_container> container(const std::wstring& name) const;
+		std::shared_ptr<const platform::app_container> container(const decode_runner_config& config) const;
 
 		res::resource_system& m_resources;
 		const desc::desc_system& m_descs;

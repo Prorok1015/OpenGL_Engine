@@ -3,6 +3,7 @@
 #include "edt_decode_codec.h"
 #include "edt_decoder_sandbox.h"
 #include "edt_model_import_limits.h"
+#include <snk/platform/plt_app_container_setup.h>
 #include <snk/platform/plt_process.h>
 #include <chrono>
 #include <cstddef>
@@ -40,6 +41,8 @@ namespace edt {
 		std::vector<std::filesystem::path> confine_read_execute;
 		// The AppContainer process_decoder makes (or finds) once from this name, and the one it runs the child in.
 		std::wstring container_name = L"snk.model_decoder";
+		// How long it waits for another process that makes the same profile (#2113).
+		std::chrono::milliseconds container_wait{ platform::app_container_setup::default_wait };
 		std::shared_ptr<const platform::app_container> container;
 		// Tests only (#1316): called with the run folder once the child is done, right before the folder is removed,
 		// to put there what a child could have left.
@@ -69,6 +72,8 @@ namespace edt {
 		bool cancelled = false;
 		// The child refused to run without its sandbox (k_decoder_sandbox_exit_code); `error` says why.
 		bool sandbox_refused = false;
+		// With sandbox_refused: another process is making the sandbox, a later run may have it.
+		bool sandbox_busy = false;
 		// The child process was started (it may still have failed, been killed or answered nothing usable).
 		bool started = false;
 		// The confinement could not be set up (`error` says why): nothing was started.
