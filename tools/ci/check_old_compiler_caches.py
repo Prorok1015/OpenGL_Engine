@@ -22,7 +22,7 @@ import yaml
 import old_compiler_caches as script
 
 SCRIPT = 'tools/ci/old_compiler_caches.py'
-SCRIPT_SHA256 = '3c6b89c6d4803a3dd16ac39f1985d1b1fc776dcdaa029820fa5bd61ade7a6c8a'
+SCRIPT_SHA256 = '502fb87eb3bbac79247bf6505aef5384babe056e8f1c1c3c30363ea068f6cf7f'
 WORKFLOW = '.github/workflows/build.yml'
 JOB = 'old-caches'
 INDENT = ' ' * 10
@@ -159,8 +159,10 @@ def entry(key, created_at, ref=script.MAIN, number=[0]):
 class FakeApi:
     """`steps` is [(names of ended jobs, entries)], one per poll; an exception instead is raised."""
 
-    def __init__(self, steps, refuse=False):
+    def __init__(self, steps, refuse=False, listed_after=0, broken_after=False):
         self.steps, self.refuse, self.deleted, self.step = steps, refuse, [], -1
+        # How many more lists still show an entry after its deletion, and whether no list is given after one.
+        self.listed_after, self.broken_after = listed_after, broken_after
 
     def jobs(self):
         self.step = min(self.step + 1, len(self.steps) - 1)
@@ -169,7 +171,15 @@ class FakeApi:
         return [{'name': name, 'status': 'completed'} for name in self.steps[self.step][0]] + [{'name': 'x', 'status': 'queued'}]
 
     def caches(self):
-        return self.steps[self.step][1]
+        entries = self.steps[self.step][1]
+        if not self.deleted:
+            return entries
+        if self.broken_after:
+            raise OSError('HTTP Error 502')
+        if self.listed_after:
+            self.listed_after -= 1
+            return entries
+        return [item for item in entries if item['id'] not in self.deleted]
 
     def delete(self, item):
         if self.refuse:
@@ -207,8 +217,8 @@ def self_test():
     # Fractions of a second of different lengths: .1234567 is before .2.
     assert script.replaced([new, entry(f'{clang}-{LATER}', '2026-12-27T10:00:00.2Z')], clang, NEW) == []
 
-    def go(steps, dry_run=False, refuse=False, seconds_per_poll=60):
-        api, now = FakeApi(steps, refuse), [0]
+    def go(steps, dry_run=False, refuse=False, seconds_per_poll=60, **after):
+        api, now = FakeApi(steps, refuse, **after), [0]
 
         def sleep(_):
             now[0] += seconds_per_poll
@@ -223,11 +233,22 @@ def self_test():
     ids = [item['id'] for item in all_old]
     api, printed = go([([], all_old + others[1:]), ([], all_old + all_new[:2] + others[1:]), (['CI summary'], all_old + all_new + others[1:])])
     assert api.deleted == ids and api.step == 2, (api.deleted, api.step)
+    assert '6 deleted entries are gone, 6 MB; the compiler caches of main now take ' in printed, printed
+    # The list may lag behind a deletion; one that never shows it, or fails, is a warning and no total.
+    api, printed = go([([], all_old + all_new)], listed_after=script.CONFIRM_POLLS - 1)
+    assert api.deleted == ids and 'confirmed: 6 ' in printed and '::warning' not in printed, printed
+    api, printed = go([([], all_old + all_new)], listed_after=script.CONFIRM_POLLS)
+    assert 'confirmed' not in printed and printed.count('::warning') == 1 and all(item['key'] in printed.split('still in the list')[1] for item in all_old), printed
+    api, printed = go([([], all_old + all_new)], broken_after=True)
+    assert api.deleted == ids and 'confirmed' not in printed and printed.count('::warning') == 1 and 'could not check' in printed, printed
+    # What was deleted before the watch gave up is confirmed too.
+    api, printed = go([([], all_old + all_new[:2])], seconds_per_poll=3600)
+    assert api.deleted == ids[:2] and 'time limit' in printed and 'confirmed: 2 ' in printed, printed
     # Every deletion happens at the poll that first shows the new entry.
     api, _ = go([([], all_old + all_new[:2]), (everything, all_old[2:] + all_new[:2])])
     assert api.deleted == ids[:2] and api.step == 1, api.deleted
     api, printed = go([([], all_old + all_new)], dry_run=True)
-    assert api.deleted == [] and printed.count('would delete ') == 6, printed
+    assert api.deleted == [] and printed.count('would delete ') == 6 and 'confirmed' not in printed, printed
     api, printed = go([([], all_old + all_new)], refuse=True)
     assert api.deleted == [] and printed.count('::warning') == 6, printed
     api, printed = go([OSError('HTTP Error 403')])

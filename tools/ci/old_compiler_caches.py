@@ -24,6 +24,7 @@ MAIN = 'refs/heads/main'
 POLL_SECONDS = 30
 LIMIT_SECONDS = 170 * 60
 FAILURES_IN_A_ROW = 10
+CONFIRM_POLLS = 5
 
 
 def config_of(entry):
@@ -53,11 +54,15 @@ def over(jobs, config):
     return CONFIGS[config] in done or LAST_JOB in done
 
 
+def megabytes(entries):
+    return f"{sum(entry.get('size_in_bytes') or 0 for entry in entries) / 2**20:.0f} MB"
+
+
 def warn(text):
     print(f'::warning title=Old compiler caches::{text}', flush=True)
 
 
-def poll(api, waiting, jobs, entries, sha, dry_run):
+def poll(api, waiting, jobs, entries, sha, dry_run, deleted):
     """Handles the configurations whose new entry is there, or will not come, and takes them out of `waiting`."""
     for config in list(waiting):
         old = replaced(entries, config, sha)
@@ -67,12 +72,13 @@ def poll(api, waiting, jobs, entries, sha, dry_run):
                 waiting.remove(config)
             continue
         for entry in old:
-            what = f"{entry['key']} ({(entry.get('size_in_bytes') or 0) / 2**20:.0f} MB, {entry['created_at']})"
+            what = f"{entry['key']} ({megabytes([entry])}, {entry['created_at']})"
             if dry_run:
                 print(f'would delete {what}', flush=True)
                 continue
             try:
                 api.delete(entry)
+                deleted.append(entry)
                 print(f'deleted {what}', flush=True)
             except Exception as error:
                 warn(f'could not delete {what}: {error!r}')
@@ -81,7 +87,34 @@ def poll(api, waiting, jobs, entries, sha, dry_run):
         waiting.remove(config)
 
 
+def confirm(api, deleted, sleep):
+    """Looks for the deleted entries in the list once more and prints how much is gone: an answered DELETE alone is no proof."""
+    problem = None
+    for attempt in range(CONFIRM_POLLS):
+        if attempt:
+            sleep(POLL_SECONDS)
+        try:
+            entries = api.caches()
+            listed = {entry['id'] for entry in entries}
+            left = [entry for entry in deleted if entry['id'] in listed]
+            if not left:
+                print(f'confirmed: {len(deleted)} deleted entries are gone, {megabytes(deleted)}; '
+                      f'the compiler caches of main now take {megabytes(entries)}', flush=True)
+                return
+            problem = 'still in the list after their deletion: ' + ', '.join(entry['key'] for entry in left)
+        except Exception as error:
+            problem = f'could not check the deletion: {error!r}'
+    warn(problem)
+
+
 def watch(api, sha, dry_run, clock=time.monotonic, sleep=time.sleep):
+    deleted = []
+    wait_and_delete(api, sha, dry_run, deleted, clock, sleep)
+    if deleted:
+        confirm(api, deleted, sleep)
+
+
+def wait_and_delete(api, sha, dry_run, deleted, clock, sleep):
     started = clock()
     waiting = list(CONFIGS)
     failures = 0
@@ -92,7 +125,7 @@ def watch(api, sha, dry_run, clock=time.monotonic, sleep=time.sleep):
         try:
             # The jobs first: a cache is stored before its job ends, so an ended job without one in the list has none.
             jobs = api.jobs()
-            poll(api, waiting, jobs, api.caches(), sha, dry_run)
+            poll(api, waiting, jobs, api.caches(), sha, dry_run, deleted)
             failures = 0
         except Exception as error:
             failures += 1
