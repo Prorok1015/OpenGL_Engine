@@ -34,6 +34,18 @@ namespace
 	}
 }
 
+bool edt::is_level_text(std::span<const std::byte> bytes)
+{
+	boost::json::error_code ec;
+	boost::json::parse_options options;
+	options.max_depth = 4096;
+	const boost::json::value parsed = boost::json::parse(
+		std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), ec, {}, options);
+	if (ec || !parsed.is_object()) return false;
+	const boost::json::value* type = parsed.as_object().if_contains("__type");
+	return type && type->is_string() && std::string_view(type->as_string()) == scn::level_desc::__type;
+}
+
 edt::desc_problem_publisher::locator edt::level_locator(const res::res_handle<scn::level_desc>& handle, const res::tag& copy,
 	const res::tag& file)
 {

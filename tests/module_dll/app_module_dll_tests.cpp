@@ -28,7 +28,6 @@
 #include <snk/resource/resources/res_resource_text.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_world_context.h>
-#include <snk/scene/scn_animation.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_scene_layer.h>
@@ -276,7 +275,7 @@ BOOST_AUTO_TEST_CASE(module_code_switches_the_clips_of_a_model_with_play_animati
 	const scn::animation_clip_ref walk = clip("walk", 0.5f);
 	const scn::animation_clip_ref jump = clip("jump", 0.5f);
 	reg.emplace<scn::animation_collection_component>(model, scn::animation_collection_component{ { idle, walk, jump } });
-	BOOST_REQUIRE(scn::play_animation(reg, model, "idle"));
+	BOOST_REQUIRE(scn::play_timeline(reg, model, idle.timeline.get_tag()));
 	const auto& player = reg.get<scn::timeline_player>(model);
 
 	contexts().update(std::chrono::duration<float>(0.016f));
@@ -306,7 +305,8 @@ BOOST_AUTO_TEST_CASE(module_code_hears_the_end_of_a_clip_and_plays_idle_again)
 	const scn::animation_clip_ref idle = clip("idle", 2.0f);
 	const scn::animation_clip_ref jump = clip("jump", 0.5f);
 	reg.emplace<scn::animation_collection_component>(model, scn::animation_collection_component{ { idle, jump } });
-	BOOST_REQUIRE(scn::play_animation(reg, model, "jump", false)); // 0.5 s
+	BOOST_REQUIRE(scn::play_timeline(reg, model, jump.timeline.get_tag())); // 0.5 s
+	reg.get<scn::timeline_player>(model).wrap = scn::timeline_player_wrap::once;
 	// The layer loads the clip on its own resources; the time stands until it is there.
 	contexts().update(std::chrono::duration<float>(0.2f));
 	pump();

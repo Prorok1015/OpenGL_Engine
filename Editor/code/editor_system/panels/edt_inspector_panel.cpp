@@ -8,6 +8,7 @@
 #include "../audio/edt_sound_preview.h"
 #include "edt_ui_fonts.h"
 #include <snk/audio/aud_audio_source.h>
+#include <snk/common/deprecated_use.h>
 #include <snk/model_codec/res_reference.h>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_directional_light_desc.h>
@@ -34,7 +35,9 @@ namespace
 		if (type == scn::mesh_node_desc::__type) return gui::icon::model;
 		if (type == scn::skybox_desc::__type) return gui::icon::skybox;
 		if (type == scn::bone_desc::__type) return gui::icon::bone;
+		SNK_DEPRECATED_USE_BEGIN
 		if (type == scn::animated_node_desc::__type) return gui::icon::animation;
+		SNK_DEPRECATED_USE_END
 		if (type == scn::timeline_player_desc::__type) return gui::icon::animation;
 		return nullptr;
 	}
