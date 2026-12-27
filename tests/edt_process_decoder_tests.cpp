@@ -1931,7 +1931,7 @@ BOOST_AUTO_TEST_CASE(DecodersOfTwoBuilds_KeepTheirCopies_AndBothStayConfined)
 	const edt::process_decoder other(*rs, *descs, other_config);
 	for (int turn = 0; turn < 2; ++turn) {
 		for (const edt::process_decoder* decoder : { &one, &other }) {
-			const std::string refusal = refusal_of(*decoder, source);
+			const std::string refusal = refusal_of(*rs, *decoder, source);
 			BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
 		}
 	}
@@ -1948,11 +1948,11 @@ BOOST_AUTO_TEST_CASE(ACopyThatCouldNotBeMade_IsMadeForALaterImport)
 	const fs::path hidden = own.dir.path() / "hidden";
 	fs::rename(deps, hidden);
 	const edt::process_decoder decoder(*rs, *descs, own.config);
-	const std::string refusal = refusal_of(decoder, source);
+	const std::string refusal = refusal_of(*rs, decoder, source);
 	BOOST_CHECK_MESSAGE(refusal.find(".deps") != std::string::npos, refusal);
 
 	fs::rename(hidden, deps);
-	const std::string later = refusal_of(decoder, source);
+	const std::string later = refusal_of(*rs, decoder, source);
 	BOOST_CHECK_MESSAGE(later.empty(), later);
 }
 
@@ -1965,7 +1965,7 @@ BOOST_AUTO_TEST_CASE(ADamagedCopyInUse_IsRefusedForNow_AlsoUnderOn)
 	const triangle_source source;
 	std::vector<edt::decoder_sandbox_status> heard;
 	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
-	const std::string first = refusal_of(decoder, source);
+	const std::string first = refusal_of(*rs, decoder, source);
 	BOOST_REQUIRE_MESSAGE(first.empty(), first);
 	heard.clear();
 	const std::vector<fs::path> folders = own.folders_of_copies();
@@ -1975,13 +1975,13 @@ BOOST_AUTO_TEST_CASE(ADamagedCopyInUse_IsRefusedForNow_AlsoUnderOn)
 	BOOST_REQUIRE(open != INVALID_HANDLE_VALUE);
 	fs::remove(folders.front() / own.config.decoder.filename());
 
-	const std::string refusal = refusal_of(decoder, source);
+	const std::string refusal = refusal_of(*rs, decoder, source);
 	CloseHandle(open);
 	BOOST_CHECK_MESSAGE(refusal.find("damaged and in use") != std::string::npos, refusal);
 	BOOST_CHECK_MESSAGE(refusal.find("import/decoder_sandbox") == std::string::npos, refusal);
 	BOOST_CHECK(heard.empty());
 
-	const std::string later = refusal_of(decoder, source);
+	const std::string later = refusal_of(*rs, decoder, source);
 	BOOST_CHECK_MESSAGE(later.empty(), later);
 	for (const edt::decoder_sandbox_status& status : heard) BOOST_CHECK_MESSAGE(status.fs, status.why);
 }
@@ -1993,7 +1993,7 @@ BOOST_AUTO_TEST_CASE(ADecoderOpenForWriting_IsRefusedForNow_AlsoUnderOn)
 	const triangle_source source;
 	std::vector<edt::decoder_sandbox_status> heard;
 	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
-	const std::string first = refusal_of(decoder, source);
+	const std::string first = refusal_of(*rs, decoder, source);
 	BOOST_REQUIRE_MESSAGE(first.empty(), first);
 	heard.clear();
 	const std::vector<fs::path> folders = own.folders_of_copies();
@@ -2002,7 +2002,7 @@ BOOST_AUTO_TEST_CASE(ADecoderOpenForWriting_IsRefusedForNow_AlsoUnderOn)
 		FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 	BOOST_REQUIRE(open != INVALID_HANDLE_VALUE);
 
-	const std::string refusal = refusal_of(decoder, source);
+	const std::string refusal = refusal_of(*rs, decoder, source);
 	CloseHandle(open);
 	BOOST_CHECK_MESSAGE(refusal.find("cannot start confined now") != std::string::npos, refusal);
 	BOOST_CHECK_MESSAGE(refusal.find("import/decoder_sandbox") == std::string::npos, refusal);
@@ -2022,7 +2022,7 @@ BOOST_AUTO_TEST_CASE(ACopyTakenAwayBeforeTheStart_IsMadeAgainOnce_ThenRefused_Al
 			});
 			std::vector<edt::decoder_sandbox_status> heard;
 			const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
-			const std::string refusal = refusal_of(decoder, source);
+			const std::string refusal = refusal_of(*rs, decoder, source);
 			BOOST_TEST(made == 2);
 			if (times == 1) {
 				BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
@@ -2133,7 +2133,7 @@ BOOST_AUTO_TEST_CASE(ACopyOfTheDecoderThatWasRemoved_IsMadeAgain)
 	own.config.sandbox = edt::sandbox_mode::required;
 	const triangle_source source;
 	const edt::process_decoder decoder(*rs, *descs, own.config);
-	const std::string first = refusal_of(decoder, source);
+	const std::string first = refusal_of(*rs, decoder, source);
 	BOOST_REQUIRE_MESSAGE(first.empty(), first);
 
 	own.take_the_copies_away();
