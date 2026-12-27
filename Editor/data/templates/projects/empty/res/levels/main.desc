@@ -71,7 +71,7 @@
                     "__id" : "e1f0a6b84c3d5297",
                     "name" : "Floor",
                     "transform" : {
-                        "position" : [0.0, -1.1, -3.0],
+                        "position" : [0.0, -1.125, -3.0],
                         "scale" : [6.0, 1.0, 6.0]
                     },
                     "components" : {
