@@ -31,7 +31,7 @@ namespace edt
 		std::string error{};
 	};
 
-	// Writes `content` without its "__guid" as `<name>_copy.anim.desc` (`_copy_2`, ...) beside `clip`, in the project's
+	// Writes `content` without its "__guid" as `<name>~copy.anim.desc` (`~copy_2`, ...) beside `clip`, in the project's
 	// top layer: the first name no layer has. Never over a file.
 	clip_copy copy_imported_clip(res::resource_system& resources, const desc::desc_system& descs,
 		const desc_file_layout& files, const res::tag& clip, boost::json::object content);

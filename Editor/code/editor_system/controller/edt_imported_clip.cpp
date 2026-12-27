@@ -67,8 +67,9 @@ edt::clip_copy edt::copy_imported_clip(res::resource_system& resources, const de
 	const std::vector<std::byte> bytes = descs.serialize_to_bytes(content);
 	const std::vector<fs::path> layers = files.layers ? files.layers() : std::vector<fs::path>{};
 	for (int number = 1; number <= k_max_copies; ++number) {
-		const std::string name = number == 1 ? std::format("{}_copy{}", stem, k_clip_suffix)
-			: std::format("{}_copy_{}{}", stem, number, k_clip_suffix);
+		// '~' is in no file an import names (scn::clip_timeline_stem), so no re-import writes over a copy.
+		const std::string name = number == 1 ? std::format("{}~copy{}", stem, k_clip_suffix)
+			: std::format("{}~copy_{}{}", stem, number, k_clip_suffix);
 		const bool taken = std::ranges::any_of(layers, [&name](const fs::path& layer) {
 			std::error_code error;
 			return fs::exists(fs::symlink_status(layer / fs_paths::path_from_utf8(name), error));

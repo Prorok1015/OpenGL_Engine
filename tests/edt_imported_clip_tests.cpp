@@ -98,15 +98,15 @@ BOOST_AUTO_TEST_CASE(ACopy_IsWrittenBesideTheClip_WithoutItsId_AndNeverOverAFile
 	const json::object content = json::parse(k_clip).as_object();
 	const edt::clip_copy first = edt::copy_imported_clip(*rs, *descs, layout(), k_walk, content);
 	BOOST_REQUIRE_MESSAGE(first.error.empty(), first.error);
-	BOOST_TEST(first.file.view() == "res://models/robot.walk_copy.anim.desc");
-	const std::string written = text_of("models/robot.walk_copy.anim.desc");
+	BOOST_TEST(first.file.view() == "res://models/robot.walk~copy.anim.desc");
+	const std::string written = text_of("models/robot.walk~copy.anim.desc");
 	BOOST_TEST(written.find("g-1") == std::string::npos);
 	BOOST_TEST(json::parse(written).at("duration").to_number<double>() == 1.0);
 	BOOST_TEST(!edt::imported_with(res_root, first.file).is_valid());
 
 	const edt::clip_copy second = edt::copy_imported_clip(*rs, *descs, layout(), k_walk, content);
-	BOOST_TEST(second.file.view() == "res://models/robot.walk_copy_2.anim.desc");
-	BOOST_TEST(text_of("models/robot.walk_copy.anim.desc") == written);
+	BOOST_TEST(second.file.view() == "res://models/robot.walk~copy_2.anim.desc");
+	BOOST_TEST(text_of("models/robot.walk~copy.anim.desc") == written);
 	BOOST_TEST(text_of("models/robot.walk.anim.desc") == k_clip);
 }
 
@@ -116,7 +116,7 @@ BOOST_AUTO_TEST_CASE(ABlockedProject_GetsNoCopy)
 	blocked.write_blocker = [] { return std::optional<std::string>{ "a migration runs" }; };
 	const edt::clip_copy copy = edt::copy_imported_clip(*rs, *descs, blocked, k_walk, json::parse(k_clip).as_object());
 	BOOST_TEST(copy.error == "a migration runs");
-	BOOST_TEST(!fs::exists(res_root / "models/robot.walk_copy.anim.desc"));
+	BOOST_TEST(!fs::exists(res_root / "models/robot.walk~copy.anim.desc"));
 }
 
 BOOST_AUTO_TEST_CASE(ADocumentSaysWhoImportedIt_AndAsksAgainWhenTheRecordChanges)

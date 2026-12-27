@@ -149,7 +149,8 @@ struct preview_fixture : test_util::scene_env
 	void open_level(bool timeline = true, bool instance = false, std::string_view card_children = {})
 	{
 		std::ofstream(content / "card.prefab.desc", std::ios::binary) << R"({"__type":"prefab_desc","__version":5,"children":[
-			{"__id":"00000000000000c1","name":"Face","components":{"player":{"__type":"timeline_player_desc","clip":"res://flip.anim.desc"}}}]})";
+			{"__id":"00000000000000c1","name":"Face","components":{"player":{"__type":"timeline_player_desc","clip":"res://flip.anim.desc"}}},
+			{"__id":"00000000000000c2","name":"Back"}]})";
 		std::string text = R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
 			{"__type":"world_desc","__version":5,"name":"w0","systems":SYSTEMS,"children":[
 				{"__id":"00000000000000a2","name":"Crate"},
@@ -546,6 +547,26 @@ BOOST_AUTO_TEST_CASE(SetClipCommand_ChangesThePlayersClip_OrGivesANodeOne_AsOneS
 	BOOST_TEST(clip_of(k_crate) == "res://marked.anim.desc");
 	BOOST_REQUIRE(state.undo());
 	BOOST_TEST(!world().all_of<scn::timeline_player>(entity(k_crate)));
+}
+
+BOOST_AUTO_TEST_CASE(SetClipCommand_InsideAnInstance_OverridesItsPlayer_AndRefusesANodeWithoutOne)
+{
+	open_level(true, true);
+	const auto set_clip = [&](std::uint64_t child) {
+		const std::string args = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(0xa4) + R"(",")"
+			+ desc::format_node_id(child) + R"("]},"clip":"res://marked.anim.desc"})";
+		return commands.invoke("timeline.player.set_clip", json::parse(args), cmd::origin::ui());
+	};
+	const cmd::result without = set_clip(0xc2);
+	BOOST_TEST(!without.ok);
+	BOOST_TEST(without.error == "the node has no timeline player: add one in the prefab");
+	BOOST_TEST(!state.is_dirty());
+
+	const cmd::result with = set_clip(0xc1);
+	BOOST_REQUIRE_MESSAGE(with.ok, with.error);
+	BOOST_TEST(state.is_dirty());
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST(!state.is_dirty());
 }
 
 BOOST_AUTO_TEST_CASE(APlayerAddedInEdit_IsSaved_AndThereWhenTheLevelOpensAgain)
