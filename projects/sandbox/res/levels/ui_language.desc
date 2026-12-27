@@ -121,17 +121,17 @@
                                     "offset_min" : [64.0, 64.0],
                                     "offset_max" : [1200.0, 128.0]
                                 },
+                                "key" : {
+                                    "__type" : "text_key_desc",
+                                    "__version" : 1,
+                                    "key" : "language.title"
+                                },
                                 "text" : {
                                     "__type" : "text_desc",
                                     "__version" : 1,
                                     "text" : "Title",
                                     "size" : 48.0,
                                     "wrap" : "none"
-                                },
-                                "key" : {
-                                    "__type" : "text_key_desc",
-                                    "__version" : 1,
-                                    "key" : "language.title"
                                 }
                             }
                         },
@@ -145,13 +145,6 @@
                                     "offset_min" : [64.0, 176.0],
                                     "offset_max" : [1200.0, 232.0]
                                 },
-                                "text" : {
-                                    "__type" : "text_desc",
-                                    "__version" : 1,
-                                    "text" : "Cards",
-                                    "size" : 32.0,
-                                    "wrap" : "none"
-                                },
                                 "key" : {
                                     "__type" : "text_key_desc",
                                     "__version" : 1,
@@ -159,6 +152,13 @@
                                     "args" : {
                                         "count" : 1
                                     }
+                                },
+                                "text" : {
+                                    "__type" : "text_desc",
+                                    "__version" : 1,
+                                    "text" : "Cards",
+                                    "size" : 32.0,
+                                    "wrap" : "none"
                                 }
                             }
                         },

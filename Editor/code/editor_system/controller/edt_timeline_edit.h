@@ -63,6 +63,21 @@ namespace edt::timeline_edit
 	// `interp`: a name or {"bezier": [x1, y1, x2, y2]}, for the segment from key `segment` to the next.
 	result set_interp(boost::json::object& timeline, std::size_t track, std::size_t segment, const boost::json::value& interp);
 
+	// The same interpolation for several segments, named by the key each starts at: all of them or none.
+	result set_interps(boost::json::object& timeline, std::span<const key_ref> segments, const boost::json::value& interp);
+
+	struct pasted_key
+	{
+		std::size_t track = 0;
+		float time = 0.0f;
+		boost::json::value value;
+		// Of the segment from this key; null: what the track has there.
+		boost::json::value interp;
+	};
+
+	// Sets every key (one at the same time takes the value), then the interpolations: all of them or none.
+	result paste_keys(boost::json::object& timeline, std::span<const pasted_key> keys);
+
 	// `data`: null for none.
 	result add_event(boost::json::object& timeline, float time, std::string_view name, const boost::json::value& data);
 	// The event keeps its place in the list, whatever its time.

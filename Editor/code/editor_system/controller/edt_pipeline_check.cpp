@@ -16,6 +16,7 @@ namespace
 		case rnd::pass_filter_queue::transparent: return "transparent";
 		case rnd::pass_filter_queue::all: return "all";
 		case rnd::pass_filter_queue::sky: return "sky";
+		case rnd::pass_filter_queue::shadow: return "shadow";
 		}
 		return {};
 	}

@@ -1,5 +1,6 @@
 #include "edt_shader_problems.h"
 #include "edt_asset_database.h"
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_shader_problem.h>
@@ -101,15 +102,15 @@ edt::shader_file_open edt::open_shader_problem_file(const problem& row, const st
 		egLOG_INFO("editor", "'{}' is not a file on the disk", row.file);
 		return shader_file_open::not_on_disk;
 	}
-	if (!is_shader_source(on_disk->generic_string())) {
-		egLOG_INFO("editor", "not opened: '{}' is not a shader source", on_disk->generic_string());
+	if (!is_shader_source(fs_paths::generic_utf8_of(*on_disk))) {
+		egLOG_INFO("editor", "not opened: '{}' is not a shader source", fs_paths::generic_utf8_of(*on_disk));
 		return shader_file_open::not_a_shader_source;
 	}
 	if (!open_file) {
 		return shader_file_open::failed;
 	}
 	if (const std::string error = open_file(*on_disk); !error.empty()) {
-		egLOG_WARN("editor", "cannot open '{}': {}", on_disk->generic_string(), error);
+		egLOG_WARN("editor", "cannot open '{}': {}", fs_paths::generic_utf8_of(*on_disk), error);
 		return shader_file_open::failed;
 	}
 	return shader_file_open::opened;

@@ -11,6 +11,7 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_frame_stream.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/resource/res_system.h>
 #include "rnd_frame_stream_buffer.h"
@@ -330,7 +331,7 @@ struct rnd::render_system::pipeline_parts
 		if (const std::optional<res::asset_id> id = resources.asset_id_of(tag)) {
 			return res::to_text(*id);
 		}
-		return std::format("{}://{}", tag.protocol(), std::filesystem::path(tag.relative()).lexically_normal().generic_string());
+		return std::format("{}://{}", tag.protocol(), fs_paths::generic_utf8_of(fs_paths::path_from_utf8(tag.relative()).lexically_normal()));
 	}
 
 	// By the tag the copy was set with first: the file may have been renamed, deleted or given an ID since.
@@ -452,6 +453,7 @@ struct rnd::render_system::pipeline_parts
 	res::tag project;
 	pipeline_library library;
 	std::uint64_t seen_generation = 0;
+	std::uint64_t seen_shader_files = 0;
 	// Whether a built pipeline sorts its draws by hierarchy: the extractors then give each draw its place.
 	bool hierarchy_order = false;
 	std::optional<pass_times> times;
@@ -655,6 +657,10 @@ void rnd::render_system::begin_frame(frame_context& context)
 	refresh_material_params();
 	m_textures->begin_upload_frame();
 	m_textures->evict_to_budget();
+	if (m_pipeline->seen_shader_files != m_shaders->file_changes()) {
+		m_pipeline->seen_shader_files = m_shaders->file_changes();
+		m_instances->recheck_culling();
+	}
 	m_instances->begin_frame(m_material_compiler.get());
 	context.materials = m_instances.get();
 	context.hierarchy_order = m_pipeline->hierarchy_order;

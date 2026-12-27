@@ -1,4 +1,5 @@
 #include <snk/scene/scn_timeline_desc.h>
+#include "scn_timeline_sample_detail.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -425,16 +426,19 @@ std::vector<scn::timeline_problem> scn::timeline_problems(const timeline_desc& t
 
 scn::timeline_interp scn::interp_of(const timeline_track& track, std::size_t segment)
 {
+	return detail::interp_at(track, segment);
+}
+
+const scn::timeline_interp& scn::detail::interp_at(const timeline_track& track, std::size_t segment)
+{
+	static const timeline_interp linear{};
+	static const timeline_interp slerp{ .kind = timeline_interp_kind::slerp };
+	static const timeline_interp step{ .kind = timeline_interp_kind::step };
 	const std::vector<timeline_interp>& segments = track.interp.segments;
 	if (track.interp.uniform && !segments.empty()) return segments.front();
 	if (segment < segments.size()) return segments[segment];
-	timeline_interp fallback;
-	if (is_stepped(track.type)) {
-		fallback.kind = timeline_interp_kind::step;
-	} else if (track.type == timeline_value_type::quat) {
-		fallback.kind = timeline_interp_kind::slerp;
-	}
-	return fallback;
+	if (is_stepped(track.type)) return step;
+	return track.type == timeline_value_type::quat ? slerp : linear;
 }
 
 void scn::timeline_desc::deserialize(desc::desc_system& desc_system, const json::object& object)

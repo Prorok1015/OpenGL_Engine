@@ -107,6 +107,15 @@ namespace rnd
 	SNK_API json::value shader_samplers_to_json(const std::vector<shader_sampler>& samplers);
 	SNK_API bool shader_samplers_from_json(std::vector<shader_sampler>& samplers, const json::value& in, std::string_view pointer);
 
+	// Whether a mesh drawn with the shader may be left out when its box is outside the view (#2047): `bounds` promises
+	// that the vertex stage does not move a vertex out of the box of the geometry. `none`: always drawn.
+	enum class shader_culling : std::uint8_t
+	{
+		none,
+		bounds,
+	};
+	BOOST_DESCRIBE_ENUM(shader_culling, none, bounds)
+
 	// The graphics backends a .shader.desc may name in "backends"; another name is kept with a load warning.
 	inline constexpr std::string_view k_shader_backends[] = { "opengl", "vulkan", "d3d12", "metal" };
 }
@@ -178,7 +187,9 @@ namespace desc
 		f("samplers").kind(field_kind::custom).write_if_valid()
 			.tooltip("What the material's texture slots are to this shader: slot, name, label"),
 		f("passes").ref("shader_pass_entry").write_if_not_default()
-			.tooltip("Named pass modes (depth_only, shadow, ...) and their preprocessor defines (#1620)"));
+			.tooltip("Named pass modes (depth_only, shadow, ...) and their preprocessor defines (#1620)"),
+		f("culling").write_if_not_default()
+			.tooltip("bounds: a mesh outside the view is not drawn; only for a vertex stage that does not move vertices"));
 }
 
 namespace rnd
@@ -231,7 +242,8 @@ namespace rnd
 		std::vector<shader_sampler> samplers;
 		// Named pass modes (depth_only, shadow, ...) -> defines (#1620). Last: appended after the fields of #1461 PR 3.
 		std::map<std::string, shader_pass_entry, std::less<>> passes;
+		shader_culling culling = shader_culling::none;
 
-		BOOST_DESCRIBE_CLASS(shader_desc, (), (vertex, fragment, geometry, defines, backends, transparent, parameters, name, samplers, passes), (), ())
+		BOOST_DESCRIBE_CLASS(shader_desc, (), (vertex, fragment, geometry, defines, backends, transparent, parameters, name, samplers, passes, culling), (), ())
 	};
 }

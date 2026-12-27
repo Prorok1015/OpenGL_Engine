@@ -10,6 +10,7 @@
 | Desc-Driven Architecture | [desc-driven/](desc-driven/) | Переход к world_desc как источнику правды |
 | Prefab-First | [prefab-first/](prefab-first/) | Замена prototype-десков на prefab-иерархию; type-safe редактор |
 | Render Migration | [render-migration/](render-migration/) | Переход к data-driven конвейеру: экстракторы → render pass'ы → удаление renderer_3d |
+| Render | [render/](render/) | Вид игры из коробки: тени, частицы, свет, материалы |
 | Infrastructure | [infrastructure/](infrastructure/) | Логгер, профайлер, сборка, инструменты разработки |
 | Runtime | [runtime/](runtime/) | Рантайм-системы игры: анимация и таймлайны |
 
@@ -101,6 +102,12 @@
 | [EPIC-76](runtime/EPIC-76.md) | Localization — строковые таблицы как desc, выбор языка без перезапуска, подстановки и множественные числа, привязка в UI, диагностика (#52) | design |
 | [EPIC-83](runtime/EPIC-83.md) | Универсальная анимационная система — таймлайн с дорожками «адрес поля + ключи + интерполяция» для любых полей, события, tween'ы; поглощает EPIC-74 (#1471) | design |
 | [EPIC-67](../roadmap/design/UI_SURFACES.md) | UI-поверхности — миры и связки вывода в 3D-мире: `world_display` выводит мир оверлеем или на материал меша, атлас камер в общей цели, `embedded_world`, ввод курсор / луч → UV → viewport, якоря, 9-slice, списки 1000 карт; ADR-09 ред. 2 (#42) | design |
+
+### Render
+
+| ID | Title | Status |
+|---|---|---|
+| [EPIC-86](render/EPIC-86.md) | Визуал из коробки — тени, частицы, освещение, базовые шейдеры (#569) | planned |
 
 ### Render Migration
 

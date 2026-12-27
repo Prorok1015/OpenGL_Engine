@@ -19,6 +19,7 @@
 #include <snk/game/gs_capture_on_settled.h>
 #include <snk/game/gs_engine_frame_stages.h>
 #include <snk/game/gs_audio_frame_stage.h>
+#include <snk/game/gs_audio_settings.h>
 #include <snk/game/gs_game_module.h>
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_saves.h>
@@ -71,6 +72,7 @@ void engine::engine_module::register_services(ds::app_data_storage& data)
 	data.construct<gs::user_settings>(&data.require<desc::desc_system>());
 	data.construct<gs::setting_delivery>();
 	data.construct<gs::game_settings_registry>();
+	data.construct<gs::audio_settings>();
 	data.construct<gs::package_assets>();
 	loc::open_language_setting();
 	data.require<loc::localization>().set_save([&settings = data.require<gs::user_settings>()] { settings.save_if_changed(); });
@@ -144,6 +146,7 @@ void engine::engine_module::shutdown_services(ds::app_data_storage& data)
 	data.destruct<app::modules::module_layer_factory>();
 	data.destruct<gs::saves>();
 	data.destruct<gs::package_assets>();
+	data.destruct<gs::audio_settings>();
 	data.destruct<gs::game_settings_registry>();
 	data.destruct<gs::setting_delivery>();
 	data.destruct<gs::user_settings>();

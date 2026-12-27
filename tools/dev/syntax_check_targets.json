@@ -69,6 +69,7 @@
  "Editor": "Editor",
  "Editor/code/editor_system/agent": "Editor/code/editor_system/agent",
  "Editor/code/editor_system/assets": "Editor/code/editor_system/agent",
+ "Editor/code/editor_system/audio": "Editor/code/editor_system/agent",
  "Editor/code/editor_system/autosave": "Editor/code/editor_system/agent",
  "Editor/code/editor_system/controller": "Editor/code/editor_system/agent",
  "Editor/code/editor_system/core": "Editor/code/editor_system/agent",

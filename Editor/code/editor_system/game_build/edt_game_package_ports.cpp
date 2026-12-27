@@ -5,6 +5,7 @@
 #include "edt_exe_resources.h"
 #include "edt_path_text.h"
 #include "edt_sdk_configure.h"
+#include "edt_tool_text.h"
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
@@ -172,7 +173,8 @@ std::string edt::build_preset(const fs::path& root, const std::string& preset, c
 	for (const auto* args : { &configure_args, &build }) {
 		std::deque<std::string> tail;
 		build_output_parser parser;
-		const auto outcome = run(chain.cmake, *args, options, [&parser, keep = keep_tail(tail)](std::string_view line) {
+		const auto outcome = run(chain.cmake, *args, options, [&parser, keep = keep_tail(tail)](std::string_view printed) {
+			const std::string line = utf8_tool_line(printed);
 			parser.feed(line);
 			keep(line);
 		}, stop);

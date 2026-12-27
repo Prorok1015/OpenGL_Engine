@@ -43,6 +43,22 @@ BOOST_AUTO_TEST_CASE(MergesEntriesOfAllLayers)
 	BOOST_TEST(find(entries, "project_only.txt")->layer == 1u);
 }
 
+// The engine folder of an editor started without --config is "<package>\config\../res_core/".
+BOOST_AUTO_TEST_CASE(AnAbsoluteLayerSpelledWithDots_IsWalkedLikeAnyOther)
+{
+	test_util::temp_dir package("asset_layers_dots");
+	package.write("config/editor.cfg", "");
+	package.write("res_core/shapes/box.geom.desc", "{}");
+	std::filesystem::path spelled = package.path() / "config";
+	spelled /= "../res_core/";
+	BOOST_REQUIRE(spelled.is_absolute());
+
+	const std::vector<res::asset_walk_file> files = res::walk_asset_layers({ spelled }, {}, false);
+	BOOST_REQUIRE_EQUAL(files.size(), 1u);
+	BOOST_TEST((files[0].relative == std::filesystem::path("shapes/box.geom.desc")));
+	BOOST_TEST((names(edt::list_merged_directory({ spelled }, {})) == std::vector<std::string>{ "shapes" }));
+}
+
 BOOST_AUTO_TEST_CASE(UpperLayerShadowsTheSameRelativePath)
 {
 	test_util::temp_dir base("asset_layers_base_shadow");
