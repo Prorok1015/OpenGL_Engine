@@ -965,6 +965,15 @@ bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag
 	return true;
 }
 
+bool scn::play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend, timeline_player_wrap wrap)
+{
+	if (!play_timeline(reg, entity, clip, speed, blend)) {
+		return false;
+	}
+	reg.get<timeline_player>(entity).wrap = wrap;
+	return true;
+}
+
 bool scn::stop_timeline(entt::registry& reg, entt::entity entity)
 {
 	ASSERT_MSG(main_thread(), "stop_timeline: main thread only");

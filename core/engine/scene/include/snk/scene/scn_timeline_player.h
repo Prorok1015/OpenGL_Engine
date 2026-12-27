@@ -162,6 +162,11 @@ namespace scn
 	// meanwhile). A seek of a paused player hands the loaded clip over at weight 0, so the old pose stays until resume. Blend 0, not a number, or no bound clip playing: the
 	// call above. Not kept in a copy of the player (Play): the copy plays the new clip alone.
 	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend);
+	// The same, and the player's `wrap` becomes `wrap` with the new clip (#1475): the clip it leaves goes on with the wrap it
+	// had, so a loop goes over into a clip played once and back. The clip that already plays goes on; a loop that becomes
+	// once plays its round to the end. Blend 0: at once.
+	SNK_API bool play_timeline(entt::registry& reg, entt::entity entity, const res::tag& clip, float speed, float blend,
+		timeline_player_wrap wrap);
 	// Stops where it is (time kept); a preview ends. False: no player.
 	SNK_API bool stop_timeline(entt::registry& reg, entt::entity entity);
 	// Holds the time and the pose of a playing player. False: no player, or it does not play.
