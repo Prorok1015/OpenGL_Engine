@@ -29,7 +29,7 @@ namespace desc
 		f("intensity").range(0, 100, 0.1).tooltip("How bright a surface one unit away is; it falls with the square of the distance"),
 		f("range").range(0.01, 1000, 0.1).tooltip("Where the light ends, in world units; the scale of the node does not count"),
 		f("inner_angle").range(0, 89, 0.5).tooltip("Degrees from the axis to where the light begins to fade"),
-		f("outer_angle").range(0, 89, 0.5).tooltip("Degrees from the axis to the edge of the light. The node shines along its -Z, as a camera looks"));
+		f("outer_angle").range(1, 89, 0.5).tooltip("Degrees from the axis to the edge of the light. The node shines along its -Z, as a camera looks"));
 }
 
 namespace scn

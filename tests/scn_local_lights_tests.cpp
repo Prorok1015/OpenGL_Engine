@@ -78,6 +78,32 @@ BOOST_AUTO_TEST_CASE(ALightWithoutARangeOrAnIntensity_LightsNothing)
 	BOOST_TEST(!scn::detail::light_in_world(scn::spot_light{ .outer_angle = 0.f }, node));
 }
 
+BOOST_AUTO_TEST_CASE(ALightWithANumberThatIsNone_LightsNothing)
+{
+	const glm::mat4 node{ 1.f };
+	for (const float bad : { std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN() }) {
+		BOOST_TEST_CONTEXT(bad) {
+			BOOST_TEST(!scn::detail::light_in_world(scn::point_light{ .color = { 1.f, bad, 1.f, 1.f } }, node));
+			BOOST_TEST(!scn::detail::light_in_world(scn::point_light{}, glm::translate(node, { 0.f, bad, 0.f })));
+			BOOST_TEST(!scn::detail::light_in_world(scn::spot_light{}, glm::translate(node, { 0.f, bad, 0.f })));
+		}
+	}
+	// Each is a number, their product is not.
+	BOOST_TEST(!scn::detail::light_in_world(scn::point_light{ .color = glm::vec4{ 1e30f }, .intensity = 1e30f }, node));
+}
+
+BOOST_AUTO_TEST_CASE(AVeryNarrowSpotLight_IsWholeOnItsAxis)
+{
+	for (const float outer : { 0.01f, 0.5f, 1.f }) {
+		BOOST_TEST_CONTEXT(outer) {
+			const auto placed = scn::detail::light_in_world(scn::spot_light{ .inner_angle = 0.f, .outer_angle = outer }, glm::mat4{ 1.f });
+			BOOST_REQUIRE(placed);
+			BOOST_TEST(cone_at(*placed, 0.f) > 0.99f);
+			BOOST_TEST(cone_at(*placed, 1.1f) == 0.f);
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE(ACamera_GetsTheLightsThatReachIntoItsView)
 {
 	const std::vector<placed_light> all{ light_at({ 0.f, 0.f, -5.f }, 1.f), light_at({ 0.f, 0.f, 5.f }, 1.f),

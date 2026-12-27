@@ -24,6 +24,8 @@
 #include <snk/scene/scn_timeline_desc.h>
 #include <memory>
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -1181,7 +1183,80 @@ BOOST_AUTO_TEST_CASE(ACamerasPacket_HoldsTheLightsItSees_AndAWorldWithTooManySay
 	const auto* problems = reg.ctx().find<scn::view_problems>();
 	BOOST_REQUIRE(problems);
 	BOOST_REQUIRE_EQUAL(problems->rows.size(), 1u);
-	BOOST_TEST(problems->rows[0].find("sees 13 point and spot lights") != std::string::npos, problems->rows[0]);
+	BOOST_TEST(problems->rows[0].find("sees more than 12 point and spot lights") != std::string::npos, problems->rows[0]);
+}
+
+BOOST_AUTO_TEST_CASE(TwoCamerasOfOneWorld_GetTheLightsOfTheirOwnViews)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("two_sides");
+	auto& reg = world.state();
+	fx.add_camera(world, 0, k_vp);
+	fx.add_camera(world, 1, k_vp);
+	for (auto [entity, camera] : reg.view<scn::camera_component>().each()) {
+		if (camera.layer == 1) {
+			const glm::mat4 looks_back = glm::rotate(glm::mat4{ 1.f }, glm::radians(180.f), glm::vec3{ 0.f, 1.f, 0.f });
+			reg.get<scn::world_transform>(entity).world = looks_back;
+			reg.get<scn::local_transform>(entity).local = looks_back;
+		}
+	}
+	for (const float z : { -5.f, 5.f }) {
+		const entt::entity lamp = reg.create();
+		reg.emplace<scn::world_transform>(lamp, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, z }) });
+		reg.emplace<scn::point_light>(lamp, scn::point_light{ .range = 1.f });
+	}
+
+	std::map<int, std::vector<float>> places;
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [&](rnd::frame_context&, rnd::render_packet_t& packet) {
+		auto& of_camera = places[packet.camera.render_priority];
+		of_camera.clear();
+		for (const auto& light : packet.lights.points) of_camera.push_back(light.position.z);
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+	BOOST_REQUIRE_EQUAL(fx.run_frames(1), 1);
+	BOOST_TEST((places == std::map<int, std::vector<float>>{ { 0, { -5.f } }, { 1, { 5.f } } }));
+}
+
+// #2043: the passes that write no colour test the lit alpha too. With the lights of the view before they left holes, where the
+// depth is written and the colour is cut out.
+BOOST_AUTO_TEST_CASE(EveryPassOfAView_ReadsTheLightsOfItsOwnWorld)
+{
+	pipeline_call_fixture fx;
+	auto& lamps = fx.add_world("lamps");
+	auto& sunny = fx.add_world("sunny");
+	const glm::ivec4 vp{ 0, 0, 256, 256 };
+	fx.add_camera(lamps, 0, vp);
+	fx.add_camera(sunny, 0, vp, res::tag(res::tag::memory, "__sunny_rt"));
+	populate_full_scene(fx, lamps, k_no_transparent);
+	populate_full_scene(fx, sunny, k_no_transparent);
+	auto& reg = lamps.state();
+	const entt::entity lamp = reg.create();
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, -5.f }) });
+	reg.emplace<scn::point_light>(lamp);
+	sunny.state().emplace<scn::directional_light>(sunny.state().create(), scn::directional_light{ .direction = { 0.f, -1.f, -1.f, 0.f },
+		.diffuse = glm::vec4{ 1.f }, .ambient = glm::vec4{ 0.f }, .specular = glm::vec4{ 0.f }, .cast_shadows = true });
+
+	const recorded_frame frame = fx.capture_frame();
+	std::map<std::string, std::pair<int, int>> lights;
+	int prepasses = 0;
+	for (const recorded_pass& pass : frame.passes) {
+		if (pass.name == "prepass") {
+			// The view of the lamps is drawn first.
+			const bool first = prepasses++ == 0;
+			BOOST_TEST_CONTEXT("prepass " << prepasses) {
+				BOOST_TEST(pass.point_lights == (first ? 1 : 0));
+				BOOST_TEST(pass.directional_lights == (first ? 0 : 1));
+			}
+		} else {
+			lights[pass.name] = { pass.directional_lights, pass.point_lights };
+		}
+	}
+	BOOST_TEST(prepasses == 2);
+	BOOST_REQUIRE(lights.contains("shadow_map"));
+	BOOST_TEST((lights["shadow_map"] == std::pair{ 1, 0 }));
+	BOOST_TEST((lights["opaque_screen"] == std::pair{ 0, 1 }));
+	BOOST_TEST((lights["opaque_texture"] == std::pair{ 1, 0 }));
 }
 
 // #1676: an edit of the shader's parameters reaches the object's own value through the material cache and the timeline

@@ -764,6 +764,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
     std::pmr::vector<shadowed_camera> shadowed(ds::frame_allocator());
     shadowed.reserve(cameras);
+    // The cameras drawn in this frame that see more lights than light them.
+    std::pmr::vector<std::pair<const scn::world_context*, entt::entity>> lights_left_out(ds::frame_allocator());
+    lights_left_out.reserve(cameras);
     const auto extract_world = [&](const scn::context_set& set, scn::world_context& w) {
         if (!w.extract() || is_idle_world(w)) return;
         auto& reg = w.state();
@@ -896,13 +899,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             };
             const glm::mat4 view_projection = packet.camera.projection_matrix * packet.camera.view_matrix;
             m_culler->set_view(view_projection);
-            if (!placed_lights.empty()) {
-                const std::size_t met = detail::pick_lights(placed_lights, ds::frustum_from(view_projection), packet.camera.view_position, packet.lights.points);
-                if (met > packet.lights.points.size()) {
-                    view_rows.push_back({ &w, std::format("{} sees {} point and spot lights, only the nearest {} light it",
-                        detail::camera_text(w, ent), met, packet.lights.points.size()) });
-                }
-            }
+            const bool sees_too_many_lights = !placed_lights.empty()
+                && detail::pick_lights(placed_lights, ds::frustum_from(view_projection), packet.camera.view_position, packet.lights.points)
+                    > packet.lights.points.size();
+            if (sees_too_many_lights) lights_left_out.emplace_back(&w, ent);
             std::optional<detail::shadow_fit> fit;
             if (casting && draws_shadows(context, packet.camera.pipeline)) {
                 fit = detail::fit_shadow(packet.camera.view_matrix, packet.camera.projection_matrix, casting->direction, casting->distance);
@@ -1154,7 +1154,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 view->redraw = waits;
             }
             if (context.content) {
-                m_view_refresh->remember(w, ent, packet, !reg.view<scn::text_component>().empty(), context);
+                m_view_refresh->remember(w, ent, packet, !reg.view<scn::text_component>().empty(), sees_too_many_lights, context);
             }
             packets.push_back(std::move(packet));
             packet_cameras.push_back({ &set, &w, ent, cam.layer });
@@ -1162,6 +1162,16 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     };
     m_contexts.for_each_set([&](scn::context_set& set) {
         set.for_each([&](scn::world_context& w) { extract_world(set, w); });
+    });
+    m_contexts.for_each([&](scn::world_context& w) {
+        if (!w.extract()) return;
+        for (const entt::entity camera : w.state().view<scn::camera_component>()) {
+            const bool drawn_so = std::ranges::find(lights_left_out, std::pair{ static_cast<const scn::world_context*>(&w), camera }) != lights_left_out.end();
+            if (drawn_so || m_view_refresh->keeps_lights_left_out(w, camera)) {
+                view_rows.push_back({ &w, std::format("{} sees more than {} point and spot lights: only the nearest {} light it",
+                    detail::camera_text(w, camera), rnd::lights_params::MAX_LIGHT_COUNT, rnd::lights_params::MAX_LIGHT_COUNT) });
+            }
+        }
     });
 
     const auto max_shadow_maps = static_cast<std::size_t>((std::max)(0, static_cast<int>(*cfg_max_shadow_maps)));

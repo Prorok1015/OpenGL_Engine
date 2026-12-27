@@ -98,8 +98,6 @@ namespace
 				m_sort = desc.filter->sort.value_or(m_sort);
 				if (desc.filter->layers) m_layers = rnd::layer_mask_of(*desc.filter->layers).value_or(m_layers);
 			}
-			m_from_material = !m_override
-				&& (!desc.shader || desc.shader->source.value_or(rnd::pass_shader_source::material) == rnd::pass_shader_source::material);
 			m_skip_empty = desc.when_empty.value_or(rnd::pass_when_empty::run) == rnd::pass_when_empty::skip;
 			m_reads_shadow = desc.inputs && !desc.inputs->empty();
 			if (desc.state) {
@@ -118,11 +116,11 @@ namespace
 			PROFILE_GPU_SCOPE("Pass.Draw");
 			const rnd::render_packet_t& packet = view.packet();
 			rnd::render_context& context = view.renderer();
-			// The view's lights go to set 0 for a material's own shaders, also when the pass is left out; the sky reads none.
+			// Also when the pass is left out. Those that write no colour read them too: the alpha they test is the lit one.
 			const bool casts = m_queue == rnd::pass_filter_queue::shadow;
 			// Without a light that casts the pass does not run at all; with one it clears its map also when nothing casts.
 			if (casts && !packet.shadow) return;
-			if (m_from_material && m_queue != rnd::pass_filter_queue::sky && !casts) {
+			if (m_queue != rnd::pass_filter_queue::sky) {
 				context.write_lights(packet.lights.to_gpu_params());
 			}
 			if (m_queue == rnd::pass_filter_queue::sky) {
@@ -340,7 +338,6 @@ namespace
 		}
 
 		rnd::pass_filter_queue m_queue = rnd::pass_filter_queue::opaque;
-		bool m_from_material = true;
 		bool m_skip_empty = false;
 		bool m_reads_shadow = false;
 		rnd::pass_sort_mode m_sort = rnd::pass_sort_mode::state;

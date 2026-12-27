@@ -20,6 +20,11 @@ namespace scn::detail
 {
 	using placed_light = rnd::scene_lights_t::point_light_t;
 
+	inline bool is_finite(const glm::vec3& v)
+	{
+		return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+	}
+
 	// nullopt: it lights nothing.
 	inline std::optional<placed_light> light_in_world(const point_light& light, const glm::mat4& node_world)
 	{
@@ -30,6 +35,10 @@ namespace scn::detail
 		out.position = glm::vec3{ node_world[3] };
 		out.range = light.range;
 		out.color = glm::vec3{ light.color } * light.intensity;
+		// One number that is none would blacken all the light reaches.
+		if (!is_finite(out.position) || !is_finite(out.color)) {
+			return std::nullopt;
+		}
 		return out;
 	}
 
@@ -39,10 +48,14 @@ namespace scn::detail
 		if (!out || !(light.outer_angle > 0.f)) {
 			return std::nullopt;
 		}
-		const float outer = std::min(light.outer_angle, 89.f);
+		// Narrower than a degree the cosines are too near to each other for the shader's floats.
+		const float outer = std::clamp(light.outer_angle, 1.f, 89.f);
 		const float inner = light.inner_angle > 0.f ? std::min(light.inner_angle, outer) : 0.f;
 		const float cos_outer = std::cos(glm::radians(outer));
 		out->direction = glm::vec3{ light_direction_in_world({ 0.f, 0.f, -1.f, 0.f }, node_world) };
+		if (!is_finite(out->direction)) {
+			return std::nullopt;
+		}
 		out->cone_scale = 1.f / std::max(std::cos(glm::radians(inner)) - cos_outer, 1e-4f);
 		out->cone_offset = -cos_outer * out->cone_scale;
 		return out;

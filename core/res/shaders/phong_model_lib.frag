@@ -214,10 +214,9 @@ vec4 calculatePhongModel(vec3 norm, vec3 surfaceNorm, vec4 materialColor, vec4 m
     // phase 2: Point and spot lights
     for(int i = 0; i < min(pointLightCount, MAX_LIGHT_COUNT); i++)
         result += calcPointLight(pointLights[i], norm, materialColor, materialSpecular, viewDir, fragPos);
-    // The alpha test reads the sum of the directional lights: a world without one would be cut out whole. Not asked of the point
-    // lights: those are the ones in view, and things must not vanish as the last leaves it.
+    // The alpha test reads the sum of the directional lights (#2072): without one it gets what a face turned to a white sun has.
     if (dirLightCount == 0) {
-        result.a = materialColor.a;
+        result.a = 2.0 * materialColor.a;
     }
 #else
     result = materialColor;
