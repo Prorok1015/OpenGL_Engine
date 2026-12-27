@@ -75,6 +75,8 @@ namespace edt {
 		bool cancelled = false;
 		// The child refused to run without its sandbox (k_decoder_sandbox_exit_code); `error` says why.
 		bool sandbox_refused = false;
+		// With sandbox_refused: something passes by itself, a later run may have the sandbox.
+		bool try_again = false;
 		// The child process was started (it may still have failed, been killed or answered nothing usable).
 		bool started = false;
 		// The confinement could not be set up (`error` says why): nothing was started.

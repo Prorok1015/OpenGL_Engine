@@ -130,6 +130,7 @@ namespace edt {
 		mutable std::mutex m_container_mutex;
 		mutable std::condition_variable_any m_container_made;
 		mutable bool m_container_making = false;
+		mutable std::uint64_t m_container_answers = 0;
 		mutable std::shared_ptr<const platform::app_container> m_container;
 		mutable time_point m_container_since;
 		// Making the profile again did not help then: something else stops the start, and an import does not wait for it each time.

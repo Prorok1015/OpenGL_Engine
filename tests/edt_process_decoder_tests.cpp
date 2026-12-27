@@ -12,6 +12,8 @@
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -1770,6 +1772,18 @@ namespace
 			BOOST_REQUIRE_EQUAL(RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str()), ERROR_SUCCESS);
 		}
 
+		// What no new profile helps against: Windows refuses to start the copy, and the decoder itself stays whole.
+		void break_the_copy() const
+		{
+			std::size_t broken = 0;
+			for (const fs::directory_entry& entry : fs::recursive_directory_iterator(edt::decoder_copy_base() / config.decoder.stem())) {
+				if (entry.path().filename() != config.decoder.filename()) continue;
+				std::ofstream(entry.path(), std::ios::binary | std::ios::trunc) << "no program";
+				++broken;
+			}
+			BOOST_REQUIRE_EQUAL(broken, 1u);
+		}
+
 		test_util::temp_dir dir{ "own_decoder" };
 		edt::decode_runner_config config = decoder_config();
 	};
@@ -1790,7 +1804,7 @@ namespace
 	std::string refusal_of(const edt::process_decoder& decoder, const edt::import_source& source)
 	{
 		try {
-			decoder.import(source, nullptr);
+			for (const res::tag& tag : decoder.import(source, nullptr).created_tags) rs->erase(tag);
 			return {};
 		} catch (const std::runtime_error& e) {
 			return e.what();
@@ -1812,6 +1826,7 @@ BOOST_AUTO_TEST_CASE(WhileAnotherProcessMakesTheContainer_NothingIsDecodedWithou
 		BOOST_REQUIRE_MESSAGE(other.lock.has_value(), other.error);
 		const std::string refusal = refusal_of(decoder, source);
 		BOOST_CHECK_MESSAGE(refusal.find("another process") != std::string::npos, refusal);
+		BOOST_CHECK_MESSAGE(refusal.find("import/decoder_sandbox") == std::string::npos, refusal);
 		BOOST_CHECK(heard.empty());
 	}
 	const edt::import_intermediate imported = decoder.import(source, nullptr);
@@ -1836,6 +1851,101 @@ BOOST_AUTO_TEST_CASE(AStop_EndsTheWaitForTheContainer)
 		stop.request_stop();
 	});
 	BOOST_CHECK_THROW(decoder.import(source, &ctx), ds::task_cancelled);
+}
+
+// A long name is refused by Windows every time: half a second of attempts to stop in, and each one is in the log.
+BOOST_AUTO_TEST_CASE(AMakerThatWasStopped_LeavesNoAnswerToTheImportThatWaits)
+{
+	own_container own;
+	own.config.container_name = std::format(L"snk.test.{}.{}", GetCurrentProcessId(), std::wstring(80, L'a'));
+	const triangle_source source;
+	std::atomic<int> makers{ 0 };
+	const auto log = engine::add_log_sink([&makers](std::string_view, engine::log_level, std::string_view message) {
+		if (message.find("cannot make the AppContainer profile") != std::string_view::npos && message.find("attempt 1 of") != std::string_view::npos) ++makers;
+	});
+	const edt::process_decoder decoder(*rs, *descs, own.config);
+	std::stop_source stop;
+	std::atomic<bool> cancelled{ false };
+	std::jthread first([&] {
+		ds::task_context ctx;
+		ctx.stop = stop.get_token();
+		try {
+			decoder.import(source, &ctx);
+		} catch (const ds::task_cancelled&) {
+			cancelled = true;
+		} catch (const std::exception&) {
+		}
+	});
+	const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (makers == 0 && std::chrono::steady_clock::now() < give_up) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	std::jthread stopper([&stop] {
+		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+		stop.request_stop();
+	});
+	const std::string refusal = refusal_of(decoder, source);
+	first.join();
+
+	BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
+	BOOST_TEST(cancelled);
+	BOOST_TEST(makers == 2);
+}
+
+BOOST_AUTO_TEST_CASE(ImportsThatWaitForTheContainerAtOnce_ShareOneAnswer)
+{
+	own_container own;
+	own.config.container_wait = std::chrono::seconds(2);
+	const triangle_source source;
+	const edt::process_decoder decoder(*rs, *descs, own.config);
+	const platform::lock_attempt other = platform::app_container_setup::lock(own.config.container_name);
+	BOOST_REQUIRE_MESSAGE(other.lock.has_value(), other.error);
+	std::array<std::string, 4> refusals;
+	const auto started = std::chrono::steady_clock::now();
+	{
+		std::array<std::jthread, 4> imports;
+		for (std::size_t i = 0; i < imports.size(); ++i) imports[i] = std::jthread([&, i] { refusals[i] = refusal_of(decoder, source); });
+	}
+	// One after another they would take 8 s.
+	BOOST_CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(6));
+	for (const std::string& refusal : refusals) BOOST_CHECK_MESSAGE(refusal.find("another process") != std::string::npos, refusal);
+}
+
+BOOST_AUTO_TEST_CASE(AStartThatNoNewProfileHelps_FollowsTheMode_AndIsRefusedWithoutTheLock)
+{
+	struct run_case
+	{
+		edt::sandbox_mode mode;
+		bool lock_file_taken;
+		bool decoded;
+	};
+	for (const run_case& one : { run_case{ edt::sandbox_mode::best_effort, false, true }, run_case{ edt::sandbox_mode::required, false, false },
+			run_case{ edt::sandbox_mode::best_effort, true, false } }) {
+		BOOST_TEST_CONTEXT("mode " << edt::sandbox_mode_name(one.mode) << ", lock file taken: " << one.lock_file_taken) {
+			own_container own;
+			own.config.sandbox = one.mode;
+			own.config.container_wait = std::chrono::milliseconds(50);
+			const triangle_source source;
+			std::vector<edt::decoder_sandbox_status> heard;
+			const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+			for (const res::tag& tag : decoder.import(source, nullptr).created_tags) rs->erase(tag);
+			heard.clear();
+			own.break_the_copy();
+			const HANDLE unshared = one.lock_file_taken
+				? CreateFileW(own.lock_file().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr) : nullptr;
+			BOOST_REQUIRE(unshared != INVALID_HANDLE_VALUE);
+
+			const std::string refusal = refusal_of(decoder, source);
+			if (unshared != nullptr) CloseHandle(unshared);
+
+			if (one.decoded) {
+				BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
+				BOOST_REQUIRE_EQUAL(heard.size(), 1u);
+				BOOST_TEST(!heard.front().fs);
+			} else {
+				BOOST_CHECK_MESSAGE(refusal.find("cannot run in its sandbox") != std::string::npos, refusal);
+				BOOST_CHECK(heard.empty());
+			}
+		}
+	}
 }
 
 // Also when another program holds the lock file without sharing it (a scanner): the profile is repaired without the lock then.
