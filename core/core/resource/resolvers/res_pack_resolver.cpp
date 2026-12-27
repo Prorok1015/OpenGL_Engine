@@ -9,6 +9,8 @@
 #include <exception>
 #include <format>
 #include <utility>
+// Last: it brings windows.h.
+#include <snk/common/core_thread_utils.hpp>
 
 namespace
 {
@@ -30,7 +32,13 @@ namespace
 
 		void read(const res::pack_entry& entry, async_raw_data block)
 		{
-			boost::asio::post(m_threads, [pack = m_pack, &entry, block = std::move(block)] {
+			// noexcept: as in ds::task_system, for the text in crash.log (#1867).
+			boost::asio::post(m_threads, [pack = m_pack, &entry, block = std::move(block)]() noexcept {
+				thread_local const bool named = [] {
+					core::thread::set_current_name("snk-pack");
+					return true;
+				}();
+				static_cast<void>(named);
 				std::vector<std::byte> bytes;
 				if (const std::string error = pack->read(entry, bytes); !error.empty()) {
 					block->set_error(std::format("'{}' cannot be read from the pack: {}", entry.paths.front(), error));
