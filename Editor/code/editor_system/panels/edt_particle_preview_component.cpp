@@ -19,7 +19,8 @@ edt::particle_preview_component::particle_preview_component(ports from)
 {
 	m_section_id = m_ports.inspector.add_component_section([this](const std::string& type, const scn::prefab_desc::prefab_comp_node&,
 		const gui::theme_semantic_colors& colors) {
-		if (type == scn::particle_emitter_desc::__type) draw(colors);
+		// An effect added from the menu is an instance: its emitter comes from the prefab its "ref" names.
+		if (type == scn::particle_emitter_desc::__type || type == "prefab_desc") draw(colors);
 	});
 }
 
@@ -57,7 +58,7 @@ void edt::particle_preview_component::draw(const gui::theme_semantic_colors& col
 {
 	if (m_ports.inspector_on_prefab && m_ports.inspector_on_prefab()) return;
 	const live node = selected_node();
-	if (!node.registry) return;
+	if (!node.registry || !node.registry->all_of<scn::particle_emitter>(node.entity)) return;
 	auto* runtime = node.registry->try_get<scn::particle_runtime>(node.entity);
 	const bool locked = m_ports.state.edits_locked();
 	ImGui::BeginDisabled(locked || !runtime);
