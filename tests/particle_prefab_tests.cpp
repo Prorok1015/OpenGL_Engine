@@ -6,6 +6,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_particles.h>
 
+#include <chrono>
 #include <format>
 #include <string>
 #include <string_view>
@@ -38,7 +39,9 @@ namespace
 			BOOST_REQUIRE(levels.load_level(tag));
 			levels.level_set().set_mode(ecs::run_mode::play);
 			auto& reg = levels.level_set().get("fx").state();
-			BOOST_REQUIRE_EQUAL(run_frames(90), 90);
+			test_util::pump(tasks);
+			// A second and a half of simulated time: the frames of the app take what the machine takes.
+			for (int frame = 0; frame < 90; ++frame) levels.level_set().update(std::chrono::duration<float>{ 1.f / 60.f });
 			return reg;
 		}
 
