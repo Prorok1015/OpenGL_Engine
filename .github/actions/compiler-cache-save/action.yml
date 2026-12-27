@@ -1,0 +1,34 @@
+name: Save compiler cache
+description: >
+  Stores the cache prepared by compiler-cache. Run it after the last build step and its statistics. Only a push to main
+  and the scheduled nightly store one: a cache written by a pull request can be read by that pull request alone, and it
+  pushes the ones of main out of the repository's cache quota (#2066).
+
+runs:
+  using: composite
+  steps:
+    - name: Keep only what this build used
+      shell: bash
+      env:
+        WILL_SAVE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+      run: |
+        if [ "$RUNNER_OS" = "Windows" ]; then dir=.sccache; else dir=.ccache; fi
+        [ -d "$dir" ] || { echo "no $dir"; exit 0; }
+        echo "after the build: $(du -sm "$dir" | cut -f1) MB"
+        [ "$WILL_SAVE" = "true" ] || exit 0
+        # Both tools refresh the time of an entry on a hit, so an older one belongs to a previous commit only.
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          sccache --stop-server || true
+          /usr/bin/find "$dir" -type f ! -newer "$COMPILER_CACHE_STAMP" -delete
+        else
+          ccache --evict-older-than "$(( $(date +%s) - $(stat -c %Y "$COMPILER_CACHE_STAMP") ))s"
+          ccache --recompress 6
+        fi
+        echo "to be saved: $(du -sm "$dir" | cut -f1) MB"
+
+    - name: Save compiler cache
+      if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ github.workspace }}/${{ runner.os == 'Windows' && '.sccache' || '.ccache' }}
+        key: ${{ env.COMPILER_CACHE_KEY }}

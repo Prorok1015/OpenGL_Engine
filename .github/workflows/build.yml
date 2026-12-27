@@ -351,6 +351,11 @@ jobs:
           if command -v sccache >/dev/null; then sccache --show-stats; fi
           if command -v ccache >/dev/null; then ccache -s; fi
 
+      # sccache does not cache compilations with a PCH: a cache of the PCH build saves it no time.
+      - name: Save compiler cache
+        if: matrix.preset != 'ci-windows-msvc-pch-debug'
+        uses: ./.github/actions/compiler-cache-save
+
       # #1077: the model decoder imports no window, GDI, GL or engine DLL directly. Only its direct imports are checked: a
       # system DLL it imports (shell32) may still load user32/gdi32, which win32k lockdown (#1054) must rule out. unit_tests
       # builds both decoders; the shipped one is copied next to it, the self-test build stays in tools/model_decoder.
@@ -762,8 +767,8 @@ jobs:
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
         with:
-          # Not the smoke job's key, though it builds the same preset: two jobs saving one key in a run collide (#582).
-          key: cc-ci-linux-gcc-shared
+          # The smoke job reads the same cache: it builds a part of this preset's targets.
+          key: cc-ci-linux-gcc-debug
 
       - name: Cache FetchContent (Boost)
         uses: actions/cache@v4
@@ -799,6 +804,9 @@ jobs:
       - name: Compiler cache statistics
         if: always()
         run: ccache -s
+
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
 
       - name: Run unit tests
         timeout-minutes: 10
@@ -1136,6 +1144,9 @@ jobs:
         if: always()
         run: ccache -s
 
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
+
       - name: Run unit tests
         timeout-minutes: 10
         working-directory: build/ci-linux-no-assimp
@@ -1200,6 +1211,9 @@ jobs:
       - name: Compiler cache statistics
         if: always()
         run: ccache -s
+
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
 
       - name: Run unit tests under sanitizer
         # TSan runs the null-backend scene tests ~10x slower (about 30-60 s each) and the whole run took 23 of the former
@@ -1350,6 +1364,9 @@ jobs:
       - name: Compiler cache statistics
         if: always()
         run: ccache -s
+
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
 
       # Keep going when a test fails: a coverage report of a red run is still useful, and the
       # step fails at the end so the job is red. The job is blocking: it carries the GL-only and desc byte-stability gates; only the report steps are continue-on-error.
@@ -1506,7 +1523,7 @@ jobs:
         with:
           packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick
 
-      # Own ccache key; the preset is the one the removed Linux GCC Debug build job used.
+      # Linux GCC Shared builds the same preset with more targets and stores this cache; two jobs must not (#582).
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
         with:
