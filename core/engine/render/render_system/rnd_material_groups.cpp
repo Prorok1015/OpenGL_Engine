@@ -173,7 +173,7 @@ rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_materi
 			material.runtime.samplers.size(), bindings::material_texture_count);
 	}
 	for (std::uint32_t slot = 0; m_linear && slot < bindings::material_texture_count; ++slot) {
-		if ((material.declared_color_slots & (1u << slot)) != 0 && key.textures[slot] != 0
+		if ((material.declared_color_slots & (1u << slot)) != 0 && key.textures[slot] != 0 && !(slot == 0 && sampler0)
 			&& !driver::can_decode_srgb(m_drv.info(textures[slot]).data.format)
 			&& m_told_undecodable.insert({ material.source.get(), slot }).second) {
 			egLOG_WARN("render/material", "sampler {} of a shader is \"color\": true, but its texture is neither RGB8 nor RGBA8: a linear "

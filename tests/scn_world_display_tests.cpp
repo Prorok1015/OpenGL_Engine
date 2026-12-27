@@ -10,6 +10,7 @@
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
 #include <snk/render/rnd_render_pass_interface.h>
+#include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_set.h>
@@ -277,6 +278,42 @@ BOOST_AUTO_TEST_CASE(AMonitorOfAPrefab_ShowsTheCameraOfItsEmbeddedWorld)
 	// The component keeps what the file says.
 	BOOST_CHECK(!textures().is_ready(textures().id_of(res::tag(res::tag::memory, "__monitor_rt"))));
 	BOOST_TEST(rows_of_all_worlds().empty());
+}
+
+// #2042: in a linear scene the picture of an embedded world is linear light, so the tone curve is that of the scene's view alone.
+// A view of the monitor that is not linear, or a material that does not take it for colours, gets a finished picture.
+BOOST_AUTO_TEST_CASE(TheEmbeddedWorldOfALinearScene_GivesLinearLight_UnlessSomethingElseReadsIt)
+{
+	auto& resources = storage.require<res::resource_system>();
+	auto& render = storage.require<rnd::render_system>();
+	load_level(file_room(file_instance("00000000000000b1", "one", store_monitor_prefab())));
+	const auto format = [&] {
+		for (int i = 0; i < 12; ++i) capture_frame();
+		return textures().info(packet_of(0).per_draw.at(0).texture).data.format;
+	};
+	BOOST_TEST((format() == drv::texture_format::RGBA8));
+	render.set_default_pipeline(resources.engine_file("pipelines/linear.pipeline.desc"));
+	BOOST_TEST((format() == drv::texture_format::RGBA16F));
+
+	auto& room = world_of("room").state();
+	const entt::entity camera = room.view<scn::camera_component>().front();
+	room.emplace_or_replace<scn::camera_pipeline>(camera).pipeline = resources.engine_file("pipelines/default.pipeline.desc");
+	BOOST_TEST((format() == drv::texture_format::RGBA8));
+	room.remove<scn::camera_pipeline>(camera);
+	BOOST_TEST((format() == drv::texture_format::RGBA16F));
+
+	const entt::entity monitor = room.view<scn::world_display>().front();
+	const auto material = room.get<scn::material_desc_component>(monitor).mlt_desc.get();
+	BOOST_REQUIRE(material);
+	auto mask = std::make_shared<scn::material_desc>(*material);
+	mask->defines.emplace_back(rnd::k_premultiplied_texture_define);
+	const res::tag masked{ res::tag::memory, "world_display/mask.desc" };
+	resources.pin_resource(masked, std::move(*mask));
+	room.patch<scn::material_desc_component>(monitor, [&](scn::material_desc_component& own) {
+		own.mlt_desc = resources.require<scn::material_desc>(masked);
+		own.dirty = true;
+	});
+	BOOST_TEST((format() == drv::texture_format::RGBA8));
 }
 
 // The camera's target is a tag in the prefab; each embedded world has a texture of its own for it (#1785).

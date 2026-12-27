@@ -151,6 +151,7 @@ bool scn::detail::view_refresh::update_camera(camera_state& state, const texture
 	out.layer = camera.layer;
 	out.clear = static_cast<std::uint8_t>(camera.clear);
 	out.wireframe = camera.wireframe;
+	out.linear_output = view.linear_output;
 
 	bool changed = take(state.values, out);
 	const auto drawn_into = [&](const res::tag& target) -> const res::tag& { return targets.of(reg, view.entity, target); };

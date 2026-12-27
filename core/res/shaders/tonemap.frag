@@ -39,6 +39,10 @@ void main()
     ivec2 at = ivec2(texel);
     vec4 lit = texelFetch(scene, at, 0);
     float alpha = clamp(lit.a, 0.0, 1.0);
+#ifdef LINEAR_OUTPUT
+    // A monitor in a linear scene shows it: the view of that scene has the curve.
+    frag = vec4(min(max(lit.rgb, vec3(0.0)), vec3(1e4)), alpha);
+#else
     // The scene holds colours times their alpha, the curves are of the colour itself.
     vec3 color = alpha > 0.0 ? lit.rgb / alpha : lit.rgb;
     // Bounded: a curve makes black of an infinity.
@@ -48,6 +52,7 @@ void main()
     else if (curve > 0.5) color = neutral(color);
     color = encode(clamp(color, 0.0, 1.0));
     frag = vec4(alpha > 0.0 ? color * alpha : color, alpha);
+#endif
 #ifdef PASS_PARAM_write_depth
     gl_FragDepth = texelFetch(sceneDepth, at, 0).r;
 #endif

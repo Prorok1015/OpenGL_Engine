@@ -53,6 +53,7 @@ namespace scn::detail
 			int layer = 0;
 			std::uint8_t clear = 0;
 			bool wireframe = false;
+			bool linear_output = false;
 
 			bool operator==(const camera_values&) const = default;
 		};

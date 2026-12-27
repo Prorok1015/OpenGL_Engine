@@ -718,7 +718,7 @@ void rnd::render_system::render_frame(frame_context& context) const
 		rnd::sort_overlays_by_z(packet.overlays);
 		const pipeline_runtime* built = m_pipeline->runtime_of(packet.camera.pipeline);
 		packet.linear_color = built && built->pipeline().color == pipeline_color::linear;
-		packet.has_display_objects = packet.linear_color && (built->shows_objects() || (has_added && rnd::is_window_view(packet)));
+		packet.has_display_objects = packet.linear_color && !packet.linear_output && (built->shows_objects() || (has_added && rnd::is_window_view(packet)));
 		if (!rnd::clears_depth(packet.camera.clear)) {
 			m_pipeline->targets.keep_depth_of(rnd::targets_backbuffer(packet.camera.color_targets) ? res::tag::null : packet.camera.color_targets[0],
 				packet.camera.viewport);

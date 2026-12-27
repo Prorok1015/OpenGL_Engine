@@ -261,7 +261,8 @@ namespace rnd
 				if (op == pass_load_op::load) {
 					return m_context.find_texture(tag);
 				}
-				return m_context.ensure_render_target(tag, m_target_size, driver::texture_header::TYPE::RGBA8,
+				return m_context.ensure_render_target(tag, m_target_size,
+					m_packet.linear_output ? driver::texture_header::TYPE::RGBA16F : driver::texture_header::TYPE::RGBA8,
 					driver::texture_usage::color_target | driver::texture_usage::sampled);
 			}
 			const auto* target = m_runtime.find_target(name);
@@ -504,8 +505,9 @@ bool rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 			});
 			if (draws && under_overlays) under_overlays();
 		}
-		if (use_colors && entry.draws_objects) use_colors(entry.linear);
-		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size, entry.linear);
+		const bool linear = entry.linear || (m_pipeline.color == pipeline_color::linear && packet.linear_output);
+		if (use_colors && entry.draws_objects) use_colors(linear);
+		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size, linear);
 		const engine::log_operation operation("pass", entry.pass->name, "pipeline", m_pipeline.source.view());
 		{
 			const pass_times::scope timed(times, m_pipeline.source.view(), entry.pass->name);

@@ -23,6 +23,7 @@
 #include <snk/resource/resources/res_resource_text.h>
 #include <snk/scene/level/scn_camera_marks.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_component.hpp>
@@ -694,6 +695,37 @@ struct linear_picture_fixture : gl_picture_fixture
 BOOST_FIXTURE_TEST_CASE(ALinearLayer_LiesOverALinearOneByItsAlpha, linear_picture_fixture, * tt::disabled()) { check_layers(true, true); }
 BOOST_FIXTURE_TEST_CASE(ALinearLayer_LiesOverADisplayOneByItsAlpha, linear_picture_fixture, * tt::disabled()) { check_layers(false, true); }
 BOOST_FIXTURE_TEST_CASE(ADisplayLayer_LiesOverALinearOneByItsAlpha, linear_picture_fixture, * tt::disabled()) { check_layers(true, false); }
+
+// Twice white on the monitor goes through Neutral once, as beside it: twice it would be 242.
+BOOST_FIXTURE_TEST_CASE(TheWorldOnAMonitorOfALinearScene_HasTheCurveOnce, linear_picture_fixture, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	const res::tag linear = rs.engine_file("pipelines/linear.pipeline.desc");
+	storage.require<rnd::render_system>().set_default_pipeline(linear);
+	const res::tag content = res::tag::make("levels/__monitor_world__.prefab.desc");
+	BOOST_REQUIRE(rs.store(content, test_util::to_bytes(std::string{ R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000c1","name":"cam","components":{"camera":{"__type":"camera_desc","__version":2,
+			"color_targets":["memory://__monitor_rt"],"viewport":[0,0,64,64]}}}]})" })));
+	scn::material_desc bright = unlit(1.f, 1.f, 1.f);
+	bright.set_uniform("emissive", json::array{ 1.f, 1.f, 1.f, 1.f });
+	add_quad(k_bottom_right, bright);
+	scn::material_desc screen = material({ "USE_TXM_AS_DIFFUSE" });
+	screen.samplers_textures.push_back(res::tag::make("textures/white.txm.desc"));
+	const entt::entity monitor = add_quad(k_bottom_left, screen);
+	auto& reg = world->state();
+	scn::embedded_world inner;
+	inner.content = content;
+	inner.name = "inner";
+	reg.emplace<scn::embedded_world>(monitor, std::move(inner));
+	reg.emplace<scn::world_display>(monitor);
+	draw();
+	scn::world_context* const shown = storage.require<scn::context_manager>().get_set("level").embedded_world_of(*world, monitor);
+	BOOST_REQUIRE(shown);
+	in_world(*shown, [&] { add_quad({ 0.f, 0.f, -1.f }, bright); });
+	draw();
+	BOOST_TEST_CONTEXT("beside the monitor") { check_point(glm::vec2{ k_bottom_right }, { 252, 252, 252 }); }
+	BOOST_TEST_CONTEXT("on it") { check_point(glm::vec2{ k_bottom_left }, { 252, 252, 252 }); }
+}
 
 // A camera that clears nothing goes on with the depth of the layer below.
 BOOST_FIXTURE_TEST_CASE(ALinearLayerThatClearsNothing_IsHiddenByTheOneBelow, linear_picture_fixture, * tt::disabled())

@@ -9,6 +9,7 @@
 #include "scn_screen_overlays.h"
 #include <snk/scene/level/scn_display_resize.h>
 #include <snk/scene/level/scn_input_displays.h>
+#include "scn_linear_outputs.h"
 #include "scn_shown_textures.h"
 #include "scn_text_problem_rows.h"
 #include "scn_texture_views.h"
@@ -738,6 +739,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         if (!m_display_shaders) m_display_shaders = std::make_unique<detail::display_shader_problems>();
         shown_textures = detail::collect_shown_textures(m_contexts, *context.textures, *m_own_targets, texture_views, context.shader_reads,
             *m_display_shaders, view_rows);
+        detail::mark_linear_outputs(texture_views, shown_textures, context);
     }
     if (!m_view_refresh) m_view_refresh = std::make_unique<detail::view_refresh>();
     if (!m_culler) m_culler = std::make_unique<detail::mesh_culler>(m_tasks);
@@ -835,6 +837,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.camera.tp_accum_target = m_own_targets->of(reg, ent, cam.tp_accum_target);
             packet.camera.tp_reveal_target = m_own_targets->of(reg, ent, cam.tp_reveal_target);
             packet.camera.render_priority = cam.layer;
+            packet.linear_output = std::ranges::any_of(texture_views, [&](const detail::texture_view& known) {
+                return known.linear_output && known.world == &w && known.entity == ent;
+            });
             packet.camera.clear = clear_mode_of(cam.clear);
             packet.camera.wireframe = cam.wireframe;
             packet.editor_camera = reg.all_of<scn::tool_camera>(ent);

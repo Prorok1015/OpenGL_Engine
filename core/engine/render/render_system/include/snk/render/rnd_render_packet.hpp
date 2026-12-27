@@ -477,6 +477,9 @@ namespace rnd {
 		// with the colours of the screen. Where those of the other kind of pass start; object_base is of the pass being drawn.
 		bool has_display_objects = false;
 		uint32_t other_object_base = 0;
+		// The picture of a linear view is read by linear views alone: `view.color` takes linear light, RGBA16F, and what
+		// encodes copies (scn::detail::mark_linear_outputs).
+		bool linear_output = false;
 	};
 
 	// Whether the packet is a layer of the window's picture, wherever the host has it drawn.

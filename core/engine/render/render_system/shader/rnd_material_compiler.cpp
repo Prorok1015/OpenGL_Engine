@@ -279,6 +279,12 @@ namespace
 	}
 }
 
+bool rnd::reads_diffuse_as_color(const material_desc& mat, const shader_desc& desc)
+{
+	const bool premultiplied = defines_name(mat.defines, k_premultiplied_texture_define) || defines_name(desc.defines, k_premultiplied_texture_define);
+	return (color_slots_of(&desc, premultiplied) & (1u << bindings::diffuse_slot)) != 0;
+}
+
 std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
 	material_compiler_interface& compiler, shader_config_cache& variants, texture_manager& textures,
 	std::shared_ptr<const material_desc> mat, bool skinned)

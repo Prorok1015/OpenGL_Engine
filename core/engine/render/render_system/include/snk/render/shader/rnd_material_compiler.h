@@ -52,6 +52,9 @@ namespace rnd
 	inline constexpr std::uint32_t material_compiler_interface_abi_revision = 2;
 
 	// What the parameters of the compiled materials are drawn over (#1473): an object's own parameters reach only phong_params.
+	// Whether a linear view decodes the texture of slot 0 as the material is written; what a module's compiler adds is not seen.
+	SNK_API bool reads_diffuse_as_color(const material_desc& mat, const shader_desc& desc);
+
 	enum class material_params_kind : std::uint8_t { phong, custom };
 
 	struct material_compiler_interface
