@@ -1,0 +1,16 @@
+name: Probe 2113
+on:
+  push:
+    branches: [ci/2113-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - shell: cmd
+        run: cl /nologo /std:c++20 /EHsc /O2 /D_CRT_SECURE_NO_WARNINGS .github\probe\probe.cpp userenv.lib advapi32.lib ole32.lib && probe.exe
