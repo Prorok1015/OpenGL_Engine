@@ -245,9 +245,10 @@ namespace
 		return rnd::material_params{}.alpha_cutoff;
 	}
 
-	std::uint32_t color_slots_of(const rnd::shader_desc* desc)
+	std::uint32_t color_slots_of(const rnd::shader_desc* desc, bool premultiplied)
 	{
-		std::uint32_t slots = (1u << rnd::bindings::diffuse_slot) | (1u << rnd::bindings::specular_slot);
+		std::uint32_t slots = 1u << rnd::bindings::specular_slot;
+		if (!premultiplied) slots |= 1u << rnd::bindings::diffuse_slot;
 		if (desc) {
 			for (const rnd::shader_sampler& sampler : desc->samplers) {
 				if (sampler.usable && sampler.color) {
@@ -307,7 +308,7 @@ std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
 	out->base = variants.intern(cfg.cdata);
 	out->opaque = variants.intern(cfg.cdata, pass_define_opaque);
 	out->runtime = std::move(cfg.rdata);
-	out->color_slots = color_slots_of(shader.desc.get());
+	out->color_slots = color_slots_of(shader.desc.get(), defines_name(cfg.cdata.defines, k_premultiplied_texture_define));
 	out->declared_color_slots = declared_color_slots_of(shader.desc.get());
 	out->knows_colors = !cfg.cdata.material.empty() || compiler.params_kind() == material_params_kind::phong;
 

@@ -21,7 +21,7 @@ vec2 nineSlice(vec2 cell, vec4 borders)
 vec4 uiColor(vec4 texel)
 {
 #ifdef PREMULTIPLIED_TEXTURE
-    // Read as it is (ui_image_premultiplied.shader.desc): the texture unit would decode the colour times its alpha.
+    // The define makes the engine read it as it is: the texture unit would decode the colour times its alpha.
     texel = viewColorPremultiplied(texel);
 #else
     texel.rgb *= texel.a;

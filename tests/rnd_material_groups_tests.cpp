@@ -317,7 +317,12 @@ BOOST_AUTO_TEST_CASE(ATextureThatCannotBeDecoded_IsSaid_WhereTheShaderCallsItACo
 	BOOST_TEST(warnings == 0);
 	groups.set_linear(true);
 	bind(*declared);
+	BOOST_TEST(warnings == 1);
+	// Its group is made again.
+	for (std::uint64_t i = 0; i <= rnd::material_groups::grace_frames + 1; ++i) next_frame();
+	const std::size_t made = groups.groups_created();
 	bind(*declared);
+	BOOST_TEST(groups.groups_created() == made + 1);
 	BOOST_TEST(warnings == 1);
 }
 

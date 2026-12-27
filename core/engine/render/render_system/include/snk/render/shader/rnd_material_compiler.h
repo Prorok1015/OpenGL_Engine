@@ -19,6 +19,9 @@ namespace rnd
 	// Defined by a shader that splits by alpha itself (mix_opaque_trans_scene: below 1 to OIT, the rest opaque): such a
 	// program gets no ALPHA_TEST, and z_prepass discards below 1 for it, as its opaque pass does.
 	inline constexpr std::string_view k_alpha_split_define = "ALPHA_SPLIT";
+	// The colours of slot 0 are times their alpha (ui_lib.glsl): a linear view reads them as they are and the shader decodes them,
+	// unless the sampler says "color": true.
+	inline constexpr std::string_view k_premultiplied_texture_define = "PREMULTIPLIED_TEXTURE";
 
 	class texture_manager;
 

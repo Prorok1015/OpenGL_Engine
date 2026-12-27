@@ -11,7 +11,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace ds { class memory_rows; }
@@ -119,6 +121,8 @@ namespace rnd
 		content_key m_key;
 		bool m_linear = false;
 		bool m_told_unknown_colors = false;
+		// The material descs and slots whose texture was said to hold no sRGB colours.
+		std::set<std::pair<const void*, std::uint32_t>> m_told_undecodable;
 		std::uint64_t m_frame = 0;
 		std::size_t m_groups_created = 0;
 	};

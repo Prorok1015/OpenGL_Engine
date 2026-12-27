@@ -664,6 +664,28 @@ BOOST_AUTO_TEST_CASE(AnUnlitMaterial_KeepsItsColour_WhereTheLitOneIsDark, * tt::
 	BOOST_TEST_CONTEXT("lit") { check_point(glm::vec2{ k_bottom_right }, { 48, 48, 48 }); }
 }
 
+// #2042: a project's shader that has a name snk_common.glsl took says so at its own line.
+BOOST_AUTO_TEST_CASE(AProjectsShaderWithANameOfTheEngine_IsAProblemAtItsLine, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	const std::array<std::pair<std::string, std::string>, 2> clashes{ {
+		{ "__own_function__", "vec3 viewColor(vec3 color) { return color; }" }, { "__own_global__", "float linearView = 1.0;" } } };
+	for (const auto& [name, line] : clashes) {
+		BOOST_REQUIRE(rs.store(res::tag::make("shaders/" + name + ".frag"), test_util::to_bytes(
+			"#version 450 core\n#include \"snk_common.glsl\"\n" + line + "\nout vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }\n")));
+		BOOST_REQUIRE(rs.store(res::tag::make("shaders/" + name + ".shader.desc"), test_util::to_bytes(
+			R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://shaders/)" + name + R"(.frag"})")));
+		add_quad(k_bottom_left, material({}, "shaders/" + name + ".shader.desc"));
+	}
+	draw();
+	const auto problems = storage.require<rnd::render_system>().shader_problems();
+	for (const auto& [name, line] : clashes) {
+		BOOST_TEST(std::ranges::any_of(problems, [&](const rnd::shader_problem& problem) {
+			return problem.file == res::tag::make("shaders/" + name + ".frag") && problem.line == 3;
+		}), name);
+	}
+}
+
 // #1676: a project's own shader reads its parameter with param_<name>(), the engine's common file included before the
 // parameters or after them: of two objects of one material only the one with its own value changes.
 BOOST_AUTO_TEST_CASE(AParameterOfAProjectsShader_IsTheObjectsOwn_InEitherIncludeOrder, * tt::disabled())
