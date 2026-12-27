@@ -144,6 +144,41 @@ BOOST_AUTO_TEST_CASE(AMeshOutOfTheCamerasView_IsNotInTheRenderData)
 	BOOST_TEST(draws[2] == draws[0]);
 }
 
+// #2047: a skeleton moves vertices out of the box of the bind pose, and a shader that does not say "culling" may move them
+// too: neither is left out of view.
+BOOST_AUTO_TEST_CASE(WhatMayLeaveItsBox_IsDrawnOutOfView)
+{
+	load_quads_level();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const auto drawn = [&] { return draws_per_frame({ nullptr, nullptr, nullptr }).back(); };
+	const std::size_t all = drawn();
+	mesh.reg->get<scn::world_transform>(mesh.ent).world[3][0] += 1.0e6f;
+	BOOST_REQUIRE(drawn() == all - 1);
+
+	const entt::entity skeleton = mesh.reg->create();
+	mesh.reg->emplace<scn::bone_matrices_component>(skeleton).matrices.assign(1, glm::mat4{ 1.f });
+	mesh.reg->emplace<scn::skinning_component>(mesh.ent).skeleton_entity = skeleton;
+	BOOST_TEST_CONTEXT("skinned") { BOOST_TEST(drawn() == all); }
+	mesh.reg->remove<scn::skinning_component>(mesh.ent);
+	BOOST_REQUIRE(drawn() == all - 1);
+
+	auto& resources = storage.require<res::resource_system>();
+	const res::tag moving{ res::tag::memory, "mesh_visible/moving.shader.desc" };
+	const std::string_view text = R"({"__type":"shader_desc","__version":1,)"
+		R"("vertex":"res://shaders/scene.vert","fragment":"res://shaders/scene.frag"})";
+	const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(resources.store(moving, { bytes, bytes + text.size() }));
+	scn::material_desc material;
+	material.queue = scn::pass_queue::OPAQUE;
+	material.shader = resources.require<rnd::shader_desc>(moving);
+	const res::tag own{ res::tag::memory, "mesh_visible/moving.mat.desc" };
+	resources.pin_resource(own, std::move(material));
+	mesh.reg->replace<scn::material_desc_component>(mesh.ent, scn::material_desc_component{ resources.require<scn::material_desc>(own), true });
+	test_util::pump(tasks);
+	BOOST_TEST_CONTEXT("a shader without culling") { BOOST_TEST(drawn() == all); }
+}
+
 // #2038: what casts is drawn into the shadow list, and nothing is while no light casts.
 BOOST_AUTO_TEST_CASE(ACastingLight_ListsTheCasters_AndAnyOtherListsNone)
 {
