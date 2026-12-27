@@ -28,9 +28,25 @@
                 "filter" : "linear",
                 "wrap" : "clamp_to_edge"
             }
+        },
+        "shadow" : {
+            "format" : "D32F",
+            "size" : "fixed",
+            "sampler" : {
+                "filter" : "linear",
+                "wrap" : "clamp_to_edge",
+                "compare" : true
+            },
+            "resolution" : 2048
         }
     },
     "passes" : [
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "shadow_map",
+            "__parent" : "engine://passes/shadow_map.pass.desc"
+        },
         {
             "__type" : "pass_desc",
             "__version" : 1,
@@ -46,7 +62,12 @@
                 "view" : {
                     "target_is_texture" : false
                 }
-            }
+            },
+            "inputs" : [
+                {
+                    "name" : "shadow"
+                }
+            ]
         },
         {
             "__type" : "pass_desc",
@@ -57,7 +78,12 @@
                 "view" : {
                     "target_is_texture" : true
                 }
-            }
+            },
+            "inputs" : [
+                {
+                    "name" : "shadow"
+                }
+            ]
         },
         {
             "__type" : "pass_desc",
@@ -85,7 +111,12 @@
             "__type" : "pass_desc",
             "__version" : 1,
             "name" : "transparent",
-            "__parent" : "engine://passes/oit_accumulate.pass.desc"
+            "__parent" : "engine://passes/oit_accumulate.pass.desc",
+            "inputs" : [
+                {
+                    "name" : "shadow"
+                }
+            ]
         },
         {
             "__type" : "pass_desc",

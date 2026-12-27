@@ -160,6 +160,54 @@ BOOST_AUTO_TEST_CASE(AFixedDepthTarget_IsDrawnAtItsSize_ReadByALaterPass_AndTheV
 	BOOST_CHECK((pass_named("opaque").draws[0].viewport == rect));
 }
 
+// The frame runs with the validation layer on: the map is bound in set 0 of the passes that read it, and not in the one
+// that draws it.
+BOOST_AUTO_TEST_CASE(TheDefaultPipeline_DrawsAShadowMapOnlyForALightThatCasts)
+{
+	auto& world = add_view("lit", 0, { 0, 0, 300, 200 }, {});
+	auto& reg = world.state();
+	const entt::entity light = reg.create();
+	auto& sun = reg.emplace<scn::directional_light>(light);
+	sun.direction = { 0.f, -1.f, -1.f, 0.f };
+	const auto shadow_passes = [](const recorded_frame& frame) {
+		return std::ranges::count(frame.passes, std::string{ "shadow_map" }, &recorded_pass::name);
+	};
+	BOOST_TEST(shadow_passes(capture_frame(4)) == 0);
+
+	reg.get<scn::directional_light>(light).cast_shadows = true;
+	const recorded_frame lit = capture_frame(4);
+
+	BOOST_TEST_REQUIRE(shadow_passes(lit) == 1);
+	const auto map = std::ranges::find(lit.passes, std::string{ "shadow_map" }, &recorded_pass::name);
+	BOOST_TEST(!map->draws.empty());
+	BOOST_REQUIRE(map->depth.has_value());
+	const std::string map_name{ map->depth->target.view() };
+
+	// How many passes of each name read the map.
+	const auto readers = [&](const recorded_frame& frame, std::string_view name) {
+		return std::ranges::count_if(frame.passes, [&](const recorded_pass& pass) {
+			return pass.name == name && std::ranges::find(pass.bound_textures, map_name) != pass.bound_textures.end();
+		});
+	};
+	BOOST_TEST(readers(lit, "opaque_screen") == 1);
+	BOOST_TEST(readers(lit, "transparent") == 1);
+	BOOST_TEST(readers(lit, "shadow_map") == 0);
+	BOOST_TEST(readers(lit, "prepass") == 0);
+
+	add_camera(world, 1, { 300, 0, 300, 200 }, {}, scn::camera_clear::all);
+	const recorded_frame two = capture_frame(4);
+	BOOST_TEST(shadow_passes(two) == 2);
+	BOOST_TEST(readers(two, "opaque_screen") == 2);
+	BOOST_TEST(readers(two, "transparent") == 2);
+	BOOST_TEST(readers(two, "shadow_map") == 0);
+
+	reg.get<scn::directional_light>(light).cast_shadows = false;
+	const recorded_frame dark = capture_frame(4);
+	BOOST_TEST(shadow_passes(dark) == 0);
+	BOOST_TEST(readers(dark, "opaque_screen") == 0);
+	BOOST_TEST(readers(dark, "transparent") == 0);
+}
+
 BOOST_AUTO_TEST_CASE(ATargetIsClearedOnceWhenItIsMade_AndKeptAfter)
 {
 	store_target({ 512, 256 });

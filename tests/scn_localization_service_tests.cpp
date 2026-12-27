@@ -234,6 +234,81 @@ BOOST_FIXTURE_TEST_CASE(ALanguageCodeTooLongForTheEventRefusesTheManifest, local
 	BOOST_CHECK(service.languages().empty());
 }
 
+BOOST_FIXTURE_TEST_CASE(APreviewIsShownOverTheSetting_AndUnderAReplay_AndStaysOutOfThePlayersSettings, localization_fixture)
+{
+	loc::localization service(*rs, put_project(), "en");
+	settle(service);
+	int saves = 0;
+	service.set_save([&saves] { ++saves; });
+	service.set_preview("ru");
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "ru");
+	BOOST_CHECK_EQUAL(saves, 0);
+	BOOST_CHECK_EQUAL(cfg::find_variable(std::string{ loc::k_language_setting })->text(), "");
+
+	service.override_language("en");
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "en");
+	service.end_override();
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "ru");
+
+	service.set_preview("");
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "en");
+}
+
+BOOST_FIXTURE_TEST_CASE(TheChoiceOfAGameSuspendsThePreview_AndIsKeptAsWithoutOne, localization_fixture)
+{
+	const res::tag manifest = put_project();
+	loc::localization service(*rs, manifest, "en");
+	settle(service);
+	int saves = 0;
+	service.set_save([&saves] { ++saves; });
+	service.set_preview("ru");
+	settle(service);
+
+	BOOST_CHECK(!service.set_language("tlh"));
+	BOOST_CHECK(!service.preview_suspended());
+	BOOST_REQUIRE(service.set_language("en"));
+	settle(service);
+	BOOST_CHECK(service.preview_suspended());
+	BOOST_CHECK_EQUAL(service.language(), "en");
+	BOOST_CHECK_EQUAL(saves, 1);
+	BOOST_CHECK_EQUAL(cfg::find_variable(std::string{ loc::k_language_setting })->text(), "en");
+
+	service.resume_preview();
+	settle(service);
+	BOOST_CHECK(!service.preview_suspended());
+	BOOST_CHECK_EQUAL(service.preview(), "ru");
+	BOOST_CHECK_EQUAL(service.language(), "ru");
+	BOOST_CHECK_EQUAL(cfg::find_variable(std::string{ loc::k_language_setting })->text(), "en");
+}
+
+BOOST_FIXTURE_TEST_CASE(ThePseudoLocaleIsMadeFromTheBase_WithItsPlurals_AndIsNoLanguageOfTheProject, localization_fixture)
+{
+	const res::tag manifest = put_project();
+	put_table("ui.en.strings.desc", "en",
+		R"({ "play": "Play", "cards": { "one": "{count} card", "other": "{count} cards" } })");
+	loc::localization service(*rs, manifest, "ru");
+	settle(service);
+	BOOST_CHECK(!service.set_language(loc::k_pseudo_language));
+	service.set_preview(loc::k_pseudo_language);
+	settle(service);
+	BOOST_CHECK_EQUAL(service.language(), "qps");
+	BOOST_CHECK_EQUAL(service.languages().size(), 2u);
+	BOOST_CHECK_EQUAL(text_of(service, "play"), "[Þļåý~~]");
+
+	const auto cards = [&service](std::int64_t count) {
+		const std::vector<loc::argument> arguments{ { "count", count } };
+		std::string out;
+		service.format(out, "cards", arguments);
+		return out;
+	};
+	BOOST_CHECK_EQUAL(cards(1), "[1 çåŕð~~]");
+	BOOST_CHECK_EQUAL(cards(1000), "[1,000 çåŕðš~~~]");
+}
+
 BOOST_AUTO_TEST_CASE(TheEventIsJsonWhateverTheCodeHolds)
 {
 	loc::strings_changed change{ "a\"b\\c", true };
