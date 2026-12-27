@@ -13,6 +13,7 @@
 #include <snk/scene/scn_camera_controller_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_ecs_assembler.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_particles.h>
@@ -48,5 +49,5 @@ namespace scn
 		ui_root, ui_anchor, ui_capture, ui_rect, text_component, camera_pipeline,
 		ui_clip, ui_clip_rect, ui_image, hidden_component, ui_grid, ui_scroll, ui_item, world_display,
 		display_input, display_fit, ui_state, ui_style, text_effects, aud::audio_source, text_key, localized_text,
-		particle_emitter, particle_runtime>;
+		particle_emitter, particle_runtime, point_light, spot_light>;
 }

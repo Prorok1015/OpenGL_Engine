@@ -7,7 +7,7 @@ namespace {
 
 constexpr std::string_view scene_descs[] = {
 	"material_desc", "prefab_desc", "world_desc", "level_desc", "anchor_desc", "camera_desc",
-	"directional_light_desc", "screen_anchor_desc", "skybox_desc", "mesh_node_desc", "object_desc", "bone_desc",
+	"directional_light_desc", "point_light_desc", "spot_light_desc", "screen_anchor_desc", "skybox_desc", "mesh_node_desc", "object_desc", "bone_desc",
 	"skinning_desc", "skin_weights_desc", "animated_node_desc",
 	"animation_collection_desc", "input_actions_desc", "timeline_desc", "timeline_player_desc",
 	"embedded_world_desc", "ui_root_desc", "ui_anchor_desc", "ui_capture_desc", "text_desc", "text_key_desc", "camera_pipeline_desc", "ui_clip_desc", "ui_image_desc", "ui_grid_desc", "ui_style_desc", "world_display_desc", "display_input_desc", "display_fit_desc", "text_effects_desc", "audio_source_desc",
@@ -18,7 +18,7 @@ constexpr std::string_view scene_descs[] = {
 constexpr std::string_view scene_schemas[] = { "timeline_track", "timeline_marker", "ortho_rect", "display_anchors", "ui_state_look", "localization_language" };
 
 constexpr std::string_view scene_spawners[] = {
-	"prefab_desc", "world_desc", "anchor_desc", "camera_desc", "directional_light_desc",
+	"prefab_desc", "world_desc", "anchor_desc", "camera_desc", "directional_light_desc", "point_light_desc", "spot_light_desc",
 	"screen_anchor_desc", "skybox_desc", "mesh_node_desc", "object_desc", "bone_desc", "skinning_desc",
 	"skin_weights_desc", "animated_node_desc",
 	"animation_collection_desc", "timeline_player_desc", "embedded_world_desc",
@@ -56,7 +56,7 @@ BOOST_FIXTURE_TEST_CASE(register_scene_types_registers_everything, scope_fixture
 	for (auto type : scene_descs) BOOST_CHECK_MESSAGE(descs.is_registered(type), type);
 	for (auto type : scene_spawners) BOOST_CHECK_MESSAGE(assembler.has_spawner(type), type);
 	auto component_types = descs.get_component_type_names();
-	BOOST_CHECK_EQUAL(component_types.size(), 22u);
+	BOOST_CHECK_EQUAL(component_types.size(), 24u);
 	std::ranges::sort(component_types);
 	BOOST_CHECK(std::ranges::adjacent_find(component_types) == component_types.end());
 }

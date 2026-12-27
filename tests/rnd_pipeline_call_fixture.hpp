@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <fstream>
@@ -127,6 +128,9 @@ namespace test_util
 		std::vector<recorded_draw> draws;
 		// Textures of the bind groups set during the pass, sorted and unique: the order of set-calls is not recorded.
 		std::vector<std::string> bound_textures;
+		// Of the light buffer when the pass begins. Not in the golden.
+		int directional_lights = 0;
+		int point_lights = 0;
 		bool ended = false;
 
 		bool operator==(const recorded_pass&) const = default;
@@ -296,6 +300,8 @@ namespace test_util
 				pass.name = desc.debug_name ? desc.debug_name : "";
 				pass.backbuffer = desc.backbuffer;
 				pass.render_area = desc.render_area;
+				pass.directional_lights = m_directional_lights;
+				pass.point_lights = m_point_lights;
 				if (desc.backbuffer) {
 					recorded_color_attachment color;
 					color.format = rnd::driver::backbuffer_color_format;
@@ -402,6 +408,10 @@ namespace test_util
 		void destroy_buffer(rnd::driver::buffer_handle buffer) override { m_inner->destroy_buffer(buffer); }
 		void update_buffer(rnd::driver::buffer_handle buffer, std::size_t offset, std::span<const std::byte> data) override
 		{
+			if (offset == 0 && data.size() == sizeof(rnd::lights_params)) {
+				std::memcpy(&m_directional_lights, data.data() + offsetof(rnd::lights_params, dir_light_count), sizeof(int));
+				std::memcpy(&m_point_lights, data.data() + offsetof(rnd::lights_params, point_light_count), sizeof(int));
+			}
 			m_inner->update_buffer(buffer, offset, data);
 		}
 
@@ -542,6 +552,8 @@ namespace test_util
 		std::vector<std::uint64_t> m_timestamps;
 		std::uint64_t m_timestamps_taken = 0;
 		tag_resolver m_resolve_tag;
+		int m_directional_lights = 0;
+		int m_point_lights = 0;
 		glm::ivec4 m_viewport{ 0 };
 		std::optional<glm::ivec4> m_scissor;
 		std::optional<recorded_pipeline_state> m_bound_state;

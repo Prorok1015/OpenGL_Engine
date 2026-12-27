@@ -28,6 +28,7 @@
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
@@ -497,6 +498,95 @@ BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt
 	BOOST_TEST_CONTEXT("the face to the light") { check_point({ 0.f, 0.f }, { 191, 191, 191 }); }
 	read_picture(back);
 	BOOST_TEST_CONTEXT("the face away from it") { check_point({ 0.f, 0.f }, { 64, 64, 64 }); }
+}
+
+// #2043: in a world without a directional light. The lamp hangs one unit before the first quad: 0.75 of albedo, less the
+// little its range takes; the second is sqrt(3) away and turned from it.
+BOOST_AUTO_TEST_CASE(APointLight_FadesWithTheDistance_AndASpotLightsItsConeAlone, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 0.75f, 0.75f, 0.75f, 1.f });
+	face_the_camera(add_quad(k_bottom_left, white), 1.f, 1.f);
+	face_the_camera(add_quad(k_top_right, white), 1.f, 1.f);
+	// The alpha test cuts out neither of them (#2072).
+	white.set_uniform("albedo", json::array{ 0.75f, 0.75f, 0.75f, 0.9f });
+	face_the_camera(add_quad(k_bottom_right, white), 1.f, 1.f);
+	const entt::entity lamp = reg.create();
+	const glm::mat4 before{ glm::translate(glm::mat4{ 1.f }, k_bottom_left + glm::vec3{ 0.f, 0.f, 1.f }) };
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ before });
+	reg.emplace<scn::point_light>(lamp, scn::point_light{ .range = 4.f });
+
+	draw();
+	BOOST_TEST_CONTEXT("before the lamp") { check_point(glm::vec2{ k_bottom_left }, { 190, 190, 190 }); }
+	BOOST_TEST_CONTEXT("further from it") { check_point(glm::vec2{ k_top_right }, { 34, 34, 34 }); }
+	BOOST_TEST_CONTEXT("alpha 0.9, sqrt(2) from it") { check_point(glm::vec2{ k_bottom_right }, { 66, 66, 66 }); }
+
+	reg.remove<scn::point_light>(lamp);
+	reg.emplace<scn::spot_light>(lamp, scn::spot_light{ .color = { 1.f, 0.f, 0.f, 1.f }, .range = 4.f });
+	draw();
+	BOOST_TEST_CONTEXT("in the cone") { check_point(glm::vec2{ k_bottom_left }, { 190, 0, 0 }); }
+	BOOST_TEST_CONTEXT("out of the cone") { check_point(glm::vec2{ k_top_right }, { 0, 0, 0 }); }
+
+	// With no light in view a lit thing is black over what is behind it, not gone.
+	scn::material_desc green = material({});
+	green.set_uniform("albedo", json::array{ 0.f, 1.f, 0.f, 1.f });
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -1.f }, green);
+	reg.get<scn::world_transform>(lamp).world[3].z = 100.f;
+	draw();
+	BOOST_TEST_CONTEXT("the lamp out of view") { check_point(glm::vec2{ k_bottom_left }, { 0, 0, 0 }); }
+}
+
+// #2043: what is cut out by the texture stays cut out in a world without a directional light.
+BOOST_AUTO_TEST_CASE(ACutoutUnderALampAlone_LetsWhatIsBehindItThrough, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc holed = material({ "LIGHTS_ENABLED", "USE_TXM_AS_DIFFUSE" });
+	holed.samplers_textures.push_back(atlas("gl_picture/lamp_holed", 120, [](int column, int) { return column < 2 ? 0 : 255; }));
+	face_the_camera(add_quad(k_bottom_left, holed), 1.f, 1.f);
+	scn::material_desc green = material({});
+	green.set_uniform("albedo", json::array{ 0.f, 1.f, 0.f, 1.f });
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -1.f }, green);
+	const entt::entity lamp = reg.create();
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, k_bottom_left + glm::vec3{ 0.f, 0.f, 1.f }) });
+	reg.emplace<scn::point_light>(lamp);
+
+	draw();
+	const auto is_green = [this](float x) { return pixel_at(glm::vec2{ k_bottom_left } + glm::vec2{ x, 0.1f }) == color{ 0, 255, 0 }; };
+	BOOST_TEST(is_green(-0.25f));
+	BOOST_TEST(!is_green(0.25f));
+}
+
+// #2043: the lamp hangs where its light goes from the middle of the quad straight to the camera, sqrt(1.125) from it.
+BOOST_AUTO_TEST_CASE(APointLight_HasAHighlightWhereItIsMirrored, * tt::disabled())
+{
+	auto& reg = world->state();
+	const res::tag shine{ res::tag::memory, "gl_picture/shine" };
+	BOOST_REQUIRE(textures().generate(shine, { 1, 1 }, rnd::driver::texture_header::TYPE::RGBA8, { 200, 100, 50, 255 }).is_valid());
+	scn::material_desc black = material({ "LIGHTS_ENABLED", "USE_SPECULAR_MAP" });
+	black.set_uniform("albedo", json::array{ 0.f, 0.f, 0.f, 1.f });
+	black.samplers_textures = { shine, shine };
+	face_the_camera(add_quad(k_bottom_left, black), 1.f, 1.f);
+	const entt::entity lamp = reg.create();
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ -0.75f, -0.75f, -1.f }) });
+	reg.emplace<scn::point_light>(lamp, scn::point_light{ .range = 4.f });
+
+	draw();
+	BOOST_TEST_CONTEXT("in the highlight") { check_point(glm::vec2{ k_bottom_left }, { 176, 88, 44 }); }
+	BOOST_TEST_CONTEXT("beside it") { check_point({ -0.1f, -0.1f }, { 0, 0, 0 }); }
+}
+
+// #2043: the light times the weight of the transparent pass went out of the range of its target, and the surface was white.
+BOOST_AUTO_TEST_CASE(ATransparentSurfaceByABrightLamp_KeepsTheColourOfItsLight, * tt::disabled())
+{
+	auto& reg = world->state();
+	face_the_camera(add_quad(k_bottom_left, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
+	const entt::entity lamp = reg.create();
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, k_bottom_left + glm::vec3{ 0.f, 0.f, 1.f }) });
+	reg.emplace<scn::point_light>(lamp, scn::point_light{ .color = { 1.f, 0.f, 0.f, 1.f }, .intensity = 100.f });
+
+	draw();
+	check_point(glm::vec2{ k_bottom_left }, { 255, 0, 0 });
 }
 
 // #2038: a face the light grazes (N.L 0.15) has no stripes and a card above it still shades it, with the texels of a short and
@@ -1338,6 +1428,105 @@ BOOST_AUTO_TEST_CASE(PassParams_AsAFullscreenShaderReadsThem, * tt::disabled())
 	draw();
 	check_at({ 0.f, 0.f, 0.f }, { 0.f, 0.5f }, { 51, 102, 153 });
 	check_at({ 0.f, 0.f, 0.f }, { 1.f, 0.5f }, { 102, 76, 51 });
+}
+
+// #1371: one texture at two bindings of one draw, as it is and as sRGB colours: linear at the second, its mips too, with the
+// alpha as it was.
+BOOST_AUTO_TEST_CASE(ATextureReadAsSrgb_IsLinearThere_AndAsItIsElsewhere, * tt::disabled())
+{
+	using namespace rnd::driver;
+	driver_interface& drv = *storage.require<rnd::render_system>().get_driver();
+	const auto unit = [&](std::uint32_t slot) { return drv.bindings().resolve(pass_set, slot, binding_type::texture).value(); };
+	const auto program = drv.create_shader({
+		{ "srgb.vert", "#version 450 core\nlayout (location = 0) in vec3 place;\nvoid main() { gl_Position = vec4(place, 1.0); }\n",
+			shader_header::shader_type::VERTEX },
+		{ "srgb.frag", std::format("#version 450 core\nlayout (binding = {}) uniform sampler2D stored;\n"
+			"layout (binding = {}) uniform sampler2D colours;\nout vec4 frag;\nvoid main()\n{{\n"
+			"    frag = gl_FragCoord.x < 1.0 ? textureLod(stored, vec2(0.5), 1.0) : textureLod(colours, vec2(0.5), 1.0);\n}}\n",
+			unit(0), unit(1)), shader_header::shader_type::FRAGMENT } });
+	BOOST_REQUIRE(program);
+
+	const auto triangle = drv.create_vertex_array();
+	const std::shared_ptr<buffer_interface> corners = drv.create_buffer();
+	corners->set_layout({ { SHADER_DATA_TYPE::VEC3_F, "place" } });
+	corners->set_data(std::vector<float>{ -1.f, -1.f, 0.f, 3.f, -1.f, 0.f, -1.f, 3.f, 0.f });
+	triangle->add_vertex_buffer(corners);
+	const std::shared_ptr<buffer_interface> order = drv.create_buffer();
+	order->set_data(std::vector<unsigned int>{ 0, 1, 2 });
+	triangle->set_index_buffer(order);
+
+	texture_header picture;
+	picture.usage = texture_usage::color_target | texture_usage::sampled;
+	picture.data.extent.width = 2;
+	const texture_owner drawn = make_texture(drv, picture);
+
+	bind_group_layout_desc slots;
+	for (std::uint32_t slot = 0; slot < 2; ++slot) slots.entries.push_back({ binding_type::texture, slot, shader_stage::fragment, false });
+	const bind_group_layout_handle layout = drv.create_bind_group_layout(slots);
+
+	const auto drawn_with = [&](texture_header::TYPE format, std::span<const unsigned char> texel) {
+		std::vector<unsigned char> pixels;
+		for (int i = 0; i < 4; ++i) pixels.insert(pixels.end(), texel.begin(), texel.end());
+		texture_header header;
+		header.data.extent.width = 2;
+		header.data.extent.height = 2;
+		header.data.mip_levels = 2;
+		header.data.format = format;
+		header.data.initial_data = pixels.data();
+		header.min = texture_header::FILTERING::LINEAR_MIPMAP;
+		const texture_owner source = make_texture(drv, header);
+
+		bind_group_desc group;
+		group.layout = layout;
+		for (std::uint32_t slot = 0; slot < 2; ++slot) {
+			binding_res read;
+			read.type = binding_type::texture;
+			read.slot = slot;
+			read.texture = source.handle();
+			read.decode_srgb = slot == 1;
+			group.entries.push_back(read);
+		}
+		const bind_group_handle bound = drv.create_bind_group(group);
+
+		render_pass_desc pass;
+		pass.colors.push_back({ .texture = drawn.handle(), .load = load_op::clear });
+		pass.render_area = { 0, 0, 2, 1 };
+		pass.debug_name = "sRGB read";
+		pipeline_desc state;
+		state.shader = program.get();
+		set_target_formats(drv, state, pass);
+		state.set_layouts.push_back({});
+		state.set_layouts.push_back(layout);
+		drv.invalidate_state_cache();
+		drv.begin_render_pass(pass);
+		drv.bind_pipeline(drv.create_pipeline(state));
+		drv.set_bind_group(pass_set, bound);
+		drv.draw_indices(triangle, 3);
+		drv.end_render_pass();
+		drv.destroy_bind_group(bound);
+
+		std::array<int, 8> found{};
+		const std::vector<std::byte> bytes = drv.read_texture(drawn.handle(), { 0, 0, 2, 1 });
+		BOOST_REQUIRE_EQUAL(bytes.size(), found.size());
+		std::ranges::transform(bytes, found.begin(), [](std::byte value) { return std::to_integer<int>(value); });
+		return found;
+	};
+	const auto check = [](const std::array<int, 8>& found, const std::array<int, 8>& expected) {
+		for (std::size_t i = 0; i < found.size(); ++i) {
+			BOOST_TEST(std::abs(found[i] - expected[i]) <= 1, "channel " << i << ": " << found[i] << ", expected " << expected[i]);
+		}
+	};
+	constexpr std::array<unsigned char, 4> texel{ 128, 64, 200, 100 };
+	BOOST_TEST_CONTEXT("RGBA8") {
+		check(drawn_with(texture_header::TYPE::RGBA8, texel), { 128, 64, 200, 100, 55, 13, 147, 100 });
+	}
+	BOOST_TEST_CONTEXT("RGB8") {
+		check(drawn_with(texture_header::TYPE::RGB8, std::span{ texel }.first(3)), { 128, 64, 200, 255, 55, 13, 147, 255 });
+	}
+	BOOST_TEST_CONTEXT("R8 holds no colours") {
+		check(drawn_with(texture_header::TYPE::R8, std::span{ texel }.first(1)), { 128, 0, 0, 255, 128, 0, 0, 255 });
+	}
+	drv.destroy_pipelines_of(program.get());
 }
 
 // #566: a line a pixel, so the patch is filled wherever the rasterizer puts a line.

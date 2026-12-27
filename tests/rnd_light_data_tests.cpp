@@ -68,12 +68,11 @@ BOOST_AUTO_TEST_CASE(Std140_BytesAtOffsets) {
 			glm::vec4(0), glm::vec4(0)
 		});
 	}
-	auto params = lights.to_gpu_params();
 	for (int i = 0; i < 3; ++i) {
-		params.point_lights[i].position = glm::vec4(float(i) + 100, 0, 0, 0);
-		params.point_lights[i].quadratic = float(i) + 200;
+		const float n = float(i);
+		lights.points.push_back({ glm::vec3(n + 100, 0, 0), n + 200, glm::vec3(n + 300, 0, 0), n + 400, glm::vec3(n + 500, 0, 0), n + 600 });
 	}
-	params.point_light_count = 3;
+	auto params = lights.to_gpu_params();
 
 	auto read_f = [&](std::size_t off) {
 		float v;
@@ -86,13 +85,15 @@ BOOST_AUTO_TEST_CASE(Std140_BytesAtOffsets) {
 		return v;
 	};
 
-	// std140: DirectionalLight stride 64, PointLight stride 80, counts right after the arrays
+	// std140: DirectionalLight stride 64, PointLight stride 48, counts right after the arrays
 	BOOST_TEST(read_f(1 * 64) == 1.0f);
 	BOOST_TEST(read_f(1 * 64 + 16) == 11.0f);
-	BOOST_TEST(read_f(768 + 2 * 80) == 102.0f);
-	BOOST_TEST(read_f(768 + 2 * 80 + 72) == 202.0f);
-	BOOST_TEST(read_i(1728) == 2);
-	BOOST_TEST(read_i(1732) == 3);
+	for (int field = 0; field < 3; ++field) {
+		BOOST_TEST(read_f(768 + 2 * 48 + field * 16) == float(102 + field * 200));
+		BOOST_TEST(read_f(768 + 2 * 48 + field * 16 + 12) == float(202 + field * 200));
+	}
+	BOOST_TEST(read_i(1344) == 2);
+	BOOST_TEST(read_i(1348) == 3);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

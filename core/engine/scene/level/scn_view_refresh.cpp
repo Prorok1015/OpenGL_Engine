@@ -326,14 +326,23 @@ bool scn::detail::view_refresh::is_idle(const world_context& world, entt::entity
 	});
 }
 
+bool scn::detail::view_refresh::keeps_lights_left_out(const world_context& world, entt::entity camera) const
+{
+	const void* registry = token_of(world);
+	return std::ranges::any_of(m_views, [&](const view_state& state) {
+		return !state.drawn && state.lights_left_out && state.registry.get() == registry && state.entity == camera;
+	});
+}
+
 void scn::detail::view_refresh::remember(const world_context& world, entt::entity camera, const rnd::render_packet_t& packet,
-	bool has_text, rnd::frame_context& context)
+	bool has_text, bool lights_left_out, rnd::frame_context& context)
 {
 	view_state* state = find(world, camera);
 	if (!state) {
 		return;
 	}
 	state->has_text = has_text;
+	state->lights_left_out = lights_left_out;
 	std::pmr::vector<std::uint32_t> materials(ds::frame_allocator());
 	materials.reserve(packet.opaque_draws.size() + packet.transparent_draws.size() + packet.shadow_draws.size() +
 		packet.additive_draws.size() + 1);

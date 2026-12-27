@@ -15,6 +15,7 @@
 #include "scn_view_refresh.h"
 #include "scn_view_rows.h"
 #include "scn_ui_draw.h"
+#include <snk/scene/scn_light_picking.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_engine_material.h>
 #include <snk/render/rnd_frame_stream.h>
@@ -863,6 +864,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
     std::pmr::vector<shadowed_camera> shadowed(ds::frame_allocator());
     shadowed.reserve(cameras);
+    // The cameras drawn in this frame that see more lights than light them.
+    std::pmr::vector<std::pair<const scn::world_context*, entt::entity>> lights_left_out(ds::frame_allocator());
+    lights_left_out.reserve(cameras);
     const auto extract_world = [&](const scn::context_set& set, scn::world_context& w) {
         if (!w.extract() || is_idle_world(w)) return;
         auto& reg = w.state();
@@ -898,6 +902,17 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             }
             world_lights.directional.push_back(dl);
         }
+        std::pmr::vector<detail::placed_light> placed_lights(ds::frame_allocator());
+        placed_lights.reserve(reg.view<scn::point_light>().size() + reg.view<scn::spot_light>().size());
+        const auto place_lights = [&]<class Light>(std::type_identity<Light>) {
+            for (const auto [l_ent, light] : reg.view<Light>().each()) {
+                const auto* node = reg.try_get<scn::world_transform>(l_ent);
+                if (!node || reg.all_of<scn::hidden_component>(l_ent)) continue;
+                if (const auto placed = detail::light_in_world(light, node->world)) placed_lights.push_back(*placed);
+            }
+        };
+        place_lights(std::type_identity<scn::point_light>{});
+        place_lights(std::type_identity<scn::spot_light>{});
 
         std::pmr::vector<rnd::debug_glyph_t> debug_glyphs(ds::frame_allocator());
         if (m_text) lay_debug_texts(reg, *m_text, debug_glyphs);
@@ -987,7 +1002,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 }
                 return it->second;
             };
-            m_culler->set_view(packet.camera.projection_matrix * packet.camera.view_matrix);
+            const glm::mat4 view_projection = packet.camera.projection_matrix * packet.camera.view_matrix;
+            m_culler->set_view(view_projection);
+            const bool sees_too_many_lights = !placed_lights.empty()
+                && detail::pick_lights(placed_lights, ds::frustum_from(view_projection), packet.camera.view_position, packet.lights.points)
+                    > packet.lights.points.size();
+            if (sees_too_many_lights) lights_left_out.emplace_back(&w, ent);
             std::optional<detail::shadow_fit> fit;
             if (casting && draws_shadows(context, packet.camera.pipeline)) {
                 fit = detail::fit_shadow(packet.camera.view_matrix, packet.camera.projection_matrix, casting->direction, casting->distance);
@@ -1254,7 +1274,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 view->redraw = waits;
             }
             if (context.content) {
-                m_view_refresh->remember(w, ent, packet, !reg.view<scn::text_component>().empty(), context);
+                m_view_refresh->remember(w, ent, packet, !reg.view<scn::text_component>().empty(), sees_too_many_lights, context);
             }
             packets.push_back(std::move(packet));
             packet_cameras.push_back({ &set, &w, ent, cam.layer });
@@ -1262,6 +1282,16 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     };
     m_contexts.for_each_set([&](scn::context_set& set) {
         set.for_each([&](scn::world_context& w) { extract_world(set, w); });
+    });
+    m_contexts.for_each([&](scn::world_context& w) {
+        if (!w.extract()) return;
+        for (const entt::entity camera : w.state().view<scn::camera_component>()) {
+            const bool drawn_so = std::ranges::find(lights_left_out, std::pair{ static_cast<const scn::world_context*>(&w), camera }) != lights_left_out.end();
+            if (drawn_so || m_view_refresh->keeps_lights_left_out(w, camera)) {
+                view_rows.push_back({ &w, std::format("{} sees more than {} point and spot lights: only the nearest {} light it",
+                    detail::camera_text(w, camera), rnd::lights_params::MAX_LIGHT_COUNT, rnd::lights_params::MAX_LIGHT_COUNT) });
+            }
+        }
     });
 
     const auto max_shadow_maps = static_cast<std::size_t>((std::max)(0, static_cast<int>(*cfg_max_shadow_maps)));
