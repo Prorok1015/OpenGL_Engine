@@ -9,7 +9,6 @@
 #include <cstring>
 #include <format>
 #include <map>
-#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -84,13 +83,19 @@ std::string with_animations(std::string_view animations)
 	const std::size_t begin = text.find("\"animations\":[");
 	const std::size_t end = text.find("],\"buffers\"", begin);
 	text.replace(begin, end + 1 - begin, std::string("\"animations\":[") + std::string(animations) + "]");
+	// Accessor 6: the times 0 and 1, two floats of the texture coordinates.
+	BOOST_REQUIRE(text.ends_with("]}"));
+	text.insert(text.size() - 2, R"(,{"bufferView":2,"byteOffset":4,"componentType":5126,"count":2,"type":"SCALAR","min":[0],"max":[1]})");
 	return text;
 }
 
-std::string animation(std::string_view name, int node = 0)
+constexpr int k_two_seconds = 4;
+constexpr int k_one_second = 6;
+
+std::string animation(std::string_view name, int node = 0, int times = k_two_seconds)
 {
-	return std::format(R"({{"name":"{}","samplers":[{{"input":4,"output":5,"interpolation":"LINEAR"}}],"channels":[{{"sampler":0,"target":{{"node":{},"path":"translation"}}}}]}})",
-		name, node);
+	return std::format(R"({{"name":"{}","samplers":[{{"input":{},"output":5,"interpolation":"LINEAR"}}],"channels":[{{"sampler":0,"target":{{"node":{},"path":"translation"}}}}]}})",
+		name, times, node);
 }
 
 std::string node_id_of(const json::object& prefab, std::string_view name)
@@ -180,18 +185,98 @@ BOOST_AUTO_TEST_CASE(TheCollection_RefersToTheTimelines_InTheOrderOfTheModel)
 	BOOST_TEST(timelines(sink).size() == expected.size());
 }
 
-BOOST_AUTO_TEST_CASE(TwoClipsOfOneName_AreOneEntryAndOneFile)
+// #1986: animations of one name were one clip of the tracks of both, as long as the last.
+BOOST_AUTO_TEST_CASE(ClipsOfOneName_AreClipsOfTheirOwn_EachWithItsTracksAndItsLength)
 {
 	keeping_sink sink;
-	const mdl::import_result out = import(with_animations(animation("Move") + "," + animation("Move", 2)), sink);
+	const mdl::import_result out = import(with_animations(animation("Move") + "," + animation("Move", 2, k_one_second)), sink);
 	BOOST_REQUIRE_MESSAGE(out.error.empty(), out.error);
-	const json::array expected{ json::object{ { "name", "Move" }, { "timeline", "memory://clips/m.Move.anim.desc" } } };
+	const json::array expected{
+		json::object{ { "name", "Move" }, { "timeline", "memory://clips/m.Move.anim.desc" } },
+		json::object{ { "name", "Move_2" }, { "timeline", "memory://clips/m.Move_2.anim.desc" } },
+	};
 	BOOST_TEST((collection_clips(out.prefab) == expected), json::serialize(collection_clips(out.prefab)));
-	BOOST_REQUIRE_EQUAL(timelines(sink).size(), 1u);
-	const json::value file = json::parse(sink.files.at(timelines(sink)[0]));
-	std::set<std::string> moved;
-	for (const json::value& track : file.as_object().at("tracks").as_array()) moved.insert(json::serialize(track.as_object().at("target")));
-	BOOST_TEST(moved.size() == 2u);
+	BOOST_REQUIRE_EQUAL(timelines(sink).size(), 2u);
+	const std::string tilted = node_id_of(out.prefab, "Tilted");
+	BOOST_REQUIRE(!tilted.empty());
+	const auto check = [&sink](std::string_view file, double duration, const json::array& target) {
+		const json::value clip = json::parse(sink.files.at(std::string(file)));
+		BOOST_TEST(clip.at("duration").to_number<double>() == duration, boost::test_tools::tolerance(1e-6));
+		for (const json::value& track : clip.at("tracks").as_array()) {
+			BOOST_TEST((track.at("target").as_array() == target), json::serialize(track));
+		}
+	};
+	check("memory://clips/m.Move.anim.desc", 2.0, json::array{});
+	check("memory://clips/m.Move_2.anim.desc", 1.0, json::array{ json::string(tilted) });
+}
+
+BOOST_AUTO_TEST_CASE(ARepeatedName_IsNotGivenANameTheModelHas)
+{
+	keeping_sink sink;
+	const mdl::import_result out = import(with_animations(animation("Move") + "," + animation("Move") + "," + animation("Move_2", 2) + ","
+		+ animation("Move")), sink);
+	BOOST_REQUIRE_MESSAGE(out.error.empty(), out.error);
+	const json::array expected{
+		json::object{ { "name", "Move" }, { "timeline", "memory://clips/m.Move.anim.desc" } },
+		json::object{ { "name", "Move_3" }, { "timeline", "memory://clips/m.Move_3.anim.desc" } },
+		json::object{ { "name", "Move_2" }, { "timeline", "memory://clips/m.Move_2.anim.desc" } },
+		json::object{ { "name", "Move_4" }, { "timeline", "memory://clips/m.Move_4.anim.desc" } },
+	};
+	BOOST_TEST((collection_clips(out.prefab) == expected), json::serialize(collection_clips(out.prefab)));
+}
+
+// A level names a clip by its file. "Mo?ve" has m.Mo_ve_2 since before #1986: the second "Mo!ve" must not take it.
+BOOST_AUTO_TEST_CASE(ARepeatedName_TakesNoFileFromAnotherClip)
+{
+	keeping_sink sink;
+	const mdl::import_result out = import(with_animations(animation("Mo!ve") + "," + animation("Mo!ve") + "," + animation("Mo?ve", 2)), sink);
+	BOOST_REQUIRE_MESSAGE(out.error.empty(), out.error);
+	const json::array expected{
+		json::object{ { "name", "Mo!ve" }, { "timeline", "memory://clips/m.Mo_ve.anim.desc" } },
+		json::object{ { "name", "Mo!ve_2" }, { "timeline", "memory://clips/m.Mo_ve_2_2.anim.desc" } },
+		json::object{ { "name", "Mo?ve" }, { "timeline", "memory://clips/m.Mo_ve_2.anim.desc" } },
+	};
+	BOOST_TEST((collection_clips(out.prefab) == expected), json::serialize(collection_clips(out.prefab)));
+}
+
+BOOST_AUTO_TEST_CASE(ClipsWithoutAName_AreClipsOfTheirOwn)
+{
+	keeping_sink sink;
+	const mdl::import_result out = import(with_animations(animation("") + "," + animation("", 2)), sink);
+	BOOST_REQUIRE_MESSAGE(out.error.empty(), out.error);
+	const json::array expected{
+		json::object{ { "name", "" }, { "timeline", "memory://clips/m.clip.anim.desc" } },
+		json::object{ { "name", "clip_2" }, { "timeline", "memory://clips/m.clip_2.anim.desc" } },
+	};
+	BOOST_TEST((collection_clips(out.prefab) == expected), json::serialize(collection_clips(out.prefab)));
+}
+
+BOOST_AUTO_TEST_CASE(NamesThatDifferInCaseOnly_AreKept_WithAFileEach)
+{
+	keeping_sink sink;
+	const mdl::import_result out = import(with_animations(animation("Move") + "," + animation("move") + "," + animation("move", 2)), sink);
+	BOOST_REQUIRE_MESSAGE(out.error.empty(), out.error);
+	const json::array expected{
+		json::object{ { "name", "Move" }, { "timeline", "memory://clips/m.Move.anim.desc" } },
+		json::object{ { "name", "move" }, { "timeline", "memory://clips/m.move_2.anim.desc" } },
+		json::object{ { "name", "move_2" }, { "timeline", "memory://clips/m.move_2_2.anim.desc" } },
+	};
+	BOOST_TEST((collection_clips(out.prefab) == expected), json::serialize(collection_clips(out.prefab)));
+}
+
+BOOST_AUTO_TEST_CASE(AModelWithRepeatedNamesImportedAgain_WritesTheSameFiles)
+{
+	const std::string model = with_animations(animation("Move") + "," + animation("Move", 2) + "," + animation(std::string(300, 'L')) + ","
+		+ animation(std::string(300, 'L'), 2));
+	keeping_sink sink;
+	const mdl::import_result first = import(model, sink);
+	BOOST_REQUIRE_MESSAGE(first.error.empty(), first.error);
+	BOOST_TEST(timelines(sink).size() == 4u);
+	const std::map<std::string, std::string> before = sink.files;
+	const mdl::import_result again = import(model, sink);
+	BOOST_REQUIRE_MESSAGE(again.error.empty(), again.error);
+	BOOST_TEST((sink.files == before));
+	BOOST_TEST((collection_clips(again.prefab) == collection_clips(first.prefab)));
 }
 
 // A level names a clip by the file: a clip that stays in the model keeps its file through an import with other clips.
