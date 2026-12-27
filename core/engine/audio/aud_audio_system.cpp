@@ -768,6 +768,7 @@ void aud::audio_system::end_frame(float seconds)
 		std::erase_if(self.voices, [&self](const voice& other) { return !self.output_mixer->has_voice(other.sound); });
 	}
 	self.music.forget_ended(*self.output_mixer);
+	if (const auto file = self.preview.damaged_file()) self.bank.say_damaged(*file);
 	self.preview.forget_ended(*self.output_mixer);
 	if (self.sets.empty() && self.music.empty()) self.bank.clear();
 }
@@ -786,6 +787,11 @@ aud::audio_stats aud::audio_system::stats() const
 		.music = self.music.playing(),
 		.music_fading = self.music.fading(),
 	};
+}
+
+const std::unordered_set<res::tag>& aud::audio_system::damaged_files() const
+{
+	return m_impl->bank.damaged();
 }
 
 aud::device_status aud::audio_system::device() const

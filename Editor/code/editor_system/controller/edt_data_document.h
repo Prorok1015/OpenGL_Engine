@@ -107,7 +107,7 @@ namespace edt
 		std::string_view kind() const override { return "data"; }
 		const std::string& title() const override { return m_title; }
 		const res::tag& source() const override { return m_source; }
-		bool is_dirty() const override { return m_open && (m_embedded ? embedded_dirty() : !(m_own == m_saved_own)); }
+		bool is_dirty() const override { return m_open && (m_embedded ? embedded_dirty() : differs(m_dirty, m_saved_own)); }
 		std::uint64_t generation() const override { return m_generation; }
 		bool can_save() const override { return m_open && m_read_only.empty(); }
 		// Why nothing of the document can be changed or saved (an engine pipeline or pass, #1751); empty: it can.
@@ -204,6 +204,25 @@ namespace edt
 		// `draw` edits a copy of what is shown; what it changed goes into `own` as the pointers that differ from the base.
 		// True when `own` changed.
 		bool edit(const std::function<bool(boost::json::value& shown)>& draw);
+		// Puts `value` under `key` of `own` as it is, without composing the document, so a drag over a large list stays
+		// cheap. Only for a file without "__parent": what is shown there is what the file holds. `value` is not empty (edit()
+		// would drop a list equal to the default). True when `own` changed, by the same comparison edit() uses.
+		bool set_own_list(std::string_view key, boost::json::array value);
+		// An edit made by a command (#1993): one record of its own under `label` and `origin`, after whatever was pending.
+		bool edit_as(const cmd::origin& origin, std::string label, const std::function<bool(boost::json::value& shown)>& draw);
+		// The groups of the history (an agent's session, document_history): a rollback undoes the group's edits of the
+		// document, stopping before one that someone else's later edit is in the way of.
+		std::uint64_t begin_group(std::string label, const cmd::origin& origin);
+		void end_group(std::uint64_t group) { m_history.end_group(group); }
+		// The problems of a value of this document's type, one text each; a rollback stops before a step whose result
+		// would have more of one than the document has now.
+		using state_problems = std::function<std::vector<std::string>(const boost::json::object& value)>;
+		rollback_result rollback_group(std::uint64_t group, const state_problems& problems = {});
+		// Set while rollback_group runs; asked by the history's changes.
+		const state_problems* rollback_problems() const { return m_rollback_problems; }
+		std::uint64_t open_group(const cmd::origin& origin) const { return m_history.open_group(origin); }
+		// Moves when the file is read again: the history, and the groups in it, start over.
+		std::uint64_t loads() const { return m_loads; }
 		// The same with where each value comes from (S56-7): `draw` puts the origin in its schema_ui::context for the marks
 		// of the fields, and a reset or an unset the person asks for goes into the same edit (one record of the history). An edit
 		// still pending when a reset is asked for is recorded first, so the reset is a record of its own.
@@ -279,6 +298,13 @@ namespace edt
 		// The parent of an embedded value cannot be read now: nothing is edited or written over it.
 		bool embedded_unreadable() const { return m_embedded && !m_chain_problem.empty(); }
 		bool embedded_dirty() const;
+		struct comparison
+		{
+			std::uint64_t generation = 0;
+			bool differs = false;
+		};
+		// Whether `own` differs from `other`, worked out once a generation: a window asks several times a frame.
+		bool differs(std::optional<comparison>& held, const boost::json::object& other) const;
 		// `own` is what the history records and the document saved up to now: forgets what was worked out from the old one.
 		void commit_to_own();
 		// The canonical form of `own` over what the parents give now, without the validation of a save.
@@ -305,6 +331,10 @@ namespace edt
 		// code_version_of the bytes `own` was read from or last written as: a save refuses a file that is not this.
 		std::string m_version;
 		std::uint64_t m_generation = 0;
+		mutable std::optional<comparison> m_dirty;
+		mutable std::optional<comparison> m_pending;
+		std::uint64_t m_loads = 0;
+		const state_problems* m_rollback_problems = nullptr;
 		bool m_open = false;
 		std::string m_read_only;
 		disk_state m_disk{ disk_serial::per_version };

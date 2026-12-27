@@ -7,6 +7,7 @@
 #include "edt_desc_location.h"
 #include "edt_desc_problems.h"
 #include "edt_font_problems.h"
+#include "edt_sound_problems.h"
 #include "edt_play_preflight.h"
 #include "edt_shader_problems.h"
 #include "edt_world_problems.h"
@@ -20,6 +21,7 @@
 #include <string>
 #include <vector>
 
+namespace aud { class audio_system; }
 namespace gs { class input_actions; }
 namespace rnd { class text_services; }
 
@@ -108,6 +110,11 @@ namespace edt
 		// the frame hook, only when the asset database's revision moved or a font was still loading). Nothing without FreeType (no font
 		// adapter) or without a project.
 		void follow_fonts();
+		// The sounds of the project that do not load, and those known to be damaged, are rows of the source "audio" (#1976; the frame hook, only when the
+		// asset database's revision moved or a sound is being judged). Nothing without a project.
+		void follow_sounds(const aud::audio_system* audio);
+		// Found by an import.
+		void sound_is_damaged(const res::tag& file) { m_sounds.file_is_damaged(file); }
 		// What the glyph atlas reported (an atlas full, a glyph that cannot be rasterized) as rows of the source "fonts.atlas" (#1658; the frame
 		// hook, only when `text.problems_generation()` moved).
 		void follow_atlas(const rnd::text_services& text);
@@ -145,6 +152,7 @@ namespace edt
 		anim_problem_publisher m_anim;
 		// The source "fonts.files" (#1652).
 		font_problem_publisher m_fonts;
+		sound_problem_publisher m_sounds;
 		// The source "fonts.atlas" (#1658).
 		atlas_problem_publisher m_atlas;
 		// The source "fonts.texts" (#1658).

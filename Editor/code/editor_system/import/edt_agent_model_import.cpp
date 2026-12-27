@@ -2,6 +2,7 @@
 #include "edt_decode_codec.h"
 #include "edt_file_menu.h"
 #include "edt_forge_types.h"
+#include "edt_import_support.h"
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/text_escape.h>
@@ -56,12 +57,7 @@ namespace {
 		return edt::forge::escaped_text(text, 1024);
 	}
 
-	// A path on the disk as the question shows it: '/' separators on every system, so a Windows path does not read with
-	// every backslash doubled.
-	std::string shown_path(const fs::path& path)
-	{
-		return shown(fs_paths::generic_utf8_of(path));
-	}
+	using edt::import_support::shown_path;
 
 	// A refusal of our own whose foreign pieces went through shown() where it was built (resolve): shown once.
 	std::string shown_message(std::string_view text)
