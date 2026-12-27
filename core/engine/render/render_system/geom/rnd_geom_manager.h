@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
@@ -26,6 +27,8 @@ namespace rnd
 	// How many frames a geometry nobody drew keeps its vertex array: then it goes with its watch (#1009). A mesh drawn
 	// again is built anew from the block its entities hold, without reading the file.
 	inline constexpr std::uint64_t k_unused_frames_kept = 300;
+	// How often a drawn geometry whose file was not there is looked for again: code may store it without a signal.
+	inline constexpr std::uint64_t k_missing_geometry_look_frames = 60;
 
 	// Exported for the tests only: internal to the renderer.
 	class SNK_API geom_manager
@@ -40,7 +43,8 @@ namespace rnd
 		geom_manager& operator=(geom_manager&&) = delete;
 
 		// Main thread only. A geometry whose desc changed draws its previous vertex array until the new one is built
-		// (#1009): no frame goes without the mesh, and one that fails to load keeps the previous geometry.
+		// (#1009): no frame goes without the mesh, and one that fails to load keeps the previous geometry. One that never
+		// loaded is not read again until its file changes or appears (#1778).
 		rnd::driver::vertex_array_interface* require_geometry(const res::tag& geom_tag);
 		rnd::driver::vertex_array_interface* find_geometry(res::tag geom_tag);
 		// require_geometry, and a number that changes with each vertex array built for the tag; 0 while it has none.
@@ -92,6 +96,18 @@ namespace rnd
 			std::uint64_t last_used = 0;
 		};
 
+		// A geometry that gave nothing to draw. Its watch stays, so a change is heard.
+		struct failed_geometry
+		{
+			std::uint64_t last_used = 0;
+			std::uint64_t looked_at = 0;
+			bool missing = false;
+			bool changed = false;
+		};
+
+		// Whether the load that failed is worth another try.
+		bool may_load_now(const res::tag& geom_tag, failed_geometry& failure) const;
+		void remember_failure(const res::tag& geom_tag, std::string_view why);
 		std::unique_ptr<driver::vertex_array_interface> create_geometry(rnd::geometry_desc& geom_desc);
 		// Empty when the desc gives no vertex array.
 		std::optional<built_geometry> build(rnd::geometry_desc& desc);
@@ -105,6 +121,7 @@ namespace rnd
 		driver::driver_interface* drv;
 		std::unordered_map<res::tag, built_geometry> cache;
 		std::unordered_map<res::tag, res::res_handle<rnd::geometry_desc>> loading;
+		std::unordered_map<res::tag, failed_geometry> failed;
 		std::unordered_set<res::tag> refused;
 		// From the first require of a tag on, so a change while it first loads is not missed.
 		std::unordered_set<res::tag> watched;

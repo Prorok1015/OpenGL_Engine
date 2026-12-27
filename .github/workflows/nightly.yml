@@ -132,12 +132,6 @@ jobs:
         with:
           key: cc-${{ matrix.preset }}
 
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
-
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
@@ -203,12 +197,6 @@ jobs:
         with:
           key: cc-ci-linux-gcc-release
 
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Release-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
-
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
@@ -272,12 +260,6 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           key: cc-ci-linux-no-assimp
-
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
 
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
@@ -364,12 +346,6 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           key: cc-ci-linux-gcc-release
-
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Release-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
 
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
@@ -587,12 +563,6 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           key: cc-sdk-linux
-
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
 
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
