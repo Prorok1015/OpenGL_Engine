@@ -8,6 +8,7 @@
 #include "edt_document_creator.h"
 #include "edt_editor_layer.h"
 #include "edt_level_controller.h"
+#include "edt_level_load_component.h"
 #include "edt_prefab_variant_creator.h"
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
@@ -41,6 +42,15 @@ namespace {
 }
 
 namespace {
+
+// Levels have no suffix of their own: the file says it.
+bool is_level_file(const res::resource_system& resources, const res::tag& tag)
+{
+	const auto raw = resources.fetch_data(tag);
+	if (!raw) return false;
+	raw->wait();
+	return raw->is_ready() && edt::is_level_text(raw->data);
+}
 
 // The panel's buttons ask for a reason or nothing: a save that failed halfway is a reason there, whatever it did before.
 std::optional<std::string> failure_of(const edt::save_outcome& done)
@@ -143,7 +153,7 @@ void edt::asset_open_component::install(std::vector<registration>& out)
 	});
 	m_ports.browser.set_document_creator(m_creator, [this](const res::tag& tag) { open(tag, false); });
 	m_ports.browser.set_on_file_double_clicked([this](const std::filesystem::path& res_rel) {
-		open(res::tag::make(fs_paths::generic_utf8_of(res_rel)), false);
+		open_from_browser(res::tag::make(fs_paths::generic_utf8_of(res_rel)));
 	});
 	// A material opens in the material window (#1196); this is the way to its generic data window.
 	m_ports.browser.set_open_as_data([this](const res::tag& tag) { return m_data_documents->has_own_window(tag); },
@@ -461,6 +471,16 @@ bool edt::asset_open_component::open(const res::tag& tag, bool quiet)
 	if (opened_by_kind) return !m_open_refused;
 	if (!tag.relative().ends_with(".desc")) return false;
 	return m_data_documents->open(tag, quiet);
+}
+
+void edt::asset_open_component::open_from_browser(const res::tag& tag)
+{
+	const bool may_be_level = tag.relative().ends_with(".desc") && !m_ports.context.asset_kinds().kind_for_open(tag.relative());
+	if (may_be_level && m_ports.open_level && is_level_file(m_ports.resources, tag)) {
+		m_ports.open_level(tag);
+		return;
+	}
+	open(tag, false);
 }
 
 void edt::asset_open_component::open_texture(const res::tag& tag)

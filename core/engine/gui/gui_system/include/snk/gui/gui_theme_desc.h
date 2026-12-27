@@ -1,4 +1,5 @@
 #pragma once
+#include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_hints.hpp>
 #include <snk/desc/desc_schema_desc.h>
 #include <snk/model_codec/res_tag.h>
@@ -19,6 +20,13 @@ namespace gui
 }
 
 namespace desc {
+	// Without a name the editor and the schema of the agents do not know the values.
+	template<>
+	struct enum_names<gui::theme_base>
+	{
+		static constexpr std::string_view name = "theme_base";
+	};
+
 	template<>
 	inline constexpr auto field_attrs<gui::theme_desc> = attrs(
 		f("base").tooltip("imgui_dark: ImGui's own dark style; palette: the colors and sizes below"),

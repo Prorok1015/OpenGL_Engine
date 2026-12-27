@@ -78,7 +78,10 @@ set(ENGINE_PROFILE_MODE "NONE" CACHE STRING "Profiling mode: NONE, INTERNAL, TRA
 set_property(CACHE ENGINE_PROFILE_MODE PROPERTY STRINGS NONE INTERNAL TRACY)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    add_compile_options(-gdwarf -fstandalone-debug)
+    # -gdwarf after the -g1 of the CI presets would bring back the full debug info (#2066).
+    if(NOT CMAKE_CXX_FLAGS_DEBUG MATCHES "-g1")
+        add_compile_options(-gdwarf -fstandalone-debug)
+    endif()
     string(REPLACE "-gcodeview" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
     string(REPLACE "-gcodeview" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
 endif()
@@ -205,7 +208,7 @@ endif()
 
 add_executable(unit_tests tests/unit_tests.cpp ${TEST_SOURCES})
 # #1638, #1825, #566, #48: the logic of the sandbox's levels, the same sources as its game module, so they are tested in every build.
-target_sources(unit_tests PRIVATE projects/sandbox/code/src/card_pictures.cpp projects/sandbox/code/src/field_debug.cpp projects/sandbox/code/src/generator.cpp projects/sandbox/code/src/ui_scene.cpp)
+target_sources(unit_tests PRIVATE projects/sandbox/code/src/card_pictures.cpp projects/sandbox/code/src/field_debug.cpp projects/sandbox/code/src/generator.cpp projects/sandbox/code/src/sound_desk.cpp projects/sandbox/code/src/ui_scene.cpp)
 target_include_directories(unit_tests PRIVATE projects/sandbox/code/src)
 
 target_link_libraries(unit_tests PRIVATE snk::editor_system PRIVATE color_text_edit PRIVATE snk::engine PRIVATE snk::engine_api PRIVATE Boost::unit_test_framework PRIVATE snk::sanitizers)

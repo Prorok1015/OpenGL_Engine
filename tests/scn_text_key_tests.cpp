@@ -12,6 +12,7 @@
 #include <snk/scene/scn_text_key.h>
 
 #include <entt/entt.hpp>
+#include <algorithm>
 
 namespace
 {
@@ -193,6 +194,33 @@ BOOST_FIXTURE_TEST_CASE(AnOverrideOfOneArgument_ThroughNestedPrefabs_LeavesTheOt
 		BOOST_CHECK(key.args.values[1] == (loc::argument{ "name", std::string("Ann") }));
 	}
 	BOOST_CHECK_EQUAL(keys, 1u);
+}
+
+BOOST_FIXTURE_TEST_CASE(AnInstanceOverridesTheKey_OfANodeThatHasOneAndOfOneThatHasNone, text_key_fixture)
+{
+	put("inner.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000b1","name":"keyed","components":{
+			"key":{"__type":"text_key_desc","key":"cards","args":{"count":3}}}},
+		{"__id":"00000000000000b2","name":"plain"}]})");
+	const res::tag outer = put("outer.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[
+		{"__id":"00000000000000c1","name":"card","components":{"ref":"memory://t/inner.prefab.desc"},
+		 "overrides":[{"target":["00000000000000b1"],"component":"key","path":"/key","value":"play"},
+			{"target":["00000000000000b2"],"component":"key","path":"","value":{"__type":"text_key_desc","__version":1,"key":"quit"}}]}]})");
+
+	entt::registry reg;
+	const auto loaded = require_loaded<scn::prefab_desc>(outer);
+	scn::assemble_prefab(*assembler, reg, reg.create(), *loaded.get(), "level", outer);
+
+	std::vector<std::string> keys;
+	for (const auto [entity, key] : reg.view<scn::text_key>().each()) {
+		keys.push_back(key.key);
+		if (key.key == "play") {
+			BOOST_REQUIRE_EQUAL(key.args.values.size(), 1u);
+			BOOST_CHECK(key.args.values[0] == (loc::argument{ "count", std::int64_t{ 3 } }));
+		}
+	}
+	std::ranges::sort(keys);
+	BOOST_CHECK((keys == std::vector<std::string>{ "play", "quit" }));
 }
 
 BOOST_FIXTURE_TEST_CASE(ATextWithAKeyIsBlankWhileTheFirstTablesLoad, text_key_fixture)

@@ -28,7 +28,6 @@
 #include <snk/resource/resources/res_resource_text.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/level/scn_world_context.h>
-#include <snk/scene/scn_animation.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_scene_layer.h>
@@ -276,7 +275,7 @@ BOOST_AUTO_TEST_CASE(module_code_switches_the_clips_of_a_model_with_play_animati
 	const scn::animation_clip_ref walk = clip("walk", 0.5f);
 	const scn::animation_clip_ref jump = clip("jump", 0.5f);
 	reg.emplace<scn::animation_collection_component>(model, scn::animation_collection_component{ { idle, walk, jump } });
-	BOOST_REQUIRE(scn::play_animation(reg, model, "idle"));
+	BOOST_REQUIRE(scn::play_timeline(reg, model, idle.timeline.get_tag()));
 	const auto& player = reg.get<scn::timeline_player>(model);
 
 	contexts().update(std::chrono::duration<float>(0.016f));
@@ -306,7 +305,8 @@ BOOST_AUTO_TEST_CASE(module_code_hears_the_end_of_a_clip_and_plays_idle_again)
 	const scn::animation_clip_ref idle = clip("idle", 2.0f);
 	const scn::animation_clip_ref jump = clip("jump", 0.5f);
 	reg.emplace<scn::animation_collection_component>(model, scn::animation_collection_component{ { idle, jump } });
-	BOOST_REQUIRE(scn::play_animation(reg, model, "jump", false)); // 0.5 s
+	BOOST_REQUIRE(scn::play_timeline(reg, model, jump.timeline.get_tag())); // 0.5 s
+	reg.get<scn::timeline_player>(model).wrap = scn::timeline_player_wrap::once;
 	// The layer loads the clip on its own resources; the time stands until it is there.
 	contexts().update(std::chrono::duration<float>(0.2f));
 	pump();
@@ -360,6 +360,32 @@ BOOST_AUTO_TEST_CASE(module_code_hears_the_events_and_the_end_of_a_timeline)
 	const auto& got = reg.get<dll_game::dll_timeline_heard>(heard.front());
 	BOOST_TEST((got.order == std::vector<std::string>{ "start", "half", "finished" }));
 	BOOST_TEST(got.data_seen);
+}
+
+// #1475: a clip that loops in its file, played once by module code.
+BOOST_AUTO_TEST_CASE(module_code_plays_a_looping_clip_once_with_a_blend)
+{
+	scn::init_timeline_system(sf);
+	loader.load(game_library(), root);
+	BOOST_REQUIRE(contexts().load_level(put("once_lv.desc", R"({"__type":"level_desc","name":"lv","worlds":[
+		{"__type":"world_desc","name":"w0","systems":["dll::timeline_start","scn::timeline","scn::timeline_trs","dll::timeline_heard"]}]})")));
+	pump();
+	auto* world = contexts().level_set().find("w0");
+	BOOST_REQUIRE(world != nullptr);
+	contexts().level_set().set_mode(ecs::run_mode::play);
+	auto& reg = world->state();
+
+	const res::tag clip = put("dll_once.anim.desc", R"({"__type":"timeline_desc","duration":0.5,"wrap":"loop"})");
+	const entt::entity card = reg.create();
+	reg.emplace<dll_game::dll_timeline_request>(card, dll_game::dll_timeline_request{ std::string(clip.view()), false, true });
+	for (int i = 0; i < 20 && reg.view<dll_game::dll_timeline_heard>().empty(); ++i) {
+		contexts().update(std::chrono::duration<float>(0.2f));
+		pump();
+	}
+	auto heard = reg.view<dll_game::dll_timeline_heard>();
+	BOOST_REQUIRE(!heard.empty());
+	BOOST_TEST((reg.get<dll_game::dll_timeline_heard>(heard.front()).order == std::vector<std::string>{ "finished" }));
+	BOOST_TEST(!reg.get<scn::timeline_player>(card).playing);
 }
 
 // #1472 PR 3b: module code tweens a field with scn::tween; the engine's player moves it.

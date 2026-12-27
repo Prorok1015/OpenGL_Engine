@@ -8,7 +8,6 @@
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include "test_quad_geometry.hpp"
 #include <snk/scene/level/scn_node_index.h>
-#include <snk/scene/scn_animation.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_animation_job.h>
 #include <snk/scene/scn_component_catalog.h>
@@ -550,7 +549,7 @@ struct anim_fixture : systems_fixture
 		reg->emplace<scn::node_id_component>(model, scn::node_id_component{ { id } });
 		reg->emplace<scn::node_id_component>(moved, scn::node_id_component{ { id, 0xb } });
 		reg->emplace<scn::animation_collection_component>(model, scn::animation_collection_component{ { walk } });
-		BOOST_REQUIRE(scn::play_animation(*reg, model, "Walk"));
+		BOOST_REQUIRE(scn::play_timeline(*reg, model, walk.timeline.get_tag()));
 		return moved;
 	}
 
@@ -644,6 +643,72 @@ BOOST_FIXTURE_TEST_CASE(Anim_TwoModelsOfOneClip_MoveTheirOwnBones_AlsoInsideAnot
 	run_for(0.5f);
 	BOOST_TEST((world_pos(*reg, bone) == glm::vec3{ 5, 0, 0 }));
 	BOOST_TEST((world_pos(*reg, other_bone) == glm::vec3{ 2.5f, 3, 0 }));
+}
+
+// #1475: the bones of a model on their way from one clip to another.
+struct skeleton_blend_fixture : anim_fixture
+{
+	skeleton_blend_fixture()
+	{
+		hand = node(*reg, bone, {});
+		reg->emplace<scn::node_id_component>(hand, scn::node_id_component{ { 1, 0xb, 0xc } });
+		reg->emplace<scn::bone_component>(hand, scn::bone_component{ glm::mat4(1.0f), 0 });
+		emit_hierarchy(*reg, root);
+		emit_transform(*reg, root);
+		BOOST_REQUIRE(scn::play_timeline(*reg, root, rest.timeline.get_tag()));
+		step(0.1f);
+	}
+
+	static glm::mat4 turned(float degrees, const glm::vec3& axis) { return glm::rotate(glm::mat4(1.0f), glm::radians(degrees), axis); }
+
+	static bool same_pose(const glm::mat4& a, const glm::mat4& b)
+	{
+		for (glm::length_t column = 0; column < 4; ++column) {
+			for (glm::length_t row = 0; row < 4; ++row) {
+				if (std::fabs(a[column][row] - b[column][row]) > 1e-4f) return false;
+			}
+		}
+		return true;
+	}
+
+	const std::vector<glm::mat4>& matrices() const { return reg->get<scn::bone_matrices_component>(root).matrices; }
+
+	const scn::animation_clip_ref rest = clip("Rest", 1.0f, R"([{"target":["000000000000000b"],"component":"transform","path":"/rotation",
+		"type":"quat","times":[0.0],"values":[1,0,0,0]},{"target":["000000000000000b","000000000000000c"],"component":"transform",
+		"path":"/rotation","type":"quat","times":[0.0],"values":[1,0,0,0]}])");
+	// The arm a quarter turn about z, the hand about x.
+	const scn::animation_clip_ref bent = clip("Bent", 1.0f, R"([{"target":["000000000000000b"],"component":"transform","path":"/rotation",
+		"type":"quat","times":[0.0],"values":[0.70710678,0,0,0.70710678]},{"target":["000000000000000b","000000000000000c"],
+		"component":"transform","path":"/rotation","type":"quat","times":[0.0],"values":[0.70710678,0.70710678,0,0]}])");
+	entt::entity hand = entt::null;
+};
+
+BOOST_FIXTURE_TEST_CASE(Anim_HalfwayThroughABlend_EachBoneIsHalfwayBetweenTheClips, skeleton_blend_fixture)
+{
+	BOOST_REQUIRE(scn::play_timeline(*reg, root, bent.timeline.get_tag(), 1.0f, 0.4f));
+	step(0.2f);
+	const glm::mat4 arm = turned(45.0f, { 0, 0, 1 });
+	const glm::mat4 fingers = turned(45.0f, { 1, 0, 0 });
+	BOOST_TEST(same_pose(reg->get<scn::local_transform>(bone).local, arm));
+	BOOST_TEST(same_pose(reg->get<scn::local_transform>(hand).local, fingers));
+	BOOST_TEST(same_pose(matrices()[1], arm * reg->get<scn::bone_component>(bone).offset));
+	BOOST_TEST(same_pose(matrices()[0], arm * fingers));
+
+	step(0.2f);
+	BOOST_TEST(same_pose(matrices()[0], turned(90.0f, { 0, 0, 1 }) * turned(90.0f, { 1, 0, 0 })));
+}
+
+BOOST_AUTO_TEST_CASE(Anim_TheBonesOfABlend_AreTheSameHoweverTheFramesAreCut)
+{
+	skeleton_blend_fixture whole;
+	skeleton_blend_fixture cut;
+	for (skeleton_blend_fixture* one : { &whole, &cut }) {
+		BOOST_REQUIRE(scn::play_timeline(*one->reg, one->root, one->bent.timeline.get_tag(), 1.0f, 0.5f));
+	}
+	whole.step(0.2f);
+	for (int i = 0; i < 10; ++i) cut.step(0.02f);
+	BOOST_TEST(skeleton_blend_fixture::same_pose(whole.matrices()[0], cut.matrices()[0]));
+	BOOST_TEST(skeleton_blend_fixture::same_pose(whole.matrices()[1], cut.matrices()[1]));
 }
 
 struct anim_despawn_fixture : anim_fixture

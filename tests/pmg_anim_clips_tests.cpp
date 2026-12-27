@@ -38,6 +38,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
@@ -240,7 +241,20 @@ struct clips_fixture : test_util::scene_env
 		write_text(at(std::string(k_prefab) + ".resource"), res::write_asset_meta(meta));
 	}
 
-	// A world of the project as a game plays it.
+	// Runs the loads the players asked for to their end, failed ones too: a disk mount reads on its io thread, which pump()
+	// does not wait for. False: nothing was loading.
+	bool finish_loads()
+	{
+		if (rs->pending_loads() == 0) return false;
+		const auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		for (pump(); rs->pending_loads() > 0; pump()) {
+			BOOST_REQUIRE_MESSAGE(std::chrono::steady_clock::now() < limit, rs->pending_loads() << " file(s) of the world still load after 30 s");
+			std::this_thread::yield();
+		}
+		return true;
+	}
+
+	// A world of the project as a game plays it, 0.2 s after every clip it plays was there.
 	struct played_world
 	{
 		played_world(clips_fixture& project, std::string_view path)
@@ -258,6 +272,9 @@ struct clips_fixture : test_util::scene_env
 			lvl.load_from_desc(*level, systems, *project.assembler);
 			reg = &lvl.get("w").state();
 			scn::attach_timeline_services(*reg, { &catalog, project.rs.get(), project.descs.get(), nullptr });
+			do {
+				lvl.update(std::chrono::duration<float>(0.0f));
+			} while (project.finish_loads());
 			for (int i = 0; i < 4; ++i) {
 				lvl.update(std::chrono::duration<float>(0.05f));
 				project.pump();
