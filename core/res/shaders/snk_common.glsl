@@ -54,7 +54,6 @@ SNK_UBO(0, 1) uniform GlobalLights
 // the material's own block, a bit of paramMask for each. Read them with param_<name>() of snk_material_params.glsl.
 // objUvRect (offset.xy, scale.xy), objTint, objSlice and objSliceUv are rnd::per_draw_params of the draw.
 #if defined(SNK_VERTEX_SHADER) || defined(SNK_FRAGMENT_SHADER)
-#define SNK_OBJECT_DATA 1
 SNK_UBO(3, 0) uniform ObjectData
 {
     mat4 world;

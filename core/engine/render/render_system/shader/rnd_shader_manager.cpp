@@ -141,13 +141,11 @@ void rnd::ShaderManager::note_object_params(const shader_config::constant_data& 
 	for (std::size_t index = 0; index < source.headers.size(); ++index) {
 		const driver::shader_header& stage = source.headers[index];
 		per_draw |= per_draw_use_of(stage.body);
+		reads.add(object_params_read(stage.body, readers));
 		if (stage.type == driver::shader_header::shader_type::FRAGMENT) {
-			reads.add(object_params_read(stage.body, readers));
 			if (index < source.sources.size() && !source.sources[index].empty()) {
 				fragment = source.sources[index].front();
 			}
-		} else if (uses_object_params(stage.body, readers)) {
-			reads.all = true;
 		}
 	}
 	if (fragment.is_valid()) {

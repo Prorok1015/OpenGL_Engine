@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -47,7 +48,6 @@ BOOST_AUTO_TEST_CASE(AShaderWithoutTheLibrary_ReadsNothing_TheDeclaredBlockIsNoR
 {
 	const std::string source = std::string{ object_block } + "out vec4 color;\nvoid main() { color = vec4(1.0); }\n";
 	BOOST_TEST((rnd::object_params_read(source) == none));
-	BOOST_TEST(!rnd::uses_object_params(source));
 }
 
 BOOST_AUTO_TEST_CASE(AReaderNamedInACommentIsNotARead)
@@ -70,7 +70,7 @@ BOOST_AUTO_TEST_CASE(AMacroThatCanBuildAName_OrTheBlockUsedItself_ReadsAll)
 	BOOST_TEST(rnd::object_params_read("#define MAT(x) param_##x()\nvoid main() {}\n").all);
 	BOOST_TEST(rnd::object_params_read(std::string{ object_block } + "void main() { vec4 c = objParams[0]; }\n").all);
 	BOOST_TEST(rnd::object_params_read(std::string{ object_block } + "void main() { bool own = (paramMask & 1u) != 0u; }\n").all);
-	BOOST_TEST(rnd::uses_object_params(std::string{ object_block } + "void main() { vec4 c = vec4(0.0) + objParams[1]; }\n"));
+	BOOST_TEST(rnd::object_params_read(std::string{ object_block } + "void main() { vec4 c = vec4(0.0) + objParams[1]; }\n").all);
 }
 
 // #1676: the functions the engine writes read the block for the shader, which reads what it calls.
@@ -80,7 +80,12 @@ BOOST_AUTO_TEST_CASE(TheEnginesOwnReaders_AreNoRead)
 	const std::string readers = rnd::material_readers_glsl(block);
 	const std::string source = std::string{ object_block } + rnd::material_block_glsl(block) + "void main() { float c = param_glow(); }\n";
 	BOOST_TEST((rnd::object_params_read(source, readers) == only({ "glow" })));
-	BOOST_TEST(!rnd::uses_object_params(source, readers));
+	// The include expander puts #line directives between the lines.
+	std::string numbered = readers;
+	for (std::size_t at = numbered.find("\n#define param_"); at != std::string::npos; at = numbered.find("\n#define param_", at + 12)) {
+		numbered.insert(at + 1, "#line 2 1\n");
+	}
+	BOOST_TEST((rnd::object_params_read(std::string{ object_block } + numbered + "void main() { float c = param_heat(); }\n", readers) == only({ "heat" })));
 }
 
 BOOST_AUTO_TEST_CASE(TheEnginesSceneShader_ReadsEveryParameter)
@@ -131,6 +136,18 @@ BOOST_AUTO_TEST_CASE(TheTable_KeepsAProgramByItsFragment_UntilItIsForgotten)
 	table.remember(shader.backends["gl"].fragment, only({ "emissive" }));
 	BOOST_TEST((table.of(shader).value() == only({ "albedo", "emissive" })));
 
+	// The block a shader is drawn with is known while a material compiled with that desc lives.
+	const res::tag desc{ "memory://object_params/own.shader.desc" };
+	BOOST_TEST(!table.block_of(desc));
+	auto compiled_with = std::make_shared<const rnd::shader_desc>();
+	table.remember_block(desc, compiled_with, rnd::shared_phong_block());
+	BOOST_TEST((table.block_of(desc) == rnd::shared_phong_block()));
+	const std::uint64_t told = table.generation();
+	table.remember_block(desc, compiled_with, std::make_shared<const rnd::material_block>(rnd::phong_material_block()));
+	BOOST_TEST(table.generation() == told);
+	compiled_with.reset();
+	BOOST_TEST(!table.block_of(desc));
+
 	const std::uint64_t remembered = table.generation();
 	table.forget(shader.fragment);
 	table.forget(shader.backends["gl"].fragment);
@@ -173,6 +190,34 @@ BOOST_AUTO_TEST_CASE(AProgramsSource_TellsTheTableWhatItReads)
 	BOOST_REQUIRE(plain_desc && scene_desc);
 	BOOST_CHECK(render.shader_object_reads().of(*plain_desc) == std::optional{ none });
 	BOOST_CHECK(render.shader_object_reads().of(*scene_desc) == std::optional{ only({ "albedo", "alpha_cutoff", "emissive", "shininess" }) });
+}
+
+// #1676: a program of a shader's own parameters, through the include expander: what counts is param_<name>(), in any stage and
+// wherever snk_common.glsl is included.
+BOOST_AUTO_TEST_CASE(AProgramOfItsOwnParameters_ReadsWhatItCallsInAnyStage)
+{
+	auto& resources = storage.require<res::resource_system>();
+	auto& render = storage.require<rnd::render_system>();
+	const auto reads_of = [&](const std::string& name, const std::string& vertex, const std::string& fragment) {
+		const std::string base = "memory://object_params/" + name;
+		BOOST_REQUIRE(resources.store(res::tag{ base + ".vert" }, test_util::to_bytes(vertex)));
+		BOOST_REQUIRE(resources.store(res::tag{ base + ".frag" }, test_util::to_bytes(fragment)));
+		const res::tag desc{ base + ".shader.desc" };
+		BOOST_REQUIRE(resources.store(desc, test_util::to_bytes(R"({ "__type": "shader_desc", "vertex": ")" + base + R"(.vert", "fragment": ")" + base
+			+ R"(.frag", "parameters": [ { "name": "glow", "type": "float" }, { "name": "heat", "type": "float" }, { "name": "sway", "type": "float" } ] })")));
+		for (const rnd::shader_problem& problem : render.check_shader_program(desc)) BOOST_TEST_MESSAGE(problem.message);
+		return render.shader_object_reads().of(*resources.require_sync<rnd::shader_desc>(desc).get_sync());
+	};
+	const std::string plain_vertex = "#version 450\nvoid main() { gl_Position = vec4(0.0); }\n";
+	BOOST_REQUIRE(resources.store(res::tag{ "memory://object_params/snk_common.glsl" },
+		test_util::to_bytes(read_file(std::filesystem::path{ SNK_CORE_RES_DIR } / "shaders" / "snk_common.glsl"))));
+	const std::string common = "#include \"snk_common.glsl\"\n";
+	const std::string params = "#include \"snk_material_params.glsl\"\n";
+	const std::string rest = "out vec4 color;\nvoid main() { color = vec4(heat, param_glow(), 0.0, 1.0); }\n";
+	BOOST_CHECK(reads_of("after", plain_vertex, "#version 450\n" + common + params + rest) == std::optional{ only({ "glow" }) });
+	BOOST_CHECK(reads_of("before", plain_vertex, "#version 450\n" + params + common + rest) == std::optional{ only({ "glow" }) });
+	const std::string swaying = "#version 450\n" + common + params + "void main() { gl_Position = vec4(param_sway()); }\n";
+	BOOST_CHECK(reads_of("vertex", swaying, "#version 450\n" + common + params + rest) == std::optional{ only({ "glow", "sway" }) });
 }
 
 BOOST_AUTO_TEST_SUITE_END()

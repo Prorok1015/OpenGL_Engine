@@ -59,6 +59,8 @@ struct scn::timeline_player_runtime
 		double time = 0.0;
 		// When it started, against the clip's start (`clip_started`): the later one writes later.
 		std::uint64_t started = 0;
+		// The start value is the material's, which was still loading: taken once it is there.
+		bool start_waits = false;
 		// It wrote its last value: it goes on the next frame, once the transform phase built that pose.
 		bool done = false;
 		// What its binding warns about (fingerprint_of; 0: nothing), shown in Problems while it lives (#1537).
@@ -763,6 +765,17 @@ namespace
 		return ctx;
 	}
 
+	void take_start(scn::timeline_player_runtime::tween_state& tween, const scn::timeline_bind_context& ctx)
+	{
+		scn::timeline_track& track = tween.timeline->tracks.front();
+		std::array<float, 4> now{};
+		const std::size_t stride = scn::stride_of(track.type);
+		if (scn::read_track(*tween.bound, ctx, 0, std::span<float>(now.data(), stride)) && !scn::detail::start_waits_for_material(*tween.bound, ctx, 0)) {
+			std::copy_n(now.begin(), stride, track.values.begin());
+			tween.start_waits = false;
+		}
+	}
+
 	// The tweens of a player that started before its clip (`before_clip`) or after it. Play only: in Edit they hold.
 	void run_tweens(entt::registry& reg, const timeline_world& world, entt::entity entity, scn::timeline_player& player,
 		const scn::timeline_frame& frame, bool before_clip)
@@ -784,7 +797,14 @@ namespace
 			}
 			const double duration = tween.timeline->tracks.front().times.back();
 			tween.time = std::min(tween.time + static_cast<double>(dt), duration);
-			scn::apply_timeline(*tween.bound, tween_context(reg, world, entity, tween.timeline), static_cast<float>(tween.time));
+			const scn::timeline_bind_context ctx = tween_context(reg, world, entity, tween.timeline);
+			if (tween.start_waits) {
+				take_start(tween, ctx);
+			}
+			// Its last value needs no start.
+			if (!tween.start_waits || tween.time >= duration) {
+				scn::apply_timeline(*tween.bound, ctx, static_cast<float>(tween.time));
+			}
 			// A material track warns or stops warning as the object's material changes (check_material).
 			const std::size_t fingerprint = fingerprint_of(scn::bind_errors(*tween.bound));
 			if (fingerprint != tween.errors_fingerprint) {
@@ -1259,6 +1279,7 @@ scn::tween_id scn::tween(entt::registry& reg, entt::entity entity, std::string_v
 	state.bound = std::move(bound);
 	state.started = ++runtime.starts;
 	state.errors_fingerprint = warnings;
+	state.start_waits = !from && duration > 0.0f && detail::start_waits_for_material(*state.bound, tween_context(reg, *world, entity, state.timeline), 0);
 	runtime.tweens.push_back(std::move(state));
 	if (problems_moved) {
 		problems_changed(runtime);

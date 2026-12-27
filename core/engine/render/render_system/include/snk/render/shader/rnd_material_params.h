@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -127,7 +128,7 @@ namespace rnd
 	{
 		std::vector<material_block_member> members;
 		std::uint32_t size = 0;
-		// material_layout_key of the members: whose values an object's own bytes are (scn::material_params_override).
+		// material_layout_key of the members: two blocks of one key lay an object's own values out alike.
 		std::uint64_t layout = 0;
 		// The .shader.desc that declared it, for its warnings; not part of the block: two descs that declare the same
 		// parameters over the same stages share one program, whose warnings name the first.
@@ -168,6 +169,13 @@ namespace rnd
 	// The phong block (phong_params): what #include "snk_material_params.glsl" gives a program that declares no parameters,
 	// and how the material compiler packs it, until #1507.
 	SNK_API material_block phong_material_block();
+	// The same, one for all who hold it.
+	SNK_API const std::shared_ptr<const material_block>& shared_phong_block();
+
+	// An object's own values (`mask`, `values` as object_params) of the block `from`, laid out for the block `to`: by name,
+	// those `to` has with the same type. Returns the mask of `out`.
+	SNK_API std::uint32_t move_object_params(const material_block& from, std::uint32_t mask,
+		std::span<const glm::vec4, object_param_vectors> values, const material_block& to, std::span<glm::vec4, object_param_vectors> out);
 
 	// The block as GLSL: a `#define SNK_PARAM_<name> 1` line per member, so a shared library can stand in for a member the
 	// block lacks (#ifndef), then `SNK_UBO(2, 0) uniform MaterialParams { vec4 albedo; ... };` on one line, then material_readers_glsl. The include is
@@ -175,10 +183,10 @@ namespace rnd
 	// uniform block.
 	SNK_API std::string material_block_glsl(const material_block& block);
 
-	// The functions a shader reads the members with, two lines a member: `bool own_param_<name>()`, whether the object sets
-	// it, and `<type> param_<name>()`, the object's value, else the material's. Without ObjectData in front of the include
-	// (SNK_OBJECT_DATA of snk_common.glsl), and for a member an object cannot set, the material's. Part of
-	// material_block_glsl.
+	// What a shader reads the members with: own_param_<name>(), whether the object sets it, and param_<name>(), the object's
+	// value, else the material's; for a member an object cannot set, the material's. Macros, so ObjectData (snk_common.glsl)
+	// may come after the include: it has to be there where they are used. The material's value goes through a function
+	// (snk_material_<name>): a local variable named as the member would take its place in a macro. Part of material_block_glsl.
 	SNK_API std::string material_readers_glsl(const material_block& block);
 
 	inline constexpr std::string_view param_reader_prefix = "param_";

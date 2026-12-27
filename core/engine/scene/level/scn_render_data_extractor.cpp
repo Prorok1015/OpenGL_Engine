@@ -1008,12 +1008,18 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     || !m_culler->outside(held->get(), mesh.mesh, m_trans.world);
                 if (!seen && !casts) continue;
 
-                if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0 && own->layout == material->params_layout) {
+                if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0 && own->block) {
                     rnd::object_params params;
-                    params.mask = own->mask;
-                    std::copy(std::begin(own->values), std::end(own->values), std::begin(params.values));
-                    dc.params.index = static_cast<uint32_t>(packet.params.size());
-                    packet.params.push_back(params);
+                    if (own->block->layout == material->params_block->layout) {
+                        params.mask = own->mask;
+                        std::copy(std::begin(own->values), std::end(own->values), std::begin(params.values));
+                    } else {
+                        params.mask = rnd::move_object_params(*own->block, own->mask, own->values, *material->params_block, params.values);
+                    }
+                    if (params.mask != 0) {
+                        dc.params.index = static_cast<uint32_t>(packet.params.size());
+                        packet.params.push_back(params);
+                    }
                 }
                 if (casts) {
                     rnd::draw_call_t caster = dc;

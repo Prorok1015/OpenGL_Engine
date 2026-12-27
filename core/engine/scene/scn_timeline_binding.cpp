@@ -30,6 +30,7 @@
 #include <bit>
 #include <cstring>
 #include <format>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -58,7 +59,7 @@ struct scn::bound_timeline
 		std::uint32_t offset = desc::k_not_animatable;
 		std::uint8_t trs_bit = 0;
 		bool trs = false;
-		// A track of the pseudo-component "material" (#1473): where it writes is each object's own (material_place).
+		// A track of the pseudo-component "material" (#1473): where it writes is each object's own (material_track).
 		bool material = false;
 		bool blob = false;
 		bool disabled = false;
@@ -66,14 +67,27 @@ struct scn::bound_timeline
 		std::vector<json::value> step_values;
 	};
 
-	// Where a material track writes in the object's material_params_override: the block of the object's shader says it
-	// (#1676), so it is looked up again when the object gets another material or its shader changes.
-	struct material_place
+	// What a material track knows of the object it writes. The block of the object's shader says where the parameter lies
+	// (#1676), so it is looked up again when the object gets another material (a reload, another mlt_desc), its material is
+	// edited (material_desc_component::dirty) or its shader changes.
+	struct material_track
 	{
-		// False while the material loads, and when its shader has no such parameter: nothing is written.
-		bool on = false;
-		std::uint64_t layout = 0;
+		// Weak: a track does not keep an unloaded material alive.
+		std::weak_ptr<const scn::material_desc> checked_material;
+		std::weak_ptr<const rnd::shader_desc> checked_shader;
+		// The generation of the world's shader_object_params at that check: a program built since may tell what the shader
+		// reads (#1556).
+		std::uint64_t checked_reads = 0;
+		// The material's block and the parameter in it; null while the material or its shader loads: the value is then kept
+		// in a block of the object's own (provisional_block).
+		std::shared_ptr<const rnd::material_block> block;
 		rnd::object_param_place at{};
+		bool checked = false;
+		// The shader has no such parameter for an object: nothing is written.
+		bool refused = false;
+		bool wrote = false;
+		// What this track wrote last: a rebind without it takes the value off only if no one wrote it since.
+		std::array<std::byte, 16> last{};
 	};
 
 	// A distinct `target` of the timeline: tracks of one node share it, so a spawn looks each node up once.
@@ -93,7 +107,6 @@ struct scn::bound_timeline
 		entt::entity entity = entt::null;
 		bool parked = true;
 		bool disabled = false;
-		bool material_wrote = false;
 		// A transition's start value (detail::begin_blend_bases): read on the track's first weighted write, x, y, z, w of a
 		// quat. `base_checked`: that write came, `from_base`: its field had a value to take.
 		bool base_checked = false;
@@ -103,20 +116,8 @@ struct scn::bound_timeline
 		// The track of the clip left that writes the field too (its index there): while it writes, the field blends from
 		// it; once it parks or goes off, the field takes its start value then.
 		std::size_t base_partner = std::numeric_limits<std::size_t>::max();
-		// The material the check "does it draw with the parameter at all" was made against: made again when the object gets
-		// another (a reload, another mlt_desc) or its material is edited (material_desc_component::dirty).
-		// Weak: a track does not keep an unloaded material alive.
-		std::weak_ptr<const scn::material_desc> checked_material;
-		std::weak_ptr<const rnd::shader_desc> checked_shader;
-		bool material_checked = false;
-		// Whether the material and its shader had loaded, or failed to, at that check.
-		bool material_known = false;
-		material_place place;
-		// The generation of the world's shader_object_params at that check: a program built since may tell what the shader
-		// reads (#1556).
-		std::uint64_t checked_reads = 0;
-		// What this track wrote last: a rebind without it takes the value off only if no one wrote it since.
-		std::array<std::byte, 16> material_last{};
+		// Of a material track only: a skeleton has thousands of the others.
+		std::unique_ptr<material_track> material;
 		// Enum and tag tracks: the key last written, and the entity in `shadow` whose component holds what that write left in
 		// the field, to see without allocating that someone else changed it.
 		std::size_t last_key = std::numeric_limits<std::size_t>::max();
@@ -181,8 +182,8 @@ struct scn::bound_timeline
 		std::uint32_t size = 0;
 		// Enum and tag fields: their ops.
 		const desc::field_ops* leaf = nullptr;
-		// A material parameter: the layout its offset is of.
-		std::uint64_t layout = 0;
+		// A material parameter: the hash of its name, which stays while its place moves with the material.
+		std::size_t param = 0;
 		bool operator==(const kept_key&) const = default;
 	};
 
@@ -238,7 +239,7 @@ namespace
 	using pose_run = scn::bound_timeline::pose_run;
 	using kept_key = scn::bound_timeline::kept_key;
 	using kept_store = scn::bound_timeline::kept_store;
-	using material_place = scn::bound_timeline::material_place;
+	using material_track = scn::bound_timeline::material_track;
 
 	struct pose
 	{
@@ -351,7 +352,7 @@ namespace
 		// A parameter of material_params_override (#1473): `original` is its value when `had_bit`, else it was not set and
 		// putting back takes the bit off (the component with it when no bit is left).
 		bool material = false;
-		std::uint32_t bit = 0;
+		std::string param{};
 		bool had_bit = false;
 	};
 
@@ -366,7 +367,7 @@ namespace
 			mix(key.offset);
 			mix(key.size);
 			mix(std::hash<const void*>{}(key.leaf));
-			mix(static_cast<std::size_t>(key.layout));
+			mix(key.param);
 			return seed;
 		}
 	};
@@ -583,20 +584,32 @@ namespace
 		dispatch_updated(reg, entity);
 	}
 
-	std::byte* param_bytes(scn::material_params_override& own, const material_place& place)
+	std::byte* param_bytes(scn::material_params_override& own, const rnd::object_param_place& at)
 	{
-		return reinterpret_cast<std::byte*>(own.values) + place.at.offset;
+		return reinterpret_cast<std::byte*>(own.values) + at.offset;
 	}
 
-	const std::byte* param_bytes(const scn::material_params_override& own, const material_place& place)
+	const std::byte* param_bytes(const scn::material_params_override& own, const rnd::object_param_place& at)
 	{
-		return reinterpret_cast<const std::byte*>(own.values) + place.at.offset;
+		return reinterpret_cast<const std::byte*>(own.values) + at.offset;
 	}
 
-	// Whether the object has a value of its own there: of this layout, or its bytes are another shader's parameters.
-	bool holds_param(const scn::material_params_override& own, const material_place& place)
+	// Where the object holds a value of its own for the parameter; nullopt: it has none.
+	std::optional<rnd::object_param_place> held_param(const scn::material_params_override* own, std::string_view name)
 	{
-		return place.on && own.layout == place.layout && (own.mask & (1u << place.at.bit)) != 0;
+		if (!own || !own->block) {
+			return std::nullopt;
+		}
+		const std::optional<rnd::object_param_place> at = rnd::object_param_place_of(*own->block, name);
+		return at && (own->mask & (1u << at->bit)) != 0 ? at : std::nullopt;
+	}
+
+	void drop_param(entt::registry& reg, entt::entity entity, scn::material_params_override& own, const rnd::object_param_place& at)
+	{
+		own.mask &= ~(1u << at.bit);
+		if (own.mask == 0) {
+			reg.remove<scn::material_params_override>(entity);
+		}
 	}
 
 	// The last binding let go: the original goes back where it still holds what a preview wrote there last.
@@ -612,18 +625,15 @@ namespace
 		}
 		if (value.material) {
 			auto* own = reg.try_get<scn::material_params_override>(entity);
-			const material_place place{ true, value.key.layout, { value.key.offset, value.key.size, value.bit } };
-			if (!own || !holds_param(*own, place) || std::memcmp(param_bytes(*own, place), value.last.data(), value.key.size) != 0) {
+			const std::optional<rnd::object_param_place> at = held_param(own, value.param);
+			if (!at || std::memcmp(param_bytes(*own, *at), value.last.data(), at->size) != 0) {
 				return;
 			}
 			if (value.had_bit) {
-				std::memcpy(param_bytes(*own, place), value.original.data(), value.key.size);
+				std::memcpy(param_bytes(*own, *at), value.original.data(), at->size);
 				return;
 			}
-			own->mask &= ~(1u << place.at.bit);
-			if (own->mask == 0) {
-				reg.remove<scn::material_params_override>(entity);
-			}
+			drop_param(reg, entity, *own, *at);
 			return;
 		}
 		entt::sparse_set* pool = reg.storage(value.key.pool);
@@ -1071,9 +1081,15 @@ namespace
 
 	void check_material(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track);
 
+	// The parameter a material track names; empty for a path a bind refused.
+	std::string_view param_of(const scn::timeline_track& track)
+	{
+		return scn::material_param_of(track.path).value_or(std::string_view{});
+	}
+
 	bool writes_now(const track_state& other)
 	{
-		return !other.disabled && !other.parked && other.entity != entt::null && (!other.info->material || other.place.on);
+		return !other.disabled && !other.parked && other.entity != entt::null && (!other.material || !other.material->refused);
 	}
 
 	// The table of the clip in this world: one that a binding holds already, or a new one.
@@ -1155,14 +1171,15 @@ namespace
 		struct material_value
 		{
 			entt::entity entity = entt::null;
-			material_place place;
+			std::string param;
 			std::array<std::byte, 16> last{};
 		};
 		std::vector<material_value> material_values;
 		if (!bound.keep_originals && ctx.registry && bound.registry == ctx.registry) {
-			for (const track_state& state : bound.tracks) {
-				if (state.info->material && state.material_wrote && state.entity != entt::null) {
-					material_values.push_back({ state.entity, state.place, state.material_last });
+			for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
+				const track_state& state = bound.tracks[i];
+				if (state.material && state.material->wrote && state.entity != entt::null) {
+					material_values.push_back({ state.entity, std::string{ param_of(bound.timeline->tracks[i]) }, state.material->last });
 				}
 			}
 		}
@@ -1204,6 +1221,9 @@ namespace
 		for (std::size_t i = 0; i < bound.tracks.size(); ++i) {
 			bound.tracks[i].info = &table.tracks[i];
 			bound.tracks[i].disabled = table.tracks[i].disabled;
+			if (table.tracks[i].material) {
+				bound.tracks[i].material = std::make_unique<material_track>();
+			}
 		}
 		if (!ctx.registry) {
 			return;
@@ -1211,21 +1231,16 @@ namespace
 		place_all(bound, ctx);
 		for (const material_value& dropped : material_values) {
 			const entt::entity entity = dropped.entity;
-			const material_place& place = dropped.place;
-			const bool written = std::ranges::any_of(bound.tracks, [entity, &place](const track_state& state) {
-				return state.info->material && writes_now(state) && state.entity == entity && state.place.layout == place.layout
-					&& state.place.at.bit == place.at.bit;
-			});
-			auto* own = written || !ctx.registry->valid(entity) ? nullptr : ctx.registry->try_get<scn::material_params_override>(entity);
-			// Someone wrote the value after this binding (a tween, another player): theirs stays.
-			if (own && (!holds_param(*own, place) || std::memcmp(param_bytes(*own, place), dropped.last.data(), place.at.size) != 0)) {
-				own = nullptr;
+			bool written = false;
+			for (std::size_t i = 0; i < bound.tracks.size() && !written; ++i) {
+				const track_state& state = bound.tracks[i];
+				written = state.material && writes_now(state) && state.entity == entity && param_of(ctx.timeline->tracks[i]) == dropped.param;
 			}
-			if (own) {
-				own->mask &= ~(1u << place.at.bit);
-				if (own->mask == 0) {
-					ctx.registry->remove<scn::material_params_override>(entity);
-				}
+			auto* own = written || !ctx.registry->valid(entity) ? nullptr : ctx.registry->try_get<scn::material_params_override>(entity);
+			const std::optional<rnd::object_param_place> at = held_param(own, dropped.param);
+			// Someone wrote the value after this binding (a tween, another player): theirs stays.
+			if (at && std::memcmp(param_bytes(*own, *at), dropped.last.data(), at->size) == 0) {
+				drop_param(*ctx.registry, entity, *own, *at);
 			}
 		}
 	}
@@ -1511,14 +1526,17 @@ namespace
 	}
 
 	// The MaterialParams block the object's material is drawn with.
-	rnd::material_block block_of(const material_state& state, const rnd::shader_object_params* programs)
+	std::shared_ptr<const rnd::material_block> block_of(const material_state& state, const rnd::shader_object_params* programs)
 	{
-		rnd::material_block block;
 		if (state.shader) {
-			std::optional<rnd::material_block> drawn = programs ? programs->block_of(state.shader->get_tag()) : std::nullopt;
-			block = drawn ? std::move(*drawn) : state.shader->material();
+			if (std::shared_ptr<const rnd::material_block> drawn = programs ? programs->block_of(state.shader->get_tag()) : nullptr) {
+				return drawn;
+			}
+			if (rnd::material_block declared = state.shader->material(); !declared.empty()) {
+				return std::make_shared<const rnd::material_block>(std::move(declared));
+			}
 		}
-		return block.empty() ? rnd::phong_material_block() : block;
+		return rnd::shared_phong_block();
 	}
 
 	// The shader as an error names it.
@@ -1533,12 +1551,6 @@ namespace
 		return found != block.members.end() ? &*found : nullptr;
 	}
 
-	material_place place_in(const rnd::material_block& block, std::string_view name)
-	{
-		const std::optional<rnd::object_param_place> at = rnd::object_param_place_of(block, name);
-		return at ? material_place{ true, block.layout, *at } : material_place{};
-	}
-
 	bool fits_param(scn::timeline_value_type track, rnd::param_type param)
 	{
 		switch (param) {
@@ -1550,13 +1562,40 @@ namespace
 		return false;
 	}
 
+	rnd::param_type param_type_of(scn::timeline_value_type track)
+	{
+		switch (track) {
+		case scn::timeline_value_type::float_: return rnd::param_type::f32;
+		case scn::timeline_value_type::vec2: return rnd::param_type::vec2;
+		case scn::timeline_value_type::vec3: return rnd::param_type::vec3;
+		default: return rnd::param_type::vec4;
+		}
+	}
+
+	// A block for a value written before the object's material loaded: the object's own one, with the parameter added when it
+	// is not in it. The material draws the values by name. Null: no place is left.
+	std::shared_ptr<const rnd::material_block> provisional_block(const scn::material_params_override* own, std::string_view name,
+		rnd::param_type type)
+	{
+		std::vector<rnd::material_block_member> members;
+		if (own && own->block) {
+			if (const rnd::material_block_member* member = member_of(*own->block, name)) {
+				return member->type == type && rnd::object_param_place_of(*own->block, name) ? own->block : nullptr;
+			}
+			members = own->block->members;
+		}
+		members.push_back({ std::string{ name }, type, 0 });
+		auto block = std::make_shared<const rnd::material_block>(rnd::layout_material_block(std::move(members)));
+		return rnd::object_param_place_of(*block, name) ? block : nullptr;
+	}
+
 	// What an object draws a material parameter with now: its own value where it set one, else its material's.
-	std::array<float, 4> material_now(const entt::registry& reg, entt::entity entity, std::string_view name, std::size_t components,
-		const material_place& place)
+	std::array<float, 4> material_now(const entt::registry& reg, entt::entity entity, std::string_view name, std::size_t components)
 	{
 		std::array<float, 4> out{};
-		if (const auto* own = reg.try_get<scn::material_params_override>(entity); own && holds_param(*own, place)) {
-			std::memcpy(out.data(), param_bytes(*own, place), place.at.size);
+		const auto* own = reg.try_get<scn::material_params_override>(entity);
+		if (const std::optional<rnd::object_param_place> at = held_param(own, name)) {
+			std::memcpy(out.data(), param_bytes(*own, *at), at->size);
 			return out;
 		}
 		// phong's defaults while the material loads.
@@ -1576,7 +1615,7 @@ namespace
 
 	std::array<float, 4> material_now(const entt::registry& reg, const track_state& state, const scn::timeline_track& track)
 	{
-		return material_now(reg, state.entity, scn::material_param_of(track.path).value_or(std::string_view{}), scn::stride_of(track.type), state.place);
+		return material_now(reg, state.entity, param_of(track), scn::stride_of(track.type));
 	}
 
 	// What a number track's field holds now: x, y, z, w of a quat, else its floats.
@@ -1651,30 +1690,33 @@ namespace
 	// material, was edited, or its shader changed. The track's error or warning comes and goes with it.
 	void check_material(scn::bound_timeline& bound, entt::registry& reg, std::size_t index, track_state& state, const scn::timeline_track& track)
 	{
+		material_track& known = *state.material;
 		const auto* drawn = reg.try_get<scn::material_desc_component>(state.entity);
 		const material_state now = material_of(drawn);
 		const rnd::shader_object_params* programs = programs_of(reg);
 		const std::uint64_t reads = programs ? programs->generation() : 0;
-		if (state.material_checked && !(drawn && drawn->dirty) && now.known == state.material_known && reads == state.checked_reads
-			&& now.material == state.checked_material.lock() && now.shader == state.checked_shader.lock()) {
+		const bool same_block = known.checked && now.known == (known.block != nullptr) && reads == known.checked_reads
+			&& now.shader == known.checked_shader.lock();
+		if (same_block && !(drawn && drawn->dirty) && now.material == known.checked_material.lock()) {
 			return;
 		}
-		state.material_checked = true;
-		state.material_known = now.known;
-		state.checked_material = now.material;
-		state.checked_shader = now.shader;
-		state.checked_reads = reads;
+		known.checked = true;
+		known.checked_material = now.material;
+		known.checked_shader = now.shader;
+		known.checked_reads = reads;
+		if (!same_block) {
+			known.block = now.known ? block_of(now, programs) : nullptr;
+		}
 
-		const std::string_view name = scn::material_param_of(track.path).value_or(std::string_view{});
-		const rnd::material_block block = block_of(now, programs);
-		const rnd::material_block_member* member = member_of(block, name);
-		state.place = material_place{};
+		const std::string_view name = param_of(track);
+		const rnd::material_block_member* member = known.block ? member_of(*known.block, name) : nullptr;
 		std::string_view at = "/path";
 		std::string refused;
 		std::string ignored;
 		if (member && fits_param(track.type, member->type)) {
-			state.place = place_in(block, name);
-			if (!state.place.on) {
+			const std::optional<rnd::object_param_place> place = rnd::object_param_place_of(*known.block, name);
+			known.at = place.value_or(rnd::object_param_place{});
+			if (!place) {
 				refused = std::format("the parameter '{}' lies past the first {} bytes of the parameters of {}, which is as much as an object sets for "
 					"itself: move it up in the shader's \"parameters\"", name, rnd::object_param_bytes, shader_text(now));
 			} else if (now.material) {
@@ -1683,9 +1725,10 @@ namespace
 		} else if (member) {
 			at = "/type";
 			refused = std::format("the parameter '{}' is a {} in {}, the track's keys do not fit it", name, rnd::param_type_name(member->type), shader_text(now));
-		} else if (now.known) {
+		} else if (known.block) {
 			refused = std::format("{} declares no parameter '{}'", shader_text(now), name);
 		}
+		known.refused = !refused.empty();
 
 		const bool warning = refused.empty();
 		std::string why = warning ? std::move(ignored) : std::move(refused);
@@ -1719,10 +1762,18 @@ namespace
 			return;
 		}
 		check_material(bound, reg, index, state, track);
-		if (!state.place.on) {
+		material_track& known = *state.material;
+		if (known.refused) {
 			return;
 		}
-		const material_place& place = state.place;
+		const std::string_view name = param_of(track);
+		const auto* before = reg.try_get<scn::material_params_override>(state.entity);
+		const std::shared_ptr<const rnd::material_block> block = known.block ? known.block : provisional_block(before, name, param_type_of(track.type));
+		if (!block || (!known.block && weight < 1.0f && !held_param(before, name))) {
+			// A blend starts from the material's value, which is not known yet; the object is not drawn till then.
+			return;
+		}
+		const rnd::object_param_place at = known.block ? known.at : *rnd::object_param_place_of(*block, name);
 		std::array<float, 4> numbers{};
 		const std::size_t stride = scn::stride_of(track.type);
 		scn::sample(track, t, std::span<float>(numbers.data(), stride), state.hint);
@@ -1734,28 +1785,34 @@ namespace
 		}
 		kept_value* kept = nullptr;
 		if (bound.keep_originals) {
-			const kept_key key{ state.entity, state.info->entry->id, 0, place.at.offset, place.at.size, nullptr, place.layout };
+			const kept_key key{ state.entity, state.info->entry->id, 0, 0, 0, nullptr, std::hash<std::string_view>{}(name) };
 			kept = acquire(bound, reg, key, state.info->entry, [&](kept_value& value, kept_store&) {
 				value.material = true;
-				value.bit = place.at.bit;
-				if (const auto* own = reg.try_get<scn::material_params_override>(state.entity); own && holds_param(*own, place)) {
+				value.param = name;
+				const auto* own = reg.try_get<scn::material_params_override>(state.entity);
+				if (const std::optional<rnd::object_param_place> held = held_param(own, name)) {
 					value.had_bit = true;
-					std::memcpy(value.original.data(), param_bytes(*own, place), place.at.size);
+					std::memcpy(value.original.data(), param_bytes(*own, *held), held->size);
 				}
 				return true;
 			});
 		}
 		auto& own = reg.get_or_emplace<scn::material_params_override>(state.entity);
-		if (own.layout != place.layout) {
-			// Values of the material the object had before: their bytes are other parameters here.
-			own = scn::material_params_override{ .layout = place.layout };
+		if (own.block != block) {
+			// Values written for another block lie elsewhere in this one.
+			if (own.block && own.block->layout != block->layout) {
+				scn::material_params_override moved;
+				moved.mask = rnd::move_object_params(*own.block, own.mask, own.values, *block, moved.values);
+				own = std::move(moved);
+			}
+			own.block = block;
 		}
-		std::memcpy(param_bytes(own, place), numbers.data(), place.at.size);
-		own.mask |= 1u << place.at.bit;
-		state.material_last = bytes_at(param_bytes(own, place), place.at.size);
-		state.material_wrote = true;
+		std::memcpy(param_bytes(own, at), numbers.data(), at.size);
+		own.mask |= 1u << at.bit;
+		known.last = bytes_at(param_bytes(own, at), at.size);
+		known.wrote = true;
 		if (kept) {
-			note_written(*kept, state.material_last);
+			note_written(*kept, known.last);
 		}
 	}
 
@@ -2180,6 +2237,17 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 
 // A rebind (a reloaded clip, a catalog change) builds the tracks afresh: each takes its start value again from what its
 // field holds then, so a clip reloaded in the middle of a blend may jump once; accepted.
+bool scn::detail::start_waits_for_material(bound_timeline& bound, const timeline_bind_context& ctx, std::size_t track)
+{
+	track_state& state = bound.tracks[track];
+	if (!state.material || state.disabled || state.parked) {
+		return false;
+	}
+	check_material(bound, *ctx.registry, track, state, bound.timeline->tracks[track]);
+	return !state.material->block
+		&& !held_param(ctx.registry->try_get<material_params_override>(state.entity), param_of(bound.timeline->tracks[track]));
+}
+
 void scn::detail::begin_blend_bases(bound_timeline& incoming, std::shared_ptr<const bound_timeline> against)
 {
 	incoming.bases_on = true;
@@ -2209,7 +2277,7 @@ std::size_t scn::live_tracks(const bound_timeline& bound)
 {
 	std::size_t count = 0;
 	for (const auto& state : bound.tracks) {
-		count += !state.disabled && !state.parked && (!state.info->material || state.place.on) ? 1 : 0;
+		count += !state.disabled && !state.parked && (!state.material || !state.material->refused) ? 1 : 0;
 	}
 	return count;
 }
@@ -2333,9 +2401,9 @@ std::vector<scn::timeline_material_param> scn::timeline_material_params(const en
 	if (!now.known || !now.material) {
 		return out;
 	}
-	const rnd::material_block block = block_of(now, programs_of(reg));
-	for (const rnd::material_block_member& member : block.members) {
-		if (!rnd::object_param_place_of(block, member.name)) {
+	const std::shared_ptr<const rnd::material_block> block = block_of(now, programs_of(reg));
+	for (const rnd::material_block_member& member : block->members) {
+		if (!rnd::object_param_place_of(*block, member.name)) {
 			continue;
 		}
 		timeline_material_param param{ member.name, timeline_value_type::float_ };
@@ -2370,7 +2438,7 @@ std::string scn::material_track_problem(std::string_view path, timeline_value_ty
 
 std::array<float, 4> scn::timeline_material_now(const entt::registry& reg, entt::entity entity, std::string_view name)
 {
-	const rnd::material_block block = block_of(material_of(reg.try_get<material_desc_component>(entity)), programs_of(reg));
-	const rnd::material_block_member* member = member_of(block, name);
-	return material_now(reg, entity, name, member ? rnd::param_size(member->type) / sizeof(float) : 4, place_in(block, name));
+	const std::shared_ptr<const rnd::material_block> block = block_of(material_of(reg.try_get<material_desc_component>(entity)), programs_of(reg));
+	const rnd::material_block_member* member = member_of(*block, name);
+	return material_now(reg, entity, name, member ? rnd::param_size(member->type) / sizeof(float) : 4);
 }

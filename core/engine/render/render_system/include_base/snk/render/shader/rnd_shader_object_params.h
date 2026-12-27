@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -29,13 +30,11 @@ namespace rnd
 		SNK_API void add(const object_param_reads& other);
 	};
 
-	// What a fragment stage may read. After the includes, comments and line continuations, a parameter counts when
-	// param_<name>() or own_param_<name>() is named anywhere; all of them when objParams or paramMask is used (not only
-	// declared, as snk_common.glsl does) or a #define takes parameters or pastes tokens. A false "reads" is the price.
-	// `readers`: the engine's own functions in the source (material_readers_glsl), which are no read.
-	SNK_API object_param_reads object_params_read(std::string_view fragment_source, std::string_view readers = {});
-	// Whether another stage uses the object's block itself: the program then counts as reading all parameters.
-	SNK_API bool uses_object_params(std::string_view source, std::string_view readers = {});
+	// What a stage may read. After the includes, comments and line continuations, a parameter counts when param_<name>() or
+	// own_param_<name>() is named anywhere; all of them when objParams or paramMask is used (not only declared, as
+	// snk_common.glsl does) or a #define takes parameters or pastes tokens. A false "reads" is the price.
+	// `readers`: the engine's own lines in the source (material_readers_glsl), which are no read.
+	SNK_API object_param_reads object_params_read(std::string_view source, std::string_view readers = {});
 
 	// What a program makes of the texture a draw gives (per_draw_params, #1623).
 	namespace per_draw_use
@@ -66,8 +65,9 @@ namespace rnd
 		std::optional<std::uint8_t> per_draw_of(const shader_desc& shader) const;
 		// The MaterialParams block a material was last compiled with for the shader `desc`: after a hot reload the shader_desc
 		// a material holds is still the one from before it. Written by the material cache on the main thread.
-		void remember_block(const res::tag& desc, const material_block& block);
-		std::optional<material_block> block_of(const res::tag& desc) const;
+		void remember_block(const res::tag& desc, const std::shared_ptr<const shader_desc>& from, std::shared_ptr<const material_block> block);
+		// Null: no material alive was compiled with it, so the shader_desc a material holds is no older.
+		std::shared_ptr<const material_block> block_of(const res::tag& desc) const;
 		// Grows with every change: a reader that found nothing, or something else, asks again.
 		std::uint64_t generation() const noexcept;
 
@@ -80,9 +80,16 @@ namespace rnd
 		};
 		std::optional<reads> reads_of(const shader_desc& shader) const;
 
+		struct drawn_block
+		{
+			// The desc the material was compiled with; it goes with the last material that draws with it.
+			std::weak_ptr<const shader_desc> from;
+			std::shared_ptr<const material_block> block;
+		};
+
 		mutable std::mutex m_lock;
 		std::unordered_map<res::tag, reads> m_by_fragment;
-		std::unordered_map<res::tag, material_block> m_blocks;
+		std::unordered_map<res::tag, drawn_block> m_blocks;
 		std::atomic<std::uint64_t> m_generation{ 0 };
 	};
 

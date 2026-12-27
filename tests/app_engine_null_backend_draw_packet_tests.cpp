@@ -227,7 +227,7 @@ BOOST_AUTO_TEST_CASE(AnObjectsOwnMaterialParameters_TravelWithItsDraw_InTheSameM
 				continue;
 			}
 			scn::material_params_override own;
-			own.layout = rnd::phong_material_block().layout;
+			own.block = rnd::shared_phong_block();
 			own.mask = 1u << 1;
 			own.values[1] = glm::vec4{ 0.0f, 1.0f, 0.0f, 1.0f };
 			reg.emplace_or_replace<scn::material_params_override>(ent, own);
@@ -274,7 +274,7 @@ BOOST_AUTO_TEST_CASE(AMixMaterialsDraw_CarriesTheObjectsOwnParameters_InBothQueu
 			}
 			desc->queue = scn::pass_queue::MIX;
 			scn::material_params_override own;
-			own.layout = rnd::phong_material_block().layout;
+			own.block = rnd::shared_phong_block();
 			own.mask = 1u << 0;
 			own.values[0] = glm::vec4{ 1.0f, 1.0f, 1.0f, 0.5f };
 			reg.emplace_or_replace<scn::material_params_override>(ent, own);

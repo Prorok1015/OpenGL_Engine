@@ -1373,8 +1373,8 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 	// Everything changes after the values were taken: only a track that writes brings them back.
 	world().replace<scn::local_transform>(card, scn::local_transform{ glm::mat4(1.0f) });
 	scn::material_params_override own;
-	own.layout = rnd::layout_material_block({ { "emissive", rnd::param_type::vec4 }, { "albedo", rnd::param_type::vec4 },
-		{ "heat", rnd::param_type::f32 } }).layout;
+	own.block = std::make_shared<const rnd::material_block>(rnd::layout_material_block({ { "emissive", rnd::param_type::vec4 },
+		{ "albedo", rnd::param_type::vec4 }, { "heat", rnd::param_type::f32 } }));
 	own.mask = 7u;
 	for (glm::vec4& value : own.values) value = glm::vec4(0.125f);
 	world().emplace_or_replace<scn::material_params_override>(card, own);

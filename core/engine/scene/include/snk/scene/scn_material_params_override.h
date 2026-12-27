@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <glm/vec4.hpp>
@@ -13,13 +14,13 @@ namespace scn
 {
 	// What the timeline tracks of the pseudo-component "material" wrote for one object (#1473, EPIC-83 section 17): the
 	// material parameters whose bit is in `mask` are drawn with `values` instead of the material's, for this object alone;
-	// its material, shared with other objects, does not change. A parameter lies where the shader's MaterialParams block has
-	// it (rnd::object_param_place_of); `layout` is that block's material_block::layout, and the values are drawn only by a
-	// material of the same one. Derived: never saved, so the level and the material file keep their authored values (#1479).
+	// its material, shared with other objects, does not change. A parameter lies where `block` has it
+	// (rnd::object_param_place_of): the MaterialParams block of the material's shader when it was written, or, before the
+	// material loaded, a block of the parameters written. A material with another block draws them by name. Derived: never saved, so the level and the material file keep their authored values (#1479).
 	// It wins over any material, an instance material (#1403) too: what the runtime animates is drawn over what was authored.
 	struct material_params_override
 	{
-		std::uint64_t layout = 0;
+		std::shared_ptr<const rnd::material_block> block;
 		std::uint32_t mask = 0;
 		glm::vec4 values[rnd::object_param_vectors]{};
 	};

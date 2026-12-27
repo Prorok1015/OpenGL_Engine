@@ -198,17 +198,14 @@ BOOST_AUTO_TEST_CASE(TheReadersTakeTheObjectsValue_FromTheMembersOwnOffset)
 	const material_block block = layout_material_block({ { "shift", param_type::vec3, 0 }, { "glow", param_type::f32, 0 },
 		{ "heat", param_type::f32, 0 }, { "scale", param_type::vec2, 0 } });
 	BOOST_TEST(material_readers_glsl(block) ==
-		"#ifdef SNK_OBJECT_DATA\n"
-		"bool own_param_shift() { return (paramMask & 1u) != 0u; }\nvec3 param_shift() { return own_param_shift() ? objParams[0].xyz : shift; }\n"
-		"bool own_param_glow() { return (paramMask & 2u) != 0u; }\nfloat param_glow() { return own_param_glow() ? objParams[0].w : glow; }\n"
-		"bool own_param_heat() { return (paramMask & 4u) != 0u; }\nfloat param_heat() { return own_param_heat() ? objParams[1].x : heat; }\n"
-		"bool own_param_scale() { return (paramMask & 8u) != 0u; }\nvec2 param_scale() { return own_param_scale() ? objParams[1].zw : scale; }\n"
-		"#else\n"
-		"bool own_param_shift() { return false; }\nvec3 param_shift() { return shift; }\n"
-		"bool own_param_glow() { return false; }\nfloat param_glow() { return glow; }\n"
-		"bool own_param_heat() { return false; }\nfloat param_heat() { return heat; }\n"
-		"bool own_param_scale() { return false; }\nvec2 param_scale() { return scale; }\n"
-		"#endif\n");
+		"vec3 snk_material_shift() { return shift; }\n#define own_param_shift() ((paramMask & 1u) != 0u)\n"
+		"#define param_shift() (own_param_shift() ? objParams[0].xyz : snk_material_shift())\n"
+		"float snk_material_glow() { return glow; }\n#define own_param_glow() ((paramMask & 2u) != 0u)\n"
+		"#define param_glow() (own_param_glow() ? objParams[0].w : snk_material_glow())\n"
+		"float snk_material_heat() { return heat; }\n#define own_param_heat() ((paramMask & 4u) != 0u)\n"
+		"#define param_heat() (own_param_heat() ? objParams[1].x : snk_material_heat())\n"
+		"vec2 snk_material_scale() { return scale; }\n#define own_param_scale() ((paramMask & 8u) != 0u)\n"
+		"#define param_scale() (own_param_scale() ? objParams[1].zw : snk_material_scale())\n");
 }
 
 BOOST_AUTO_TEST_CASE(AMemberPastTheObjectsBytes_IsTheMaterialsAlone)
@@ -222,7 +219,7 @@ BOOST_AUTO_TEST_CASE(AMemberPastTheObjectsBytes_IsTheMaterialsAlone)
 	BOOST_TEST(!object_param_place_of(block, "last").has_value());
 	BOOST_TEST(!object_param_place_of(block, "none").has_value());
 	BOOST_TEST(material_readers_glsl(block).find("? objParams[7]") == std::string::npos);
-	BOOST_TEST(material_readers_glsl(block).find("float param_last() { return last; }\n#else") != std::string::npos);
+	BOOST_TEST(material_readers_glsl(block).find("#define own_param_last() false\n#define param_last() snk_material_last()\n") != std::string::npos);
 }
 
 // Every float of the object's bytes has a bit of the 32.
@@ -248,6 +245,27 @@ BOOST_AUTO_TEST_CASE(TheLayoutKey_TellsNamesApart_WhereSizesAndOffsetsAgree)
 	BOOST_TEST(material_layout_key({}) == 0xcbf29ce484222325ull);
 	const material_block_member one[] = { { "a", param_type::f32, 0 } };
 	BOOST_TEST(material_layout_key(one) == 0x5c880fd49f2df32cull);
+}
+
+// #1676: values written for one block are drawn by another by name; a name of another type, or none, is left out.
+BOOST_AUTO_TEST_CASE(AnObjectsValues_MoveToAnotherBlockByName)
+{
+	const material_block from = layout_material_block({ { "glow", param_type::f32, 0 }, { "tone", param_type::vec4, 0 }, { "heat", param_type::f32, 0 },
+		{ "kind", param_type::vec2, 0 } });
+	const material_block to = layout_material_block({ { "tone", param_type::vec4, 0 }, { "kind", param_type::f32, 0 }, { "glow", param_type::f32, 0 },
+		{ "new", param_type::f32, 0 } });
+	glm::vec4 values[object_param_vectors]{};
+	values[0].x = 3.0f;
+	values[1] = glm::vec4{ 1.0f, 2.0f, 3.0f, 4.0f };
+	values[2].x = 5.0f;
+	glm::vec4 out[object_param_vectors]{};
+	BOOST_TEST(move_object_params(from, 0b1111u, values, to, out) == 0b0101u);
+	BOOST_TEST((out[0] == glm::vec4{ 1.0f, 2.0f, 3.0f, 4.0f }));
+	BOOST_TEST((out[1] == glm::vec4{ 0.0f, 3.0f, 0.0f, 0.0f }));
+	// Only what the object set.
+	glm::vec4 one[object_param_vectors]{};
+	BOOST_TEST(move_object_params(from, 0b0010u, values, to, one) == 0b0001u);
+	BOOST_TEST(one[1].y == 0.0f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

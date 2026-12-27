@@ -142,6 +142,34 @@ rnd::material_block rnd::phong_material_block()
 	return layout_material_block(std::move(members));
 }
 
+const std::shared_ptr<const rnd::material_block>& rnd::shared_phong_block()
+{
+	static const std::shared_ptr<const material_block> block = std::make_shared<const material_block>(phong_material_block());
+	return block;
+}
+
+std::uint32_t rnd::move_object_params(const material_block& from, std::uint32_t mask, std::span<const glm::vec4, object_param_vectors> values,
+	const material_block& to, std::span<glm::vec4, object_param_vectors> out)
+{
+	const auto source = std::as_bytes(values);
+	const auto target = std::as_writable_bytes(out);
+	std::uint32_t moved = 0;
+	for (const material_block_member& member : from.members) {
+		const std::optional<object_param_place> was = object_param_place_of(from, member.name);
+		if (!was || (mask & (1u << was->bit)) == 0) {
+			continue;
+		}
+		const auto same = std::ranges::find(to.members, member.name, &material_block_member::name);
+		const std::optional<object_param_place> now = object_param_place_of(to, member.name);
+		if (!now || same->type != member.type) {
+			continue;
+		}
+		std::ranges::copy(source.subspan(was->offset, was->size), target.subspan(now->offset, now->size).begin());
+		moved |= 1u << now->bit;
+	}
+	return moved;
+}
+
 std::string rnd::material_block_glsl(const material_block& block)
 {
 	if (block.empty()) {
@@ -165,24 +193,20 @@ std::string rnd::material_readers_glsl(const material_block& block)
 	if (block.empty()) {
 		return {};
 	}
-	std::string with_object;
-	std::string without;
+	std::string text;
 	for (const material_block_member& member : block.members) {
-		const std::string_view type = param_type_name(member.type);
-		const std::string plain = std::format("bool {1}{0}() {{ return false; }}\n{3} {2}{0}() {{ return {0}; }}\n", member.name,
-			own_param_reader_prefix, param_reader_prefix, type);
-		without += plain;
+		text += std::format("{1} snk_material_{0}() {{ return {0}; }}\n", member.name, param_type_name(member.type));
 		const std::optional<object_param_place> place = object_param_place_of(block, member.name);
 		if (!place) {
-			with_object += plain;
+			text += std::format("#define {1}{0}() false\n#define {2}{0}() snk_material_{0}()\n", member.name, own_param_reader_prefix, param_reader_prefix);
 			continue;
 		}
 		constexpr std::string_view components = "xyzw";
-		with_object += std::format("bool {1}{0}() {{ return (paramMask & {4}u) != 0u; }}\n{3} {2}{0}() {{ return {1}{0}() ? objParams[{5}].{6} : {0}; }}\n",
-			member.name, own_param_reader_prefix, param_reader_prefix, type, 1u << place->bit, place->offset / 16,
+		text += std::format("#define {1}{0}() ((paramMask & {3}u) != 0u)\n#define {2}{0}() ({1}{0}() ? objParams[{4}].{5} : snk_material_{0}())\n",
+			member.name, own_param_reader_prefix, param_reader_prefix, 1u << place->bit, place->offset / 16,
 			components.substr(place->offset % 16 / 4, place->size / 4));
 	}
-	return "#ifdef SNK_OBJECT_DATA\n" + with_object + "#else\n" + without + "#endif\n";
+	return text;
 }
 
 std::vector<rnd::param_decl> rnd::param_decls_of(const material_block& block)

@@ -486,8 +486,8 @@ BOOST_AUTO_TEST_CASE(AReloadThatChangesOnlyTheParameters_RebuildsTheInstanceWith
 	const auto id = cache.acquire(desc, false, false);
 	const std::uint32_t before = cache.get(id).base.value;
 	BOOST_TEST(variants.resolve(cache.get(id).base).material.members.size() == 1u);
-	BOOST_REQUIRE(programs.block_of(tag).has_value());
-	BOOST_TEST(programs.block_of(tag)->layout == cache.get(id).params_layout);
+	BOOST_REQUIRE(programs.block_of(tag));
+	BOOST_TEST((programs.block_of(tag) == cache.get(id).params_block));
 	const std::uint64_t told = programs.generation();
 	BOOST_TEST(cache.get(id).runtime.material_params.size() == 16u);
 
@@ -503,8 +503,9 @@ BOOST_AUTO_TEST_CASE(AReloadThatChangesOnlyTheParameters_RebuildsTheInstanceWith
 	BOOST_TEST(block.members[1].name == "tint");
 	BOOST_TEST(cache.get(id).base.value != before);
 	// An object's own values follow the block drawn, not the shader_desc the material still holds (#1676).
-	BOOST_TEST(cache.get(id).params_layout == block.layout);
-	BOOST_TEST((programs.block_of(tag) == block));
+	BOOST_TEST((*cache.get(id).params_block == block));
+	BOOST_REQUIRE(programs.block_of(tag));
+	BOOST_TEST((*programs.block_of(tag) == block));
 	BOOST_TEST(programs.generation() != told);
 	const auto& bytes = cache.get(id).runtime.material_params;
 	BOOST_REQUIRE_EQUAL(bytes.size(), 32u);

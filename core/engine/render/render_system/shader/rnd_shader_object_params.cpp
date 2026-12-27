@@ -8,6 +8,7 @@
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -20,14 +21,25 @@ namespace
 	bool blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
 	// The source without the engine's own readers: they use the object's block for the shader, which may call none of them.
+	// Line by line: the include expander may put #line directives between them.
 	std::string without_readers(std::string_view source, std::string_view readers)
 	{
-		std::string code{ source };
-		if (readers.empty()) {
-			return code;
+		const auto next_line = [](std::string_view& text) {
+			const std::size_t end = text.find('\n');
+			std::string_view line = text.substr(0, end);
+			text.remove_prefix(end == std::string_view::npos ? text.size() : end + 1);
+			if (line.ends_with('\r')) line.remove_suffix(1);
+			return line;
+		};
+		std::unordered_set<std::string_view> own;
+		while (!readers.empty()) {
+			own.insert(next_line(readers));
 		}
-		for (std::size_t at = code.find(readers); at != std::string::npos; at = code.find(readers, at)) {
-			code.erase(at, readers.size());
+		std::string code;
+		code.reserve(source.size());
+		while (!source.empty()) {
+			if (const std::string_view line = next_line(source); !own.contains(line)) code += line;
+			code += '\n';
 		}
 		return code;
 	}
@@ -192,9 +204,9 @@ void rnd::object_param_reads::add(const object_param_reads& other)
 	names.erase(std::ranges::unique(names).begin(), names.end());
 }
 
-rnd::object_param_reads rnd::object_params_read(std::string_view fragment_source, std::string_view readers)
+rnd::object_param_reads rnd::object_params_read(std::string_view source, std::string_view readers)
 {
-	const std::string code = plain_code(without_readers(fragment_source, readers));
+	const std::string code = plain_code(without_readers(source, readers));
 	object_param_reads found;
 	if (uses_block(code) || has_opaque_macro(code)) {
 		found.all = true;
@@ -210,11 +222,6 @@ rnd::object_param_reads rnd::object_params_read(std::string_view fragment_source
 	std::ranges::sort(found.names);
 	found.names.erase(std::ranges::unique(found.names).begin(), found.names.end());
 	return found;
-}
-
-bool rnd::uses_object_params(std::string_view source, std::string_view readers)
-{
-	return uses_block(plain_code(without_readers(source, readers)));
 }
 
 std::uint8_t rnd::per_draw_use_of(std::string_view source)
@@ -279,21 +286,24 @@ std::optional<rnd::shader_object_params::reads> rnd::shader_object_params::reads
 	return all;
 }
 
-void rnd::shader_object_params::remember_block(const res::tag& desc, const material_block& block)
+void rnd::shader_object_params::remember_block(const res::tag& desc, const std::shared_ptr<const shader_desc>& from,
+	std::shared_ptr<const material_block> block)
 {
 	std::lock_guard guard(m_lock);
-	const auto [at, added] = m_blocks.try_emplace(desc, block);
-	if (added || at->second != block) {
-		at->second = block;
+	drawn_block& known = m_blocks[desc];
+	const bool same = known.block && !known.from.expired() && *known.block == *block;
+	known.from = from;
+	if (!same) {
+		known.block = std::move(block);
 		++m_generation;
 	}
 }
 
-std::optional<rnd::material_block> rnd::shader_object_params::block_of(const res::tag& desc) const
+std::shared_ptr<const rnd::material_block> rnd::shader_object_params::block_of(const res::tag& desc) const
 {
 	std::lock_guard guard(m_lock);
 	const auto found = m_blocks.find(desc);
-	return found != m_blocks.end() ? std::optional{ found->second } : std::nullopt;
+	return found != m_blocks.end() && !found->second.from.expired() ? found->second.block : nullptr;
 }
 
 std::uint64_t rnd::shader_object_params::generation() const noexcept

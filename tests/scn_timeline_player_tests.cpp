@@ -5,6 +5,7 @@
 #include <snk/ecs/ecs_event.hpp>
 #include <snk/ecs/ecs_system.h>
 #include <snk/ecs/ecs_system_plan.hpp>
+#include <snk/render/rnd_render_service_init.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_world_context.h>
@@ -16,6 +17,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_fields.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_tween.h>
 #include <boost/json.hpp>
@@ -1348,6 +1350,42 @@ BOOST_AUTO_TEST_CASE(ATweenOfAParameterItsMaterialDoesNotDrawWith_Starts_WithAWa
 	BOOST_REQUIRE_MESSAGE(id, error);
 	step(0.5f);
 	BOOST_TEST(reg.get<scn::material_params_override>(card).values[2].y == 0.25f, boost::test_tools::tolerance(1e-5f));
+}
+
+// #1676: a tween takes its start from the material once that has loaded; one that ends before keeps its last value.
+BOOST_AUTO_TEST_CASE(ATweenOfAMaterialThatLoads_StartsAtTheMaterialsValue_OnceItIsThere)
+{
+	// shader_desc is a render desc, which the scene environment does not register.
+	struct render_descs
+	{
+		explicit render_descs(desc::desc_system& system) : descs(system) { engine::render::register_render_descs(descs); }
+		~render_descs() { engine::render::unregister_render_descs(descs); }
+		render_descs(const render_descs&) = delete;
+		render_descs& operator=(const render_descs&) = delete;
+
+		desc::desc_system& descs;
+	} registered{ *descs };
+	put("slow.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "glow", "type": "float" } ] })");
+	put("slow.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/slow.shader.desc", "uniforms": { "glow": 8.0 } })");
+	const entt::entity card = node(reg, { 1 });
+	const entt::entity quick = node(reg, { 2 });
+	for (const entt::entity each : { card, quick }) {
+		reg.emplace<scn::material_desc_component>(each).mlt_desc = rs->require<scn::material_desc>(tag_of("slow.mat.desc"));
+	}
+	BOOST_REQUIRE(!reg.get<scn::material_desc_component>(card).mlt_desc.get());
+	std::string error;
+	BOOST_REQUIRE_MESSAGE(scn::tween(reg, card, "material", "/uniforms/glow", 0.0f, 1.0f, scn::tween_ease::linear, {}, &error), error);
+	BOOST_REQUIRE_MESSAGE(scn::tween(reg, quick, "material", "/uniforms/glow", 3.0f, 0.25f, scn::tween_ease::linear, {}, &error), error);
+	step(0.25f);
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(card));
+	BOOST_TEST(scn::timeline_material_now(reg, quick, "glow")[0] == 3.0f);
+
+	pump();
+	BOOST_REQUIRE(reg.get<scn::material_desc_component>(card).mlt_desc.get());
+	step(0.25f);
+	BOOST_TEST(scn::timeline_material_now(reg, card, "glow")[0] == 4.0f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(scn::timeline_material_now(reg, quick, "glow")[0] == 3.0f);
 }
 
 BOOST_AUTO_TEST_CASE(ATweensWarning_IsAProblemWhileItLives_AndGoesAtItsEnd)
