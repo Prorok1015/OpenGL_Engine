@@ -34,6 +34,17 @@ vec3 encode(vec3 color)
     return mix(1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, color * 12.92, lessThanEqual(color, vec3(0.0031308)));
 }
 
+// A colour of light as the screen shows it: exposed, squeezed by the curve, in sRGB.
+vec3 shown(vec3 light)
+{
+    // Bounded: a curve makes black of an infinity.
+    vec3 color = min(max(light, vec3(0.0)) * pass_params[PASS_PARAM_exposure].x, vec3(1e4));
+    float curve = pass_params[PASS_PARAM_curve].x;
+    if (curve > 1.5) color = aces(color);
+    else if (curve > 0.5) color = neutral(color);
+    return encode(clamp(color, 0.0, 1.0));
+}
+
 void main()
 {
     ivec2 at = ivec2(texel);
@@ -43,15 +54,13 @@ void main()
     // A monitor in a linear scene shows it: the view of that scene has the curve.
     frag = vec4(min(max(lit.rgb, vec3(0.0)), vec3(1e4)), alpha);
 #else
-    // The scene holds colours times their alpha, the curves are of the colour itself.
-    vec3 color = alpha > 0.0 ? lit.rgb / alpha : lit.rgb;
-    // Bounded: a curve makes black of an infinity.
-    color = min(max(color, vec3(0.0)) * pass_params[PASS_PARAM_exposure].x, vec3(1e4));
-    float curve = pass_params[PASS_PARAM_curve].x;
-    if (curve > 1.5) color = aces(color);
-    else if (curve > 0.5) color = neutral(color);
-    color = encode(clamp(color, 0.0, 1.0));
-    frag = vec4(alpha > 0.0 ? color * alpha : color, alpha);
+    // The scene holds colours times their alpha, the curves are of the colour itself. More light than the alpha allows was added
+    // over the picture (sparks in thin smoke): divided by that alpha it would be lost, so it is shown by itself. An opaque
+    // pixel has none of it, nor has glass no brighter than white.
+    vec3 added = max(lit.rgb - alpha, vec3(0.0)) * (1.0 - alpha);
+    vec3 own = lit.rgb - added;
+    vec3 color = alpha > 0.0 ? shown(own / alpha) * alpha : vec3(0.0);
+    frag = vec4(color + shown(added), alpha);
 #endif
 #ifdef PASS_PARAM_write_depth
     gl_FragDepth = texelFetch(sceneDepth, at, 0).r;

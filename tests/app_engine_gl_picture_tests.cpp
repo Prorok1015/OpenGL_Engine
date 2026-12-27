@@ -762,7 +762,7 @@ struct linear_picture_fixture : gl_picture_fixture
 		world = kept;
 	}
 
-	void add_red_spark(const glm::vec3& place)
+	void add_red_spark(const glm::vec3& place, float red = 0.2f)
 	{
 		auto& reg = world->state();
 		const entt::entity node = reg.create();
@@ -773,7 +773,7 @@ struct linear_picture_fixture : gl_picture_fixture
 		emitter.speed = { 0.f, 0.f };
 		emitter.lifetime = { 100.f, 100.f };
 		emitter.size = { 0.8f, 0.8f };
-		emitter.color_start = emitter.color_end = glm::vec4{ 0.2f, 0.f, 0.f, 1.f };
+		emitter.color_start = emitter.color_end = glm::vec4{ red, 0.f, 0.f, 1.f };
 		emitter.blend = scn::particles::blend_mode::additive;
 	}
 
@@ -936,6 +936,26 @@ BOOST_FIXTURE_TEST_CASE(AnAdditiveParticle_OfAnUpperLinearLayer_AddsOverItsEmpty
 	in_world(add_layer(scn::camera_clear::depth, true), [&] { add_red_spark(k_bottom_left); });
 	draw();
 	check_point(glm::vec2{ k_bottom_left }, { 242, 191, 191 });
+}
+
+// Over an empty background the thin glass has an alpha near nothing: the spark's light is not divided by it.
+BOOST_FIXTURE_TEST_CASE(AnAdditiveParticle_InThinSmokeOfAnUpperLayer_StaysBright, linear_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	add_quad(k_bottom_left, unlit(0.75f, 0.75f, 0.75f));
+	in_world(add_layer(scn::camera_clear::depth, true), [&] {
+		scn::material_desc smoke = *storage.require<res::resource_system>()
+			.require_sync<scn::material_desc>(res::tag::make("materials/transparent.mat.desc")).get_sync();
+		smoke.set_uniform("albedo", json::array{ 0.75f, 0.75f, 0.75f, 0.02f });
+		face_the_camera(add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -0.5f }, std::move(smoke)), 1.f, 1.f);
+		add_red_spark(k_bottom_left, 0.8f);
+	});
+	draw();
+	const auto pixel = pixel_at(glm::vec2{ k_bottom_left });
+	BOOST_TEST(pixel[0] >= 250);
+	// The smoke is black without a light: a fiftieth of the green behind it is gone.
+	BOOST_TEST(pixel[1] >= 184);
+	BOOST_TEST(pixel[1] <= 190);
 }
 
 // 0.5 is 0.214 of light, twice that by the intensity, and 174 on the screen.
