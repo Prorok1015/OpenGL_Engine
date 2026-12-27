@@ -1,0 +1,77 @@
+name: Upgrade rehearsal (Linux package)
+
+# Branch wip/1906-upgrade-rehearsal only, never merged: the installed Release editor, the SDK with both engines and the projects of the
+# main commit below, for the rehearsal of the upgrade 0.3.0 -> 0.4.0 (#1906).
+on:
+  push:
+    branches: [wip/1906-upgrade-rehearsal]
+    paths: [.github/workflows/upgrade-rehearsal.yml]
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_SHA: db4736349f9b4307ce857358ab07cb93fb1cfd2c
+
+jobs:
+  package:
+    name: Linux Release package
+    runs-on: ubuntu-26.04
+    timeout-minutes: 240
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      PREFIX: ${{ github.workspace }}/out/Snake/v0.4.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-release
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      # The shared tree first: it fills FC_DIR, the static one takes the Boost sources from there.
+      - name: Build the SDK (shared) and the editor
+        run: |
+          cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+          cmake --build build/ci-linux-gcc-release --target snk_sdk editor --parallel
+
+      - name: Build the SDK (static)
+        run: |
+          cmake --preset ci-linux-static "-DFETCHCONTENT_BASE_DIR=${FC_DIR}/ci-linux-static" \
+            "-DFETCHCONTENT_SOURCE_DIR_BOOST=${FC_DIR}/boost-src"
+          cmake --build build/ci-linux-static --target snk_sdk --parallel
+
+      # Static first, as the release package is put together.
+      - name: Install
+        run: |
+          cmake --install build/ci-linux-static --prefix "${PREFIX}" --component snake_sdk
+          cmake --install build/ci-linux-gcc-release --prefix "${PREFIX}" --component snake_sdk
+          cmake --install build/ci-linux-gcc-release --prefix "${PREFIX}" --component editor
+
+      - name: Pack
+        run: |
+          git rev-parse HEAD > "${PREFIX}/COMMIT"
+          test "$(cat "${PREFIX}/COMMIT")" = "${RELEASE_SHA}"
+          find "${PREFIX}" -maxdepth 2 | sort
+          test -x "${PREFIX}/bin/editor"
+          test -f "${PREFIX}/projects/sandbox/project.snkproj"
+          tar -C out -czf snake-linux-x64-Release.tar.gz Snake
+          sha256sum snake-linux-x64-Release.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snake-linux-x64-Release
+          path: snake-linux-x64-Release.tar.gz
+          compression-level: 0
+          if-no-files-found: error
