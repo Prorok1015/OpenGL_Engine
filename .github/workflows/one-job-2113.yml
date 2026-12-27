@@ -1,0 +1,76 @@
+name: One job 2113
+on:
+  push:
+    branches: [ci/2113-one-job]
+concurrency:
+  group: one-job-2113
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      PRESET: ci-windows-msvc-debug
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: "14.44"
+      - uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-windows-msvc-debug
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.FC_DIR }}
+          key: fc-ci-windows-msvc-debug-${{ hashFiles('cmake/ThirdParty.cmake') }}
+      - uses: ./.github/actions/boost-tarball
+      - run: cmake --preset $PRESET "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+      - run: cmake --build build/$PRESET --target unit_tests --parallel
+      - name: The container and decoder tests, ten times
+        working-directory: build/${{ env.PRESET }}
+        run: |
+          for i in $(seq 1 10); do ./unit_tests.exe --run_test=PltAppContainerTests --log_level=test_suite || exit 1; done
+          ./unit_tests.exe '--run_test=EdtDecodeRunnerTests,EdtProcessDecoderTests' --log_level=test_suite
+      - name: Four processes at once on the decoder's own profile, new each time
+        working-directory: build/${{ env.PRESET }}
+        run: |
+          cat > remove.ps1 <<'PS'
+          Add-Type -Name U -Namespace W -MemberDefinition '[DllImport("userenv.dll", CharSet=CharSet.Unicode)] public static extern int DeleteAppContainerProfile(string n);'
+          "deleted: 0x{0:x}" -f [W.U]::DeleteAppContainerProfile("snk.model_decoder")
+          PS
+          failed=0
+          for round in $(seq 1 8); do
+            powershell -File remove.ps1
+            pids=()
+            for p in 1 2 3 4; do
+              mkdir -p "$RUNNER_TEMP/t$p"; own="$(cygpath -w "$RUNNER_TEMP/t$p")"
+              TEMP="$own" TMP="$own" ./unit_tests.exe '--run_test=EdtDecodeRunnerTests/AConfinedChild*' --log_level=test_suite > "p$p.log" 2>&1 & pids+=($!)
+            done
+            for p in "${pids[@]}"; do wait "$p" || failed=$((failed+1)); done
+            grep -hE 'error: in|HRESULT|cannot make' p?.log || true
+          done
+          echo "failed processes: $failed"; test $failed = 0
+      - name: The same without the lock and the retry (expected to fail)
+        if: ${{ !cancelled() }}
+        run: |
+          python - <<'PY'
+          p = 'core/core/platform/plt_app_container.cpp'
+          t = open(p, newline='').read()
+          for a, b in (('wait_for_lock(held->name, wait);', 'lock_attempt{}; static_cast<void>(&wait_for_lock);'), ('k_attempts = 5', 'k_attempts = 1')):
+              assert t.count(a) == 1
+              t = t.replace(a, b)
+          open(p, 'w', newline='').write(t)
+          PY
+          cmake --build build/$PRESET --target unit_tests --parallel
+          cd build/$PRESET
+          bad=0
+          for i in $(seq 1 10); do ./unit_tests.exe --run_test=PltAppContainerTests/ManyThatMake* --log_level=error > r.log 2>&1 || { bad=$((bad+1)); grep -E 'error: in|HRESULT' r.log | head -4; }; done
+          echo "red runs without the fix: $bad of 10"; test $bad -gt 0
