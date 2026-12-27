@@ -124,6 +124,12 @@ namespace rnd
 namespace desc
 {
 	template<>
+	struct enum_names<rnd::shader_culling>
+	{
+		static constexpr std::string_view name = "shader_culling";
+	};
+
+	template<>
 	struct json_codec<std::vector<rnd::shader_parameter>> {
 		static json::value to_json(const std::vector<rnd::shader_parameter>& parameters)
 		{

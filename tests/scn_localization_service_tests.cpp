@@ -300,7 +300,8 @@ BOOST_FIXTURE_TEST_CASE(ThePseudoLocaleIsMadeFromTheBase_WithItsPlurals_AndIsNoL
 	BOOST_CHECK_EQUAL(text_of(service, "play"), "[Þļåý~~]");
 
 	const auto cards = [&service](std::int64_t count) {
-		const std::vector<loc::argument> arguments{ { "count", count } };
+		// Not a vector: GCC 15 at -O1 with TSan reports the copy out of its initializer list as maybe-uninitialized.
+		const loc::argument arguments[]{ { "count", count } };
 		std::string out;
 		service.format(out, "cards", arguments);
 		return out;
