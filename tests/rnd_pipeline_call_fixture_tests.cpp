@@ -1364,6 +1364,10 @@ namespace
 	void bind_first_object(const rnd::render_packet_t& packet, rnd::render_context& context, drv::driver_interface& driver,
 		const drv::render_pass_desc& pass)
 	{
+		rnd::global_params view;
+		view.view = packet.camera.view_matrix;
+		view.projection = packet.camera.projection_matrix;
+		context.write_view(view);
 		driver.begin_render_pass(pass);
 		context.bind_frame();
 		context.bind_material(packet.opaque_draws.at(0).material);
@@ -1513,6 +1517,39 @@ BOOST_AUTO_TEST_CASE(APassOfALinearPipeline_ReadsLinearColoursOnlyForTargetsOfTh
 				BOOST_TEST(frame.passes.back().name == "last");
 				BOOST_TEST(same_colors(fx.read_last(), shows ? k_screen_colors : k_linear_colors));
 			}
+		}
+	}
+}
+
+// #2042: one view goes from linear colours to those of the screen and back; what a pass draws into beside view.color gets the
+// screen's too. The module's pass writes its view itself, without a word of `linearView`.
+BOOST_AUTO_TEST_CASE(TheColoursOfAView_FollowItsPasses_BackAndForth)
+{
+	struct last_pass { const char* name; const char* targets; bool linear; };
+	const last_pass cases[]{
+		{ "back in a target", R"([{"name":"lit","load":"load"}])", true },
+		{ "into view.color and a target", R"([{"name":"view.color","load":"load"},{"name":"mask","load":"clear"}])", false },
+	};
+	for (const last_pass& last : cases) {
+		BOOST_TEST_CONTEXT(last.name) {
+			const res::tag tag = res::tag::make("pipelines/__back_and_forth__.pipeline.desc");
+			half_scene fx(tag);
+			auto& reg = fx.storage.require<scn::context_manager>().find("level", "half")->state();
+			reg.get<scn::camera_component>(reg.view<scn::camera_component>().front()).color_targets.push_back(res::tag{ res::tag::memory, "fixture/half" });
+			const rnd::pass_type_registration type = fx.storage.require<rnd::render_system>().pass_registry().add(std::make_shared<reading_pass_type>());
+			const auto draw = [](std::string_view name, std::string_view targets) {
+				return std::format(R"({{"__type":"pass_desc","__version":1,"name":"{}","primitive":"draw","filter":{{"queue":"opaque"}},
+					"shader":{{"source":"material"}},"targets":{{"color":{}}}}})", name, targets);
+			};
+			BOOST_REQUIRE(fx.storage.require<res::resource_system>().store(tag, test_util::to_bytes(std::format(
+				R"({{"__type":"pipeline_desc","__version":1,"color":"linear","targets":{{"lit":{{"format":"RGBA16F","size":"view"}},
+				"mask":{{"format":"RGBA8","size":"view"}}}},"passes":[{},{},
+				{{"__type":"pass_desc","__version":1,"name":"last","primitive":"game.read","when":{{"view":{{"target_is_texture":true}}}},"targets":{{"color":{}}}}}]}})",
+				draw("first", R"([{"name":"lit","load":"clear"}])"), draw("shown", R"([{"name":"view.color","load":"clear"}])"), last.targets))));
+			const recorded_frame frame = fx.draw();
+			BOOST_REQUIRE(!frame.passes.empty());
+			BOOST_TEST(frame.passes.back().name == "last");
+			BOOST_TEST(same_colors(fx.read_last(), last.linear ? k_linear_colors : k_screen_colors));
 		}
 	}
 }
