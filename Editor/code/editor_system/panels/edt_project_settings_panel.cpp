@@ -1,5 +1,6 @@
 #include "edt_project_settings_panel.h"
 #include "../assets/edt_asset_picker.h"
+#include "edt_ui_metrics.h"
 #include <snk/gui/gui_theme.h>
 
 #include <boost/json.hpp>
@@ -19,6 +20,11 @@ edt::project_settings_panel::project_settings_panel(project_settings::ports port
 	, m_model(std::move(ports))
 	, m_catalog(std::move(catalog))
 {
+}
+
+void edt::project_settings_panel::on_before_begin()
+{
+	ImGui::SetNextWindowSize(ImVec2(em(520.f), em(280.f)), ImGuiCond_FirstUseEver);
 }
 
 void edt::project_settings_panel::on_render()
