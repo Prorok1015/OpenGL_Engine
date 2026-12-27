@@ -1,7 +1,7 @@
-name: Tests against slow file reads (temporary)
+name: Object parameters (temporary)
 
-# Branch wip/1475-tests only, never merged: the tests that read a disk mount, with reads made slow on
-# purpose: the race of played_world without its fix and with it, then every other suite that uses one.
+# Branch wip/1475-tests only, never merged: #1676 on one machine in Release (the object block of 208 and 256 bytes, the
+# skeleton before and after, every test), and its GL pictures in Debug.
 on:
   push:
     branches: [wip/1475-tests]
@@ -11,9 +11,8 @@ permissions:
   contents: read
 
 env:
-  HEAD_SHA: 7278ae1d81f9abd3743965aeaa9440c389d18325
+  HEAD_SHA: bb1041e4e6ebf87b9f205bc4c3351cf43ef89ead
   BEFORE_SHA: e059a7d5042a96ef387f62ea2c07fdfc834b3ee7
-  RACY: tests/pmg_anim_clips_tests.cpp
   FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
   OUT: ${{ github.workspace }}/out
 
@@ -21,12 +20,13 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Slow reads, preset: ci-linux-gcc-debug, kind: tests }
+          - { name: Release benchmarks and tests, preset: ci-linux-gcc-release, kind: bench }
+          - { name: Debug GL pictures, preset: ci-linux-clang-debug, kind: gl }
     env:
       BUILD: ${{ github.workspace }}/build/${{ matrix.preset }}
     steps:
@@ -39,7 +39,7 @@ jobs:
       - name: Install Linux packages
         uses: ./.github/actions/apt-install
         with:
-          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev jq
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev jq xvfb libgl1-mesa-dri libglx-mesa0
 
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
@@ -49,66 +49,78 @@ jobs:
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
-      - name: Build with reads that can be made slow
+      - name: Build
         run: |
           mkdir -p "$OUT"
-          python3 - <<'PY'
-          p = 'core/core/resource/resolvers/res_vfs_resolver.cpp'
-          text = open(p, newline='').read()
-          mark = '''egLOG("resource/resolver", "loading file '{}'", fs_paths::utf8_of(path));'''
-          assert text.count(mark) == 1
-          text = text.replace(mark, mark + ' if (const char* slow = std::getenv("SNK_SLOW_READS")) std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(slow)));')
-          text = '#include <chrono>\n#include <cstdlib>\n#include <thread>\n' + text
-          open(p, 'w', newline='').write(text)
-          PY
-          git diff --stat
           cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
           cmake --build "$BUILD" --target unit_tests --parallel -- -k 0
-          cp "$BUILD/unit_tests" "$BUILD/unit_tests_after"
 
-      - name: The test as it was
-        run: |
-          git cat-file -e "$BEFORE_SHA" || git fetch --no-tags origin "$BEFORE_SHA"
-          git show "$BEFORE_SHA:$RACY" > "$RACY"
-          cmake --build "$BUILD" --target unit_tests --parallel
-          cp "$BUILD/unit_tests" "$BUILD/unit_tests_before"
-
-      - name: Slow reads fail the test as it was
+      - name: Every test in Release
+        if: matrix.kind == 'bench'
         working-directory: ${{ env.BUILD }}
         run: |
           status=0
-          SNK_SLOW_READS=50 timeout 1200 ./unit_tests_before --run_test=PmgAnimClipsTests,PmgAnimComposeTests --log_level=test_suite > "$OUT/before.log" 2>&1 || status=$?
-          grep -a 'error: in' "$OUT/before.log" | cut -c1-260 | head -40 || true
-          tail -2 "$OUT/before.log"
-          if [ "$status" -eq 0 ]; then echo "::error::nothing failed"; exit 1; fi
+          timeout 3000 ./unit_tests --log_level=test_suite > "$OUT/release_tests.log" 2>&1 || status=$?
+          grep -a 'error: in\|fatal error\|Test setup error' "$OUT/release_tests.log" | cut -c1-300 | head -60 || true
+          tail -3 "$OUT/release_tests.log"
+          exit $status
 
-      - name: They pass with the fix, slow and not
-        if: ${{ !cancelled() }}
+      - name: The object block, 208 against 256 bytes
+        if: matrix.kind == 'bench' && !cancelled()
         working-directory: ${{ env.BUILD }}
         run: |
-          SNK_SLOW_READS=50 timeout 1200 ./unit_tests_after --run_test=PmgAnimClipsTests,PmgAnimComposeTests --log_level=test_suite > "$OUT/after_slow.log" 2>&1 \
-            || { grep -a 'error: in\|fatal error' "$OUT/after_slow.log" | cut -c1-260 | head -40; exit 1; }
-          timeout 1200 ./unit_tests_after --run_test=PmgAnimClipsTests,PmgAnimComposeTests --log_level=test_suite > "$OUT/after.log" 2>&1
-
-      - name: Every other suite that reads a disk mount, with slow reads
-        if: ${{ !cancelled() }}
-        working-directory: ${{ env.BUILD }}
-        run: |
-          failed=0
-          files="$(cd "$GITHUB_WORKSPACE" && grep -l 'vfs_resolver\|edt_preview_fixture' tests/*.cpp | grep -v '_bench')"
-          for suite in $(cd "$GITHUB_WORKSPACE" && grep -hoE 'BOOST_(AUTO|FIXTURE)_TEST_SUITE\([A-Za-z0-9_]+' $files | sed 's/.*(//' | sort -u); do
-            status=0
-            SNK_SLOW_READS=20 timeout 400 ./unit_tests_after --run_test="$suite" --log_level=test_suite > "$OUT/slow_$suite.log" 2>&1 || status=$?
-            if [ "$status" -eq 0 ]; then echo "ok   $suite"; continue; fi
-            failed=1
-            echo "FAIL $suite ($status)"
-            grep -a 'error: in\|fatal error\|Test setup error' "$OUT/slow_$suite.log" | cut -c1-260 | head -15 || true
+          grep -m1 'model name' /proc/cpuinfo
+          for round in 1 2 3 4 5; do
+            SNK_BENCH_JSON="$OUT/override_after.$round.json" SNK_BENCH_BLOCK_JSON="$OUT/block.$round.json" \
+              ./unit_tests --run_test=MaterialOverrideBench > "$OUT/override_after.$round.log" 2>&1
           done
-          exit $failed
+          jq -s 'def median: sort | .[length / 2 | floor]; [.[].variants[]] | group_by(.name) | map({ name: .[0].name, element: .[0].element_bytes,
+            stride: .[0].stride_bytes, p50_us: ((map(.upload_ms.p50) | median) * 1000) })' "$OUT"/block.[1-5].json
+
+      - name: Build main in its own folder
+        if: matrix.kind == 'bench' && !cancelled()
+        run: |
+          git fetch --no-tags --depth=1 origin "$BEFORE_SHA"
+          git worktree add "$RUNNER_TEMP/before" "$BEFORE_SHA"
+          cd "$RUNNER_TEMP/before"
+          git submodule update --init --recursive
+          cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+          cmake --build build/${{ matrix.preset }} --target unit_tests --parallel
+
+      - name: The frame and the skeleton, main and #1676 in turns
+        if: matrix.kind == 'bench' && !cancelled()
+        run: |
+          before="$RUNNER_TEMP/before/build/${{ matrix.preset }}"
+          for round in 1 2 3 4 5 6 7; do
+            for which in before after; do
+              if [ "$which" = before ]; then dir="$before"; else dir="$BUILD"; fi
+              (cd "$dir" && SNK_BENCH_JSON="$OUT/skeleton_$which.$round.json" ./unit_tests --run_test=AnimSkeletonBench > "$OUT/skeleton_$which.$round.log" 2>&1
+                SNK_BENCH_JSON="$OUT/frame_$which.$round.json" SNK_BENCH_BLOCK_JSON="$OUT/unused.json" ./unit_tests --run_test=MaterialOverrideBench > "$OUT/frame_$which.$round.log" 2>&1)
+            done
+          done
+          for which in before after; do
+            jq -s --arg which "$which" 'def median: sort | .[length / 2 | floor];
+              { engine: $which, frame: (map(.frame_ms.p50) | median), blend: (map(.blend_frame_ms.p50) | median),
+                first: (map(.first_frame_ms.p50) | median) }' "$OUT/skeleton_$which".[1-7].json
+            jq -s --arg which "$which" 'def median: sort | .[length / 2 | floor];
+              { engine: $which, extract: (map(.extract_ms.p50) | median), upload: (map(.upload_ms.p50 // 0) | median) }' "$OUT/frame_$which".[1-7].json
+          done
+
+      - name: GL pictures
+        if: matrix.kind == 'gl'
+        working-directory: ${{ env.BUILD }}
+        run: |
+          status=0
+          LIBGL_ALWAYS_SOFTWARE=1 timeout 900 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
+            ./unit_tests --log_level=test_suite --run_test=AppEngineGlPictureTests > "$OUT/gl.log" 2>&1 || status=$?
+          grep -a 'error: in\|fatal error\|AParameterOfAProjectsShader' "$OUT/gl.log" | cut -c1-300 | head -40 || true
+          tail -3 "$OUT/gl.log"
+          exit $status
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: slow-reads
+          name: object-params-${{ matrix.kind }}
           path: |
             ${{ env.OUT }}/*.log
+            ${{ env.OUT }}/*.json
