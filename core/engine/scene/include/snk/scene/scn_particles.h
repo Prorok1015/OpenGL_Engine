@@ -27,6 +27,12 @@ namespace scn::particles
 namespace desc
 {
 	template<>
+	struct enum_names<scn::particles::emitter_shape>
+	{
+		static constexpr std::string_view name = "particle_emitter_shape";
+	};
+
+	template<>
 	inline constexpr auto field_attrs<scn::particle_emitter_desc> = attrs(
 		f("playing").tooltip("Off: no new particles, the living ones fly on"),
 		f("rate").range(0, 10000, 1).tooltip("Particles born per second"),
@@ -88,6 +94,10 @@ namespace scn
 		bool follow_node = false;
 		res::tag texture;
 		particles::blend_mode blend = particles::blend_mode::alpha;
+		// Where the emission is, kept by the engine while the world plays: a world restored from a snapshot goes on from
+		// here. Not in the desc.
+		float elapsed = 0.f;
+		bool burst_fired = false;
 
 		bool operator==(const particle_emitter&) const = default;
 	};
@@ -98,6 +108,8 @@ namespace scn
 		particles::emitter emitter;
 		// Plays in a world in Edit too. The editor's switch: not saved.
 		bool preview = false;
+		// The first frame was passed over for a node whose transform was not computed yet.
+		bool waited = false;
 	};
 
 	class SNK_API particle_emitter_desc : public desc::schema_desc<particle_emitter_desc, desc::schema_kind::component>

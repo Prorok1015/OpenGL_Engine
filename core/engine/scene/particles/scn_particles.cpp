@@ -1,16 +1,66 @@
 #include <snk/scene/scn_particles.h>
 #include <snk/scene/scn_particle_system.h>
+#include <snk/scene/scn_particle_quads.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/level/scn_screen_anchor.h>
+#include <snk/common/ds/ds_intersect.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_time.h>
+#include <snk/ecs/ecs_event.hpp>
 #include <snk/config/cfg_variables.h>
 
 #include <entt/entt.hpp>
 
 #include <algorithm>
+#include <span>
+#include <vector>
 
 namespace
 {
+	// Whether the node or one above it moved after the transforms of this frame were computed.
+	bool awaits_transform(const entt::registry& world, entt::entity node)
+	{
+		const auto* pending = world.ctx().find<ecs::event<scn::transform_updated>>();
+		if (!pending) return false;
+		for (int depth = 0; world.valid(node) && depth < 256; ++depth) {
+			for (const entt::entity moved : *pending) {
+				if (moved == node) return true;
+			}
+			const auto* parent = world.try_get<scn::parent_component>(node);
+			if (!parent) break;
+			node = parent->parent;
+		}
+		return false;
+	}
+
+	bool has_cameras_on_request(const entt::registry& world)
+	{
+		for (const auto [entity, view] : world.view<const scn::camera_pipeline>().each()) {
+			if (view.refresh == scn::camera_refresh::on_request) return true;
+		}
+		return false;
+	}
+
+	// Of the cameras that keep their picture until asked, those that may see one of the boxes draw again.
+	void wake_cameras(entt::registry& world, std::span<const ds::aabb3> changed)
+	{
+		for (auto [entity, view, camera] : world.view<scn::camera_pipeline, const scn::camera_component>().each()) {
+			if (view.refresh != scn::camera_refresh::on_request) continue;
+			// A camera that fills its target has its size only when drawn: a wide one stands in, which sees no less.
+			const glm::ivec2 size = camera.m_viewport.size;
+			const glm::ivec4 viewport = size.x > 0 && size.y > 0 ? glm::ivec4{ 0, 0, size } : glm::ivec4{ 0, 0, 4000, 1000 };
+			const auto* node = world.try_get<scn::world_transform>(entity);
+			const glm::mat4 from_world = node ? glm::inverse(node->world) : glm::mat4{ 1.f };
+			const ds::frustum seen = ds::frustum_from(scn::camera_projection_matrix(world, entity, viewport) * from_world);
+			for (const ds::aabb3& box : changed) {
+				if (ds::test_frustum(seen, box) == ds::frustum_test::outside) continue;
+				view.redraw = true;
+				break;
+			}
+		}
+	}
+
 	CFG_VAR_DEF_INT(cfg_max_alive, "particles/max_alive", static_cast<int>(scn::particles::k_default_max_alive));
 }
 
@@ -90,27 +140,61 @@ void scn::advance_particles(entt::registry& world, std::size_t& budget)
 	const auto gone = world.view<particle_runtime>(entt::exclude<particle_emitter>);
 	world.remove<particle_runtime>(gone.begin(), gone.end());
 
-	const auto emitters = world.view<const particle_emitter, const world_transform>();
+	const auto emitters = world.view<particle_emitter, const world_transform>();
 	if (emitters.begin() == emitters.end()) return;
 
 	const auto* time = world.ctx().find<delta_time>();
 	const float seconds = time ? time->dt : 0.f;
 	const auto* run = world.ctx().find<world_run_mode>();
 	const bool editing = run && run->mode == ecs::run_mode::edit;
-	bool moved = false;
+	// Where particles were or are now, when a camera waits to be asked.
+	const bool tracked = has_cameras_on_request(world);
+	std::vector<ds::aabb3> changed;
+	const auto note = [&](const particle_emitter& emitter, const particle_runtime& runtime, const world_transform& transform) {
+		if (!tracked || runtime.emitter.living().empty()) return;
+		const glm::mat4 place = emitter.follow_node ? particles::unscaled(transform.world) : glm::mat4{ 1.f };
+		changed.push_back(particles::bounds_of(params_of(emitter), runtime.emitter.living(), place));
+	};
 	for (const auto [entity, emitter, transform] : emitters.each()) {
 		particle_runtime& runtime = world.get_or_emplace<particle_runtime>(entity);
 		const std::size_t before = runtime.emitter.living().size();
-		if (editing && !runtime.preview) {
-			runtime.emitter.restart();
+		const bool at_rest = editing && !runtime.preview;
+		if (at_rest || world.all_of<hidden_component>(entity)) {
+			note(emitter, runtime, transform);
+			if (at_rest) {
+				runtime.emitter.restart();
+				emitter.elapsed = 0.f;
+				emitter.burst_fired = false;
+			}
+			runtime.emitter.drop_living();
 			budget += before;
-			moved = moved || before != 0;
 			continue;
 		}
-		runtime.emitter.advance(params_of(emitter), seconds, emitter.follow_node ? glm::mat4{ 1.f } : transform.world, budget,
-			emitter.playing);
-		const std::size_t after = runtime.emitter.living().size();
-		moved = moved || after != before || (seconds > 0.f && after != 0);
+		// A burst and a prewarm would stay where the node was before it got its place.
+		if (!runtime.emitter.started() && !runtime.waited && awaits_transform(world, entity)) {
+			runtime.waited = true;
+			continue;
+		}
+		if (!runtime.emitter.started() && (emitter.elapsed > 0.f || emitter.burst_fired)) {
+			runtime.emitter.resume(emitter.elapsed, emitter.burst_fired);
+		}
+
+		particles::emitter_params params = params_of(emitter);
+		glm::mat4 place = transform.world;
+		if (emitter.follow_node) {
+			// The particles live in the node's space without its scale, which their shape takes and their speed does not.
+			const glm::mat3 turn = particles::turn_of(transform.world);
+			params.gravity = glm::transpose(turn) * params.gravity;
+			place = glm::mat4{ 1.f };
+			for (int axis = 0; axis < 3; ++axis) place[axis][axis] = glm::length(glm::vec3{ transform.world[axis] });
+		}
+		if (seconds > 0.f) note(emitter, runtime, transform);
+		runtime.emitter.advance(params, seconds, place, budget, emitter.playing);
+		if (!editing) {
+			emitter.elapsed = runtime.emitter.time();
+			emitter.burst_fired = runtime.emitter.burst_fired();
+		}
+		if (seconds > 0.f || runtime.emitter.living().size() != before) note(emitter, runtime, transform);
 	}
-	if (moved) request_redraw(world);
+	if (!changed.empty()) wake_cameras(world, changed);
 }

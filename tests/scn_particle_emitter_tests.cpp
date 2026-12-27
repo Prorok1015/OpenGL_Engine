@@ -207,4 +207,72 @@ BOOST_AUTO_TEST_CASE(SizeAndColour_GoFromTheStartToTheEndOfALife)
 	BOOST_TEST(color_of(params, each).a == 0.5f);
 }
 
+// Numbers worked out apart from the code (pcg32, a direction by rejection, then a speed), so a compiler that takes them in
+// another order fails here: two runs of one binary would not.
+BOOST_AUTO_TEST_CASE(ABurstOnDeath_FliesAsItsSeedSays)
+{
+	emitter_params params;
+	params.rate = 0.f;
+	params.burst = 1;
+	params.loop = false;
+	params.lifetime = { 0.02f, 0.02f };
+	params.on_death.count = 2;
+	params.on_death.speed = { 1.f, 3.f };
+	params.seed = 7;
+	emitter rocket;
+
+	run(rocket, params, 2, 0.03f);
+
+	BOOST_REQUIRE_EQUAL(rocket.living().size(), 2u);
+	const glm::vec3 first{ 0.108934f, -2.935489f, -0.308901f };
+	const glm::vec3 second{ 0.585079f, -1.976457f, 0.641303f };
+	BOOST_TEST(glm::length(rocket.living()[0].velocity - first) < 1.0e-5f);
+	BOOST_TEST(glm::length(rocket.living()[1].velocity - second) < 1.0e-5f);
+}
+
+BOOST_AUTO_TEST_CASE(PastALimit_BirthsAreCounted_NotTriedOneByOne)
+{
+	emitter_params params;
+	params.rate = 1.0e6f;
+	params.burst = 10000;
+	params.max_particles = 100;
+	params.lifetime = { 0.1f, 0.1f };
+	params.on_death.count = 10000;
+	params.on_death.lifetime = { 0.1f, 0.1f };
+	params.prewarm = 30.f;
+	emitter heavy;
+
+	run(heavy, params, 60, 1.f / 60.f);
+
+	// Each step tries what fits and one more for the burst, the rate and each death.
+	BOOST_TEST(heavy.tries() < 1000u * (100u + 100u + 2u));
+	BOOST_TEST(heavy.refused() > heavy.tries());
+}
+
+BOOST_AUTO_TEST_CASE(ARunOfNoLength_StillHasItsBurst)
+{
+	emitter_params params;
+	params.rate = 0.f;
+	params.burst = 4;
+	params.duration = 0.f;
+	params.loop = false;
+	emitter once;
+
+	run(once, params, 1, 0.01f);
+
+	BOOST_TEST(once.living().size() == 4u);
+}
+
+BOOST_AUTO_TEST_CASE(APrewarm_WaitsForTheEmitterToEmit)
+{
+	emitter_params params = fountain();
+	params.prewarm = 1.f;
+	emitter off;
+	run(off, params, 3, 0.01f, 100000, false);
+
+	run(off, params, 1, 0.01f);
+
+	BOOST_TEST(off.living().size() > 20u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

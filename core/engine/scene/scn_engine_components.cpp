@@ -62,7 +62,7 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(text_key, (), (key, args))
 	BOOST_DESCRIBE_STRUCT(particle_emitter, (), (playing, rate, burst, duration, loop, max_particles, shape, extent, cone_angle,
 		speed, lifetime, gravity, drag, size, color_start, color_end, death_burst, death_speed, death_lifetime, death_size,
-		death_color_start, death_color_end, seed, prewarm, follow_node, texture, blend))
+		death_color_start, death_color_end, seed, prewarm, follow_node, texture, blend, elapsed, burst_fired))
 }
 
 void scn::register_engine_components(component_catalog& catalog)

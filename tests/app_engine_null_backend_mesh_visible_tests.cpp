@@ -8,6 +8,7 @@
 #include <snk/config/cfg_variables.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_particles.h>
+#include <snk/render/rnd_frame_stream.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -194,6 +195,32 @@ BOOST_AUTO_TEST_CASE(AnAdditiveEmitter_HasItsOwnQueue_AndIsLeftOutOfView)
 	mesh.reg->get<scn::world_transform>(node).world[3][0] += 1.0e6f;
 	BOOST_REQUIRE(run_frames(3) == 3);
 	BOOST_TEST(additive() == 0u);
+}
+
+// #2040: a camera under a scaled node draws a particle as large as its size says.
+BOOST_AUTO_TEST_CASE(AScaledCameraNode_DoesNotChangeTheSizeOfAParticle)
+{
+	load_quads_level();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const entt::entity node = mesh.reg->create();
+	mesh.reg->emplace<scn::world_transform>(node);
+	auto& emitter = mesh.reg->emplace<scn::particle_emitter>(node);
+	emitter.burst = 1;
+	emitter.rate = 0.f;
+	emitter.speed = { 0.f, 0.f };
+	emitter.lifetime = { 100.f, 100.f };
+	emitter.size = { 0.5f, 0.5f };
+	test_util::pump(tasks);
+	for (const auto camera : mesh.reg->view<scn::camera_component, scn::world_transform>()) {
+		auto& world = mesh.reg->get<scn::world_transform>(camera).world;
+		for (int axis = 0; axis < 3; ++axis) world[axis] *= 3.f;
+	}
+	BOOST_REQUIRE(run_frames(3) == 3);
+
+	const auto vertices = storage.require<rnd::frame_context>().data.require<rnd::frame_stream>().vertices();
+	BOOST_REQUIRE(vertices.size() >= 4u);
+	BOOST_TEST(glm::distance(vertices[0].position, vertices[1].position) == 0.5f, boost::test_tools::tolerance(1.0e-3f));
 }
 
 // #2038: what casts is drawn into the shadow list, and nothing is while no light casts.
