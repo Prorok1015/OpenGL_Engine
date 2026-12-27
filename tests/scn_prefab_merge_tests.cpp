@@ -815,6 +815,193 @@ BOOST_AUTO_TEST_CASE(NestedInstance_RecordsReachThroughAnInstanceInsideTheBase)
 	BOOST_TEST((translation_of(reg, child_named(reg, holder, "leg")) == glm::vec3{ 0 }));
 }
 
+// #2021: a record on the ROOT of an instance that stands inside another prefab. squad holds robot under c1; the records are of
+// a node that instantiates squad.
+constexpr const char* ROBOT_PREFAB = R"({"__type":"prefab_desc","__version":3,
+	"transform":{"position":[1,2,3],"rotation":[0,90,0],"scale":[2,2,2]},
+	"components":{"stat":{"__type":"stat_desc","hp":10,"label":"robot","limits":{"min":1,"max":9}}},
+	"children":[{"__id":"00000000000000a1","name":"arm","components":{"stat":{"__type":"stat_desc","hp":3,"label":"arm"}}}]})";
+constexpr const char* SQUAD_PREFAB = R"({"__type":"prefab_desc","__version":3,"children":[
+	{"__id":"00000000000000c1","name":"c1","components":{"body":"memory://t/robot.prefab.desc"}}]})";
+
+std::string instance_of(std::string_view file, std::string_view records)
+{
+	return std::format(R"({{"__type":"prefab_desc","__version":3,
+		"components":{{"prefab_desc":{{"__type":"prefab_desc","__parent":"memory://t/{}"}}}},"overrides":[{}]}})", file, records);
+}
+
+std::string on_c1(std::string_view body)
+{
+	return std::string(R"({"target":["00000000000000c1"],)") + std::string(body) + "}";
+}
+
+struct nested_root_fixture : prefab_fixture
+{
+	nested_root_fixture()
+	{
+		robot = put("robot.prefab.desc", ROBOT_PREFAB);
+		put("squad.prefab.desc", SQUAD_PREFAB);
+	}
+
+	// The node c1 of an instance of squad with these records.
+	entt::entity spawn_c1(std::string_view records)
+	{
+		const auto level = parse(instance_of("squad.prefab.desc", records).c_str());
+		root = reg.create();
+		assemble_prefab_node(*assembler, reg, root, level.get_root());
+		const entt::entity c1 = child_named(reg, root, "c1");
+		BOOST_REQUIRE(reg.valid(c1));
+		return c1;
+	}
+
+	std::vector<scn::stale_override> stale(std::string_view records)
+	{
+		return scn::find_stale_records(*assembler, parse(instance_of("squad.prefab.desc", records).c_str()).get_root());
+	}
+
+	const test_util::stat_component& stat(entt::entity e)
+	{
+		BOOST_REQUIRE(reg.all_of<test_util::stat_component>(e));
+		return reg.get<test_util::stat_component>(e);
+	}
+
+	res::tag robot;
+	entt::registry reg;
+	entt::entity root = entt::null;
+};
+
+BOOST_FIXTURE_TEST_SUITE(NestedInstanceRoot, nested_root_fixture)
+
+BOOST_AUTO_TEST_CASE(ARecordOfSomeFields_KeepsTheOtherFieldsOfTheComponent)
+{
+	const auto& got = stat(spawn_c1(on_c1(R"("component":"stat","path":"","value":{"hp":5})")));
+	BOOST_TEST(got.hp == 5);
+	BOOST_TEST(got.label == "robot");
+	BOOST_TEST(got.limit_min == 1);
+	BOOST_TEST(got.limit_max == 9);
+}
+
+BOOST_AUTO_TEST_CASE(ARecordOfOneField_IsApplied)
+{
+	const std::string records = on_c1(R"("component":"stat","path":"/limits/max","value":20)");
+	const auto& got = stat(spawn_c1(records));
+	BOOST_TEST(got.limit_max == 20);
+	BOOST_TEST(got.limit_min == 1);
+	BOOST_TEST(got.hp == 10);
+	BOOST_TEST(got.label == "robot");
+	BOOST_TEST(stale(records).empty());
+}
+
+BOOST_AUTO_TEST_CASE(ARecordReachesARootTwoInstancesDown)
+{
+	put("army.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000d1","name":"d1","components":{"group":"memory://t/squad.prefab.desc"}}]})");
+	const auto level = parse(instance_of("army.prefab.desc",
+		R"({"target":["00000000000000d1","00000000000000c1"],"component":"stat","path":"","value":{"hp":5}})").c_str());
+	root = reg.create();
+	assemble_prefab_node(*assembler, reg, root, level.get_root());
+	const auto& got = stat(child_named(reg, child_named(reg, root, "d1"), "c1"));
+	BOOST_TEST(got.hp == 5);
+	BOOST_TEST(got.label == "robot");
+	BOOST_TEST(scn::find_stale_records(*assembler, level.get_root()).empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheOuterFilesRecord_WinsOverTheOneOfThePrefabBetween)
+{
+	put("squad.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000c1","name":"c1","components":{"body":"memory://t/robot.prefab.desc"},
+		 "overrides":[{"target":[],"component":"stat","path":"","value":{"hp":7,"label":"squad"}}]}]})");
+	const auto& got = stat(spawn_c1(on_c1(R"("component":"stat","path":"","value":{"hp":5})")));
+	BOOST_TEST(got.hp == 5);
+	BOOST_TEST(got.label == "squad");
+	BOOST_TEST(got.limit_max == 9);
+}
+
+BOOST_AUTO_TEST_CASE(AComponentTheNodeSpellsOutItself_StillReplacesThePrefabs_AndIsEditedByTheRecord)
+{
+	put("squad.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000c1","name":"c1","components":{"body":"memory://t/robot.prefab.desc",
+			"stat":{"__type":"stat_desc","label":"own"}}}]})");
+	const auto& got = stat(spawn_c1(on_c1(R"("component":"stat","path":"/hp","value":5)")));
+	BOOST_TEST(got.hp == 5);
+	BOOST_TEST(got.label == "own");
+	BOOST_TEST(got.limit_max == 0);
+}
+
+BOOST_AUTO_TEST_CASE(ARecordThatRemovesAComponentOfThePrefab_RemovesIt)
+{
+	const std::string records = on_c1(R"("op":"remove","component":"stat")");
+	const entt::entity c1 = spawn_c1(records);
+	BOOST_TEST(!reg.all_of<test_util::stat_component>(c1));
+	BOOST_TEST(reg.valid(child_named(reg, c1, "arm")));
+	BOOST_TEST(stale(records).empty());
+}
+
+BOOST_AUTO_TEST_CASE(AComponentThePrefabDoesNotHave_IsAddedByAWholeRecord_AndAFieldOfItIsStale)
+{
+	put("robot.prefab.desc", R"({"__type":"prefab_desc","__version":3})");
+	const auto& got = stat(spawn_c1(on_c1(R"("component":"stat","path":"","value":{"__type":"stat_desc","hp":5})")));
+	BOOST_TEST(got.hp == 5);
+	BOOST_TEST(got.label == "default");
+
+	const auto gone = stale(on_c1(R"("component":"stat","path":"/hp","value":5)"));
+	BOOST_REQUIRE_EQUAL(gone.size(), 1u);
+	BOOST_TEST(gone[0].index == 0u);
+	BOOST_TEST((gone[0].why == scn::stale_override::reason::component_gone));
+}
+
+BOOST_AUTO_TEST_CASE(ATransformRecordOfOneField_KeepsTheRestOfThePrefabsPlacement)
+{
+	const entt::entity c1 = spawn_c1(on_c1(R"("component":"transform","path":"","value":{"position":[7,0,0]})"));
+	BOOST_TEST((translation_of(reg, c1) == glm::vec3{ 7, 0, 0 }));
+	BOOST_TEST(scale_x_of(reg, c1) == 2.0f, boost::test_tools::tolerance(1e-5f));
+}
+
+BOOST_AUTO_TEST_CASE(ATransformRecord_MovesANodeThatSpellsOutItsPlace)
+{
+	put("squad.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000c1","name":"c1","transform":{"position":[4,4,4],"scale":[3,3,3]},
+		 "components":{"body":"memory://t/robot.prefab.desc"}}]})");
+	const entt::entity c1 = spawn_c1(on_c1(R"("component":"transform","path":"/position","value":[7,0,0])"));
+	BOOST_TEST((translation_of(reg, c1) == glm::vec3{ 7, 0, 0 }));
+	BOOST_TEST(scale_x_of(reg, c1) == 3.0f, boost::test_tools::tolerance(1e-5f));
+}
+
+// What the migration of a v2 file writes for a child that was laid over the prefab's own.
+BOOST_AUTO_TEST_CASE(AnAddNodeRecordOverTheNode_MergesIntoThePrefabsComponent)
+{
+	const auto& got = stat(spawn_c1(R"({"target":[],"op":"add_node","value":{"__id":"00000000000000c1","name":"c1",
+		"components":{"stat":{"__type":"stat_desc","hp":5}}}})"));
+	BOOST_TEST(got.hp == 5);
+	BOOST_TEST(got.label == "robot");
+}
+
+BOOST_AUTO_TEST_CASE(ARecordThatPutsAnotherPrefabInPlaceOfTheReference_StillDoes)
+{
+	put("tank.prefab.desc", R"({"__type":"prefab_desc","__version":3,"components":{"stat":{"__type":"stat_desc","hp":70,"label":"tank"}}})");
+	const auto& got = stat(spawn_c1(on_c1(R"("component":"body","path":"","value":"memory://t/tank.prefab.desc")") + ","
+		+ on_c1(R"("component":"stat","path":"","value":{"hp":5})")));
+	BOOST_TEST(got.hp == 5);
+	BOOST_TEST(got.label == "tank");
+}
+
+BOOST_AUTO_TEST_CASE(AReloadOfThePrefab_KeepsTheEditAndFollowsTheOtherFields)
+{
+	const entt::entity c1 = spawn_c1(on_c1(R"("component":"stat","path":"","value":{"hp":5})"));
+	put("robot.prefab.desc", R"({"__type":"prefab_desc","__version":3,
+		"components":{"stat":{"__type":"stat_desc","hp":11,"label":"robot v2","limits":{"min":2,"max":8}}}})");
+	rs->signal_changed(robot);
+	pump();
+	scn::trigger_hot_reload(*assembler, reg, require_loaded<desc::desc_base>(robot));
+	BOOST_REQUIRE((child_named(reg, root, "c1") == c1));
+	const auto& got = stat(c1);
+	BOOST_TEST(got.hp == 5);
+	BOOST_TEST(got.label == "robot v2");
+	BOOST_TEST(got.limit_max == 8);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
 BOOST_AUTO_TEST_CASE(Instance_NodeReferencingAPrefabByStringAppliesItsOwnRecords)
 {
 	put("base.prefab.desc", BASE_PREFAB);
