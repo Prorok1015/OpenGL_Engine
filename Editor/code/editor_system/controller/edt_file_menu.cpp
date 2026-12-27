@@ -85,6 +85,7 @@ namespace {
 	constexpr const char* AGENT_UNSAVED_MESSAGE = "the level has unsaved changes: save it first (file.save or file.save_as); "
 		"dropping unsaved changes is done by a person in the editor";
 	constexpr std::string_view LEVEL_NOT_SAVED = "The level was not saved (the changes are kept)";
+	constexpr std::string_view LEVEL_NOT_OPENED = "The level was not opened";
 	constexpr std::string_view PROJECT_NOT_OPENED = "The project was not opened";
 
 	// {path, allow_engine_version_mismatch?, discard_unsaved?, open_migration?}: what file.open_project takes. open_migration
@@ -351,11 +352,14 @@ void edt::file_menu::open_level()
 	options.start_path = m_hooks.resources_path;
 	options.extensions = { ".desc" };
 	m_dialogs.pick_file(std::move(options), [this, alive = std::weak_ptr<void>(m_alive)](const std::filesystem::path& picked) {
-		if (!alive.lock()) return;
-		const auto open = [this, picked](bool) { invoke("file.open", json::object{ { "path", to_json_string(picked) }, { "discard_unsaved", true } }); };
-		// Opening a level has never asked about unsaved changes of the scene, so the click passes them on; a data document's are asked about.
-		if (m_hooks.other_documents_dirty && m_hooks.other_documents_dirty()) guard_unsaved(open);
-		else open(true);
+		if (alive.lock()) open_level_file(picked);
+	});
+}
+
+void edt::file_menu::open_level_file(const std::filesystem::path& file)
+{
+	guard_unsaved([this, file](bool discard) {
+		invoke_or_report("file.open", json::object{ { "path", to_json_string(file) }, { "discard_unsaved", discard } }, LEVEL_NOT_OPENED);
 	});
 }
 
@@ -806,8 +810,7 @@ void edt::file_menu::register_actions()
 			if (auto busy = level_change_busy()) return *busy;
 			if (!restricted(request)) {
 				if (anything_dirty() && !wants_discard(args)) return action_result::failure("needs_input", UNSAVED_MESSAGE);
-				// Opening a level has always replaced the scene's unsaved changes (the menu asks nothing); a data document's are not
-				// lost without a question, the menu asks (open_level), and a caller that said discard drops them here.
+				// The load replaces the level with its changes; those of the other documents are dropped here.
 				if (m_hooks.discard_other_documents && m_hooks.other_documents_dirty && m_hooks.other_documents_dirty()) m_hooks.discard_other_documents();
 				m_hooks.load_level(from_json_string(args.as_object().at("path").as_string()));
 				return action_result::success(json::object{ { "level_loading", true } });
