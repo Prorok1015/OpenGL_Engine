@@ -71,6 +71,7 @@ jobs:
           PY
           cmake --build build/$PRESET --target unit_tests --parallel
           cd build/$PRESET
+          cp -v core/engine/snk_engined.dll .
           bad=0
           for i in $(seq 1 10); do ./unit_tests.exe --run_test=PltAppContainerTests/ManyThatMake* --log_level=error > r.log 2>&1 || { bad=$((bad+1)); grep -E 'error: in|HRESULT' r.log | head -4; }; done
           echo "red runs without the fix: $bad of 10"; test $bad -gt 0
