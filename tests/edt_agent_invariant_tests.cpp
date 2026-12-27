@@ -1427,6 +1427,72 @@ BOOST_FIXTURE_TEST_CASE(ARowOfALevelThatIsNoLongerOpen_LoadsAndSelectsNothing, d
 	BOOST_TEST(selection.current().empty());
 }
 
+// #2052: what a double click in the asset browser does with a level.
+struct open_from_browser_fixture : desc_problems_fixture
+{
+	open_from_browser_fixture()
+	{
+		open_level(k_clean_level);
+		store(other, k_clean_level);
+	}
+
+	edt::scene_document& scene() { return static_cast<edt::scene_document&>(editor().context()->documents().scene()); }
+
+	void rename_a_node()
+	{
+		scene().world_descs[0].get_root().children[0].name = "renamed";
+		gui().run_without_drawing([this] { scene().commit("Rename"); });
+		BOOST_REQUIRE(scene().is_dirty());
+	}
+
+	void double_click(const res::tag& tag) { gui().run_without_drawing([&] { editor().asset_open().open_from_browser(tag); }); }
+	std::string current() { return std::string(editor().current_level_tag().relative()); }
+
+	const res::tag other = res::tag::make("levels/desc_problems_other.desc");
+};
+
+BOOST_FIXTURE_TEST_CASE(ADoubleClickOnALevel_OpensIt, open_from_browser_fixture)
+{
+	double_click(other);
+	pump_level_load();
+	BOOST_TEST(current() == other.relative());
+	BOOST_TEST(editor().context()->dialogs().list().empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(ADoubleClickOnALevel_WithUnsavedChanges_AsksFirst, open_from_browser_fixture)
+{
+	auto& dialogs = editor().context()->dialogs();
+	rename_a_node();
+
+	double_click(other);
+	BOOST_TEST(!editor().level_load_in_progress());
+	auto asked = dialogs.list();
+	BOOST_REQUIRE_EQUAL(asked.size(), 1u);
+	BOOST_TEST(asked.front().kind == "unsaved");
+	BOOST_REQUIRE(dialogs.answer(asked.front().id, boost::json::object{ { "choice", "cancel" } }).ok);
+	BOOST_TEST(!editor().level_load_in_progress());
+	BOOST_TEST(current() == level_tag.relative());
+	BOOST_TEST(scene().is_dirty());
+
+	double_click(other);
+	asked = dialogs.list();
+	BOOST_REQUIRE_EQUAL(asked.size(), 1u);
+	gui().run_without_drawing([&] { BOOST_REQUIRE(dialogs.answer(asked.front().id, boost::json::object{ { "choice", "discard" } }).ok); });
+	pump_level_load();
+	BOOST_TEST(current() == other.relative());
+	BOOST_TEST(!scene().is_dirty());
+}
+
+BOOST_FIXTURE_TEST_CASE(ADoubleClickOnTheOpenLevel_LoadsNothing_AndKeepsItsChanges, open_from_browser_fixture)
+{
+	rename_a_node();
+	double_click(level_tag);
+	BOOST_TEST(!editor().level_load_in_progress());
+	BOOST_TEST(editor().context()->dialogs().list().empty());
+	BOOST_TEST(scene().is_dirty());
+	BOOST_TEST(scene().world_descs[0].get_root().children[0].name == "renamed");
+}
+
 BOOST_FIXTURE_TEST_CASE(DuringPlay_GoingToARowSelectsNothing, desc_problems_fixture)
 {
 	open_level(k_level_with_unknown);

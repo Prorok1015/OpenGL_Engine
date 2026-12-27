@@ -16,6 +16,7 @@
 #include <snk/audio/aud_audio_system.h>
 #include <snk/audio/aud_command_queue.h>
 #include <snk/audio/aud_sound_resource.h>
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/game/gs_audio_frame_stage.h>
 #include <snk/core/core_project_modules.h>
 #include <snk/editor/edt_editor_events.h>
@@ -45,6 +46,7 @@
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -120,6 +122,15 @@ std::string monitor_level()
 	out.replace(out.find(screen), screen.size(), R"("output":"object")");
 	return out;
 }
+
+// The warnings of destroyed layers whose resources are still held (res::resource_system::~resource_system).
+struct layer_leftovers
+{
+	std::atomic<int> count = 0;
+	engine::log_sink_handle sink = engine::add_log_sink([this](std::string_view category, engine::log_level, std::string_view message) {
+		if (category == "resource/layer" && message.find("still referenced") != std::string_view::npos) ++count;
+	});
+};
 
 struct dll_play_fixture : test_util::module_env
 {
@@ -683,6 +694,25 @@ BOOST_AUTO_TEST_CASE(a_short_sound_of_the_level_is_not_heard_again_after_a_reloa
 	BOOST_TEST(audio.stats().music == 0u);
 }
 
+// #1973: the check of the music tests below sees a resource that outlives the layer it was loaded through.
+BOOST_AUTO_TEST_CASE(a_resource_held_past_the_reload_of_its_layer_is_reported)
+{
+	aud::register_sound_descs(*descs);
+	const res::tag theme = put("theme.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/climb.wav"]})");
+	layer_leftovers leftovers;
+
+	project.build(g_module_path);
+	BOOST_REQUIRE(host.load_all().loaded.size() == 1u);
+	open_level();
+	BOOST_REQUIRE(play.start());
+	const auto held = contexts().game_layer()->resources().require_sync<desc::desc_base>(theme);
+	BOOST_REQUIRE(held.is_ready());
+	project.rebuild(g_v2_path);
+	const core::reload_report report = reload_play();
+	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
+	BOOST_TEST(leftovers.count == 1);
+}
+
 // #1973: the music of Play stands while the module is swapped and goes on from its place, also when the new build is taken back.
 // When Play does not come back, neither does the music.
 BOOST_AUTO_TEST_CASE(the_music_goes_on_from_its_place_after_a_reload_in_play_and_ends_when_play_does_not_come_back)
@@ -696,6 +726,7 @@ BOOST_AUTO_TEST_CASE(the_music_goes_on_from_its_place_after_a_reload_in_play_and
 	float heard = 0.f;
 	audio.set_output(std::make_unique<test_util::ear>(heard));
 	gs::audio_frame sounds;
+	layer_leftovers leftovers;
 	// Which of the stairs is heard after `count` frames of 0.02 s; one lasts 5 frames.
 	const auto stair_after = [&](int count) {
 		for (int i = 0; i < count; ++i) {
@@ -719,6 +750,7 @@ BOOST_AUTO_TEST_CASE(the_music_goes_on_from_its_place_after_a_reload_in_play_and
 	const core::reload_report report = reload_play();
 	BOOST_REQUIRE_MESSAGE(report.status == core::reload_status::reloaded, report.message);
 	BOOST_TEST(!test_util::resident(project.copy(0)));
+	BOOST_TEST(leftovers.count == 0);
 	BOOST_TEST(stair_after(10) == before + 2);
 
 	project.rebuild(g_bad_restore_path);
@@ -733,6 +765,7 @@ BOOST_AUTO_TEST_CASE(the_music_goes_on_from_its_place_after_a_reload_in_play_and
 	run_reload_polls();
 	BOOST_REQUIRE((play.state() == edt::play_state::playing));
 	BOOST_TEST(stair_after(10) == before + 4);
+	BOOST_TEST(leftovers.count == 0);
 
 	play.stop();
 	BOOST_TEST(stair_after(2) == 0);

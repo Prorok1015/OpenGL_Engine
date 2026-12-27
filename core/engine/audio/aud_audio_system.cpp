@@ -5,9 +5,11 @@
 #include "aud_sound_bank.h"
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/text_escape.h>
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <format>
 #include <functional>
 #include <optional>
 #include <random>
@@ -20,6 +22,7 @@
 namespace
 {
 	constexpr std::size_t k_max_waiting = 256;
+	constexpr std::size_t k_max_name_bytes = 200;
 
 	struct source_key
 	{
@@ -382,6 +385,7 @@ struct aud::audio_system::impl
 		made.sound = made.stream ? output_mixer->start_stream(made.stream, options) : output_mixer->start(decoded.pcm, options);
 		if (made.sound == 0) return {};
 		voices.push_back(made);
+		++starts[static_cast<std::size_t>(settings.category)];
 		return { start_outcome::started, made.sound, gain };
 	}
 
@@ -539,6 +543,7 @@ struct aud::audio_system::impl
 	std::size_t streams_taken = 0;
 	std::unordered_set<res::tag> interrupted_said;
 	std::uint64_t interruptions = 0;
+	sound_starts starts{};
 	std::unique_ptr<mixer> output_mixer;
 	std::unique_ptr<sound_output> output = std::make_unique<null_output>();
 	std::vector<set_record> sets;
@@ -787,6 +792,24 @@ aud::audio_stats aud::audio_system::stats() const
 		.music = self.music.playing(),
 		.music_fading = self.music.fading(),
 	};
+}
+
+aud::sound_starts aud::audio_system::starts() const
+{
+	sound_starts out = m_impl->starts;
+	out[static_cast<std::size_t>(category::music)] += m_impl->music.started();
+	return out;
+}
+
+void aud::audio_system::log_summary() const
+{
+	const sound_starts started = starts();
+	if (std::ranges::all_of(started, [](std::uint64_t count) { return count == 0; })) return;
+	const auto of = [&started](category group) { return started[static_cast<std::size_t>(group)]; };
+	const device_status through = device();
+	const std::string name = through.name.empty() ? std::string{ "no device" } : std::format("'{}'", text_escape::escaped_text(through.name, k_max_name_bytes));
+	egLOG_INFO("audio", "sounds started: {} music, {} sfx, {} ui, {} voice; through {}, lost {} times; {} interruptions", of(category::music),
+		of(category::sfx), of(category::ui), of(category::voice), name, through.losses, stats().interruptions);
 }
 
 const std::unordered_set<res::tag>& aud::audio_system::damaged_files() const
