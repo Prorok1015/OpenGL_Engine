@@ -82,6 +82,7 @@ namespace {
 	constexpr const char* AGENT_UNSAVED_MESSAGE = "the level has unsaved changes: save it first (file.save or file.save_as); "
 		"dropping unsaved changes is done by a person in the editor";
 	constexpr std::string_view LEVEL_NOT_SAVED = "The level was not saved (the changes are kept)";
+	constexpr std::string_view LEVEL_NOT_OPENED = "The level was not opened";
 	constexpr std::string_view PROJECT_NOT_OPENED = "The project was not opened";
 
 	// {path, allow_engine_version_mismatch?, discard_unsaved?, open_migration?}: what file.open_project takes. open_migration
@@ -353,6 +354,13 @@ void edt::file_menu::open_level()
 		// Opening a level has never asked about unsaved changes of the scene, so the click passes them on; a data document's are asked about.
 		if (m_hooks.other_documents_dirty && m_hooks.other_documents_dirty()) guard_unsaved(open);
 		else open(true);
+	});
+}
+
+void edt::file_menu::open_level_file(const std::filesystem::path& file)
+{
+	guard_unsaved([this, file](bool discard) {
+		invoke_or_report("file.open", json::object{ { "path", to_json_string(file) }, { "discard_unsaved", discard } }, LEVEL_NOT_OPENED);
 	});
 }
 

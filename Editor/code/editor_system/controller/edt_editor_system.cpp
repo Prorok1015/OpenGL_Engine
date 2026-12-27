@@ -661,7 +661,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			const usage_answer answer = m_asset_component->usages_of(asset);
 			return answer.ready ? std::optional<std::size_t>(answer.count) : std::nullopt;
 		},
-		.open_sound_file = [this](const res::tag& file) { m_audio->open_file(file); } };
+		.open_sound_file = [this](const res::tag& file) { m_audio->open_file(file); },
+		.open_level = [this](const res::tag& level) { if (m_file_menu) m_file_menu->open_level(level); } };
 	m_asset_open = std::make_unique<asset_open_component>(std::move(open_ports));
 	m_asset_open->install(m_registrations);
 	m_asset_open->data_documents().set_text_services([&data]() -> const rnd::text_services* {

@@ -963,6 +963,68 @@ BOOST_AUTO_TEST_CASE(OpenLevelAndImportModel_HandOverThePickedFile)
 	BOOST_TEST((calls == std::vector<std::string>{ "load:res/levels/e.desc", "import:models/m.glb" }));
 }
 
+BOOST_AUTO_TEST_CASE(OpenLevelFile_WhenClean_LoadsWithoutAsking)
+{
+	dirty = false;
+	menu->open_level_file("res/levels/e.desc");
+	BOOST_TEST((calls == std::vector<std::string>{ "load:res/levels/e.desc" }));
+	BOOST_TEST(service.pending() == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(OpenLevelFile_WhenTheLevelIsDirty_AsksFirst)
+{
+	path = "levels/a.desc";
+	menu->open_level_file("res/levels/e.desc");
+	BOOST_TEST(calls.empty());
+	auto asked = service.list();
+	BOOST_REQUIRE(asked.size() == 1u);
+	BOOST_TEST(asked[0].kind == "unsaved");
+	BOOST_REQUIRE(service.answer(asked[0].id, boost::json::object{ { "choice", "cancel" } }).ok);
+	BOOST_TEST(calls.empty());
+
+	menu->open_level_file("res/levels/e.desc");
+	asked = service.list();
+	BOOST_REQUIRE(asked.size() == 1u);
+	BOOST_REQUIRE(service.answer(asked[0].id, boost::json::object{ { "choice", "save" } }).ok);
+	BOOST_TEST((calls == std::vector<std::string>{ "quick_save", "load:res/levels/e.desc" }));
+}
+
+BOOST_AUTO_TEST_CASE(OpenLevelFile_WhenOnlyADataDocumentIsDirty_AsksFirst_DiscardLoads)
+{
+	dirty = false;
+	bool document_dirty = true;
+	menu.reset();
+	hooks.other_documents_dirty = [&document_dirty] { return document_dirty; };
+	hooks.discard_other_documents = [this, &document_dirty] {
+		calls.push_back("discard documents");
+		document_dirty = false;
+	};
+	menu = std::make_unique<edt::file_menu>(service, actions, hooks);
+	menu->register_actions();
+
+	menu->open_level_file("res/levels/e.desc");
+	BOOST_TEST(calls.empty());
+	const auto asked = service.list();
+	BOOST_REQUIRE(asked.size() == 1u);
+	BOOST_REQUIRE(service.answer(asked[0].id, boost::json::object{ { "choice", "discard" } }).ok);
+	BOOST_TEST((calls == std::vector<std::string>{ "discard documents", "load:res/levels/e.desc" }));
+}
+
+BOOST_AUTO_TEST_CASE(OpenLevelFile_WhileTheLevelMayNotChange_SaysWhy)
+{
+	dirty = false;
+	menu.reset();
+	hooks.level_change_blocker = [] { return std::optional<std::string>{ "the start level is loading" }; };
+	menu = std::make_unique<edt::file_menu>(service, actions, hooks);
+	menu->register_actions();
+
+	menu->open_level_file("res/levels/e.desc");
+	BOOST_TEST(calls.empty());
+	const auto shown = service.list();
+	BOOST_REQUIRE(shown.size() == 1u);
+	BOOST_TEST(shown[0].text.find("the start level is loading") != std::string::npos, shown[0].text);
+}
+
 BOOST_AUTO_TEST_CASE(APersonsImportWithSettings_ReachesTheDialogFlow_WithoutAnAgentImport)
 {
 	// No agent_import hook here: a call that went to the background import would answer "disabled".

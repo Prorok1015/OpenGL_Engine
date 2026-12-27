@@ -300,6 +300,15 @@ edt::link_namer edt::file_menu_component::node_namer()
 	return [this](document_id id) { return m_ports.asset_open.node_name_of(id); };
 }
 
+void edt::file_menu_component::open_level(const res::tag& level)
+{
+	if (level == m_ports.state.level_tag) {
+		m_ports.context.documents().set_active(m_ports.context.documents().scene().id());
+		return;
+	}
+	m_menu->open_level_file(m_ports.resources.get_resources_path() / fs_paths::path_from_utf8(level.relative()));
+}
+
 void edt::file_menu_component::focus_unsaved(document_id id)
 {
 	focus_document(m_ports.context.documents(), id, focus_ports());
