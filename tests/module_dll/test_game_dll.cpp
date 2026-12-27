@@ -259,7 +259,9 @@ void dll_timeline_start(entt::registry& reg, entt::view<entt::get_t<dll_game::dl
 {
 	for (auto&& [entity, request] : requests.each()) {
 		if (request.started) continue;
-		request.started = scn::play_timeline(reg, entity, res::tag{ request.clip });
+		request.started = request.once
+			? scn::play_timeline(reg, entity, res::tag{ request.clip }, 1.0f, 0.2f, scn::timeline_player_wrap::once)
+			: scn::play_timeline(reg, entity, res::tag{ request.clip });
 	}
 }
 
