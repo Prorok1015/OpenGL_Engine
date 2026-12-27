@@ -1822,10 +1822,10 @@ namespace
 	};
 
 	// Why the import was refused; empty when it was not.
-	std::string refusal_of(const edt::process_decoder& decoder, const edt::import_source& source)
+	std::string refusal_of(res::resource_system& resources, const edt::process_decoder& decoder, const edt::import_source& source)
 	{
 		try {
-			for (const res::tag& tag : decoder.import(source, nullptr).created_tags) rs->erase(tag);
+			for (const res::tag& tag : decoder.import(source, nullptr).created_tags) resources.erase(tag);
 			return {};
 		} catch (const std::runtime_error& e) {
 			return e.what();
@@ -1845,7 +1845,7 @@ BOOST_AUTO_TEST_CASE(WhileAnotherProcessMakesTheContainer_NothingIsDecodedWithou
 	{
 		const platform::lock_attempt other = platform::app_container_setup::lock(own.config.container_name);
 		BOOST_REQUIRE_MESSAGE(other.lock.has_value(), other.error);
-		const std::string refusal = refusal_of(decoder, source);
+		const std::string refusal = refusal_of(*rs, decoder, source);
 		BOOST_CHECK_MESSAGE(refusal.find("another process") != std::string::npos, refusal);
 		BOOST_CHECK_MESSAGE(refusal.find("import/decoder_sandbox") == std::string::npos, refusal);
 		BOOST_CHECK(heard.empty());
@@ -1903,7 +1903,7 @@ BOOST_AUTO_TEST_CASE(AMakerThatWasStopped_LeavesNoAnswerToTheImportThatWaits)
 		std::this_thread::sleep_for(std::chrono::milliseconds(50));
 		stop.request_stop();
 	});
-	const std::string refusal = refusal_of(decoder, source);
+	const std::string refusal = refusal_of(*rs, decoder, source);
 	first.join();
 
 	BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
@@ -2048,7 +2048,7 @@ BOOST_AUTO_TEST_CASE(ImportsThatWaitForTheContainerAtOnce_ShareOneAnswer)
 	const auto started = std::chrono::steady_clock::now();
 	{
 		std::array<std::jthread, 4> imports;
-		for (std::size_t i = 0; i < imports.size(); ++i) imports[i] = std::jthread([&, i] { refusals[i] = refusal_of(decoder, source); });
+		for (std::size_t i = 0; i < imports.size(); ++i) imports[i] = std::jthread([&, i] { refusals[i] = refusal_of(*rs, decoder, source); });
 	}
 	// One after another they would take 8 s.
 	BOOST_CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(6));
@@ -2079,7 +2079,7 @@ BOOST_AUTO_TEST_CASE(AStartThatNoNewProfileHelps_FollowsTheMode_AndIsRefusedWith
 				? CreateFileW(own.lock_file().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr) : nullptr;
 			BOOST_REQUIRE(unshared != INVALID_HANDLE_VALUE);
 
-			const std::string refusal = refusal_of(decoder, source);
+			const std::string refusal = refusal_of(*rs, decoder, source);
 			if (unshared != nullptr) CloseHandle(unshared);
 
 			if (one.decoded) {
@@ -2114,7 +2114,7 @@ BOOST_AUTO_TEST_CASE(AProfileNoChildStartsIn_IsRepaired_AndTheModelIsDecodedInIt
 				if (message.find("the profile is made again") != std::string_view::npos) ++refused_starts;
 			});
 
-			const std::string refusal = refusal_of(decoder, source);
+			const std::string refusal = refusal_of(*rs, decoder, source);
 			if (unshared != nullptr) CloseHandle(unshared);
 
 			BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
