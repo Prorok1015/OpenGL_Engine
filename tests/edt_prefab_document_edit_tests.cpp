@@ -1103,7 +1103,8 @@ BOOST_AUTO_TEST_CASE(ApplyOverrideRecords_OnTheRootOfANestedInstance_KeepsWhatIt
 	const std::vector<scn::override_record> records{
 		{ .target = { 0xb1 }, .component = std::string(scn::transform_pseudo_component), .path = {},
 			.value = boost::json::object{ { "position", boost::json::array{ 7, 0, 0 } } } },
-		{ .target = { 0xb1 }, .component = "stat", .path = {}, .value = boost::json::object{ { "hp", 5 } } } };
+		{ .target = { 0xb1 }, .component = "stat", .path = {}, .value = boost::json::object{ { "hp", 5 } },
+			.type_version = descs->current_version("stat_desc") } };
 
 	const std::string error = edt::apply_override_records(services, layout(), user, records, nullptr);
 	BOOST_REQUIRE_MESSAGE(error.empty(), error);
@@ -1132,7 +1133,7 @@ BOOST_AUTO_TEST_CASE(ApplyOverrideRecords_OnTheRootOfANestedInstance_KeepsWhatIt
 	const edt::autosave_snapshot snapshot = document->autosave_capture();
 	BOOST_REQUIRE_MESSAGE(snapshot.error.empty(), snapshot.error);
 	const std::vector<std::byte> bytes = edt::autosave_bytes(snapshot);
-	BOOST_TEST((std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()) == applied));
+	BOOST_TEST(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()) == applied);
 }
 
 BOOST_AUTO_TEST_CASE(FoldRecord_ANodeThePrefabLacks_AndRemoveRecords_AreRefusedLeavingThePrefabAlone)
