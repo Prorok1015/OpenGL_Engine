@@ -1773,7 +1773,7 @@ namespace
 			BOOST_REQUIRE_EQUAL(RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str()), ERROR_SUCCESS);
 		}
 
-		// What no new profile helps against: Windows refuses to start the copy, and the decoder itself stays whole.
+		// Windows refuses to start the copy as in a damaged profile, and the decoder itself stays whole.
 		void break_the_copy() const
 		{
 			std::size_t broken = 0;
@@ -2005,6 +2005,21 @@ BOOST_AUTO_TEST_CASE(ACopyThatWasCut_IsMadeAgain)
 	BOOST_CHECK_MESSAGE(again.empty(), again);
 }
 
+// Of the same size, so only its hash tells.
+BOOST_AUTO_TEST_CASE(ACopyWithADamagedStart_IsMadeAgain)
+{
+	own_container own;
+	own.config.sandbox = edt::sandbox_mode::required;
+	const triangle_source source;
+	const edt::process_decoder decoder(*rs, *descs, own.config);
+	const std::string first = refusal_of(*rs, decoder, source);
+	BOOST_REQUIRE_MESSAGE(first.empty(), first);
+	own.break_the_copy();
+
+	const std::string again = refusal_of(*rs, decoder, source);
+	BOOST_CHECK_MESSAGE(again.empty(), again);
+}
+
 // As a virus scanner may have it for a moment: Windows starts no program that is open for writing.
 BOOST_AUTO_TEST_CASE(ADecoderOpenForWriting_IsRefusedForNow_AlsoUnderOn)
 {
@@ -2094,6 +2109,9 @@ BOOST_AUTO_TEST_CASE(AStartThatNoNewProfileHelps_FollowsTheMode_AndIsRefusedWith
 			for (const res::tag& tag : decoder.import(source, nullptr).created_tags) rs->erase(tag);
 			heard.clear();
 			own.break_the_copy();
+			const auto log = engine::add_log_sink([&own](std::string_view, engine::log_level, std::string_view message) {
+				if (message.starts_with("copy of the decoder:")) own.break_the_copy();
+			});
 			const HANDLE unshared = one.lock_file_taken
 				? CreateFileW(own.lock_file().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr) : nullptr;
 			BOOST_REQUIRE(unshared != INVALID_HANDLE_VALUE);

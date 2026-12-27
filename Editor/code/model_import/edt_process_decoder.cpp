@@ -1103,6 +1103,16 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 			if (std::optional<decode_outcome> end = end_by_copy()) return *std::move(end);
 			if (!suspect_profile) break;
 		}
+		// Windows refuses a damaged copy in the same way, and only its hash tells: checked anew, and made again if it differs.
+		if (config.container->ok() && suspect_profile) {
+			{
+				const std::unique_lock lock = lock_copy(wait);
+				if (!lock) return stopped_short();
+				m_copy.reset();
+			}
+			if (std::optional<decode_outcome> done = try_confined()) return *std::move(done);
+			if (std::optional<decode_outcome> end = end_by_copy()) return *std::move(end);
+		}
 		const std::lock_guard lock(m_container_mutex);
 		m_repaired_in_vain = clock::now();
 	}
