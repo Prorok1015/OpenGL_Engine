@@ -13,7 +13,7 @@
 
 **Почему такая версия.** Движок собран MSVC 14.44. Модуль можно собрать этой же версией или более новой, но не более старой.
 
-**Linux** (редактор, собранный из исходников): CMake и Ninja в `PATH`, компилятор той же основной версии, что у редактора.
+**Linux** (редактор, собранный из исходников): CMake и Ninja в `PATH`, компилятор того же семейства (GCC или Clang) и той же основной версии, что у редактора: редактор, собранный Clang 21, не загрузит модуль, собранный Clang 18 или GCC. Clang нужен не старее **18** (он идёт с Ubuntu 24.04); CI собирает движок Clang 21.
 
 ## Собрать и запустить
 
@@ -123,6 +123,7 @@ endif()
 | Сообщение | Что делать |
 |---|---|
 | `the module was built against an older engine` или `whose types have another layout` | модуль от другой версии движка. Build > Build Game. После смены редактора: [Как обновить проект](upgrade-project.md) |
+| `built with a different compiler (module …, host …)` | собрать модуль тем же компилятором, что и редактор: GCC или Clang одной основной версии |
 | `built with the static C runtime (/MT or /MTd)` | вернуть в `code/CMakeLists.txt` строку `set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)` |
 | `build flags differ … debug/release` | модуль собран с отладочной библиотекой, а редактор — нет. Собрать `debuggame` или `release` |
 | `the project is not trusted: its build of '…' is not loaded` | Project > Trust Project Modules... |
