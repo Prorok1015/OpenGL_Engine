@@ -61,11 +61,8 @@ void frame_upload_pass::execute(render_context &context,
   const auto draws_of = [](const rnd::render_packet_t &packet) {
     return packet.opaque_draws.size() + packet.transparent_draws.size() + packet.shadow_draws.size();
   };
-  const auto shown_twice = [this](const rnd::render_packet_t &packet) {
-    return m_added_passes && packet.linear_color && rnd::is_window_view(packet);
-  };
   for (const auto &packet : packets) {
-    object_count += draws_of(packet) * (shown_twice(packet) ? 2 : 1);
+    object_count += draws_of(packet) * (packet.has_display_objects ? 2 : 1);
     bone_count += packet.bones.matrices.size();
   }
 
@@ -96,8 +93,8 @@ void frame_upload_pass::execute(render_context &context,
       }
     };
     push_draws(packet.linear_color);
-    if (shown_twice(packet)) {
-      packet.display_object_base = static_cast<uint32_t>(objects.size());
+    if (packet.has_display_objects) {
+      packet.other_object_base = static_cast<uint32_t>(objects.size());
       push_draws(false);
     }
   }

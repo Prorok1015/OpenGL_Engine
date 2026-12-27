@@ -292,10 +292,10 @@ void rnd::ShaderManager::update_global_sun(const lights_params& val) const
 	drv->update_buffer(m_lights, 0, std::as_bytes(std::span{ &val, 1 }));
 }
 
-void rnd::ShaderManager::clear_linear_view() const
+void rnd::ShaderManager::set_linear_view(bool linear) const
 {
-	constexpr float display = 0.f;
-	drv->update_buffer(m_matrices, offsetof(global_params, linear_view), std::as_bytes(std::span{ &display, 1 }));
+	const float value = linear ? 1.f : 0.f;
+	drv->update_buffer(m_matrices, offsetof(global_params, linear_view), std::as_bytes(std::span{ &value, 1 }));
 }
 
 void rnd::ShaderManager::bind_frame() const

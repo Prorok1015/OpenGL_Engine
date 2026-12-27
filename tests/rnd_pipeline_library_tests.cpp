@@ -943,26 +943,41 @@ BOOST_AUTO_TEST_CASE(TheRowOfAPipelineNoCameraNamesAnyMoreGoes_AndIsBackWhenName
 	BOOST_TEST(renderer.draws_pipeline(missing));
 }
 
-// #2042.
-BOOST_AUTO_TEST_CASE(ALinearPipelineThatEncodesNothing_IsAWarning_TheEnginesIsNot)
+// #2042: a copy of the default pipeline made linear lays its transparent colours over view.color as they are.
+BOOST_AUTO_TEST_CASE(ALinearPipelineThatCarriesColoursUnencoded_IsAWarningAtThePass)
 {
 	auto& renderer = storage.require<rnd::render_system>();
-	const auto warned = [&renderer] {
-		return std::ranges::count(renderer.pipeline_problems(), rnd::k_linear_not_encoded_code, &rnd::pipeline_problem::code);
+	const res::tag copy{ res::tag::memory, "copy.pipeline.desc" };
+	const auto use = [&](bool encodes) {
+		std::ifstream in(std::string(SNK_CORE_RES_DIR) + "/pipelines/default.pipeline.desc", std::ios::binary);
+		boost::json::object pipeline = boost::json::parse(std::string{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() }).as_object();
+		pipeline["color"] = "linear";
+		for (boost::json::value& pass : pipeline.at("passes").as_array()) {
+			if (encodes && pass.at("name").as_string() == "compose") pass.as_object()["encodes"] = true;
+		}
+		const std::string text = boost::json::serialize(pipeline);
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(memory_files->store(copy, std::vector<std::byte>(data, data + text.size())));
+		storage.require<res::resource_system>().signal_changed(copy);
+		name_pipeline(copy);
+		for (int i = 0; i < 4; ++i) (void)passes_of_a_frame();
 	};
-	const res::tag dark{ res::tag::memory, "dark.pipeline.desc" };
-	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"color":"linear",
-		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"color":[{"name":"view.color","load":"clear"}]}}]})";
-	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
-	BOOST_REQUIRE(memory_files->store(dark, std::vector<std::byte>(data, data + text.size())));
-	name_pipeline(dark);
-	(void)passes_of_a_frame();
-	BOOST_TEST(warned() == 1);
+	const auto warnings = [&renderer] {
+		std::vector<std::string> messages;
+		for (const rnd::pipeline_problem& problem : renderer.pipeline_problems()) {
+			if (problem.code == rnd::k_linear_not_encoded_code) messages.push_back(problem.message);
+		}
+		return messages;
+	};
+	use(false);
+	BOOST_REQUIRE_EQUAL(warnings().size(), 1u);
+	BOOST_TEST(warnings()[0].find("'compose'") != std::string::npos, warnings()[0]);
+	use(true);
+	BOOST_TEST(warnings().empty());
 
 	name_pipeline(storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc"));
 	BOOST_TEST(passes_of_a_frame() > 0u);
-	const auto problems = renderer.pipeline_problems();
-	BOOST_TEST(std::ranges::none_of(problems, [&dark](const rnd::pipeline_problem& problem) { return problem.scope != dark; }));
+	BOOST_TEST(renderer.pipeline_problems().empty());
 }
 
 BOOST_AUTO_TEST_CASE(ASettingNobodyHasIsAWarning_UntilAVariableOfThatNameAppears)

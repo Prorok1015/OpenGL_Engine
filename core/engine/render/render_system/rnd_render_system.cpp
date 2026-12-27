@@ -8,6 +8,7 @@
 #include <snk/render/rnd_per_draw_data.h>
 #include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/render/texture/rnd_texture_manager.h>
+#include <snk/render/rnd_color_space.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_frame_stream.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
@@ -34,6 +35,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -710,11 +712,13 @@ void rnd::render_system::render_frame(frame_context& context) const
 	// skybox and the transparent draws of a lower layer are done before a higher layer (an overlay) starts.
 	const auto all_packets = pass_context.packets();
 	rnd::sort_packets_by_priority(all_packets);
+	const bool has_added = std::ranges::any_of(render_passes, [](const auto& pass) { return !pass->once_per_frame(); });
 	// A pipeline met for the first time is built here, before the frame's first pass.
 	for (rnd::render_packet_t& packet : all_packets) {
 		rnd::sort_overlays_by_z(packet.overlays);
 		const pipeline_runtime* built = m_pipeline->runtime_of(packet.camera.pipeline);
 		packet.linear_color = built && built->pipeline().color == pipeline_color::linear;
+		packet.has_display_objects = packet.linear_color && (built->shows_objects() || (has_added && rnd::is_window_view(packet)));
 		if (!rnd::clears_depth(packet.camera.clear)) {
 			m_pipeline->targets.keep_depth_of(rnd::targets_backbuffer(packet.camera.color_targets) ? res::tag::null : packet.camera.color_targets[0],
 				packet.camera.viewport);
@@ -724,7 +728,6 @@ void rnd::render_system::render_frame(frame_context& context) const
 		m_pipeline->refresh_live_modes();
 	}
 	m_pipeline->stream.upload(*drv, context.data.has_value<frame_stream>() ? &context.data.require<frame_stream>() : nullptr);
-	m_pipeline->upload.set_added_passes(std::ranges::any_of(render_passes, [](const auto& pass) { return !pass->once_per_frame(); }));
 	m_pipeline->upload.execute(pass_context, *drv);
 	for (auto& pass : render_passes) {
 		if (pass->once_per_frame()) {
@@ -736,17 +739,18 @@ void rnd::render_system::render_frame(frame_context& context) const
 	const auto draw_view = [&](rnd::render_packet_t& packet, std::span<rnd::render_packet_t> group) {
 		bool drew = false;
 		bool added_left = rnd::is_window_view(packet);
+		// What the next pass reads of the view: materials, objects, lights and `linearView`.
+		const auto use_colors = [&](bool linear) {
+			m_materials->set_linear(linear);
+			if (std::exchange(packet.linear_color, linear) == linear) return;
+			if (packet.has_display_objects) std::swap(packet.object_base, packet.other_object_base);
+			m_shaders->set_linear_view(linear);
+			const lights_params lights = packet.lights.to_gpu_params();
+			pass_context.write_lights(linear ? linear_of(lights) : lights);
+		};
 		const auto run_added = [&] {
-			if (!std::exchange(added_left, false)) return;
-			// They draw over the finished picture, with the colours of the screen.
-			const bool linear = std::exchange(packet.linear_color, false);
-			const bool linear_materials = m_materials->linear();
-			m_materials->set_linear(false);
-			if (linear) {
-				std::swap(packet.object_base, packet.display_object_base);
-				m_shaders->clear_linear_view();
-				pass_context.write_lights(packet.lights.to_gpu_params());
-			}
+			if (!std::exchange(added_left, false) || !has_added) return;
+			use_colors(false);
 			pass_context.use_group({ &packet, 1 });
 			for (auto& pass : render_passes) {
 				if (!pass->once_per_frame()) {
@@ -755,15 +759,10 @@ void rnd::render_system::render_frame(frame_context& context) const
 				}
 			}
 			pass_context.use_group(group);
-			m_materials->set_linear(linear_materials);
-			if (linear) {
-				std::swap(packet.object_base, packet.display_object_base);
-				packet.linear_color = true;
-			}
 		};
 		m_materials->set_linear(packet.linear_color);
 		if (pipeline_runtime* built = m_pipeline->runtime_of(packet.camera.pipeline)) {
-			const bool pipeline_drew = built->execute_view(packet, pass_context, *drv, m_pipeline->targets, std::ref(run_added), &*m_pipeline->times);
+			const bool pipeline_drew = built->execute_view(packet, pass_context, *drv, m_pipeline->targets, std::ref(run_added), std::ref(use_colors), &*m_pipeline->times);
 			drew = drew || pipeline_drew;
 		}
 		m_materials->set_linear(false);
@@ -925,23 +924,37 @@ namespace
 		}
 	}
 
-	void append_color_warning(const res::tag& tag, const rnd::compiled_pipeline& pipeline, std::vector<rnd::pipeline_problem>& out)
+	// What a fullscreen pass carries from a target of linear colours into view.color without encoding it. Objects drawn into
+	// view.color are in the screen's colours.
+	void append_color_warnings(const res::tag& tag, const rnd::compiled_pipeline& pipeline, std::vector<rnd::pipeline_problem>& out)
 	{
-		const auto may_encode = [](const rnd::compiled_pipeline_pass& pass) {
+		if (pipeline.color != rnd::pipeline_color::linear) return;
+		std::set<std::string_view> linear;
+		for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
+			if (!pass.enabled || !pass.pass.targets || !pass.pass.targets->color) continue;
 			const std::string_view primitive = pass.pass.primitive ? std::string_view{ *pass.pass.primitive } : std::string_view{};
-			return pass.enabled && (primitive == "fullscreen" || rnd::is_module_pass_type(primitive)) && pass.pass.targets && pass.pass.targets->color
-				&& std::ranges::find(*pass.pass.targets->color, "view.color", &rnd::pass_color_target_desc::name) != pass.pass.targets->color->end();
-		};
-		if (pipeline.color != rnd::pipeline_color::linear || std::ranges::any_of(pipeline.passes, may_encode)) {
-			return;
+			const bool carries = primitive == "fullscreen" && !pass.pass.encodes.value_or(false) && pass.pass.inputs
+				&& std::ranges::any_of(*pass.pass.inputs, [&linear](const rnd::pass_input_desc& input) { return linear.contains(input.name); });
+			for (const rnd::pass_color_target_desc& target : *pass.pass.targets->color) {
+				if (target.name != "view.color") {
+					if (carries || primitive == "draw" || rnd::is_module_pass_type(primitive)) linear.insert(target.name);
+					else if (primitive == "fullscreen") linear.erase(target.name);
+					continue;
+				}
+				// The runs of a repeated pass are one place of the file.
+				const bool told = std::ranges::any_of(out, [&](const rnd::pipeline_problem& problem) {
+					return problem.code == rnd::k_linear_not_encoded_code && problem.scope == tag && problem.json_pointer == pass.pointer;
+				});
+				if (!carries || told) continue;
+				rnd::pipeline_problem warning;
+				warning.scope = tag;
+				warning.code = std::string(rnd::k_linear_not_encoded_code);
+				warning.json_pointer = pass.pointer;
+				warning.message = std::format("pass '{}' lays linear colours over view.color as they are, too dark. engine://passes/tonemap.pass.desc "
+					"encodes them; a shader of your own that does says so with \"encodes\": true", pass.name);
+				out.push_back(std::move(warning));
+			}
 		}
-		rnd::pipeline_problem warning;
-		warning.scope = tag;
-		warning.code = std::string(rnd::k_linear_not_encoded_code);
-		warning.json_pointer = "/color";
-		warning.message = "no fullscreen pass writes view.color: the linear picture is shown as it is, too dark. "
-			"engine://passes/tonemap.pass.desc is such a pass";
-		out.push_back(std::move(warning));
 	}
 }
 
@@ -961,7 +974,7 @@ std::vector<rnd::pipeline_problem> rnd::render_system::pipeline_problems() const
 		if (built && problems == built->left_out()) {
 			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
 			append_setting_warnings(tag, built->pipeline(), out);
-			append_color_warning(tag, built->pipeline(), out);
+			append_color_warnings(tag, built->pipeline(), out);
 		}
 	});
 	return out;
@@ -1016,7 +1029,7 @@ std::vector<rnd::pipeline_problem> rnd::render_system::live_pipeline_problems(co
 		if (built && problems == built->left_out()) {
 			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
 			append_setting_warnings(tag, built->pipeline(), out);
-			append_color_warning(tag, built->pipeline(), out);
+			append_color_warnings(tag, built->pipeline(), out);
 		}
 	});
 	for (pipeline_problem& problem : out) {

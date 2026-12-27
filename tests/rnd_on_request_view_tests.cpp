@@ -621,9 +621,11 @@ BOOST_AUTO_TEST_CASE(AnEditOfWhatIsAColour_AndOfThePipelinesColor_WakeTheView)
 	};
 	const res::tag pipeline = res::tag::make("pipelines/__on_request_color__.pipeline.desc");
 	const auto store_pipeline = [&](std::string_view color) {
-		store(pipeline, std::format(R"({{"__type":"pipeline_desc","__version":1,"color":"{}","passes":[
+		store(pipeline, std::format(R"({{"__type":"pipeline_desc","__version":1,"color":"{}",
+			"targets":{{"lit":{{"format":"RGBA16F","size":"view"}}}},"passes":[
+			{{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{{"color":[{{"name":"view.color","load":"clear"}}]}}}},
 			{{"__type":"pass_desc","__version":1,"name":"all","primitive":"draw","filter":{{"queue":"opaque"}},"shader":{{"source":"material"}},
-			"targets":{{"color":[{{"name":"view.color","load":"clear"}}]}}}}]}})", color));
+			"targets":{{"color":[{{"name":"lit","load":"clear"}}]}}}}]}})", color));
 	};
 	const res::tag shader = res::tag::make("shaders/__on_request_color__.shader.desc");
 	const auto store_shader = [&](bool color, std::string_view type) {

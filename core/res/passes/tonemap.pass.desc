@@ -35,5 +35,6 @@
                 "load" : "camera"
             }
         ]
-    }
+    },
+    "encodes" : true
 }

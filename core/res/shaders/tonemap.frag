@@ -41,7 +41,8 @@ void main()
     float alpha = clamp(lit.a, 0.0, 1.0);
     // The scene holds colours times their alpha, the curves are of the colour itself.
     vec3 color = alpha > 0.0 ? lit.rgb / alpha : lit.rgb;
-    color = max(color, vec3(0.0)) * pass_params[PASS_PARAM_exposure].x;
+    // Bounded: a curve makes black of an infinity.
+    color = min(max(color, vec3(0.0)) * pass_params[PASS_PARAM_exposure].x, vec3(1e4));
     float curve = pass_params[PASS_PARAM_curve].x;
     if (curve > 1.5) color = aces(color);
     else if (curve > 0.5) color = neutral(color);

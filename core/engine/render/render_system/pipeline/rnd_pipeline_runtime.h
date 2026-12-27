@@ -46,9 +46,12 @@ namespace rnd
 		// view reads what another one left (#1621). The packet need not be one of context.packets() (view_order). False when no
 		// pass drew into the camera's own colour target.
 		// `under_overlays` (it may be empty) is called right before the first pass that lays the view's overlays over it; not
-		// in a view without one, or where it has none to draw. `times` (null: nobody measures) times each pass on the GPU.
+		// in a view without one, or where it has none to draw. `use_colors` (it may be empty) is told before each pass
+		// that may draw objects whether it reads linear colours. `times` (null: nobody measures) times each pass on the GPU.
 		bool execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool,
-			const std::function<void()>& under_overlays = {}, pass_times* times = nullptr);
+			const std::function<void()>& under_overlays = {}, const std::function<void(bool)>& use_colors = {}, pass_times* times = nullptr);
+		// Whether a pass draws objects into `view.color` of a linear pipeline: they are needed with the colours of the screen too.
+		bool shows_objects() const noexcept { return m_shows_objects; }
 
 	private:
 		friend class frame_view_context;
@@ -70,6 +73,10 @@ namespace rnd
 			std::unique_ptr<pass_instance> instance;
 			// The views it is drawn in (bits of view_of); none when it is off or left out.
 			std::uint32_t views = 0;
+			// Of a linear pipeline: it writes targets of the pipeline's own. What goes into `view.color` is in the screen's colours.
+			bool linear = false;
+			// A draw pass or one of a module.
+			bool draws_objects = false;
 			bool lays_overlays = false;
 		};
 
@@ -96,6 +103,7 @@ namespace rnd
 		std::vector<pipeline_problem> m_left_out;
 		std::vector<std::string> m_missing_types;
 		bool m_debug_lines_told = false;
+		bool m_shows_objects = false;
 		// One per m_targets; as it is made between two views.
 		std::vector<view_target> m_view_targets;
 	};
