@@ -49,6 +49,18 @@ struct mesh_visible_fixture : test_util::null_engine_fixture
 		return out;
 	}
 
+	// Runs one frame and looks at what it extracted while the frame still has it: its data is gone after run_frames.
+	void in_a_frame(const std::function<void()>& look)
+	{
+		auto& stages = storage.require<app::frame_stage_registry>();
+		bool looked = false;
+		stages.add_stage("mesh_visible_probe", app::builtin_stage::extract, app::stage_side::after,
+			[&](app::stage_context&) { look(); looked = true; });
+		BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+		stages.remove_stage("mesh_visible_probe");
+		BOOST_REQUIRE(looked);
+	}
+
 	std::size_t drawn_in_this_frame()
 	{
 		std::size_t draws = 0;
@@ -204,7 +216,7 @@ BOOST_AUTO_TEST_CASE(AScaledCameraNode_DoesNotChangeTheSizeOfAParticle)
 	const mesh_ref mesh = first_drawn_mesh();
 	BOOST_REQUIRE(mesh.reg);
 	const entt::entity node = mesh.reg->create();
-	mesh.reg->emplace<scn::world_transform>(node);
+	mesh.reg->emplace<scn::world_transform>(node).world[3] = mesh.reg->get<scn::world_transform>(mesh.ent).world[3];
 	auto& emitter = mesh.reg->emplace<scn::particle_emitter>(node);
 	emitter.burst = 1;
 	emitter.rate = 0.f;
@@ -216,11 +228,13 @@ BOOST_AUTO_TEST_CASE(AScaledCameraNode_DoesNotChangeTheSizeOfAParticle)
 		auto& world = mesh.reg->get<scn::world_transform>(camera).world;
 		for (int axis = 0; axis < 3; ++axis) world[axis] *= 3.f;
 	}
-	BOOST_REQUIRE(run_frames(3) == 3);
+	BOOST_REQUIRE(run_frames(2) == 2);
 
-	const auto vertices = storage.require<rnd::frame_context>().data.require<rnd::frame_stream>().vertices();
-	BOOST_REQUIRE(vertices.size() >= 4u);
-	BOOST_TEST(glm::distance(vertices[0].position, vertices[1].position) == 0.5f, boost::test_tools::tolerance(1.0e-3f));
+	in_a_frame([&] {
+		const auto vertices = storage.require<rnd::frame_context>().data.require<rnd::frame_stream>().vertices();
+		BOOST_REQUIRE(vertices.size() >= 4u);
+		BOOST_TEST(glm::distance(vertices[0].position, vertices[1].position) == 0.5f, boost::test_tools::tolerance(1.0e-3f));
+	});
 }
 
 // #2038: what casts is drawn into the shadow list, and nothing is while no light casts.
