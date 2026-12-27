@@ -1986,6 +1986,29 @@ BOOST_AUTO_TEST_CASE(ADamagedCopyInUse_IsRefusedForNow_AlsoUnderOn)
 	for (const edt::decoder_sandbox_status& status : heard) BOOST_CHECK_MESSAGE(status.fs, status.why);
 }
 
+// As a virus scanner may have it for a moment: Windows starts no program that is open for writing.
+BOOST_AUTO_TEST_CASE(ADecoderOpenForWriting_IsRefusedForNow_AlsoUnderOn)
+{
+	own_container own;
+	const triangle_source source;
+	std::vector<edt::decoder_sandbox_status> heard;
+	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+	const std::string first = refusal_of(decoder, source);
+	BOOST_REQUIRE_MESSAGE(first.empty(), first);
+	heard.clear();
+	const std::vector<fs::path> folders = own.folders_of_copies();
+	BOOST_REQUIRE_EQUAL(folders.size(), 1u);
+	const HANDLE open = CreateFileW((folders.front() / own.config.decoder.filename()).c_str(), GENERIC_READ | GENERIC_WRITE,
+		FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	BOOST_REQUIRE(open != INVALID_HANDLE_VALUE);
+
+	const std::string refusal = refusal_of(decoder, source);
+	CloseHandle(open);
+	BOOST_CHECK_MESSAGE(refusal.find("cannot start confined now") != std::string::npos, refusal);
+	BOOST_CHECK_MESSAGE(refusal.find("import/decoder_sandbox") == std::string::npos, refusal);
+	BOOST_CHECK(heard.empty());
+}
+
 // A copy taken away between its making and the start says nothing about the sandbox: made again once, never decoded without it.
 BOOST_AUTO_TEST_CASE(ACopyTakenAwayBeforeTheStart_IsMadeAgainOnce_ThenRefused_AlsoUnderOn)
 {
