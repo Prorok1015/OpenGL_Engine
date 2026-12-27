@@ -110,6 +110,7 @@
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
+#include <snk/scene/scn_particles.h>
 #include <snk/scene/scn_text_key.h>
 #include <snk/scene/scn_localization.h>
 #include <snk/scene/scn_strings_desc.h>
@@ -272,6 +273,10 @@ namespace gs
 			scn::text_effects_desc,
 			// aud::play takes the parameters by reference and returns the id by value (#1972).
 			aud::audio_source_desc, aud::play_params, aud::voice_id,
+			// #2040: the emitter desc and its shape (the components come with engine_component_types).
+			scn::particle_emitter_desc, scn::particles::emitter_shape,
+			// What scn::params_of returns by value and what a module reads of a world's live particles.
+			scn::particles::emitter_params, scn::particles::look, scn::particles::burst_on_death, scn::particles::particle,
 			// #1964: the text key and string table descs, and the elements of their lists and of scn::text_key's arguments.
 			scn::text_key_desc, loc::argument, loc::string_table_desc, loc::string_entry, loc::localization_desc,
 			loc::localization_language,

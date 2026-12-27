@@ -52,6 +52,7 @@
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_particles.h>
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_text_key.h>
 #include <snk/scene/scn_time.h>
@@ -472,6 +473,54 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         }
     }
 
+    // Every emitter with live particles as one transparent draw of quads that face the camera, their places in the world.
+    // Before the packet's sort.
+    void add_particles(const entt::registry& reg, rnd::render_packet_t& packet, rnd::frame_stream& stream,
+        rnd::material_instance_id material, const rnd::material_instance_cache& instances, const hierarchy_places* places)
+    {
+        const glm::mat4& view = packet.camera.view_matrix;
+        // Unit vectors: a camera under a scaled node does not change how large a particle is.
+        const glm::vec3 right = glm::normalize(glm::vec3{ view[0][0], view[1][0], view[2][0] });
+        const glm::vec3 up = glm::normalize(glm::vec3{ view[0][1], view[1][1], view[2][1] });
+        std::pmr::vector<rnd::stream_quad> quads(ds::frame_allocator());
+        for (const auto [entity, emitter, runtime, node] :
+            reg.view<const scn::particle_emitter, const scn::particle_runtime, const scn::world_transform>(entt::exclude<scn::hidden_component>).each()) {
+            const auto living = runtime.emitter.living();
+            if (living.empty()) continue;
+            const auto* own_layers = reg.try_get<scn::spatial_layers>(entity);
+            const auto layers = rnd::visible_layers((own_layers ? *own_layers : scn::spatial_layers{}).mask.raw(), packet.camera.cull_mask);
+            if (!layers) continue;
+
+            const scn::particles::emitter_params params = scn::params_of(emitter);
+            const glm::mat4 place = emitter.follow_node ? scn::particles::unscaled(node.world) : glm::mat4{ 1.f };
+            quads.clear();
+            quads.reserve(living.size());
+            for (const scn::particles::particle& each : living) {
+                const glm::vec3 centre{ place * glm::vec4{ each.position, 1.f } };
+                const float half = scn::particles::size_of(params, each) * 0.5f;
+                const glm::vec4 color = glm::clamp(scn::particles::color_of(params, each), 0.f, 1.f);
+                const std::uint32_t packed = glm::packUnorm4x8(glm::vec4{ glm::vec3{ color } * color.a, color.a });
+                const glm::vec3 x = right * half;
+                const glm::vec3 y = up * half;
+                quads.push_back({ rnd::stream_vertex{ centre - x - y, { 0.f, 0.f }, packed }, rnd::stream_vertex{ centre + x - y, { 1.f, 0.f }, packed },
+                    rnd::stream_vertex{ centre + x + y, { 1.f, 1.f }, packed }, rnd::stream_vertex{ centre - x + y, { 0.f, 1.f }, packed } });
+            }
+            const rnd::stream_range range = stream.append_quads(quads);
+
+            rnd::draw_call_t draw;
+            draw.geometry = rnd::frame_stream_geometry;
+            draw.ind_begin = range.ind_begin;
+            draw.indices_count = range.indices_count;
+            draw.material = material;
+            draw.variant = instances.get(material).base;
+            const float view_depth = -(view * node.world[3]).z;
+            draw.sort_key = rnd::make_sort_key(rnd::draw_pass::transparent, draw.variant.value, draw.material.index, view_depth);
+            if (places) draw.hierarchy_order = places->order(entity, rnd::hierarchy_place::image);
+            draw.layers = *layers;
+            packet.transparent_draws.push_back(draw);
+        }
+    }
+
     // The em of a run on the screen of a perspective view; a run behind the camera is not judged. An orthographic view
     // draws every size: the screen's UI must not lose its small texts.
     bool too_small_to_draw(const rnd::text_run& run, const rnd::camera_render_data_t& camera,
@@ -685,17 +734,19 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
     }
 }
 
-struct scn::render_data_extractor::ui_image_files
+struct scn::render_data_extractor::engine_files
 {
-    explicit ui_image_files(res::resource_system& resources)
+    explicit engine_files(res::resource_system& resources)
         : mesh(resources.engine_file("shapes/nine_slice.geom.desc"))
         , straight(resources, resources.engine_file("materials/ui_image.material.desc"))
         , premultiplied(resources, resources.engine_file("materials/ui_image_premultiplied.material.desc"))
+        , particle(resources, resources.engine_file("materials/particle.material.desc"))
     {}
 
     res::tag mesh;
     rnd::engine_material straight;
     rnd::engine_material premultiplied;
+    rnd::engine_material particle;
 };
 
 scn::render_data_extractor::render_data_extractor(context_manager& contexts, rnd::text_services* text, res::resource_system* resources, ds::task_system* tasks)
@@ -724,10 +775,17 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     const auto ui_materials_of_frame = [&] {
         ui_material_ids ids;
         if (!m_resources || !context.textures) return ids;
-        if (!m_ui_images) m_ui_images = std::make_unique<ui_image_files>(*m_resources);
-        if (const auto desc = m_ui_images->straight.get()) ids[0] = context.materials->acquire(desc, false, false);
-        if (const auto desc = m_ui_images->premultiplied.get()) ids[1] = context.materials->acquire(desc, false, false);
+        if (!m_engine_files) m_engine_files = std::make_unique<engine_files>(*m_resources);
+        if (const auto desc = m_engine_files->straight.get()) ids[0] = context.materials->acquire(desc, false, false);
+        if (const auto desc = m_engine_files->premultiplied.get()) ids[1] = context.materials->acquire(desc, false, false);
         return ids;
+    };
+    const auto particle_material_of_frame = [&] {
+        rnd::material_instance_id id;
+        if (!m_resources || !context.textures) return id;
+        if (!m_engine_files) m_engine_files = std::make_unique<engine_files>(*m_resources);
+        if (const auto desc = m_engine_files->particle.get()) id = context.materials->acquire(desc, false, false);
+        return id;
     };
 
     std::pmr::vector<detail::texture_view> texture_views(ds::frame_allocator());
@@ -776,6 +834,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
         const std::size_t images = reg.view<scn::ui_image>().size();
         const ui_material_ids ui_materials = images != 0 ? ui_materials_of_frame() : ui_material_ids{};
+        const std::size_t emitters = reg.view<scn::particle_runtime>().size();
+        const rnd::material_instance_id particle_material = emitters != 0 ? particle_material_of_frame() : rnd::material_instance_id{};
 
         // Collect per-world lights
         rnd::scene_lights_t world_lights;
@@ -842,7 +902,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.camera.time = rnd::shader_time(reg.ctx().get<scn::world_time>().seconds);
             auto* const view = reg.try_get<scn::camera_pipeline>(ent);
             // Left out of this packet because it still loads: the view asks again until it is there.
-            bool waits = text_waits || (images != 0 && m_ui_images && (m_ui_images->straight.is_loading() || m_ui_images->premultiplied.is_loading()));
+            bool waits = text_waits || (images != 0 && m_engine_files && (m_engine_files->straight.is_loading() || m_engine_files->premultiplied.is_loading()));
             if (view) {
                 packet.camera.pipeline = view->pipeline;
                 packet.camera.cull_mask = view->cull_mask.raw();
@@ -852,7 +912,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             auto mesh_count = meshes_view.size_hint();
             const std::size_t text_draws = texts ? texts->draws() : 0;
             packet.opaque_draws.reserve(mesh_count + text_draws);
-            packet.transparent_draws.reserve(mesh_count + images + text_draws);
+            packet.transparent_draws.reserve(mesh_count + images + text_draws + emitters);
             packet.per_draw.reserve(images + text_draws + shown_textures.size());
             // Every skeleton is copied at most once per packet, so the palettes together bound the copy.
             std::size_t bone_estimate = 0;
@@ -1071,11 +1131,19 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 packet.shadow->light = casting->index;
             }
 
-            if (images != 0 && m_ui_images && context.textures) {
+            if (images != 0 && m_engine_files && context.textures) {
                 PROFILE_SCOPE("Extract.UiImages");
-                add_ui_images(reg, packet, rnd::geometry_id{ intern(geometry_ids, packet.geometries, m_ui_images->mesh) }, ui_materials,
+                add_ui_images(reg, packet, rnd::geometry_id{ intern(geometry_ids, packet.geometries, m_engine_files->mesh) }, ui_materials,
                     *context.materials, *context.textures, places ? &*places : nullptr);
             }
+
+            if (particle_material.is_valid() && context.data.has_value<rnd::frame_stream>()) {
+                PROFILE_SCOPE("Extract.Particles");
+                add_particles(reg, packet, context.data.require<rnd::frame_stream>(), particle_material, *context.materials,
+                    places ? &*places : nullptr);
+            }
+            // A view drawn on request keeps its picture: not one without the particles whose material is on its way.
+            if (emitters != 0 && m_engine_files) waits = waits || m_engine_files->particle.is_loading();
 
             if (texts) {
                 PROFILE_SCOPE("Extract.TextDraws");

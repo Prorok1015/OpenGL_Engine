@@ -36,14 +36,14 @@ namespace scn {
 		render_data_extractor& operator=(const render_data_extractor&) = delete;
 		virtual void extract(rnd::frame_context& context) override;
 	private:
-		struct ui_image_files;
+		struct engine_files;
 
 		context_manager& m_contexts;
 		rnd::text_services* m_text = nullptr;
 		res::resource_system* m_resources = nullptr;
 		ds::task_system* m_tasks = nullptr;
 		// Made with the first ui_image.
-		std::unique_ptr<ui_image_files> m_ui_images;
+		std::unique_ptr<engine_files> m_engine_files;
 		// Geometries already named in the warning of a mesh range no draw call can say: one line each, not one a frame.
 		std::unordered_set<res::tag> m_warned_ranges;
 		std::unique_ptr<detail::display_shader_problems> m_display_shaders;
