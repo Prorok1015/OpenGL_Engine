@@ -1,4 +1,4 @@
-# Temporary, this branch only (#2021): one job that runs the suites of prefab records.
+# Temporary, this branch only (#2021): one job that runs the unit tests.
 name: One job 2021
 on:
   push:
@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   suites:
-    name: Prefab record suites (Linux Clang Debug)
+    name: Unit tests (Linux Clang Debug)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -32,8 +32,6 @@ jobs:
       - uses: ./.github/actions/boost-tarball
       - run: cmake --preset ci-linux-clang-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
       - run: cmake --build build/ci-linux-clang-debug --target unit_tests --parallel
-      - name: Run the suites
+      - name: Run the unit tests
         working-directory: build/ci-linux-clang-debug
-        run: >
-          ./unit_tests --log_level=test_suite
-          --run_test=ScnPrefabMergeTests,ScnOverrideRecordMigrationTests,DescPrefabV2Tests
+        run: ./unit_tests --log_level=test_suite
