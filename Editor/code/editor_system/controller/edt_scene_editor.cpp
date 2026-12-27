@@ -349,20 +349,11 @@ void edt::scene_editor::sync_ecs_transforms_to_desc()
 	}
 }
 
-// The pose of a node its animation player plays is rewritten every frame: it is not level data, the file keeps the node as authored.
-// The player of a node is the controller on the root of its hierarchy (as the animation system finds it). A node a timeline's
-// "transform" track writes carries animated_trs while it plays or previews (#1472 PR 3a, EPIC-83 section 9.1).
+// The pose of a node a timeline plays or previews is rewritten every frame: it is not level data, the file keeps the node as
+// authored. Such a node carries animated_trs (#1472 PR 3a, EPIC-83 section 9.1).
 static bool is_posed_by_player(const entt::registry& reg, entt::entity node)
 {
-	if (reg.all_of<scn::animated_trs>(node)) return true;
-	if (!reg.all_of<scn::animated_node_component>(node)) return false;
-	entt::entity root = node;
-	while (const auto* parent = reg.try_get<scn::parent_component>(root)) {
-		if (reg.all_of<scn::scene_anchor_component>(parent->parent)) break;
-		root = parent->parent;
-	}
-	const auto* controller = reg.try_get<scn::animation_controller_component>(root);
-	return controller && controller->playing;
+	return reg.all_of<scn::animated_trs>(node);
 }
 
 bool edt::scene_editor::write_live_transforms_into(std::vector<scn::world_desc>& worlds) const

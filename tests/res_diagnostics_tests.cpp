@@ -2,7 +2,7 @@
 #include "test_scene_env.hpp"
 #include <snk/desc/desc_base.hpp>
 #include <snk/resource/res_diagnostics.h>
-#include <snk/scene/scn_animation_clip_desc.h>
+#include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -194,8 +194,8 @@ BOOST_AUTO_TEST_CASE(AnUnknownPrefabComponentIsAWarningAtItsPath)
 BOOST_AUTO_TEST_CASE(AnInlineDescReportsAtItsOwnersFileAndPath_WithoutChangingItsCacheKeyOrLoad)
 {
 	put("clips.desc", R"({"__type":"animation_collection_desc","clips":[
-		{"__type":"animation_clip_desc","name":"idle","duration":1.0,"ticks_per_second":1.0},
-		{"__type":"no_such_clip_desc","name":"walk"}]})");
+		{"name":"idle","timeline":{"__type":"timeline_desc","duration":1.0,"tracks":[]}},
+		{"name":"walk","timeline":{"__type":"no_such_clip_desc"}}]})");
 	auto collection = rs->require_sync<scn::animation_collection_desc>(tag_of("clips.desc"));
 	BOOST_REQUIRE(collection.is_ready());
 	pump();
@@ -206,16 +206,16 @@ BOOST_AUTO_TEST_CASE(AnInlineDescReportsAtItsOwnersFileAndPath_WithoutChangingIt
 	BOOST_REQUIRE_EQUAL(items.size(), 1u);
 	BOOST_TEST(items[0].kind == res::diagnostic_kind::unknown_type);
 	BOOST_TEST(items[0].resource == where("clips.desc"));
-	BOOST_TEST(items[0].json_path == "/clips/1/__type");
+	BOOST_TEST(items[0].json_path == "/clips/1/timeline/__type");
 
 	// The copy is still the memory:// resource it was, cached under its own tag, failed as before.
-	const auto& broken = collection.get()->clips[1];
+	const auto& broken = collection.get()->clips[1].clip.timeline;
 	BOOST_TEST(broken.get_tag().view().starts_with("memory://"));
 	BOOST_TEST(broken.get_tag() != tag_of("clips.desc"));
 	BOOST_TEST(broken.has_error());
-	auto again = rs->require<scn::animation_clip_desc>(broken.get_tag());
+	auto again = rs->require<scn::timeline_desc>(broken.get_tag());
 	BOOST_TEST((again.get_control_block() == broken.get_control_block()));
-	BOOST_TEST(collection.get()->clips[0].is_ready());
+	BOOST_TEST(collection.get()->clips[0].clip.timeline.is_ready());
 }
 
 BOOST_AUTO_TEST_CASE(ADescRequiredAsAnotherType_IsAFailedHandle_AndTheBlockStaysReady)
@@ -256,30 +256,32 @@ BOOST_AUTO_TEST_CASE(ADescRequiredAsAnotherType_IsAFailedHandle_AndTheBlockStays
 BOOST_AUTO_TEST_CASE(AFieldDescOfAnotherType_IsAFailedHandle_ReportedAtTheField)
 {
 	put("mat.desc", R"({"__type":"material_desc"})");
-	put("clips.desc", R"({"__type":"animation_collection_desc","clips":["memory://t/mat.desc",{"__type":"material_desc"}]})");
+	put("clips.desc", R"({"__type":"animation_collection_desc","clips":[
+		{"name":"a","timeline":"memory://t/mat.desc"},{"name":"b","timeline":{"__type":"material_desc"}}]})");
 	auto collection = rs->require_sync<scn::animation_collection_desc>(tag_of("clips.desc"));
 	pump();
 	BOOST_REQUIRE(collection.is_ready());
 	const auto& clips = collection.get()->clips;
 	BOOST_REQUIRE_EQUAL(clips.size(), 2u);
-	for (const auto& clip : clips) {
-		BOOST_TEST(clip.has_error());
-		BOOST_TEST(!clip.get());
-		BOOST_TEST(clip.error_text().find("animation_clip_desc") != std::string::npos);
+	for (const auto& entry : clips) {
+		const auto& timeline = entry.clip.timeline;
+		BOOST_TEST(timeline.has_error());
+		BOOST_TEST(!timeline.get());
+		BOOST_TEST(timeline.error_text().find("timeline_desc") != std::string::npos);
 	}
 
 	res::diagnostics_collector collector;
 	collector.collect(collection.get_control_block());
 	const auto items = collector.items();
 	BOOST_TEST(std::ranges::count_if(items, [](const res::diagnostic& d) { return d.kind == res::diagnostic_kind::type_mismatch; }) == 2);
-	for (const std::string_view path : { "/clips/0", "/clips/1/__type" }) {
+	for (const std::string_view path : { "/clips/0/timeline", "/clips/1/timeline/__type" }) {
 		const auto it = std::ranges::find_if(items, [&](const res::diagnostic& d) { return d.json_path == path; });
 		BOOST_REQUIRE_MESSAGE(it != items.end(), path);
 		BOOST_TEST((it->severity == res::diagnostic_severity::error));
 		BOOST_TEST(it->kind == res::diagnostic_kind::type_mismatch);
 		BOOST_TEST(it->resource == where("clips.desc"));
 		BOOST_TEST(it->reason.find("material_desc") != std::string::npos);
-		BOOST_TEST(it->reason.find("animation_clip_desc") != std::string::npos);
+		BOOST_TEST(it->reason.find("timeline_desc") != std::string::npos);
 	}
 }
 
@@ -318,18 +320,19 @@ BOOST_AUTO_TEST_CASE(ADerivedDescInABaseTypedField_IsWhatItAsksFor)
 BOOST_AUTO_TEST_CASE(TwoFieldsSharingABlock_EachReportTheirMismatch)
 {
 	put("mat.desc", R"({"__type":"material_desc"})");
-	put("clips.desc", R"({"__type":"animation_collection_desc","clips":["memory://t/mat.desc","memory://t/mat.desc"]})");
+	put("clips.desc", R"({"__type":"animation_collection_desc","clips":[
+		{"name":"a","timeline":"memory://t/mat.desc"},{"name":"b","timeline":"memory://t/mat.desc"}]})");
 	auto collection = rs->require_sync<scn::animation_collection_desc>(tag_of("clips.desc"));
 	pump();
 	BOOST_REQUIRE(collection.is_ready());
 	const auto& clips = collection.get()->clips;
 	BOOST_REQUIRE_EQUAL(clips.size(), 2u);
-	BOOST_TEST((clips[0].get_control_block() == clips[1].get_control_block()));
+	BOOST_TEST((clips[0].clip.timeline.get_control_block() == clips[1].clip.timeline.get_control_block()));
 
 	res::diagnostics_collector collector;
 	collector.collect(collection.get_control_block());
 	const auto items = collector.items();
-	for (const std::string_view path : { "/clips/0", "/clips/1" }) {
+	for (const std::string_view path : { "/clips/0/timeline", "/clips/1/timeline" }) {
 		BOOST_TEST_MESSAGE(path);
 		BOOST_TEST(std::ranges::count_if(items, [&](const res::diagnostic& d) {
 			return d.kind == res::diagnostic_kind::type_mismatch && d.json_path == path;
@@ -434,7 +437,7 @@ BOOST_AUTO_TEST_CASE(AReloadOfTheFixedFileHasNoDiagnostics)
 BOOST_AUTO_TEST_CASE(OwnersSharingOneInlineCopy_ReportAtTheFirstOwnersFile)
 {
 	// Same file name, same inline desc: desc_system names the memory copy by both, so the two share it.
-	constexpr const char* text = R"({"__type":"animation_collection_desc","clips":[{"__type":"no_such_clip_desc","name":"x"}]})";
+	constexpr const char* text = R"({"__type":"animation_collection_desc","clips":[{"name":"x","timeline":{"__type":"no_such_clip_desc"}}]})";
 	put("first/shared.desc", text);
 	put("second/shared.desc", text);
 
@@ -452,7 +455,7 @@ BOOST_AUTO_TEST_CASE(OwnersSharingOneInlineCopy_ReportAtTheFirstOwnersFile)
 	BOOST_TEST(of_first.items()[0].resource == where("first/shared.desc"));
 	// the copy belongs to the owner that loaded it first, while that one lives
 	BOOST_TEST(of_second.items()[0].resource == where("first/shared.desc"));
-	BOOST_TEST(of_second.items()[0].json_path == "/clips/0/__type");
+	BOOST_TEST(of_second.items()[0].json_path == "/clips/0/timeline/__type");
 }
 
 BOOST_AUTO_TEST_CASE(ACachedFailureGivesTheSameDiagnosticsToTheNextRequest)

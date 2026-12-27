@@ -1,4 +1,7 @@
 #include <snk/project_migration/pmg_scan.h>
+#include "pmg_anim_clips.h"
+#include "pmg_anim_players.h"
+#include "pmg_desc_finder.h"
 #include <snk/project_migration/pmg_apply.h>
 #include <snk/project_migration/pmg_project_steps.h>
 #include <snk/project_migration/pmg_assets.h>
@@ -17,6 +20,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -24,6 +28,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace json = boost::json;
@@ -167,13 +172,14 @@ namespace
 				prj::migration::typed_object found;
 				found.pointer = pointer;
 				found.type = std::string{ type->as_string() };
-				found.known = descs.known(found.type) || (sidecar && pointer.empty() && found.type == res::asset_meta_type);
+				found.known = descs.known(found.type) || prj::migration::retired_animation_type(found.type)
+					|| (sidecar && pointer.empty() && found.type == res::asset_meta_type);
 				if (const auto version = version_of(obj)) {
 					found.version = *version;
 				} else if (bad_version.empty()) {
 					bad_version = std::format("'{}' at '{}' has an invalid __version", found.type, pointer);
 				}
-				found.current = found.known ? descs.current_version(found.type) : 0;
+				found.current = found.known ? std::max(descs.current_version(found.type), 1) : 0;
 				objects.push_back(std::move(found));
 			}
 			for (const auto& member : obj) {
@@ -281,9 +287,11 @@ namespace
 	}
 
 	// `materials`: the text of every outdated desc with a material_desc at version 1, kept until the asset index exists:
-	// whether the type step refuses its stages may depend on the ID of its parent (mark_material_stages).
+	// whether the type step refuses its stages may depend on the ID of its parent (mark_material_stages). `models`: of every
+	// desc of nodes, and of one with a clip collection or an animation controller, for mark_anim_clips.
 	void scan_desc(prj::migration::scanned_file& file, const fs::path& project, const fs::path& path, const type_source& descs,
-		std::uintmax_t max_bytes, prj::migration::geometry_check_cache* checks, reference_texts& texts, reference_texts& materials)
+		std::uintmax_t max_bytes, prj::migration::geometry_check_cache* checks, reference_texts& texts, reference_texts& materials,
+		reference_texts& models)
 	{
 		if (too_big_geometry(file, path, max_bytes)) return;
 		std::string text;
@@ -295,6 +303,15 @@ namespace
 			const auto check = [&] { return prj::migration::geometry_conversion_problem(file.path, root.as_object()); };
 			file.geometry_left = checks ? checks->problem(file.path, text, check) : check();
 			file.geometry_arrays = file.geometry_left.empty();
+		}
+		// An instance may need a player of its own without a word about animation: its prefab may keep a controller.
+		const auto holds_nodes = [&root] {
+			const json::value* type = root.as_object().if_contains("__type");
+			return type && type->is_string() && (type->as_string() == "prefab_desc" || type->as_string() == "world_desc" || type->as_string() == "level_desc");
+		};
+		if ((file.kind == file_class::current || file.kind == file_class::outdated) && (holds_nodes()
+			|| text.find("animation_collection_desc") != std::string::npos || text.find("animation_controller_desc") != std::string::npos)) {
+			models.emplace(file.path, text);
 		}
 		if (file.kind == file_class::outdated && holds_material_v1(file)) materials.emplace(file.path, text);
 		if (prj::migration::reads_references(file) && prj::migration::may_hold_references(text)) texts.emplace(file.path, std::move(text));
@@ -406,6 +423,7 @@ namespace
 		const prj::migration::scan_options& options;
 		reference_texts& texts;
 		reference_texts& materials;
+		reference_texts& models;
 
 		void refuse(const fs::path& path, std::string reason)
 		{
@@ -452,7 +470,7 @@ namespace
 				file.has_resource = owner != owners.end();
 				if (file.has_resource) file.resource_path = fs_paths::generic_utf8_of((path.parent_path() / fs_paths::path_from_utf8(owner->second)).lexically_relative(project));
 				if (extension == ".desc") {
-					scan_desc(file, project, path, descs, options.max_file_bytes, options.geometry_checks, texts, materials);
+					scan_desc(file, project, path, descs, options.max_file_bytes, options.geometry_checks, texts, materials, models);
 				} else {
 					file.kind = file.has_resource ? file_class::current : file_class::missing_resource;
 				}
@@ -491,9 +509,9 @@ namespace
 	};
 
 	void scan_root(prj::migration::scan_result& result, const fs::path& project, const fs::path& content_root, const type_source& descs,
-		const prj::migration::scan_options& options, reference_texts& texts, reference_texts& materials)
+		const prj::migration::scan_options& options, reference_texts& texts, reference_texts& materials, reference_texts& models)
 	{
-		root_walk walk{ result, project, descs, options, texts, materials };
+		root_walk walk{ result, project, descs, options, texts, materials, models };
 		std::error_code ec;
 		const fs::file_status status = fs::symlink_status(content_root, ec);
 		if (ec || status.type() == fs::file_type::not_found) return;
@@ -557,6 +575,7 @@ namespace
 			return state;
 		}
 		state.format_version = parsed.data->format_version;
+		state.prefab_limits = parsed.prefab_limits;
 		state.engine_version = prj::to_string(parsed.data->engine);
 		state.engine = prj::compare_engine_versions(parsed.data->engine, prj::current_engine_version());
 		if (*state.engine == prj::version_match::project_newer) {
@@ -783,6 +802,51 @@ namespace
 		}
 	}
 
+	// scanned_file::inline_clips and clips_left: over the whole project, as an instance names a clip of its prefab's file.
+	// Throws anim::stopped.
+	void mark_anim_clips(prj::migration::scan_result& result, const fs::path& project, const prj::migration::project_assets& assets,
+		const reference_texts& models, const std::function<bool()>& stop)
+	{
+		if (models.empty()) return;
+		const auto read = [&project](const std::string& file) {
+			prj::project_file_text text = prj::read_project_file(project, fs_paths::path_from_utf8(file), prj::migration::k_max_desc_bytes);
+			if (!text.error.empty() || !text.exists) throw std::runtime_error(text.error.empty() ? file + " is gone" : text.error);
+			return std::move(text.text);
+		};
+		const prj::migration::desc_finder finder(assets, read);
+		std::set<std::string> migrates;
+		for (const prj::migration::scanned_file& file : result.files) {
+			if ((file.kind == file_class::current || file.kind == file_class::outdated) && assets.assets().contains(file.path)) migrates.insert(file.path);
+		}
+		std::map<std::string, std::shared_ptr<const prj::migration::prepared_clips>> known;
+		const auto prepare = [&](const std::string& path) {
+			auto& made = known[path];
+			if (!made) {
+				const auto text = models.find(path);
+				json::value root = prj::migration::parse_desc_text(text != models.end() ? text->second : read(path), path);
+				made = std::make_shared<const prj::migration::prepared_clips>(prj::migration::prepare_clips(std::move(root), path));
+			}
+			return made;
+		};
+		prj::migration::anim::player_planner planner(finder, { [&prepare](const std::string& path) { return prepare(path)->root; },
+			[&migrates](const std::string& path) { return migrates.contains(path); }, false, result, stop });
+		for (prj::migration::scanned_file& file : result.files) {
+			if (file.kind != file_class::current && file.kind != file_class::outdated) continue;
+			if (!models.contains(file.path)) continue;
+			const auto prepared = prepare(file.path);
+			const prj::migration::anim::players_plan& plan = planner.plan(file.path);
+			std::string left;
+			for (const std::vector<std::string>* list : { &prepared->left, &plan.left }) {
+				for (const std::string& one : *list) left += (left.empty() ? "" : "; ") + one;
+			}
+			const bool convertible = prepared->convertible || plan.changed || plan.later;
+			const bool covered = !migrates.contains(file.path);
+			file.inline_clips = convertible && !covered;
+			if (covered && convertible) file.clips_left = "its animation is not migrated: a file of a higher content root covers it";
+			else file.clips_left = std::move(left);
+		}
+	}
+
 	// `root` as engine.material_shaders leaves it, for the dry run only: each refused material gets a "shader" in place of
 	// its shader_* keys, which the type step does not resolve, so the rest of the file is checked by the type steps. Throws
 	// when a pointer no longer names an object (the file changed since the scan).
@@ -943,8 +1007,9 @@ prj::migration::scan_result prj::migration::scan_project(const fs::path& root, c
 
 	reference_texts texts;
 	reference_texts materials;
+	reference_texts models;
 	for (const auto& content_root : manifest->content_roots) {
-		scan_root(result, project, normalized(project / content_root), types, options, texts, materials);
+		scan_root(result, project, normalized(project / content_root), types, options, texts, materials, models);
 	}
 	std::ranges::sort(result.files, {}, &scanned_file::path);
 
@@ -984,6 +1049,12 @@ prj::migration::scan_result prj::migration::scan_project(const fs::path& root, c
 	}
 	count_reference_fixes(result, types, assets, texts, options);
 	mark_material_stages(result, project, assets, materials);
+	try {
+		mark_anim_clips(result, project, assets, models, options.stop);
+	} catch (const anim::stopped&) {
+		result.incomplete = true;
+		return result;
+	}
 	result.read_only_resources = assets.read_only_resources();
 	std::ranges::sort(result.read_only_resources, {}, [](const read_only_resource& file) {
 		return std::pair{ fs_paths::generic_utf8_of(file.layer), file.path };

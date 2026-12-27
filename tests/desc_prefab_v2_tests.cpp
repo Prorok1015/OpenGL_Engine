@@ -144,10 +144,10 @@ void mutate(splitmix64& rng, scn::prefab_desc& edited, uint64_t& next_id)
 
 BOOST_FIXTURE_TEST_SUITE(DescPrefabV2Tests, v2_fixture)
 
-BOOST_AUTO_TEST_CASE(Version_PrefabAndWorldAreAtVersionFiveLevelAtTwoAndCameraAtTwo)
+BOOST_AUTO_TEST_CASE(Version_PrefabIsAtFiveWorldAtSixLevelAtTwoAndCameraAtTwo)
 {
 	BOOST_TEST(descs->current_version("prefab_desc") == 5);
-	BOOST_TEST(descs->current_version("world_desc") == 5);
+	BOOST_TEST(descs->current_version("world_desc") == 6);
 	BOOST_TEST(descs->current_version("level_desc") == 2);
 	BOOST_TEST(descs->current_version("camera_desc") == 2);
 }
@@ -155,7 +155,7 @@ BOOST_AUTO_TEST_CASE(Version_PrefabAndWorldAreAtVersionFiveLevelAtTwoAndCameraAt
 BOOST_AUTO_TEST_CASE(Migration_ChildrenObjectBecomesAnArrayWithNamesAndDerivedIds)
 {
 	auto w = migrated(V1_WORLD);
-	BOOST_TEST(w.at("__version").as_int64() == 5);
+	BOOST_TEST(w.at("__version").as_int64() == 6);
 
 	const auto& children = w.at("children").as_array();
 	BOOST_REQUIRE(children.size() == 3u);
@@ -210,7 +210,7 @@ BOOST_AUTO_TEST_CASE(Migration_NestedTypedPrefabAndWorldsInsideALevelAreMigrated
 			"n":{"components":{"inst":{"__type":"prefab_desc","children":{"k":{}}}}}}}]})");
 	BOOST_TEST(lv.at("__version").as_int64() == 2);
 	const auto& world = lv.at("worlds").as_array()[0];
-	BOOST_TEST(world.at("__version").as_int64() == 5);
+	BOOST_TEST(world.at("__version").as_int64() == 6);
 	const auto& inner = world.at("children").as_array()[0].at("components").at("inst");
 	BOOST_TEST(inner.at("__version").as_int64() == 5);
 	BOOST_TEST(inner.at("children").as_array()[0].at("name").as_string() == "k");
@@ -721,6 +721,23 @@ BOOST_AUTO_TEST_CASE(PrettyWriter_DoublesStayDoublesAndReadBackExactly)
 	BOOST_TEST(back.at("n").is_int64());
 }
 
+// #1474: a world names its systems, and those of the old skeleton player are gone.
+BOOST_AUTO_TEST_CASE(Migration_AWorldV5_NamesTheTimelineSystemsInPlaceOfTheOldPlayers_Once)
+{
+	const auto systems_after = [this](std::string_view listed) {
+		const auto world = migrated((std::string{ R"({"__type":"world_desc","__version":5,"name":"w","systems":)" } + std::string(listed) + "}").c_str());
+		BOOST_TEST(world.at("__version").as_int64() == 6);
+		return json::serialize(world.at("systems"));
+	};
+	BOOST_TEST(systems_after(R"(["a","scn::animation_controller_update","scn::animation_system_node","b"])")
+		== R"(["a","scn::timeline","scn::timeline_trs","b"])");
+	BOOST_TEST(systems_after(R"(["scn::timeline","scn::timeline_trs","scn::animation_controller_update","scn::animation_system_node"])")
+		== R"(["scn::timeline","scn::timeline_trs"])");
+	BOOST_TEST(systems_after(R"(["scn::animation_system_node","scn::timeline"])") == R"(["scn::timeline_trs","scn::timeline"])");
+	BOOST_TEST(systems_after(R"(["scn::animation_system_matrix","b"])") == R"(["scn::animation_system_matrix","b"])");
+	BOOST_TEST(!migrated(R"({"__type":"world_desc","__version":5,"name":"w"})").contains("systems"));
+}
+
 BOOST_AUTO_TEST_CASE(StampTree_StampsNestedTypedObjectsAndOrdersTheHeader)
 {
 	json::object obj = json::parse(R"({"children":[],"__guid":"g","name":"n","__type":"world_desc",
@@ -730,7 +747,7 @@ BOOST_AUTO_TEST_CASE(StampTree_StampsNestedTypedObjectsAndOrdersTheHeader)
 	std::vector<std::string> keys;
 	for (auto& kv : obj) keys.emplace_back(kv.key());
 	BOOST_TEST((keys == std::vector<std::string>{ "__type", "__version", "__guid", "children", "name", "inner" }));
-	BOOST_TEST(obj.at("__version").as_int64() == 5);
+	BOOST_TEST(obj.at("__version").as_int64() == 6);
 	BOOST_TEST(obj.at("inner").as_array()[0].at("x").at("__version").as_int64() == 5);
 	BOOST_TEST(obj.at("inner").as_array()[1].at("__version").as_int64() == 2);
 }
