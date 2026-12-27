@@ -119,7 +119,8 @@ struct export_format_fixture : test_util::scene_env
 	}
 
 	// Imports the model and exports it into res://<folder>/; `written` gets the files the export wrote.
-	void import_and_export(std::vector<res::tag>& written)
+	// With `source_sha256` the export also records what it made in the prefab's `.resource`, as the editor's imports do.
+	void import_and_export(std::vector<res::tag>& written, const std::string& source_sha256 = {})
 	{
 		const edt::import_intermediate imported = import_model();
 		BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
@@ -127,6 +128,7 @@ struct export_format_fixture : test_util::scene_env
 		result.root_tag = imported.prefab_tag;
 		result.all_tags = imported.all_tags;
 		result.source_path = imported.source_path;
+		result.source_sha256 = source_sha256;
 
 		edt::asset_exporter exporter(*rs, descs.get());
 		const auto remap = exporter.build_remap(result, model.stem().string(), folder);
@@ -409,7 +411,8 @@ BOOST_AUTO_TEST_CASE(AReimport_LeavesTheCopyOfAnImportedClipAsItIs)
 	model = dir / "walker.gltf";
 	std::ofstream(model, std::ios::binary) << with_clip("Move");
 	std::vector<res::tag> written;
-	import_and_export(written);
+	const std::string source_sha256(64, 'a');
+	import_and_export(written, source_sha256);
 	const res::tag clip{ "res://" + folder + "/walker.Move.anim.desc" };
 	BOOST_REQUIRE(std::filesystem::exists(folder_on_disk() / "walker.Move.anim.desc"));
 	BOOST_REQUIRE(edt::imported_with(std::filesystem::path{ "res" }, clip).is_valid());
@@ -430,13 +433,13 @@ BOOST_AUTO_TEST_CASE(AReimport_LeavesTheCopyOfAnImportedClipAsItIs)
 		BOOST_TEST((std::ranges::find(written, copy.file) == written.end()));
 	};
 	written.clear();
-	import_and_export(written);
+	import_and_export(written, source_sha256);
 	untouched();
 
 	// Another set of clips, one of them named as a copy might be.
 	std::ofstream(model, std::ios::binary) << with_clip("Move_copy");
 	written.clear();
-	import_and_export(written);
+	import_and_export(written, source_sha256);
 	BOOST_TEST(std::filesystem::exists(folder_on_disk() / "walker.Move_copy.anim.desc"));
 	untouched();
 	engine::render::unregister_render_descs(*descs);
