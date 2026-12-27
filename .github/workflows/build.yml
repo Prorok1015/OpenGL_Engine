@@ -226,6 +226,12 @@ jobs:
           python3 tools/ci/check_desc_format.py --self-test
           python3 tools/ci/check_desc_format.py --repo .
 
+      # A command with a schema the registry refuses is only left out, and a test notices where one registers it.
+      - name: Check the command schemas use known keywords
+        run: |
+          python3 tools/ci/check_command_schemas.py --self-test
+          python3 tools/ci/check_command_schemas.py --repo .
+
       # #2023: a tag's path through the code page of a Windows machine is garbled, or the call throws.
       - name: Check no tag's path goes through the code page
         run: |
