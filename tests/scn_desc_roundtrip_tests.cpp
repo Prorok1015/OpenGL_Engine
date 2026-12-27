@@ -1,5 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_timeline_player_desc.h>
 #include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_schema_desc.h>
 #include <snk/scene/adapters/scn_worldwrap_adapter.h>
@@ -247,124 +249,89 @@ BOOST_AUTO_TEST_CASE(SkinWeightsDesc_RoundTripPreservesFullUint32Range)
 	BOOST_TEST(r.weights[2][0] == 0xFFFFFFFFu);
 }
 
-BOOST_AUTO_TEST_CASE(AnimationControllerDesc_DefaultsAndRoundTrip)
+BOOST_AUTO_TEST_CASE(AnimationCollectionDesc_ClipsLoadAndRoundTrip)
 {
-	scn::animation_controller_desc def;
-	BOOST_TEST(def.speed == 1.0f);
-	BOOST_TEST(def.autoplay);
-	BOOST_TEST(def.loop);
-	BOOST_TEST(!ser(def).contains("default_animation"));
-
-	scn::animation_controller_desc c;
-	c.default_animation = "Walk";
-	c.speed = 2.5f;
-	c.autoplay = false;
-	c.loop = false;
-	auto r = reload(*descs, c);
-	BOOST_TEST(r.default_animation == "Walk");
-	BOOST_TEST(r.speed == 2.5f);
-	BOOST_TEST(!r.autoplay);
-	BOOST_TEST(!r.loop);
-}
-
-BOOST_AUTO_TEST_CASE(AnimationClipDesc_RoundTripPreservesKeysOfAllThreeKinds)
-{
-	scn::animation_clip_desc clip;
-	clip.name = "Walk";
-	clip.duration = 12.f;
-	clip.ticks_per_second = 30.f;
-	scn::animation_node n;
-	n.pos_keys.push_back({ glm::vec3{ 0, 0, 0 }, 0.f });
-	n.pos_keys.push_back({ glm::vec3{ 1, 2, 3 }, 6.f });
-	n.rotate_keys.push_back({ glm::quat{ 1, 0, 0, 0 }, 0.f });
-	n.rotate_keys.push_back({ glm::quat{ 0.5f, 0.5f, 0.5f, 0.5f }, 12.f });
-	n.scale_keys.push_back({ glm::vec3{ 2, 2, 2 }, 3.f });
-	clip.channels["Hip"] = n;
-	clip.channels["Empty"] = {};
-
-	auto r = reload(*descs, clip);
-	BOOST_TEST(r.name == "Walk");
-	BOOST_TEST(r.duration == 12.f);
-	BOOST_TEST(r.ticks_per_second == 30.f);
-	BOOST_REQUIRE(r.channels.size() == 2u);
-	const auto& hip = r.channels.at("Hip");
-	BOOST_REQUIRE(hip.pos_keys.size() == 2u);
-	BOOST_TEST((hip.pos_keys[1].value == glm::vec3{ 1, 2, 3 }));
-	BOOST_TEST(hip.pos_keys[1].time == 6.f);
-	BOOST_REQUIRE(hip.rotate_keys.size() == 2u);
-	BOOST_TEST(hip.rotate_keys[1].value.w == 0.5f);
-	BOOST_TEST(hip.rotate_keys[1].time == 12.f);
-	BOOST_REQUIRE(hip.scale_keys.size() == 1u);
-	BOOST_TEST((hip.scale_keys[0].value == glm::vec3{ 2, 2, 2 }));
-	BOOST_TEST(r.channels.at("Empty").pos_keys.empty());
-	check_stable(*descs, clip);
-}
-
-BOOST_AUTO_TEST_CASE(AnimationClipDesc_DefaultsWhenFieldsMissing)
-{
-	scn::animation_clip_desc c;
-	c.deserialize(*descs, parse(R"({"channels":{"bad":5,"ok":{}}})"));
-	BOOST_TEST(c.ticks_per_second == 25.f);
-	BOOST_TEST(c.duration == 0.f);
-	BOOST_TEST(c.channels.contains("ok"));
-	BOOST_TEST(!c.channels.contains("bad")); // non-object channels are skipped
-}
-
-BOOST_AUTO_TEST_CASE(AnimationCollectionDesc_InlineClipsLoadAndRoundTrip)
-{
-	auto tag = put("anims.desc", R"({"__type":"animation_collection_desc","clips":[
-		{"__type":"animation_clip_desc","name":"Idle","duration":4.0,"ticks_per_second":24.0,"channels":{}},
-		{"__type":"animation_clip_desc","name":"Run","duration":8.0,"ticks_per_second":30.0,"channels":{}}]})");
-	auto coll = load<scn::animation_collection_desc>(tag);
+	const auto idle = clip("Idle", 4.0f);
+	const auto run = clip("Run", 8.0f);
+	auto coll = load<scn::animation_collection_desc>(put("anims.desc", R"({"__type":"animation_collection_desc","__version":2,"clips":[
+		{"name":"Idle","timeline":"memory://t/Idle.anim.desc"},{"name":"Run","timeline":"memory://t/Run.anim.desc"}]})"));
 	BOOST_REQUIRE(coll);
 	BOOST_REQUIRE(coll->clips.size() == 2u);
-	BOOST_TEST(coll->clips[0].get_sync()->name == "Idle");
-	BOOST_TEST(coll->clips[1].get_sync()->duration == 8.0f);
+	BOOST_TEST(coll->clips[0].clip.name == "Idle");
+	BOOST_TEST((coll->clips[0].clip.timeline.get_tag() == idle.timeline.get_tag()));
+	BOOST_REQUIRE(coll->clips[1].clip.timeline.get_sync());
+	BOOST_TEST(coll->clips[1].clip.timeline.get_sync()->duration == 8.0f);
 
 	json::object out = ser(*coll);
 	BOOST_TEST(out.at("clips").as_array().size() == 2u);
 	BOOST_TEST(out.at("clips").at(1).at("name").as_string() == "Run");
-	BOOST_TEST(out.at("clips").at(1).at("__type").as_string() == "animation_clip_desc");
 
-	// serialize() omits the top-level "__type" (see DescAdapter_SerializeKeepsTypeForEveryDescType), so add it like the editor does
+	// serialize() omits the top-level "__type" and "__version" (see DescAdapter_SerializeKeepsTypeForEveryDescType), so add them
+	// like the editor does
 	out["__type"] = "animation_collection_desc";
-	auto again = load<scn::animation_collection_desc>(put("anims2.desc", json::serialize(out).data()));
+	out["__version"] = 2;
+	auto again = load<scn::animation_collection_desc>(put("anims2.desc", json::serialize(out)));
 	BOOST_REQUIRE(again);
 	BOOST_REQUIRE(again->clips.size() == 2u);
-	BOOST_TEST(again->clips[0].get_sync()->name == "Idle");
+	BOOST_TEST((again->clips[1].clip.timeline.get_tag() == run.timeline.get_tag()));
 }
 
-BOOST_AUTO_TEST_CASE(AnimationCollectionComponent_FindsReadyClipByName)
+// Until the project is migrated a clip is still inside the file: a save keeps it, nothing plays it.
+BOOST_AUTO_TEST_CASE(AnimationCollectionDesc_AClipOfVersion1_IsKeptAndNotPlayed)
 {
-	auto coll = load<scn::animation_collection_desc>(put("anims.desc", R"({"__type":"animation_collection_desc","clips":[
-		{"__type":"animation_clip_desc","name":"Idle","duration":4.0},
-		{"__type":"animation_clip_desc","name":"Run","duration":8.0}]})"));
-	scn::animation_collection_component comp;
-	comp.clips = coll->clips;
+	auto coll = load<scn::animation_collection_desc>(put("old.desc", R"({"__type":"animation_collection_desc","clips":[
+		{"__type":"animation_clip_desc","name":"Idle","duration":4.0,"ticks_per_second":24.0,"channels":{}}]})"));
+	BOOST_REQUIRE(coll);
+	BOOST_REQUIRE(coll->clips.size() == 1u);
+	BOOST_TEST(coll->clips[0].clip.name == "Idle");
+	BOOST_TEST(!coll->clips[0].clip.timeline.get_tag().is_valid());
+	const json::object out = ser(*coll);
+	BOOST_TEST(out.at("clips").at(0).at("inline").at("duration").to_number<double>() == 4.0);
+	BOOST_TEST(!out.at("clips").at(0).as_object().contains("timeline"));
+
+	entt::registry reg;
+	const auto e = reg.create();
+	scn::assemble_animation_collection(reg, e, *coll, "old");
+	BOOST_TEST(reg.all_of<scn::animation_collection_component>(e));
+	BOOST_TEST(!reg.all_of<scn::timeline_player>(e));
+}
+
+BOOST_AUTO_TEST_CASE(AnimationCollectionComponent_FindsAClipByName)
+{
+	const scn::animation_collection_component comp{ { clip("Idle", 4.0f), clip("Run", 8.0f) } };
 	BOOST_REQUIRE(comp.find("Run"));
-	BOOST_TEST(comp.find("Run")->duration == 8.0f);
+	BOOST_TEST(comp.find("Run")->timeline.get_sync()->duration == 8.0f);
 	BOOST_TEST(comp.find("Jump") == nullptr);
 }
 
-BOOST_AUTO_TEST_CASE(AnimationCollection_AssembleAutoCreatesControllerFromFirstClip)
+BOOST_AUTO_TEST_CASE(AnimationCollection_AssembledAlone_PlaysItsFirstClipInALoop_AnOwnPlayerWins)
 {
-	auto coll = load<scn::animation_collection_desc>(put("anims.desc", R"({"__type":"animation_collection_desc","clips":[
-		{"__type":"animation_clip_desc","name":"Idle","duration":4.0,"ticks_per_second":24.0}]})"));
+	const auto idle = clip("Idle", 4.0f);
+	const auto run = clip("Run", 8.0f);
+	scn::animation_collection_desc coll;
+	coll.clips = { { idle, {} }, { run, {} } };
 	entt::registry reg;
-	auto e = reg.create();
-	scn::assemble_animation_collection(reg, e, *coll, "anims");
-	BOOST_REQUIRE(reg.all_of<scn::animation_controller_component>(e));
-	const auto& ctrl = reg.get<scn::animation_controller_component>(e);
-	BOOST_TEST(ctrl.current_animation == "Idle");
-	BOOST_TEST(ctrl.duration == 4.0f);
-	BOOST_TEST(ctrl.ticks_per_second == 24.0f);
-	BOOST_TEST(ctrl.playing);
+	const auto e = reg.create();
+	scn::assemble_animation_collection(reg, e, coll, "anims");
+	BOOST_REQUIRE(reg.all_of<scn::timeline_player>(e));
+	const auto& player = reg.get<scn::timeline_player>(e);
+	BOOST_TEST((player.clip == idle.timeline.get_tag()));
+	BOOST_TEST((player.wrap == scn::timeline_player_wrap::loop));
+	BOOST_TEST(player.playing);
 
-	// an existing controller is not overwritten
-	auto e2 = reg.create();
-	reg.emplace<scn::animation_controller_component>(e2).current_animation = "Custom";
-	scn::assemble_animation_collection(reg, e2, *coll, "anims");
-	BOOST_TEST(reg.get<scn::animation_controller_component>(e2).current_animation == "Custom");
+	// The components of a node are assembled in no given order.
+	scn::timeline_player_desc own;
+	own.clip = run.timeline.get_tag();
+	own.playing = false;
+	for (const bool own_first : { true, false }) {
+		const auto node = reg.create();
+		if (own_first) scn::assemble_timeline_player(reg, node, own, "own");
+		scn::assemble_animation_collection(reg, node, coll, "anims");
+		if (!own_first) scn::assemble_timeline_player(reg, node, own, "own");
+		BOOST_TEST((reg.get<scn::timeline_player>(node).clip == run.timeline.get_tag()));
+		BOOST_TEST(!reg.get<scn::timeline_player>(node).playing);
+		BOOST_TEST((reg.get<scn::timeline_player>(node).wrap == scn::timeline_player_wrap::as_clip));
+	}
 }
 
 BOOST_AUTO_TEST_CASE(MarkerDescs_SerializeToEmptyObjects)
@@ -769,8 +736,8 @@ BOOST_AUTO_TEST_CASE(DescAdapter_SerializeKeepsTypeForEveryDescType)
 	std::vector<std::string> missing;
 	for (const char* type : { "prefab_desc", "world_desc", "level_desc", "anchor_desc", "camera_desc",
 			"directional_light_desc", "skybox_desc", "mesh_node_desc", "object_desc", "bone_desc",
-			"skinning_desc", "skin_weights_desc", "animation_controller_desc", "animated_node_desc",
-			"animation_clip_desc", "animation_collection_desc", "material_desc", "shader_desc" }) {
+			"skinning_desc", "skin_weights_desc", "animated_node_desc", "timeline_player_desc",
+			"animation_collection_desc", "material_desc", "shader_desc" }) {
 		auto inst = descs->create_instance(type, tag_of("saved.desc"));
 		auto bytes = adapter.serialize(tag_of("saved.desc"), inst);
 		auto parsed = json::parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));

@@ -222,6 +222,12 @@ jobs:
         if: always()
         run: ccache -s
 
+      # The benchmarks below and bench-compare.yml build the same preset. The other jobs of the night store nothing: the
+      # quota is for the builds of pull requests. A night by hand may check out a commit without this action.
+      - name: Save compiler cache
+        if: github.event_name == 'schedule'
+        uses: ./.github/actions/compiler-cache-save
+
       # Into one file with the output of the processes the tests start: an exit code 201 says tests failed, not which.
       - name: Run unit tests
         timeout-minutes: 60

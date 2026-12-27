@@ -82,9 +82,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: cc-ci-linux-gcc-release-${{ github.sha }}
+          key: v2-cc-ci-linux-gcc-release-${{ github.sha }}
           restore-keys: |
-            cc-ci-linux-gcc-release-
+            v2-cc-ci-linux-gcc-release-
 
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball

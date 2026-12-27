@@ -2,7 +2,8 @@ name: Compiler cache
 description: >
   Prepares the compiler cache used by CMake (SNK_COMPILER_CACHE=AUTO, cmake/SnkBuildCache.cmake):
   ccache on Linux (installed by the job's apt step), sccache on Windows (MSVC), with its directory
-  persisted through actions/cache. CMake picks the tool up by itself; nothing is passed to it here.
+  restored from the last build of main. CMake picks the tool up by itself; nothing is passed to it here. A job that
+  stores its cache runs compiler-cache-save after the build.
 
 inputs:
   key:
@@ -51,17 +52,26 @@ runs:
 
     - name: Configure compiler cache
       shell: bash
+      env:
+        KEY: ${{ inputs.key }}
       run: |
+        {
+          # v2: a pull request looks among its own caches first, and those written before #2066 hold almost nothing.
+          echo "COMPILER_CACHE_KEY=v2-${KEY}-${GITHUB_SHA}"
+          echo "COMPILER_CACHE_STAMP=${RUNNER_TEMP}/compiler-cache-stamp"
+        } >> "$GITHUB_ENV"
+        # The limit must hold the restored cache and a whole new build: under a smaller one a build throws out its own
+        # entries and the next build finds nothing (#2066). compiler-cache-save cuts the stored size.
         if [ "$RUNNER_OS" = "Windows" ]; then
           {
             echo "SCCACHE_DIR=${GITHUB_WORKSPACE}/.sccache"
-            echo "SCCACHE_CACHE_SIZE=1G"
+            echo "SCCACHE_CACHE_SIZE=5G"
           } >> "$GITHUB_ENV"
         else
           {
             echo "CCACHE_DIR=${GITHUB_WORKSPACE}/.ccache"
             echo "CCACHE_BASEDIR=${GITHUB_WORKSPACE}"
-            echo "CCACHE_MAXSIZE=500M"
+            echo "CCACHE_MAXSIZE=5G"
             echo "CCACHE_COMPRESS=1"
             # The compiler is replaced with runner image updates without mtime guarantees.
             echo "CCACHE_COMPILERCHECK=content"
@@ -69,9 +79,16 @@ runs:
         fi
 
     - name: Restore compiler cache
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: ${{ github.workspace }}/${{ runner.os == 'Windows' && '.sccache' || '.ccache' }}
-        key: ${{ inputs.key }}-${{ github.sha }}
+        key: ${{ env.COMPILER_CACHE_KEY }}
         restore-keys: |
-          ${{ inputs.key }}-
+          v2-${{ inputs.key }}-
+
+    # The statistics are stored in the ccache directory: without this they add up over every build that used it.
+    - name: Start of this build
+      shell: bash
+      run: |
+        if command -v ccache >/dev/null; then ccache --zero-stats || true; fi
+        touch "$COMPILER_CACHE_STAMP" || true
