@@ -1144,8 +1144,9 @@ BOOST_AUTO_TEST_CASE(TwoCamerasOfOneWorld_ExtractTheLayersOfTheirOwnMasks)
 }
 
 // #2042: a view of a linear pipeline reads the colours of materials, objects, lights and clears decoded; the view beside it, of
-// the default pipeline, reads the same ones as they are. `view.color` holds the encoded picture, so its clear stays.
-BOOST_AUTO_TEST_CASE(AViewOfALinearPipeline_ReadsItsColoursDecoded_AndTheViewBesideItDoesNot)
+// the default pipeline, reads the same ones as they are. `view.color` holds the encoded picture, so its clear stays. In
+// textures and as two layers of the window, in either order.
+static void check_linear_view_beside_a_display_one(bool in_window, bool linear_first)
 {
 	pipeline_call_fixture fx;
 	auto& rs = fx.storage.require<res::resource_system>();
@@ -1166,7 +1167,8 @@ BOOST_AUTO_TEST_CASE(AViewOfALinearPipeline_ReadsItsColoursDecoded_AndTheViewBes
 	}
 	const auto add_view = [&](const char* name, int layer) -> scn::world_context& {
 		auto& world = fx.add_world(name);
-		fx.add_camera(world, layer, k_vp, res::tag{ res::tag::memory, std::string{ "fixture/" } + name });
+		fx.add_camera(world, layer, k_vp, in_window ? res::tag{} : res::tag{ res::tag::memory, std::string{ "fixture/" } + name },
+			layer == 0 ? scn::camera_clear::all : scn::camera_clear::depth);
 		auto& reg = world.state();
 		const entt::entity box = fx.add_mesh(world, "box", k_box_geom, k_box_vertices, k_box_indices, rs.require<scn::material_desc>(material), { 0.f, 0.f, -6.f });
 		auto& own = reg.emplace<scn::material_params_override>(box);
@@ -1177,8 +1179,8 @@ BOOST_AUTO_TEST_CASE(AViewOfALinearPipeline_ReadsItsColoursDecoded_AndTheViewBes
 			.diffuse = glm::vec4{ 0.5f }, .ambient = glm::vec4{ 0.f }, .specular = glm::vec4{ 0.f } });
 		return world;
 	};
-	add_view("display", 0);
-	auto& linear = add_view("linear", 1);
+	add_view("display", linear_first ? 1 : 0);
+	auto& linear = add_view("linear", linear_first ? 0 : 1);
 	linear.state().emplace<scn::camera_pipeline>(linear.state().view<scn::camera_component>().front()).pipeline = tag;
 	for (int i = 0; i < 12; ++i) {
 		test_util::pump(fx.tasks);
@@ -1213,19 +1215,34 @@ BOOST_AUTO_TEST_CASE(AViewOfALinearPipeline_ReadsItsColoursDecoded_AndTheViewBes
 	for (const auto& bind : log) {
 		if (bind.frame == log.back().frame) of_set[bind.set].push_back(bind);
 	}
-	// The linear view is drawn last.
 	for (const std::uint32_t set : { drv::frame_set, drv::material_set, drv::object_set }) BOOST_REQUIRE(!of_set[set].empty());
-	const auto& shown = of_set[drv::material_set].front();
-	const auto& lit = of_set[drv::material_set].back();
+	const auto of_view = [&](std::uint32_t set, bool of_linear) -> const drv::null::driver::bind_record& {
+		return of_linear == linear_first ? of_set[set].front() : of_set[set].back();
+	};
+	const auto& shown = of_view(drv::material_set, false);
+	const auto& lit = of_view(drv::material_set, true);
 	BOOST_TEST(is(read(shown, 0, 0), 0.5f));
 	BOOST_TEST(is(read(lit, 0, 0), decoded));
 	BOOST_TEST(!driver.group_info(shown.group)->entries[1].decode_srgb);
 	BOOST_TEST(driver.group_info(lit.group)->entries[1].decode_srgb);
 	BOOST_TEST(!driver.group_info(lit.group)->entries[3].decode_srgb);
 	constexpr std::size_t own_emissive = offsetof(rnd::object_data, params) + sizeof(glm::vec4);
-	BOOST_TEST(is(read(of_set[drv::object_set].front(), 0, own_emissive), 0.5f));
-	BOOST_TEST(is(read(of_set[drv::object_set].back(), 0, own_emissive), decoded));
-	BOOST_TEST(is(read(of_set[drv::frame_set].back(), rnd::bindings::lights_slot, offsetof(rnd::lights_params::directional_light, diffuse)), decoded));
+	BOOST_TEST(is(read(of_view(drv::object_set, false), 0, own_emissive), 0.5f));
+	BOOST_TEST(is(read(of_view(drv::object_set, true), 0, own_emissive), decoded));
+	// The buffer of the lights holds those of the view drawn last.
+	BOOST_TEST(is(read(of_set[drv::frame_set].back(), rnd::bindings::lights_slot, offsetof(rnd::lights_params::directional_light, diffuse)),
+		linear_first ? 0.5f : decoded));
+}
+
+BOOST_AUTO_TEST_CASE(AViewOfALinearPipeline_ReadsItsColoursDecoded_AndTheViewBesideItDoesNot)
+{
+	for (const bool in_window : { false, true }) {
+		for (const bool linear_first : { false, true }) {
+			BOOST_TEST_CONTEXT((in_window ? "layers of the window" : "textures") << (linear_first ? ", the linear one first" : ", the linear one last")) {
+				check_linear_view_beside_a_display_one(in_window, linear_first);
+			}
+		}
+	}
 }
 
 // #1676: an edit of the shader's parameters reaches the object's own value through the material cache and the timeline
