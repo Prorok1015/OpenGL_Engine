@@ -16,6 +16,8 @@ constexpr std::size_t k_max_name_bytes = 1024;
 // mdl::k_max_missing_textures and k_max_missing_texture_name_bytes: an answer listing more is not the importer's.
 constexpr std::size_t k_max_missing_textures = 256;
 constexpr std::size_t k_max_missing_not_listed = 1u << 20;
+// mdl::k_max_renamed_clips; their names are within k_max_name_bytes.
+constexpr std::size_t k_max_renamed_clips = 256;
 
 std::optional<std::uint64_t> u64_from(const json::value* value)
 {
@@ -93,6 +95,17 @@ std::optional<edt::model_file_kind> kind_from(const json::value* value)
 bool fits_name(const std::string& text, std::size_t min_bytes)
 {
 	return text.size() >= min_bytes && text.size() <= k_max_name_bytes && text.find('\0') == std::string::npos;
+}
+
+// How many more the importer has than it lists; nullopt for what is no such number.
+std::optional<std::size_t> not_listed_from(const json::value& value)
+{
+	std::uint64_t count = 0;
+	if (value.is_uint64()) count = value.as_uint64();
+	else if (value.is_int64() && value.as_int64() >= 0) count = static_cast<std::uint64_t>(value.as_int64());
+	else return std::nullopt;
+	if (count > k_max_missing_not_listed) return std::nullopt;
+	return static_cast<std::size_t>(count);
 }
 
 }
@@ -263,6 +276,12 @@ json::object edt::to_json(const import_intermediate& imported)
 	out["skin_weights"] = std::move(weights);
 	out["missing_textures"] = strings_to(imported.missing_textures);
 	out["missing_textures_not_listed"] = imported.missing_textures_not_listed;
+	json::array renamed;
+	for (const import_intermediate::clip_rename& clip : imported.renamed_clips) {
+		renamed.push_back(json::object{ { "from", clip.from }, { "to", clip.to } });
+	}
+	out["renamed_clips"] = std::move(renamed);
+	out["renamed_clips_not_listed"] = imported.renamed_clips_not_listed;
 	out["error"] = imported.error;
 	return out;
 }
@@ -306,12 +325,24 @@ std::optional<edt::import_intermediate> edt::import_intermediate_from_json(const
 		out.missing_textures = *names;
 	}
 	if (const json::value* not_listed = object.if_contains("missing_textures_not_listed")) {
-		std::uint64_t count = 0;
-		if (not_listed->is_uint64()) count = not_listed->as_uint64();
-		else if (not_listed->is_int64() && not_listed->as_int64() >= 0) count = static_cast<std::uint64_t>(not_listed->as_int64());
-		else return std::nullopt;
-		if (count > k_max_missing_not_listed) return std::nullopt;
-		out.missing_textures_not_listed = static_cast<std::size_t>(count);
+		const std::optional<std::size_t> count = not_listed_from(*not_listed);
+		if (!count) return std::nullopt;
+		out.missing_textures_not_listed = *count;
+	}
+	if (const json::value* renamed = object.if_contains("renamed_clips")) {
+		if (!renamed->is_array() || renamed->as_array().size() > k_max_renamed_clips) return std::nullopt;
+		for (const json::value& clip : renamed->as_array()) {
+			if (!clip.is_object()) return std::nullopt;
+			const auto from = string_from(clip.as_object().if_contains("from"));
+			const auto to = string_from(clip.as_object().if_contains("to"));
+			if (!from || !to || !fits_name(*from, 0) || !fits_name(*to, 1)) return std::nullopt;
+			out.renamed_clips.push_back({ *from, *to });
+		}
+	}
+	if (const json::value* not_listed = object.if_contains("renamed_clips_not_listed")) {
+		const std::optional<std::size_t> count = not_listed_from(*not_listed);
+		if (!count) return std::nullopt;
+		out.renamed_clips_not_listed = *count;
 	}
 	for (const json::value& row : weights->as_array()) {
 		if (!row.is_array() || row.as_array().size() > k_max_items) return std::nullopt;

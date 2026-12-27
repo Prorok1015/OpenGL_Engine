@@ -41,4 +41,24 @@ BOOST_AUTO_TEST_CASE(AClipKeptInThePrefab_IsNamed_OneWithAFileIsNot_AndTheRestAr
 	BOOST_TEST((rows.front().severity == edt::problem_severity::warning));
 }
 
+// #1986: code calls a clip by its name, so a new name is told.
+BOOST_AUTO_TEST_CASE(ARenamedClip_IsNamedWithBothNames_AndTheRestAreCounted)
+{
+	edt::import_intermediate imported;
+	imported.renamed_clips = { { "Mo\nve", "Mo\nve_2" }, { "", "clip_2" } };
+	const std::vector<edt::problem> two = edt::import_problems(imported, "m.glb");
+	BOOST_REQUIRE_EQUAL(two.size(), 2u);
+	BOOST_TEST(two[0].message.starts_with("'m.glb': several animation clips are named 'Mo"), two[0].message);
+	BOOST_TEST(two[0].message.ends_with("ve_2'"), two[0].message);
+	BOOST_TEST(two[0].message.find('\n') == std::string::npos);
+	BOOST_TEST(two[1].message == "'m.glb': several animation clips have no name: one of them is now 'clip_2'");
+	for (const edt::problem& row : two) BOOST_TEST((row.severity == edt::problem_severity::warning));
+
+	imported.renamed_clips.assign(edt::k_import_problem_rows + 1, { "Move", "Move_2" });
+	imported.renamed_clips_not_listed = 4;
+	const std::vector<edt::problem> many = edt::import_problems(imported, "m.glb");
+	BOOST_REQUIRE_EQUAL(many.size(), edt::k_import_problem_rows + 1);
+	BOOST_TEST(many.back().message == "'m.glb': and 5 more animation clip(s) were renamed");
+}
+
 BOOST_AUTO_TEST_SUITE_END()

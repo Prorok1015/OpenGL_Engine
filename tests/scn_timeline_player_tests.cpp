@@ -1853,6 +1853,120 @@ BOOST_AUTO_TEST_CASE(TheClipLeft_SendsNeitherEventsNorItsEnd)
 	}
 }
 
+// #1475: `wrap` is the player's, so a loop left for a clip played once must keep its own.
+BOOST_AUTO_TEST_CASE(ABlendIntoAClipPlayedOnce_LetsTheLoopItLeavesGoOnLooping)
+{
+	put_transition_clips(*this);
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("rise.anim.desc")));
+	step(1.3f);
+	BOOST_TEST_REQUIRE(reg.get<gauge>(card).value == 3.0f, boost::test_tools::tolerance(1e-4f));
+
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("top.anim.desc"), 1.0f, 0.5f, scn::timeline_player_wrap::once));
+	std::vector<res::tag> finished;
+	const auto frame = [&] {
+		for (const auto& end : step(0.1f).finished) finished.push_back(end.clip);
+	};
+	frame();
+	// The loop is at 4 in its second round, the new clip has 0.1 s of 0.5: 4 + (20 - 4) * 0.2.
+	BOOST_TEST(reg.get<gauge>(card).value == 7.2f, boost::test_tools::tolerance(1e-4f));
+	for (int i = 0; i < 15; ++i) frame();
+	BOOST_REQUIRE(finished.size() == 1u);
+	BOOST_TEST((finished[0] == tag_of("top.anim.desc")));
+	BOOST_TEST(!reg.get<scn::timeline_player>(card).playing);
+	BOOST_TEST(reg.get<gauge>(card).value == 20.0f);
+}
+
+BOOST_AUTO_TEST_CASE(WhileAClipPlayedOnceLoads_TheLoopItWillLeaveDoesNotEnd)
+{
+	put_transition_clips(*this);
+	put("late_jump.anim.desc", R"({ "__type": "timeline_desc", "duration": 0.2, "wrap": "loop",
+		"tracks": [ { "target": [], "component": "ptest.gauge", "path": "/value", "type": "float", "times": [0.0], "values": [20.0] } ] })");
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("rise.anim.desc")));
+	step(1.3f);
+	const res::tag jump = tag_of("late_jump.anim.desc");
+	BOOST_REQUIRE(scn::play_timeline(reg, card, jump, 1.0f, 0.1f, scn::timeline_player_wrap::once));
+	BOOST_TEST(step(0.1f).finished.empty());
+	BOOST_REQUIRE((reg.get<scn::timeline_player>(card).clip == tag_of("rise.anim.desc")));
+	BOOST_TEST(reg.get<scn::timeline_player>(card).playing);
+	BOOST_TEST(reg.get<gauge>(card).value == 4.0f, boost::test_tools::tolerance(1e-4f));
+
+	std::vector<res::tag> finished;
+	for (int i = 0; i < 80 && finished.empty(); ++i) {
+		pump();
+		for (const auto& end : step(0.01f).finished) finished.push_back(end.clip);
+	}
+	BOOST_REQUIRE(finished.size() == 1u);
+	BOOST_TEST((finished[0] == jump));
+}
+
+BOOST_AUTO_TEST_CASE(FromAClipThatEndedByItself_TheBlendStartsFromThePoseItHolds_AndTheLoopIsBack)
+{
+	put_transition_clips(*this);
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("rise.anim.desc")));
+	step(0.3f);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("top.anim.desc"), 1.0f, 0.2f, scn::timeline_player_wrap::once));
+	for (int i = 0; i < 20 && reg.get<scn::timeline_player>(card).playing; ++i) step(0.1f);
+	BOOST_REQUIRE(!reg.get<scn::timeline_player>(card).playing);
+	BOOST_REQUIRE(reg.get<gauge>(card).value == 20.0f);
+
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("rise.anim.desc"), 1.0f, 0.5f, scn::timeline_player_wrap::loop));
+	step(0.1f);
+	// A fifth of the way from 20 to the start of the loop.
+	BOOST_TEST(reg.get<gauge>(card).value > 15.0f);
+	BOOST_TEST(reg.get<gauge>(card).value < 17.0f);
+	for (int i = 0; i < 25; ++i) BOOST_TEST(step(0.1f).finished.empty());
+	BOOST_TEST(reg.get<scn::timeline_player>(card).playing);
+	BOOST_TEST(reg.get<gauge>(card).value < 10.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AFieldTheGameSetAfterTheClipEnded_IsWhereTheNextBlendStarts)
+{
+	put_transition_clips(*this);
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("short.anim.desc")));
+	step(0.1f);
+	step(0.2f);
+	BOOST_REQUIRE(!reg.get<scn::timeline_player>(card).playing);
+	reg.get<gauge>(card).value = 40.0f;
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("top.anim.desc"), 1.0f, 0.5f));
+	step(0.1f);
+	BOOST_TEST(reg.get<gauge>(card).value == 36.0f, boost::test_tools::tolerance(1e-4f));
+	step(0.4f);
+	BOOST_TEST(reg.get<gauge>(card).value == 20.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AfterAStop_ABlendIsAnOrdinaryPlay)
+{
+	put_transition_clips(*this);
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("short.anim.desc")));
+	step(0.1f);
+	step(0.2f);
+	BOOST_REQUIRE(!reg.get<scn::timeline_player>(card).playing);
+	BOOST_REQUIRE(scn::stop_timeline(reg, card));
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("top.anim.desc"), 1.0f, 0.5f, scn::timeline_player_wrap::loop));
+	step(0.1f);
+	BOOST_TEST(reg.get<gauge>(card).value == 20.0f);
+}
+
+BOOST_AUTO_TEST_CASE(TheClipThatPlays_ToldToPlayOnce_EndsItsRound)
+{
+	put_transition_clips(*this);
+	const entt::entity card = node(reg, { 1 });
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("rise.anim.desc")));
+	step(1.3f);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("rise.anim.desc"), 1.0f, 0.0f, scn::timeline_player_wrap::once));
+	BOOST_TEST(step(0.1f).finished.empty());
+	BOOST_TEST(reg.get<gauge>(card).value == 4.0f, boost::test_tools::tolerance(1e-4f));
+	std::size_t ends = 0;
+	for (int i = 0; i < 10; ++i) ends += step(0.1f).finished.size();
+	BOOST_TEST(ends == 1u);
+	BOOST_TEST(reg.get<gauge>(card).value == 10.0f);
+}
+
 BOOST_AUTO_TEST_CASE(ATweenDuringATransition_WritesAfterTheClip_AndTheTransitionEnds)
 {
 	put_transition_clips(*this);
