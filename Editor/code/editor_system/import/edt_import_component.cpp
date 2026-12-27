@@ -108,6 +108,7 @@ void edt::import_component::build()
 	m_export_dialog->set_guid_paths([this]() -> paths_of_guid_fn {
 		return m_ports.guid_paths ? m_ports.guid_paths() : paths_of_guid_fn{};
 	});
+	m_export_dialog->set_impact_check(m_ports.reimport_impact);
 	agent_import_options import_options;
 #if SNK_HAS_ASSIMP
 	// An agent's model is parsed in a process of its own, with a memory limit and killed at its deadline (#647). There is
