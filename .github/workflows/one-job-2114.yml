@@ -42,6 +42,7 @@ jobs:
         working-directory: build/${{ env.PRESET }}
         run: |
           pids=()
-          for p in 1 2; do ./unit_tests.exe '--run_test=EdtProcessDecoderTests/OnWindows*,EdtProcessDecoderTests/ACopyOfTheDecoder*' --log_level=test_suite > "p$p.log" 2>&1 & pids+=($!); done
+          tests="$PWD/unit_tests.exe"
+          for p in 1 2; do mkdir -p "own$p"; ( cd "own$p" && exec "$tests" '--run_test=EdtProcessDecoderTests/OnWindows*,EdtProcessDecoderTests/ACopyOfTheDecoder*' --log_level=test_suite ) > "p$p.log" 2>&1 & pids+=($!); done
           bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
           cat p1.log p2.log; exit $bad
