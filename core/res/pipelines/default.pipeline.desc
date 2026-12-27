@@ -127,6 +127,12 @@
         {
             "__type" : "pass_desc",
             "__version" : 1,
+            "name" : "additive",
+            "__parent" : "engine://passes/additive.pass.desc"
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
             "name" : "debug_screen",
             "__parent" : "engine://passes/debug_screen.pass.desc",
             "when" : {

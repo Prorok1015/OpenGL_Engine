@@ -69,6 +69,8 @@ namespace scn::particles
 	};
 
 	enum class emitter_shape : std::uint8_t { point, sphere, cone, box };
+	// Laid over what is behind, or added to it (sparks).
+	enum class blend_mode : std::uint8_t { alpha, additive };
 
 	struct emitter_params
 	{

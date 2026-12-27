@@ -579,6 +579,27 @@ BOOST_AUTO_TEST_CASE(AParticle_IsARoundDotOfItsColour, * tt::disabled())
 	BOOST_TEST(pixel_at(glm::vec2{ k_bottom_left } + glm::vec2{ 0.36f, 0.36f })[0] < 128);
 }
 
+// #2040: an additive particle adds its colour to what is behind it.
+BOOST_AUTO_TEST_CASE(AnAdditiveParticle_AddsToWhatIsBehindIt, * tt::disabled())
+{
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -0.5f }, res::tag::make("materials/unlit.mat.desc"));
+	auto& reg = world->state();
+	const entt::entity node = reg.create();
+	reg.emplace<scn::world_transform>(node).world[3] = glm::vec4{ k_bottom_left, 1.f };
+	auto& emitter = reg.emplace<scn::particle_emitter>(node);
+	emitter.rate = 0.f;
+	emitter.burst = 1;
+	emitter.speed = { 0.f, 0.f };
+	emitter.lifetime = { 100.f, 100.f };
+	emitter.size = { 0.8f, 0.8f };
+	emitter.color_start = emitter.color_end = glm::vec4{ 0.2f, 0.f, 0.f, 1.f };
+	emitter.blend = scn::particles::blend_mode::additive;
+
+	draw();
+	// 0.75 of the quad and 0.2 of the particle in red, the others as they were.
+	check_point(glm::vec2{ k_bottom_left }, { 242, 191, 191 });
+}
+
 // #2039: the engine's unlit material keeps its colour under a light that leaves the lit one the ambient part alone.
 BOOST_AUTO_TEST_CASE(AnUnlitMaterial_KeepsItsColour_WhereTheLitOneIsDark, * tt::disabled())
 {

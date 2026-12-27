@@ -160,6 +160,9 @@ std::vector<frame_pass> todays_frame()
 	frame.push_back({ "compose", { true, false, depth_func::ALWAYS },
 		{ { true, factor::SRC_ALPHA, factor::ONE_MINUS_SRC_ALPHA, add } }, polygon::fill,
 		{ { "view.color", load_op::load } }, std::nullopt });
+	// #2040: what adds its light goes straight over the composed picture, depth tested without write.
+	frame.push_back({ "additive", { true, false, depth_func::LEQUAL }, { { true, factor::ONE, factor::ONE, add } }, polygon::camera,
+		{ { "view.color", load_op::load } }, frame_target{ "depth", load_op::load } });
 	return frame;
 }
 
@@ -721,7 +724,7 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 		names.push_back(pass.name);
 	}
 	const std::vector<std::string> expected{ "shadow_map", "prepass", "opaque_screen", "opaque_texture", "sky_screen", "sky_texture", "transparent",
-		"compose", "debug_screen", "debug_texture", "overlays" };
+		"compose", "additive", "debug_screen", "debug_texture", "overlays" };
 	BOOST_TEST(names == expected, boost::test_tools::per_element());
 
 	const auto texture_only = [&](std::string_view name) {

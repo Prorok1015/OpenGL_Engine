@@ -2,6 +2,7 @@
 #include <snk/desc/desc_hints.hpp>
 #include <snk/desc/desc_schema_desc.h>
 #include <snk/common/snk_api.h>
+#include <snk/model_codec/res_tag.h>
 #include <snk/scene/scn_particle_emitter.h>
 #include <boost/describe.hpp>
 #include <entt/fwd.hpp>
@@ -20,6 +21,7 @@ namespace scn
 namespace scn::particles
 {
 	BOOST_DESCRIBE_ENUM(emitter_shape, point, sphere, cone, box)
+	BOOST_DESCRIBE_ENUM(blend_mode, alpha, additive)
 }
 
 namespace desc
@@ -42,6 +44,8 @@ namespace desc
 		f("size").tooltip("At birth and at death"),
 		f("color_start").color(),
 		f("color_end").color(),
+		f("texture").filter("txm.desc").write_if_valid().tooltip("Tinted by the colour; empty: a round dot with a soft edge"),
+		f("blend").tooltip("additive: adds its light to what is behind, for sparks and fire"),
 		f("death_burst").tooltip("Particles born where one dies, a firework's burst; theirs leave nothing"),
 		f("death_speed").tooltip("From, to"),
 		f("death_lifetime").tooltip("Seconds, from and to"),
@@ -82,6 +86,8 @@ namespace scn
 		std::uint32_t seed = 0;
 		float prewarm = 0.f;
 		bool follow_node = false;
+		res::tag texture;
+		particles::blend_mode blend = particles::blend_mode::alpha;
 
 		bool operator==(const particle_emitter&) const = default;
 	};
@@ -131,10 +137,12 @@ namespace scn
 		std::uint32_t seed = 0;
 		float prewarm = 0.f;
 		bool follow_node = false;
+		res::tag texture;
+		particles::blend_mode blend = particles::blend_mode::alpha;
 
 		BOOST_DESCRIBE_CLASS(particle_emitter_desc, (), (playing, rate, burst, duration, loop, max_particles, shape, extent,
 			cone_angle, speed, lifetime, gravity, drag, size, color_start, color_end, death_burst, death_speed, death_lifetime,
-			death_size, death_color_start, death_color_end, seed, prewarm, follow_node), (), ())
+			death_size, death_color_start, death_color_end, seed, prewarm, follow_node, texture, blend), (), ())
 	};
 
 	SNK_API void assemble_particle_emitter(entt::registry& reg, entt::entity e, const particle_emitter_desc& desc, std::string_view name);

@@ -55,6 +55,8 @@ void scn::assemble_particle_emitter(entt::registry& reg, entt::entity e, const p
 	out.seed = desc.seed;
 	out.prewarm = desc.prewarm;
 	out.follow_node = desc.follow_node;
+	out.texture = desc.texture;
+	out.blend = desc.blend;
 	reg.emplace_or_replace<particle_emitter>(e, out);
 }
 

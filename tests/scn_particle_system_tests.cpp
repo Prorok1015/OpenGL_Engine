@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include <snk/scene/scn_particles.h>
 #include <snk/scene/scn_particle_system.h>
+#include <snk/scene/scn_particle_quads.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_time.h>
 
@@ -116,6 +117,27 @@ BOOST_AUTO_TEST_CASE(InEdit_OnlyAPreviewedEmitterPlays)
 	world.advance();
 
 	BOOST_TEST(world.alive(shown) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AQuadFacesTheCamera_AndItsBoxHoldsItsCorners)
+{
+	scn::particles::emitter_params params;
+	params.appearance.size_start = params.appearance.size_end = 2.f;
+	params.appearance.color_start = params.appearance.color_end = glm::vec4{ 1.f, 0.f, 0.f, 0.5f };
+	const scn::particles::particle one{ .position = { 1.f, 0.f, 0.f }, .lifetime = 1.f };
+	std::pmr::vector<rnd::stream_quad> quads;
+
+	scn::particles::build_quads(params, { &one, 1 }, glm::mat4{ 1.f }, { 0.f, 0.f, -1.f }, { 0.f, 1.f, 0.f }, quads);
+	const ds::aabb3 box = scn::particles::bounds_of(params, { &one, 1 }, glm::mat4{ 1.f });
+
+	BOOST_REQUIRE_EQUAL(quads.size(), 1u);
+	BOOST_TEST(quads[0][0].position.z == 1.f);
+	BOOST_TEST(quads[0][2].position.z == -1.f);
+	BOOST_TEST(quads[0][2].position.y == 1.f);
+	// Premultiplied, red in the lowest byte.
+	BOOST_TEST((quads[0][0].color & 0xffu) == 128u);
+	BOOST_TEST((quads[0][0].color >> 24u) == 128u);
+	for (const rnd::stream_vertex& corner : quads[0]) BOOST_TEST(ds::contains(box, corner.position));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

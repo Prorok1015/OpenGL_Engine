@@ -182,8 +182,15 @@ namespace
 			return wanted ? std::span<const rnd::draw_call_t>(packet.opaque_draws) : std::span<const rnd::draw_call_t>{};
 		}
 
+		// Where the object of the i-th draw of transparent_draws() lies.
+		std::uint32_t transparent_object(const rnd::render_packet_t& packet, std::size_t i) const
+		{
+			return m_queue == rnd::pass_filter_queue::additive ? packet.additive_object(i) : packet.transparent_object(i);
+		}
+
 		std::span<const rnd::draw_call_t> transparent_draws(const rnd::render_packet_t& packet) const
 		{
+			if (m_queue == rnd::pass_filter_queue::additive) return packet.additive_draws;
 			const bool wanted = m_queue == rnd::pass_filter_queue::transparent || m_queue == rnd::pass_filter_queue::all;
 			return wanted ? std::span<const rnd::draw_call_t>(packet.transparent_draws) : std::span<const rnd::draw_call_t>{};
 		}
@@ -265,7 +272,7 @@ namespace
 				return;
 			}
 			for (std::size_t i = 0; i < opaque.size(); ++i) draw(opaque[i], opaque_object(packet, i), true);
-			for (std::size_t i = 0; i < transparent.size(); ++i) draw(transparent[i], packet.transparent_object(i), false);
+			for (std::size_t i = 0; i < transparent.size(); ++i) draw(transparent[i], transparent_object(packet, i), false);
 		}
 
 		std::uint32_t order_of(const rnd::draw_call_t& draw) const
@@ -298,7 +305,7 @@ namespace
 				draws.push_back({ order_of(opaque[i]), opaque_object(packet, i), &opaque[i], true });
 			}
 			for (std::size_t i = 0; i < transparent.size(); ++i) {
-				draws.push_back({ order_of(transparent[i]), packet.transparent_object(i), &transparent[i], false });
+				draws.push_back({ order_of(transparent[i]), transparent_object(packet, i), &transparent[i], false });
 			}
 			std::ranges::sort(draws, [](const queued& a, const queued& b) {
 				return a.order != b.order ? a.order < b.order : a.object < b.object;
