@@ -17,6 +17,7 @@ void aud::sound_preview::play(mixer& voices, const clip_resource& clip, const pr
 	m_options = { .volume = volume_of(options.volume), .pitch = pitch_of(options.pitch), .loop = options.loop };
 	m_stream = std::make_shared<pcm_stream>(clip.file(), clip.info(), options.loop);
 	m_frames = clip.info().frames;
+	m_file = clip.get_tag();
 	m_state = preview_state::loading;
 	m_feeder.add(m_stream);
 }
@@ -55,6 +56,11 @@ void aud::sound_preview::start_loaded(mixer& voices)
 void aud::sound_preview::forget_ended(const mixer& voices)
 {
 	if (m_state == preview_state::playing && !voices.has_voice(m_voice)) end(preview_state::none);
+}
+
+std::optional<res::tag> aud::sound_preview::damaged_file() const
+{
+	return m_stream && m_stream->damaged() ? std::optional{ m_file } : std::nullopt;
 }
 
 aud::preview_status aud::sound_preview::status() const
