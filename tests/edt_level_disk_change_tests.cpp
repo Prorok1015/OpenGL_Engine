@@ -2,6 +2,7 @@
 #include <cstdint>
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
+#include <snk/scene/level/scn_node_index.h>
 #include <snk/editor/edt_action_registry.h>
 #include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_document_manager.h>
@@ -22,6 +23,7 @@
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
 #include "edt_world_controller.h"
+#include <snk/scene/scn_model.h>
 #include <boost/json.hpp>
 #include <cstddef>
 #include <filesystem>
@@ -99,11 +101,13 @@ struct level_disk_fixture : test_util::scene_env
 	{
 		boost::json::object world_json{ { "__type", "world_desc" }, { "__version", descs->current_version("world_desc") },
 			{ "name", world }, { "systems", boost::json::array{} }, { "__id", "cbf29ce484222325" },
-			{ "components", boost::json::object{} }, { "children", boost::json::array{} } };
+			{ "components", boost::json::object{} }, { "children", boost::json::parse(level_children).as_array() } };
 		boost::json::object level{ { "__type", "level_desc" }, { "__version", descs->current_version("level_desc") },
 			{ "name", "main" }, { "worlds", boost::json::array{ world_json } } };
 		return boost::json::serialize(level);
 	}
+
+	std::string level_children = "[]";
 
 	void write_file(const std::string& text) { std::ofstream(level_file_path, std::ios::binary | std::ios::trunc) << text; }
 
@@ -127,7 +131,11 @@ struct level_disk_fixture : test_util::scene_env
 
 	void open_level_at(std::string_view world, const fs::path& file, const res::tag& tag, const res::tag& copy)
 	{
-		const std::string text = level_text(world);
+		open_text(level_text(world), file, tag, copy);
+	}
+
+	void open_text(const std::string& text, const fs::path& file, const res::tag& tag, const res::tag& copy)
+	{
 		std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
 		const auto bytes = test_util::to_bytes(text);
 		rs->store(copy, bytes);
@@ -736,6 +744,37 @@ BOOST_AUTO_TEST_CASE(AnUntitledLevel_HasNoWatch)
 	BOOST_TEST(!level_ctrl.watched_file().is_valid());
 	BOOST_TEST(level_ctrl.disk_version().empty());
 	BOOST_TEST(!level_ctrl.disk_conflict().has_value());
+}
+
+// #2129: through the save a person makes. The angles of a node turned about two axes build the same orientation again.
+BOOST_FIXTURE_TEST_CASE(ANodeTurnedAboutTwoAxes_SavedAndOpened_IsWhereItWasLeft, level_disk_fixture)
+{
+	level_children = R"([{"__id":"00000000000000c1","name":"node","transform":{"position":[1,2,3]}}])";
+	open_level("first");
+	entt::registry* reg = shown_registry();
+	BOOST_REQUIRE(reg);
+	const glm::mat4 turned = glm::translate(glm::mat4(1.0f), glm::vec3(1, 2, 3))
+		* glm::yawPitchRoll(glm::radians(120.f), glm::radians(30.f), glm::radians(10.f));
+	int moved = 0;
+	for (const auto [entity, id, transform] : reg->view<scn::node_id_component, scn::local_transform>().each()) {
+		if (id.path.empty()) continue;
+		transform.local = turned;
+		++moved;
+	}
+	BOOST_REQUIRE_EQUAL(moved, 1);
+
+	BOOST_REQUIRE(level_ctrl.quick_save_level());
+	std::ifstream in(level_file_path, std::ios::binary);
+	const std::string saved{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	open_text(saved, level_file_path, level_tag, res::tag{ "memory://editor/loading/3/main.desc" });
+
+	const glm::mat4 opened = state.world_descs.at(0).get_root().children.at(0).get_local_transform();
+	for (int column = 0; column < 4; ++column) {
+		for (int row = 0; row < 4; ++row) BOOST_TEST(std::abs(opened[column][row] - turned[column][row]) < 1e-5f);
+	}
+	BOOST_REQUIRE(level_ctrl.quick_save_level());
+	std::ifstream again(level_file_path, std::ios::binary);
+	BOOST_TEST((std::string{ std::istreambuf_iterator<char>(again), std::istreambuf_iterator<char>() } == saved));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
