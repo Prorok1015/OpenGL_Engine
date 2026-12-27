@@ -163,6 +163,33 @@ BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_AUTO_TEST_SUITE(GsStringsReplayTests)
 
+// The worlds of a recording do not run while it waits to start, so a replay would not get what they were told then.
+BOOST_AUTO_TEST_CASE(AChangeThatComesWhileARecordingWaitsToStart_DoesNotReachItsWorlds)
+{
+	strings_fixture recorded;
+	recorded.add_world("level", "w");
+	recorded.frames(8);
+	int heard = 0;
+	ecs::connection subscription = recorded.contexts().game_layer()->subscriptions().subscribe<loc::strings_changed>({},
+		[&heard](ecs::bus_context&, const ecs::envelope<loc::strings_changed>&) { ++heard; });
+	std::string text;
+	auto recorder = std::make_shared<gs::input_recorder>(recorded.contexts(), recorded.drive_router(),
+		gs::input_recorder::options{ .set = "level", .header = {}, .check_every = 0,
+			.unfinished = [&recorded] { return recorded.rs->pending_loads(); }, .strings = &recorded.strings() },
+		[&text](std::string_view lines) {
+			text += lines;
+			return std::string{};
+		});
+	BOOST_REQUIRE(recorded.strings().set_language("ru"));
+	recorded.drive(recorder);
+	for (int i = 0; i < 12; ++i) recorded.frame(i > 3);
+	BOOST_TEST(recorder->frames() > 0u);
+	BOOST_TEST(heard == 0);
+	recorder->finish("done");
+	recorded.drive(nullptr);
+	subscription.disconnect();
+}
+
 // The recorder, the localization and the worlds as the update stage orders them.
 BOOST_AUTO_TEST_CASE(AReplayHandsTheChangeToTheWorldsInTheRecordedFrame_FastAndSlow)
 {

@@ -164,6 +164,8 @@ struct loc::localization::impl {
 
 	void show_nothing()
 	{
+		// A replay holds what is shown: a manifest broken meanwhile must not empty the strings outside the recorded frames.
+		if (held) return;
 		drop_tables();
 		if (language.empty() && languages.empty()) return;
 		languages.clear();

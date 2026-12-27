@@ -37,6 +37,7 @@ namespace
 		if (!localization.take_change(event)) return;
 		if (tape) tape->strings_changed(event.language);
 		contexts.for_each_set([&](scn::context_set& set) {
+			if (tape && tape->keeps_strings_from(set.name())) return;
 			set.for_each([&](scn::world_context& world) {
 				contexts.emit<loc::strings_changed>(set.name(), world.get_name(), event);
 			});

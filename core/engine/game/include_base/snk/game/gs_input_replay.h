@@ -52,6 +52,8 @@ namespace gs
 		virtual void end_frame() = 0;
 		// The strings changed (loc::strings_changed goes to the worlds in this frame).
 		virtual void strings_changed(std::string_view) {}
+		// The change of this frame is not for the worlds of `set`: the recorded run did not hear it either.
+		virtual bool keeps_strings_from(std::string_view) const { return false; }
 		// Ends it without touching the worlds or the router: they are gone already. A replay still lets go of the strings
 		// it holds.
 		virtual void abandon() noexcept = 0;
@@ -117,6 +119,7 @@ namespace gs
 		void begin_frame(tape_frame& frame) override;
 		void end_frame() override;
 		void strings_changed(std::string_view language) override;
+		bool keeps_strings_from(std::string_view set) const override;
 		void abandon() noexcept override { m_stage = stage::ended; }
 
 		// Something the file does not hold was done to the worlds: see recorded_mark.
@@ -222,6 +225,7 @@ namespace gs
 
 		void begin_frame(tape_frame& frame) override;
 		void end_frame() override;
+		bool keeps_strings_from(std::string_view set) const override;
 		void abandon() noexcept override
 		{
 			m_report.status = replay_status::stopped;
@@ -239,6 +243,7 @@ namespace gs
 
 		readiness ready(const scn::context_set& set) const;
 		void release_strings() noexcept;
+		bool waits_for_strings() const;
 		void hold(scn::context_set& set);
 		void finish(replay_status status, std::string message, bool pause = true);
 
@@ -250,6 +255,7 @@ namespace gs
 		replay_report m_report;
 		// The frame to play; null when the last one is behind.
 		const recorded_frame* m_next = nullptr;
+		bool m_initial_strings = false;
 		bool m_playing = false;
 		bool m_held = false;
 		std::optional<std::chrono::steady_clock::time_point> m_held_since;

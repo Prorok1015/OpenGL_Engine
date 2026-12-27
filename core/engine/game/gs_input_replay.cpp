@@ -378,7 +378,19 @@ void gs::input_recorder::end_frame()
 void gs::input_recorder::strings_changed(std::string_view language)
 {
 	// Before the first frame the replay waits for the language of the header.
-	if (m_stage == stage::running) m_strings = std::string(language);
+	if (m_stage != stage::running) return;
+	if (!m_in_frame) {
+		m_strings = std::string(language);
+		return;
+	}
+	// Before the worlds hear it: a handler of the change may be what brings the game down. An error shows at the end of the frame.
+	m_strings.reset();
+	static_cast<void>(m_writer.strings_changed(language));
+}
+
+bool gs::input_recorder::keeps_strings_from(std::string_view set) const
+{
+	return m_stage == stage::waiting && set == m_options.set;
 }
 
 void gs::input_recorder::close(std::string error)
@@ -440,6 +452,17 @@ void gs::input_replayer::release_strings() noexcept
 	if (loc::localization* strings = std::exchange(m_options.strings, nullptr)) strings->hold_strings(false);
 }
 
+// The frame the recording marks, and the first one: its worlds start with the strings loaded, as the recorded run did.
+bool gs::input_replayer::waits_for_strings() const
+{
+	return m_options.strings && (m_next->strings || m_report.frames == 0) && m_options.strings->strings_pending();
+}
+
+bool gs::input_replayer::keeps_strings_from(std::string_view set) const
+{
+	return m_initial_strings && set == m_options.set;
+}
+
 gs::input_replayer::readiness gs::input_replayer::ready(const scn::context_set& set) const
 {
 	using progress = scn::context_manager::level_switch_progress;
@@ -448,12 +471,11 @@ gs::input_replayer::readiness gs::input_replayer::ready(const scn::context_set& 
 		case progress::none:
 		case progress::failed: return readiness::never;
 		case progress::loading: return readiness::wait;
-		case progress::ready: return readiness::ready;
+		case progress::ready: break;
 		}
 	}
-	if (m_next->strings && m_options.strings && m_options.strings->strings_pending() && !m_options.strings->strings_ready()) {
-		return readiness::wait;
-	}
+	if (waits_for_strings() && !m_options.strings->strings_ready()) return readiness::wait;
+	if (m_next->level_switched) return readiness::ready;
 	return m_next->quiet && m_options.unfinished && m_options.unfinished() > 0 ? readiness::wait : readiness::ready;
 }
 
@@ -464,7 +486,7 @@ void gs::input_replayer::hold(scn::context_set& set)
 	if (now - *m_held_since > m_options.patience) {
 		finish(replay_status::stuck, std::format("frame {} waited {} s for {}, which the recorded run did not wait for", m_report.frames,
 			m_options.patience.count(), m_next->level_switched ? std::string{ "its level" }
-				: m_next->strings && m_options.strings && m_options.strings->strings_pending() ? std::string{ "its strings" }
+				: waits_for_strings() ? std::string{ "its strings" }
 				: std::format("{} load(s) or task(s)", m_options.unfinished())));
 		return;
 	}
@@ -491,7 +513,7 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	set_views(m_left_views, m_contexts, *set);
 	if (m_left && run_state_of(*set) != *m_left) m_options.set_run(*set, *m_left);
 	// So that a setting changed by the last frame is on its way; held, it is not shown.
-	if (m_next->strings && m_options.strings) m_options.strings->update();
+	if (m_options.strings && (m_next->strings || m_report.frames == 0)) m_options.strings->update();
 	switch (ready(*set)) {
 	case readiness::wait:
 		frame.window = m_next->window;
@@ -506,6 +528,10 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	}
 	m_held_since.reset();
 
+	if (!m_next->strings && waits_for_strings()) {
+		m_options.strings->show_held_strings();
+		m_initial_strings = true;
+	}
 	if (m_next->strings && m_options.strings) {
 		// Two languages set in a row may have shown the second alone: another one here is another run.
 		if (const std::string& coming = m_options.strings->coming_language(); coming != *m_next->strings) {
@@ -547,6 +573,7 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 void gs::input_replayer::end_frame()
 {
 	scn::context_set* set = m_contexts.find_set(m_options.set);
+	m_initial_strings = false;
 	if (std::exchange(m_held, false) && set) set->set_active(true);
 	if (!std::exchange(m_playing, false)) return;
 	if (!set) {
