@@ -68,6 +68,14 @@ rnd::driver::vertex_array_interface* rnd::geom_manager::require_geometry(const r
 		return cached->second.vertex_array.get();
 	}
 
+	if (const auto failure = failed.find(geom_tag); failure != failed.end()) {
+		failure->second.last_used = m_frame;
+		if (!may_load_now(geom_tag, failure->second)) {
+			return nullptr;
+		}
+		failed.erase(failure);
+	}
+
 	res::res_handle<rnd::geometry_desc> handle;
 	if (pending == loading.end()) {
 		// The tag comes from a component, which anything may have written (#697): the rule of what data may load holds here
@@ -89,6 +97,7 @@ rnd::driver::vertex_array_interface* rnd::geom_manager::require_geometry(const r
 		loading.erase(geom_tag);
 		auto geometry = build(*handle);
 		if (!geometry) {
+			remember_failure(geom_tag, "it gives no vertex array");
 			return nullptr;
 		}
 		geometry->last_used = m_frame;
@@ -99,11 +108,33 @@ rnd::driver::vertex_array_interface* rnd::geom_manager::require_geometry(const r
 
 	if (handle.has_error()) {
 		loading.erase(geom_tag);
-		unwatch(geom_tag);
-		egLOG("render/geometry", "Failed to load geometry desc with name {0}", geom_tag.view());
+		remember_failure(geom_tag, handle.error_text());
 	}
 
 	return nullptr;
+}
+
+bool rnd::geom_manager::may_load_now(const res::tag& geom_tag, failed_geometry& failure) const
+{
+	if (failure.changed) {
+		return true;
+	}
+	if (!failure.missing || failure.looked_at + k_missing_geometry_look_frames > m_frame) {
+		return false;
+	}
+	failure.looked_at = m_frame;
+	if (!m_res_sys.exists(geom_tag)) {
+		return false;
+	}
+	// An entity may still hold the block that failed, and a request would get it again.
+	m_res_sys.evict_cached(geom_tag);
+	return true;
+}
+
+void rnd::geom_manager::remember_failure(const res::tag& geom_tag, std::string_view why)
+{
+	failed.insert_or_assign(geom_tag, failed_geometry{ .last_used = m_frame, .looked_at = m_frame, .missing = !m_res_sys.exists(geom_tag) });
+	egLOG_WARN("render/geometry", "'{}' is not drawn: {}. It is read again when its file changes", geom_tag.view(), why);
 }
 
 std::uint64_t rnd::geom_manager::version_of(const res::tag& geom_tag)
@@ -143,6 +174,11 @@ void rnd::geom_manager::report_memory(ds::memory_rows& rows) const
 void rnd::geom_manager::on_changed(const res::tag& geom_tag)
 {
 	ASSERT_MSG(on_owner_thread(), "geom_manager::on_changed: main thread only");
+	if (const auto failure = failed.find(geom_tag); failure != failed.end()) {
+		// Read at its next draw: it may not be drawn any more.
+		failure->second.changed = true;
+		return;
+	}
 	if (!cache.contains(geom_tag) && !loading.contains(geom_tag)) {
 		return;
 	}
@@ -160,6 +196,14 @@ void rnd::geom_manager::begin_frame()
 			loading.erase(it->first);
 			unwatch(it->first);
 			it = cache.erase(it);
+		} else {
+			++it;
+		}
+	}
+	for (auto it = failed.begin(); it != failed.end();) {
+		if (it->second.last_used + k_unused_frames_kept < m_frame) {
+			unwatch(it->first);
+			it = failed.erase(it);
 		} else {
 			++it;
 		}
