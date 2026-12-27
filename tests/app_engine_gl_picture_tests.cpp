@@ -1552,6 +1552,63 @@ BOOST_AUTO_TEST_CASE(TextEffects_InAUiView_AreUnderEveryLetter_AndCutByTheContai
 	check_pixel(12, 40, none);
 }
 
+// #2042: the layers of a text keep their colours too, and the glow still falls off.
+BOOST_AUTO_TEST_CASE(TextEffects_InALinearView_KeepTheirColours, * tt::disabled())
+{
+	use_linear(*world);
+	letters_with_field = true;
+	scn::text_component text;
+	text.text = "A";
+	text.size = 1.f;
+	text.color = { 0.f, 0.75f, 0.f, 1.f };
+	const entt::entity label = add_text({ -0.5f, 0.5f, -2.f }, text);
+	auto& reg = world->state();
+	reg.emplace<scn::text_effects>(label, scn::text_effects{ .outline_width = 0.1f, .outline_color = { 0.75f, 0.f, 0.f, 1.f },
+		.shadow_offset = { 0.1f, 0.1f }, .shadow_color = { 0.f, 0.f, 0.75f, 1.f } });
+	constexpr int frames_to_load = 12;
+	BOOST_REQUIRE_EQUAL(run_frames(frames_to_load), frames_to_load);
+	draw();
+	BOOST_TEST_CONTEXT("letter") { check_point({ -0.25f, 0.05f }, { 0, 191, 0 }); }
+	BOOST_TEST_CONTEXT("outline") { check_point({ -0.51f, 0.05f }, { 191, 0, 0 }); }
+	BOOST_TEST_CONTEXT("shadow") { check_point({ 0.09f, 0.05f }, { 0, 0, 191 }); }
+
+	reg.replace<scn::text_effects>(label, scn::text_effects{ .glow_radius = 0.125f, .glow_color = { 0.f, 0.f, 0.75f, 1.f } });
+	draw();
+	const int near_letter = pixel_at({ -0.47f, 0.05f })[2];
+	const int further = pixel_at({ -0.53f, 0.05f })[2];
+	BOOST_TEST(near_letter > further);
+	BOOST_TEST(further > 0);
+	BOOST_TEST(near_letter <= 191);
+}
+
+// #2042: a tint multiplies light, a nine-slice reads the cells it read, and both kinds of alpha blend alike.
+BOOST_AUTO_TEST_CASE(ImagesOfALinearView_TintSliceAndBlend, * tt::disabled())
+{
+	use_linear(*world);
+	auto& reg = world->state();
+	const auto add_image = [&](glm::vec3 centre, scn::ui_image image) {
+		const entt::entity e = reg.create();
+		reg.emplace<scn::world_transform>(e, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, centre + glm::vec3{ -0.5f, 0.5f, 0.5f }) });
+		reg.emplace<scn::ui_image>(e, std::move(image));
+	};
+	add_image(k_top_left, { .texture = one_colour("gl_picture/linear_grey", { 191, 191, 191, 255 }), .color = { 0.5f, 1.f, 0.25f, 1.f } });
+	add_image(k_top_right, { .texture = atlas("gl_picture/linear_panel", 20), .border = glm::vec4{ 0.1f }, .uv_border = glm::vec4{ 0.25f } });
+	scn::material_desc green = material({}, "shaders/unlit.shader.desc");
+	green.set_uniform("albedo", json::array{ 0.f, 0.75f, 0.f, 1.f });
+	for (const glm::vec3& place : { k_bottom_left, k_bottom_right }) add_quad(place, green);
+	add_image(k_bottom_left, { .texture = one_colour("gl_picture/linear_straight", { 255, 0, 0, 128 }) });
+	add_image(k_bottom_right, { .texture = one_colour("gl_picture/linear_multiplied", { 128, 0, 0, 128 }), .premultiplied = true });
+
+	draw();
+	BOOST_TEST_CONTEXT("tint") { check_point(glm::vec2{ k_top_left }, { 94, 191, 45 }); }
+	BOOST_TEST_CONTEXT("nine-slice") {
+		check_at(k_top_right, { 0.05f, 0.95f }, cell_color(0, 3, 20));
+		check_at(k_top_right, { 0.3f, 0.7f }, cell_color(1, 2, 20));
+	}
+	BOOST_TEST_CONTEXT("straight alpha") { check_point(glm::vec2{ k_bottom_left }, { 188, 139, 0 }); }
+	BOOST_TEST_CONTEXT("premultiplied") { check_point(glm::vec2{ k_bottom_right }, { 188, 139, 0 }); }
+}
+
 // One draw with every layer, through the weighted transparency.
 BOOST_AUTO_TEST_CASE(TextEffects_OfABlendText_InA3dView, * tt::disabled())
 {

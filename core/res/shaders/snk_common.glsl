@@ -51,9 +51,6 @@ SNK_UBO(0, 1) uniform GlobalLights
 };
 #endif
 
-// Set 3: the object being drawn. The draw's element of the ring is picked by a dynamic offset. The block is
-// rnd::object_data (rnd_bindings.h): objParams holds the material parameters the object sets for itself, laid out as
-// the material's own block, a bit of paramMask for each. Read them with param_<name>() of snk_material_params.glsl.
 // A colour of the engine's data in the numbers the view computes in: decoded from sRGB in a linear view, else as it is.
 vec3 viewColor(vec3 color)
 {
@@ -64,12 +61,20 @@ vec3 viewColor(vec3 color)
     return mix(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, lessThanEqual(color, vec3(0.04045)));
 }
 
-// The same of a colour that is times its alpha.
+// The same of a colour that is times its alpha. More colour than its alpha allows is light added over the picture: divided by a
+// small alpha it would grow without end.
 vec4 viewColorPremultiplied(vec4 color)
 {
-    return linearView < 0.5 || color.a <= 0.0 ? color : vec4(viewColor(color.rgb / color.a) * color.a, color.a);
+    if (linearView < 0.5 || color.a <= 0.0) {
+        return color;
+    }
+    vec3 whole = min(color.rgb / color.a, max(color.rgb, vec3(1.0)));
+    return vec4(viewColor(whole) * color.a, color.a);
 }
 
+// Set 3: the object being drawn. The draw's element of the ring is picked by a dynamic offset. The block is
+// rnd::object_data (rnd_bindings.h): objParams holds the material parameters the object sets for itself, laid out as
+// the material's own block, a bit of paramMask for each. Read them with param_<name>() of snk_material_params.glsl.
 // objUvRect (offset.xy, scale.xy), objTint, objSlice and objSliceUv are rnd::per_draw_params of the draw.
 #if defined(SNK_VERTEX_SHADER) || defined(SNK_FRAGMENT_SHADER)
 SNK_UBO(3, 0) uniform ObjectData

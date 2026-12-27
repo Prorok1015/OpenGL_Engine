@@ -1,4 +1,5 @@
 #include <snk/render/rnd_material_groups.h>
+#include <snk/render/rnd_material_desc.h>
 #include <snk/render/shader/rnd_material_params.h>
 #include <snk/driver/rnd_texture_interface.h>
 #include <snk/common/eng_memory_report.h>
@@ -89,6 +90,16 @@ void rnd::material_groups::begin_frame()
 	}
 }
 
+namespace
+{
+	// compiled_material::source is the description the instance was made of.
+	std::string name_of(const rnd::compiled_material& material)
+	{
+		const auto* desc = static_cast<const rnd::material_desc*>(material.source.get());
+		return desc ? std::string{ desc->get_tag().view() } : std::string{};
+	}
+}
+
 std::size_t rnd::material_groups::content_hash::operator()(const content_key& key) const noexcept
 {
 	std::uint64_t h = 14695981039346656037ull;
@@ -175,9 +186,9 @@ rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_materi
 	for (std::uint32_t slot = 0; m_linear && slot < bindings::material_texture_count; ++slot) {
 		if ((material.declared_color_slots & (1u << slot)) != 0 && key.textures[slot] != 0
 			&& !driver::can_decode_srgb(m_drv.info(textures[slot]).data.format)
-			&& m_told_undecodable.insert({ material.source.get(), slot }).second) {
-			egLOG_WARN("render/material", "sampler {} of a shader is \"color\": true, but its texture is neither RGB8 nor RGBA8: a linear "
-				"pipeline reads it as it is", slot);
+			&& m_told_undecodable.insert({ name_of(material), slot }).second) {
+			egLOG_WARN("render/material", "'{}': the shader's sampler {} is \"color\": true, but its texture is neither RGB8 nor RGBA8: a linear "
+				"pipeline reads it as it is", name_of(material), slot);
 		}
 	}
 	driver::buffer_desc params_desc;
