@@ -148,6 +148,12 @@ namespace edt
 		// What the sound windows listen with (#1976); null: a sound opens as plain data. For the windows opened after; outlives them.
 		void set_sound_preview(sound_preview* preview) { m_sound_preview = preview; }
 		// The snap step of the timeline windows (#1989); unset: each window keeps its own.
+		// The widths of the timeline windows' columns (names, key panel), shared the same way.
+		void set_timeline_widths(std::function<std::pair<float, float>()> get, std::function<std::string(float, float)> set)
+		{
+			m_timeline_widths = std::move(get);
+			m_set_timeline_widths = std::move(set);
+		}
 		void set_timeline_snap(std::function<float()> get, std::function<std::string(float)> set)
 		{
 			m_timeline_snap = std::move(get);
@@ -190,6 +196,8 @@ namespace edt
 		void release_previews();
 		// Nothing of a timeline preview stays in the live worlds: Play starts, the game module changes.
 		void end_timeline_previews(std::string_view reason);
+		// The timeline window of the document holds typed text it has not written (#1993).
+		bool person_is_typing_in(document_id id) const;
 		// "Animate" of the Inspector's field menu (#1991): one item for every open timeline window, for the selected node.
 		void draw_animate_menu(std::string_view component, std::string_view pointer);
 		void rebuild_previews();
@@ -201,6 +209,8 @@ namespace edt
 		sound_preview* m_sound_preview = nullptr;
 		std::function<float()> m_timeline_snap;
 		std::function<std::string(float)> m_set_timeline_snap;
+		std::function<std::pair<float, float>()> m_timeline_widths;
+		std::function<std::string(float, float)> m_set_timeline_widths;
 
 		struct window
 		{
