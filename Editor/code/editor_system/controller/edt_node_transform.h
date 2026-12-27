@@ -8,20 +8,17 @@
 // noise: an edit must not fall under it, however large the position or small the scale.
 namespace edt
 {
-	// A position is a column of the matrix, not a result of taking it apart: a few units of the last place.
+	// A position is a column of the matrix, copied bit for bit: any difference is an edit, a millimetre far away too.
 	inline bool same_position(const glm::vec3& a, const glm::vec3& b)
 	{
-		for (int i = 0; i < 3; ++i) {
-			if (std::abs(a[i] - b[i]) > 5e-7f * (std::max)(std::abs(a[i]), std::abs(b[i]))) return false;
-		}
-		return true;
+		return a == b;
 	}
 
-	// Relative to the scale itself: an import's 0.001 is as exact as 1.
+	// Relative to the scale itself: an import's 0.001 is as exact as 1. A long turn by the gizmo drifts by some 1e-6.
 	inline bool same_scale(const glm::vec3& a, const glm::vec3& b)
 	{
 		for (int i = 0; i < 3; ++i) {
-			if (std::abs(a[i] - b[i]) > 2e-6f * (std::max)(std::abs(a[i]), std::abs(b[i]))) return false;
+			if (std::abs(a[i] - b[i]) > 1e-5f * (std::max)(std::abs(a[i]), std::abs(b[i]))) return false;
 		}
 		return true;
 	}
@@ -38,6 +35,9 @@ namespace edt
 	// so a node nobody moved is saved as it was read.
 	inline void take_placement(scn::prefab_desc::prefab_node& node, const glm::mat4& local)
 	{
+		for (int column = 0; column < 4; ++column) {
+			if (glm::any(glm::isinf(local[column])) || glm::any(glm::isnan(local[column]))) return;
+		}
 		const glm::vec3 position{ local[3] };
 		if (!same_position(node.position, position)) node.position = position;
 
@@ -51,7 +51,9 @@ namespace edt
 		const glm::quat own = glm::quat_cast(glm::yawPitchRoll(glm::radians(node.rotation.y), glm::radians(node.rotation.x),
 			glm::radians(node.rotation.z)));
 		const bool own_pair = same_scale(was.get_scale(), node.scale) && same_orientation(was.get_rotation(), own);
-		if (turned || !own_pair) node.rotation = now.get_angles_degrees();
-		if (resized || !own_pair) node.scale = now.get_scale();
+		// A flat matrix has no rotation to read, and no sign for its scale.
+		const bool flat = glm::any(glm::equal(now.get_scale(), glm::vec3{ 0.f }));
+		if (!flat && (turned || !own_pair)) node.rotation = now.get_angles_degrees();
+		if (resized || (!flat && !own_pair)) node.scale = now.get_scale();
 	}
 }

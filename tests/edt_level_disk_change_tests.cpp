@@ -777,4 +777,30 @@ BOOST_FIXTURE_TEST_CASE(ANodeTurnedAboutTwoAxes_SavedAndOpened_IsWhereItWasLeft,
 	BOOST_TEST((std::string{ std::istreambuf_iterator<char>(again), std::istreambuf_iterator<char>() } == saved));
 }
 
+BOOST_FIXTURE_TEST_CASE(AFarAndTinyNode_NobodyMoved_IsSavedByteForByte_AndAMillimetreIsSaved, level_disk_fixture)
+{
+	level_children = R"([{"__id":"00000000000000c1","name":"node",
+		"transform":{"position":[10000,0,0],"rotation":[30,120,10],"scale":[0.001,0.001,0.001]}}])";
+	open_level("first");
+	const auto save = [&] {
+		BOOST_REQUIRE(level_ctrl.quick_save_level());
+		std::ifstream in(level_file_path, std::ios::binary);
+		return std::string{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	};
+	const auto node = [&]() -> const scn::prefab_desc::prefab_node& { return state.world_descs.at(0).get_root().children.at(0); };
+	const std::string first = save();
+	open_text(first, level_file_path, level_tag, res::tag{ "memory://editor/loading/4/main.desc" });
+	BOOST_TEST((save() == first));
+	BOOST_TEST((node().position == glm::vec3{ 10000, 0, 0 }));
+	BOOST_TEST((node().scale == glm::vec3{ 0.001f }));
+
+	entt::registry* reg = shown_registry();
+	BOOST_REQUIRE(reg);
+	for (const auto [entity, id, transform] : reg->view<scn::node_id_component, scn::local_transform>().each()) {
+		if (!id.path.empty()) transform.local[3].x = 10000.001f;
+	}
+	save();
+	BOOST_TEST(node().position.x == 10000.001f);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -12,6 +12,7 @@
 #include <snk/editor/edt_editor_services.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <limits>
 #include <set>
 
 // Persistent node ids (__id) on prefab nodes and the node_id -> entity index of a spawned world.
@@ -398,6 +399,47 @@ BOOST_FIXTURE_TEST_CASE(Editor_APoleAndANegativeScale_KeepTheOrientation, node_i
 	BOOST_TEST(same_matrix(nodes[1].get_local_transform(), turned));
 }
 
+BOOST_FIXTURE_TEST_CASE(Editor_AMillimetreFarAway_IsTaken_AndANonFiniteMatrixIsNot, node_id_fixture)
+{
+	scn::prefab_desc level;
+	level.deserialize(*descs, parse_migrated(R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000c1","name":"far","transform":{"position":[10000,0,0],"rotation":[0,70,0]}}]})"));
+	auto& node = level.get_root().children[0];
+
+	glm::mat4 local = node.get_local_transform();
+	local[3].x = 10000.001f;
+	edt::scene_editor::write_live_transform(node, local);
+	BOOST_TEST(node.position.x == 10000.001f);
+
+	const glm::vec3 position = node.position;
+	for (const float broken : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+		glm::mat4 bad = node.get_local_transform();
+		bad[1].y = broken;
+		bad[3].x = 1.f;
+		edt::scene_editor::write_live_transform(node, bad);
+		BOOST_TEST((node.position == position));
+		BOOST_TEST((node.rotation == glm::vec3{ 0, 70, 0 }));
+		BOOST_TEST((node.scale == glm::vec3{ 1 }));
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(Editor_AFlatNode_KeepsItsRotationAndItsMirror, node_id_fixture)
+{
+	scn::prefab_desc level;
+	level.deserialize(*descs, parse_migrated(R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000c1","name":"flat","transform":{"rotation":[10,20,30],"scale":[-1,1,0]}}]})"));
+	auto& node = level.get_root().children[0];
+
+	edt::scene_editor::write_live_transform(node, node.get_local_transform());
+	BOOST_TEST((node.rotation == glm::vec3{ 10, 20, 30 }));
+	BOOST_TEST((node.scale == glm::vec3{ -1, 1, 0 }));
+
+	edt::scene_editor::write_live_transform(node, glm::translate(glm::mat4(1.0f), glm::vec3(5, 0, 0)) * node.get_local_transform());
+	BOOST_TEST((node.position == glm::vec3{ 5, 0, 0 }));
+	BOOST_TEST((node.rotation == glm::vec3{ 10, 20, 30 }));
+	BOOST_TEST((node.scale == glm::vec3{ -1, 1, 0 }));
+}
+
 BOOST_FIXTURE_TEST_CASE(Editor_SyncWritesTheTransformOfAnInstanceTheUserPlaced, node_id_fixture)
 {
 	put("base.prefab.desc", R"({"__type":"prefab_desc","__version":3,"transform":{"position":[1,2,3]}})");
@@ -482,6 +524,32 @@ struct instance_fixture : node_id_fixture
 	edt::scene_document state;
 	std::unique_ptr<edt::scene_editor> editor;
 };
+
+BOOST_FIXTURE_TEST_CASE(Editor_AnOverrideOfAMillimetreFarAway_IsWritten_AndAFlatOneKeepsItsRotation, instance_fixture)
+{
+	prefab_node base;
+	base.position = { 10000.f, 0.f, 0.f };
+	prefab_node& owner = nodes()[2];
+	const std::vector<uint64_t> arm{ 0xa1ull };
+
+	edt::override_edit::write_transform(owner, arm, base, { 10000.001f, 0, 0 }, glm::vec3{ 0 }, glm::vec3{ 1 });
+	BOOST_REQUIRE_EQUAL(owner.overrides.size(), 1u);
+	BOOST_TEST(owner.overrides[0].value.as_object().contains("position"));
+
+	edt::override_edit::write_transform(owner, arm, base, base.position, { 0, 45, 0 }, glm::vec3{ 1 });
+	edt::override_edit::write_transform(owner, arm, base, base.position, glm::vec3{ 0 }, { 1, 1, 0 });
+	BOOST_REQUIRE_EQUAL(owner.overrides.size(), 1u);
+	BOOST_TEST_REQUIRE(owner.overrides[0].value.as_object().contains("rotation"));
+	BOOST_TEST(owner.overrides[0].value.at("rotation").at(1).to_number<double>() == 45.0);
+}
+
+BOOST_FIXTURE_TEST_CASE(Editor_ACommittedRotationAboutTwoAxes_IsTheSameOrientation, instance_fixture)
+{
+	const std::vector<uint64_t> second{ 0xb2ull };
+	editor->on_transform_committed(second, glm::vec3{ 0 }, glm::vec3{ 30, 120, 10 }, glm::vec3{ 1 });
+	BOOST_TEST(same_matrix(nodes()[1].get_local_transform(),
+		glm::yawPitchRoll(glm::radians(120.f), glm::radians(30.f), glm::radians(10.f))));
+}
 
 BOOST_FIXTURE_TEST_CASE(Editor_SameNamedNodesAreEditedIndependently, instance_fixture)
 {

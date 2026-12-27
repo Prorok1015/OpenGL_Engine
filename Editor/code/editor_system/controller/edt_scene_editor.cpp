@@ -197,6 +197,9 @@ void edt::scene_editor::on_transform_committed(
 	std::span<const uint64_t> path, glm::vec3 pos, glm::vec3 rot, glm::vec3 scale)
 {
 	if (edits_locked()) return;
+	for (const glm::vec3& part : { pos, rot, scale }) {
+		if (glm::any(glm::isinf(part)) || glm::any(glm::isnan(part))) return;
+	}
 	auto* world = m_state.active_world_desc();
 	if (!world) return;
 	auto address = resolve_node_path(world->get_root().children, path);

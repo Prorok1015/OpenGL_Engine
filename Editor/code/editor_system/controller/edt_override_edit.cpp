@@ -680,7 +680,15 @@ void edt::override_edit::write_transform(
 	const std::string component{ scn::transform_pseudo_component };
 	json::object changed;
 	if (!edt::same_position(position, base.position)) changed["position"] = json::value_from(position);
-	if (!same_rotation(rotation, base.rotation)) changed["rotation"] = json::value_from(rotation);
+	if (glm::any(glm::equal(scale, glm::vec3{ 0.f }))) {
+		// The rotation given for a flat node was read from a matrix that holds none: what the records say stays.
+		for (const scn::override_record& record : owner.overrides) {
+			if (!same_target(record, target, component) || !record.value.is_object()) continue;
+			if (const json::value* kept = record.value.as_object().if_contains("rotation")) changed["rotation"] = *kept;
+		}
+	} else if (!same_rotation(rotation, base.rotation)) {
+		changed["rotation"] = json::value_from(rotation);
+	}
 	if (!edt::same_scale(scale, base.scale)) changed["scale"] = json::value_from(scale);
 
 	erase_records(owner, target, component);
