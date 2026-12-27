@@ -1,7 +1,6 @@
-name: Object parameters (temporary)
+name: Failed geometry (temporary)
 
-# Branch wip/1475-tests only, never merged: #1676 on one machine in Release (the object block of 208 and 256 bytes, the
-# skeleton before and after, every test), and its GL pictures in Debug.
+# Branch wip/1475-tests only, never merged: the four tests of #1778 without the fix and with it, on one machine.
 on:
   push:
     branches: [wip/1475-tests]
@@ -11,8 +10,9 @@ permissions:
   contents: read
 
 env:
-  HEAD_SHA: bb1041e4e6ebf87b9f205bc4c3351cf43ef89ead
-  BEFORE_SHA: e059a7d5042a96ef387f62ea2c07fdfc834b3ee7
+  HEAD_SHA: c039ab978eeb8259321243b854077c7af75032a8
+  BEFORE_SHA: 35e2f81587c3d65e9c7785c84996421127d4f5a0
+  GEOM: core/engine/render/render_system/geom/rnd_geom_manager
   FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
   OUT: ${{ github.workspace }}/out
 
@@ -20,13 +20,12 @@ jobs:
   build:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Release benchmarks and tests, preset: ci-linux-gcc-release, kind: bench }
-          - { name: Debug GL pictures, preset: ci-linux-clang-debug, kind: gl }
+          - { name: Tests before and after, preset: ci-linux-gcc-debug, kind: tests }
     env:
       BUILD: ${{ github.workspace }}/build/${{ matrix.preset }}
     steps:
@@ -39,7 +38,7 @@ jobs:
       - name: Install Linux packages
         uses: ./.github/actions/apt-install
         with:
-          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev jq xvfb libgl1-mesa-dri libglx-mesa0
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev jq
 
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
@@ -49,78 +48,55 @@ jobs:
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
-      - name: Build
+      - name: Build with the fix
         run: |
           mkdir -p "$OUT"
           cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
           cmake --build "$BUILD" --target unit_tests --parallel -- -k 0
 
-      - name: Every test in Release
-        if: matrix.kind == 'bench'
+      - name: Everything passes with it
         working-directory: ${{ env.BUILD }}
         run: |
-          status=0
-          timeout 3000 ./unit_tests --log_level=test_suite > "$OUT/release_tests.log" 2>&1 || status=$?
-          grep -a 'error: in\|fatal error\|Test setup error' "$OUT/release_tests.log" | cut -c1-300 | head -60 || true
-          tail -3 "$OUT/release_tests.log"
-          exit $status
+          failed=0
+          for suite in $(./unit_tests --list_content 2>&1 | grep -oE "^Rnd[A-Za-z0-9_]*" | sort -u); do
+            if timeout 900 ./unit_tests --run_test="$suite" --log_level=test_suite > "$OUT/after_$suite.log" 2>&1; then
+              echo "ok   $suite"
+            else
+              failed=1
+              echo "FAIL $suite"
+              grep -a 'error: in\|fatal error\|Test setup error' "$OUT/after_$suite.log" | cut -c1-300 | head -40 || true
+            fi
+          done
+          test -f "$OUT/after_RndGeomManagerReload.log"
+          exit $failed
 
-      - name: The object block, 208 against 256 bytes
-        if: matrix.kind == 'bench' && !cancelled()
+      - name: Build without the fix
+        if: "!cancelled()"
+        run: |
+          git cat-file -e "$BEFORE_SHA" || git fetch --no-tags origin "$BEFORE_SHA"
+          git show "$BEFORE_SHA:$GEOM.h" > "$GEOM.h"
+          git show "$BEFORE_SHA:$GEOM.cpp" > "$GEOM.cpp"
+          git diff --stat
+          cmake --build "$BUILD" --target unit_tests --parallel
+
+      - name: Each new test fails without the fix
+        if: "!cancelled()"
         working-directory: ${{ env.BUILD }}
         run: |
-          grep -m1 'model name' /proc/cpuinfo
-          for round in 1 2 3 4 5; do
-            SNK_BENCH_JSON="$OUT/override_after.$round.json" SNK_BENCH_BLOCK_JSON="$OUT/block.$round.json" \
-              ./unit_tests --run_test=MaterialOverrideBench > "$OUT/override_after.$round.log" 2>&1
+          passed=0
+          for test in AGeometryThatDoesNotLoad_IsReadAndSaidOnce_AndDrawnOnceItIsMended AGeometryWhoseBinaryFileIsMissing_IsDrawnOnceThatFileIsThere \
+              AMissingGeometryThatAppearsWithoutASignal_IsDrawnSoon AGeometryThatDidNotLoadAndIsNotDrawnAnyMore_IsLetGo; do
+            status=0
+            timeout 300 ./unit_tests --run_test="RndGeomManagerReload/$test" --log_level=test_suite > "$OUT/before_$test.log" 2>&1 || status=$?
+            echo "$test: $status"
+            grep -a 'error: in\|Test setup error' "$OUT/before_$test.log" | cut -c1-300 | head -8 || true
+            if [ "$status" -eq 0 ]; then passed=1; echo "::warning::$test passes without the fix"; fi
           done
-          jq -s 'def median: sort | .[length / 2 | floor]; [.[].variants[]] | group_by(.name) | map({ name: .[0].name, element: .[0].element_bytes,
-            stride: .[0].stride_bytes, p50_us: ((map(.upload_ms.p50) | median) * 1000) })' "$OUT"/block.[1-5].json
-
-      - name: Build main in its own folder
-        if: matrix.kind == 'bench' && !cancelled()
-        run: |
-          git fetch --no-tags --depth=1 origin "$BEFORE_SHA"
-          git worktree add "$RUNNER_TEMP/before" "$BEFORE_SHA"
-          cd "$RUNNER_TEMP/before"
-          git submodule update --init --recursive
-          cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
-          cmake --build build/${{ matrix.preset }} --target unit_tests --parallel
-
-      - name: The frame and the skeleton, main and #1676 in turns
-        if: matrix.kind == 'bench' && !cancelled()
-        run: |
-          before="$RUNNER_TEMP/before/build/${{ matrix.preset }}"
-          for round in 1 2 3 4 5 6 7; do
-            for which in before after; do
-              if [ "$which" = before ]; then dir="$before"; else dir="$BUILD"; fi
-              (cd "$dir" && SNK_BENCH_JSON="$OUT/skeleton_$which.$round.json" ./unit_tests --run_test=AnimSkeletonBench > "$OUT/skeleton_$which.$round.log" 2>&1
-                SNK_BENCH_JSON="$OUT/frame_$which.$round.json" SNK_BENCH_BLOCK_JSON="$OUT/unused.json" ./unit_tests --run_test=MaterialOverrideBench > "$OUT/frame_$which.$round.log" 2>&1)
-            done
-          done
-          for which in before after; do
-            jq -s --arg which "$which" 'def median: sort | .[length / 2 | floor];
-              { engine: $which, frame: (map(.frame_ms.p50) | median), blend: (map(.blend_frame_ms.p50) | median),
-                first: (map(.first_frame_ms.p50) | median) }' "$OUT/skeleton_$which".[1-7].json
-            jq -s --arg which "$which" 'def median: sort | .[length / 2 | floor];
-              { engine: $which, extract: (map(.extract_ms.p50) | median), upload: (map(.upload_ms.p50 // 0) | median) }' "$OUT/frame_$which".[1-7].json
-          done
-
-      - name: GL pictures
-        if: matrix.kind == 'gl'
-        working-directory: ${{ env.BUILD }}
-        run: |
-          status=0
-          LIBGL_ALWAYS_SOFTWARE=1 timeout 900 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
-            ./unit_tests --log_level=test_suite --run_test=AppEngineGlPictureTests > "$OUT/gl.log" 2>&1 || status=$?
-          grep -a 'error: in\|fatal error\|AParameterOfAProjectsShader' "$OUT/gl.log" | cut -c1-300 | head -40 || true
-          tail -3 "$OUT/gl.log"
-          exit $status
+          exit $passed
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: object-params-${{ matrix.kind }}
+          name: failed-geometry
           path: |
             ${{ env.OUT }}/*.log
-            ${{ env.OUT }}/*.json
