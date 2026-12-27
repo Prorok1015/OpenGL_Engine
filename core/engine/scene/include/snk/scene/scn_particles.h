@@ -1,0 +1,140 @@
+#pragma once
+#include <snk/desc/desc_hints.hpp>
+#include <snk/desc/desc_schema_desc.h>
+#include <snk/common/snk_api.h>
+#include <snk/scene/scn_particle_emitter.h>
+#include <boost/describe.hpp>
+#include <entt/fwd.hpp>
+#include <glm/glm.hpp>
+#include <cstdint>
+#include <string_view>
+
+// A particle emitter on a node (#2040). Its particles are simulated by the engine for every world, without a system in the
+// world's list; what is alive is not saved.
+
+namespace scn
+{
+	class particle_emitter_desc;
+}
+
+namespace scn::particles
+{
+	BOOST_DESCRIBE_ENUM(emitter_shape, point, sphere, cone, box)
+}
+
+namespace desc
+{
+	template<>
+	inline constexpr auto field_attrs<scn::particle_emitter_desc> = attrs(
+		f("playing").tooltip("Off: no new particles, the living ones fly on"),
+		f("rate").range(0, 10000, 1).tooltip("Particles born per second"),
+		f("burst").tooltip("Born at once at the start of every run of duration"),
+		f("duration").range(0, 600, 0.1).tooltip("Seconds of one run"),
+		f("loop").tooltip("Off: one run"),
+		f("max_particles").tooltip("Alive at once, at most 10000; a world holds 20000 in all"),
+		f("shape").tooltip("Where particles are born and where they fly"),
+		f("extent").tooltip("The radius of a sphere in x, the half sizes of a box"),
+		f("cone_angle").range(0, 89, 1).tooltip("Degrees from the node's up"),
+		f("speed").tooltip("From, to: each particle takes its own"),
+		f("lifetime").tooltip("Seconds, from and to"),
+		f("gravity").tooltip("An acceleration in the world"),
+		f("drag").range(0, 100, 0.1).tooltip("How fast particles slow down"),
+		f("size").tooltip("At birth and at death"),
+		f("color_start").color(),
+		f("color_end").color(),
+		f("death_burst").tooltip("Particles born where one dies, a firework's burst; theirs leave nothing"),
+		f("death_speed").tooltip("From, to"),
+		f("death_lifetime").tooltip("Seconds, from and to"),
+		f("death_size").tooltip("At birth and at death"),
+		f("death_color_start").color(),
+		f("death_color_end").color(),
+		f("seed").tooltip("Emitters with the same numbers and the same seed look the same"),
+		f("prewarm").range(0, 30, 0.5).tooltip("Seconds simulated before the first frame"),
+		f("follow_node").tooltip("The particles move with the node; off: they stay where they flew"));
+}
+
+namespace scn
+{
+	struct particle_emitter
+	{
+		bool playing = true;
+		float rate = 10.f;
+		std::uint32_t burst = 0;
+		float duration = 1.f;
+		bool loop = true;
+		std::uint32_t max_particles = 500;
+		particles::emitter_shape shape = particles::emitter_shape::point;
+		glm::vec3 extent{ 0.5f };
+		float cone_angle = 25.f;
+		glm::vec2 speed{ 1.f };
+		glm::vec2 lifetime{ 1.f };
+		glm::vec3 gravity{ 0.f };
+		float drag = 0.f;
+		glm::vec2 size{ 0.1f };
+		glm::vec4 color_start{ 1.f };
+		glm::vec4 color_end{ 1.f, 1.f, 1.f, 0.f };
+		std::uint32_t death_burst = 0;
+		glm::vec2 death_speed{ 1.f };
+		glm::vec2 death_lifetime{ 1.f };
+		glm::vec2 death_size{ 0.1f };
+		glm::vec4 death_color_start{ 1.f };
+		glm::vec4 death_color_end{ 1.f, 1.f, 1.f, 0.f };
+		std::uint32_t seed = 0;
+		float prewarm = 0.f;
+		bool follow_node = false;
+
+		bool operator==(const particle_emitter&) const = default;
+	};
+
+	// What is alive of an emitter, made by the engine.
+	struct particle_runtime
+	{
+		particles::emitter emitter;
+	};
+
+	class SNK_API particle_emitter_desc : public desc::schema_desc<particle_emitter_desc, desc::schema_kind::component>
+	{
+	public:
+		static constexpr std::string_view __type = "particle_emitter_desc";
+		using base_type = desc::desc_base;
+		particle_emitter_desc() = default;
+		~particle_emitter_desc() = default;
+		particle_emitter_desc(const particle_emitter_desc&) = default;
+		particle_emitter_desc(particle_emitter_desc&&) = default;
+		particle_emitter_desc& operator=(const particle_emitter_desc&) = default;
+		particle_emitter_desc& operator=(particle_emitter_desc&&) = default;
+
+		bool playing = true;
+		float rate = 10.f;
+		std::uint32_t burst = 0;
+		float duration = 1.f;
+		bool loop = true;
+		std::uint32_t max_particles = 500;
+		particles::emitter_shape shape = particles::emitter_shape::point;
+		glm::vec3 extent{ 0.5f };
+		float cone_angle = 25.f;
+		glm::vec2 speed{ 1.f };
+		glm::vec2 lifetime{ 1.f };
+		glm::vec3 gravity{ 0.f };
+		float drag = 0.f;
+		glm::vec2 size{ 0.1f };
+		glm::vec4 color_start{ 1.f };
+		glm::vec4 color_end{ 1.f, 1.f, 1.f, 0.f };
+		std::uint32_t death_burst = 0;
+		glm::vec2 death_speed{ 1.f };
+		glm::vec2 death_lifetime{ 1.f };
+		glm::vec2 death_size{ 0.1f };
+		glm::vec4 death_color_start{ 1.f };
+		glm::vec4 death_color_end{ 1.f, 1.f, 1.f, 0.f };
+		std::uint32_t seed = 0;
+		float prewarm = 0.f;
+		bool follow_node = false;
+
+		BOOST_DESCRIBE_CLASS(particle_emitter_desc, (), (playing, rate, burst, duration, loop, max_particles, shape, extent,
+			cone_angle, speed, lifetime, gravity, drag, size, color_start, color_end, death_burst, death_speed, death_lifetime,
+			death_size, death_color_start, death_color_end, seed, prewarm, follow_node), (), ())
+	};
+
+	SNK_API void assemble_particle_emitter(entt::registry& reg, entt::entity e, const particle_emitter_desc& desc, std::string_view name);
+	SNK_API particles::emitter_params params_of(const particle_emitter& from);
+}

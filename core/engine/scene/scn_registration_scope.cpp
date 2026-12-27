@@ -1,4 +1,5 @@
 #include <snk/scene/scn_registration_scope.h>
+#include <snk/scene/scn_particles.h>
 #include "level/scn_prefab_spawning.h"
 #include <algorithm>
 #include <string_view>
@@ -189,6 +190,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<text_key_desc>(text_key_desc::__type, true);
 	scope.desc<text_effects_desc>(text_effects_desc::__type, true);
 	scope.desc<aud::audio_source_desc>(aud::audio_source_desc::__type, true);
+	scope.desc<particle_emitter_desc>(particle_emitter_desc::__type, true);
 	scope.desc<skybox_desc>(skybox_desc::__type, true);
 	scope.desc<mesh_node_desc>(mesh_node_desc::__type);
 	scope.desc<object_desc>(object_desc::__type);
@@ -285,6 +287,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<text_key_desc>(scope, text_key_desc::__type, assemble_text_key);
 	simple_spawner<text_effects_desc>(scope, text_effects_desc::__type, assemble_text_effects);
 	simple_spawner<aud::audio_source_desc>(scope, aud::audio_source_desc::__type, aud::assemble_audio_source);
+	simple_spawner<particle_emitter_desc>(scope, particle_emitter_desc::__type, assemble_particle_emitter);
 	simple_spawner<skybox_desc>(scope, skybox_desc::__type, assemble_skybox);
 	simple_spawner<mesh_node_desc>(scope, mesh_node_desc::__type, assemble_mesh_node);
 	simple_spawner<object_desc>(scope, object_desc::__type, assemble_object);
