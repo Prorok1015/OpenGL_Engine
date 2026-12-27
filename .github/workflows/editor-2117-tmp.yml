@@ -1,9 +1,9 @@
 name: Editor for the #2117 live check (temporary)
 
-# Branch wip/2117-editor only, never merged: a Release editor of the head of #2117 to drive under Xvfb.
+# Branch wip/2126-editor only, never merged: a Release editor of the head of #2117 to drive under Xvfb.
 on:
   push:
-    branches: [wip/2117-editor]
+    branches: [wip/2126-editor]
 
 permissions:
   contents: read
