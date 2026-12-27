@@ -2961,10 +2961,12 @@ BOOST_AUTO_TEST_CASE(Rollback_OfRandomEditsWithSaves_NeverChangesWhatTheOtherAut
 			std::array<std::optional<std::string>, 3> before_agent;
 			std::array<bool, 3> agent_wrote_last{};
 			bool person_wrote_over_agent = false;
+			std::string steps;
 			for (int step = 0; step < 24; ++step) {
 				if (below(5) == 0) {
 					const edt::save_result saved = document.save();
 					BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+					steps += "save; ";
 					continue;
 				}
 				const bool by_agent = below(2) == 0;
@@ -2974,35 +2976,39 @@ BOOST_AUTO_TEST_CASE(Rollback_OfRandomEditsWithSaves_NeverChangesWhatTheOtherAut
 				const std::string was = read(document)[field];
 				const std::string wanted = field == 0 ? std::to_string(value.to_number<double>()) : std::string{ value.as_string() };
 				if (was == wanted) continue;
+				steps += std::string{ by_agent ? "agent " : "person " } + fields[field] + " = " + wanted + "; ";
 				BOOST_REQUIRE(set_field(document, by_agent ? agent : cmd::origin::ui(), fields[field], value));
 				if (by_agent && !before_agent[field]) before_agent[field] = was;
 				if (!by_agent && before_agent[field]) person_wrote_over_agent = true;
 				agent_wrote_last[field] = by_agent;
 			}
 
-			const std::array<std::string, 3> last = read(document);
-			const edt::rollback_result result = document.rollback_group(group);
-			const std::array<std::string, 3> after = read(document);
-			if (!person_wrote_over_agent) {
-				BOOST_TEST(!result.conflict_key.has_value());
-			}
-			for (std::size_t field = 0; field < fields.size(); ++field) {
-				if (!agent_wrote_last[field]) {
-					BOOST_TEST(after[field] == last[field]);
-				} else if (!result.conflict_key) {
-					BOOST_TEST(after[field] == *before_agent[field]);
+			BOOST_TEST_CONTEXT("steps: " << steps)
+			{
+				const std::array<std::string, 3> last = read(document);
+				const edt::rollback_result result = document.rollback_group(group);
+				const std::array<std::string, 3> after = read(document);
+				if (!person_wrote_over_agent) {
+					BOOST_TEST(!result.conflict_key.has_value());
 				}
-			}
+				for (std::size_t field = 0; field < fields.size(); ++field) {
+					if (!agent_wrote_last[field]) {
+						BOOST_TEST(after[field] == last[field]);
+					} else if (!result.conflict_key) {
+						BOOST_TEST(after[field] == *before_agent[field]);
+					}
+				}
 
-			while (document.history().can_undo()) {
-				BOOST_REQUIRE(document.undo());
-				const std::string undone = json::serialize(document.own());
-				BOOST_REQUIRE(document.redo());
-				BOOST_REQUIRE(document.undo());
-				BOOST_TEST(json::serialize(document.own()) == undone);
-				if (below(4) == 0) {
-					const edt::save_result saved = document.save();
-					BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+				while (document.history().can_undo()) {
+					BOOST_REQUIRE(document.undo());
+					const std::string undone = json::serialize(document.own());
+					BOOST_REQUIRE(document.redo());
+					BOOST_REQUIRE(document.undo());
+					BOOST_TEST(json::serialize(document.own()) == undone);
+					if (below(4) == 0) {
+						const edt::save_result saved = document.save();
+						BOOST_REQUIRE_MESSAGE(saved.saved, saved.error);
+					}
 				}
 			}
 		}
