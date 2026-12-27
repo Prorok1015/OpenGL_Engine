@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <format>
 #include <iterator>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -471,15 +472,55 @@ bool composer::changes_the_instance(const node& on, std::string_view key)
 	return held != on.components.end() && held->key != key;
 }
 
-bool composer::instance_has_child(const node& instance, std::uint64_t id, const std::shared_ptr<const file_scope>& scope)
+// The prefab `on` instantiates, null when it has none or the file is not there.
+const prefab_file* composer::prefab_of(const node& on)
 {
-	if (!changes_the_instance(instance, {})) return false;
-	const std::size_t told = m_records.size();
-	node expanded;
-	const bool found = materialize(instance, expanded, scope, {})
-		&& std::ranges::find(expanded.children, id, &node::id) != expanded.children.end();
-	m_records.resize(told);
-	return found;
+	for (const component& one : on.components) {
+		if (one.kind != component_kind::prefab) continue;
+		if (const prefab_file& file = m_open(one.reference); file.root) return &file;
+	}
+	return nullptr;
+}
+
+namespace
+{
+	// The records on `on` itself that add a child to it.
+	void collect_added_ids(const node& on, std::set<std::uint64_t>& ids)
+	{
+		for (const record& one : on.records) {
+			if (one.op != record_op::add_node || !one.target.empty()) continue;
+			if (const auto id = desc::parse_node_id(text_in(one.value->as_object(), "__id"))) ids.insert(*id);
+		}
+	}
+}
+
+// Without expanding anything: files that instantiate each other through records would never end (#2021). A child that a record
+// removes counts too: add_node, handed down, puts it back.
+const std::set<std::uint64_t>& composer::child_ids(const prefab_file& prefab)
+{
+	const auto [known, first] = m_child_ids.try_emplace(prefab.name);
+	if (!first) return known->second;
+	std::set<std::uint64_t>& ids = known->second;
+	std::vector<std::string> opened;
+	for (const prefab_file* file = &prefab; file && opened.size() < m_limits.nesting && std::ranges::find(opened, file->name) == opened.end();) {
+		opened.push_back(file->name);
+		const std::shared_ptr<const tree> made = tree_of(*file);
+		for (const node& child : made->root.children) ids.insert(child.id);
+		collect_added_ids(made->root, ids);
+		file = prefab_of(made->root);
+	}
+	return ids;
+}
+
+bool composer::instance_has_child(const node& instance, std::uint64_t id)
+{
+	if (m_how == reading::before) return false;
+	const prefab_file* prefab = prefab_of(instance);
+	if (!prefab) return false;
+	if (child_ids(*prefab).contains(id)) return true;
+	std::set<std::uint64_t> added;
+	collect_added_ids(instance, added);
+	return added.contains(id);
 }
 
 // Overlays a node that is there: only what the JSON spells out changes.
@@ -490,12 +531,13 @@ void composer::add_or_merge(node& parent, const node& root, const json::value& w
 	node read = read_node(value, false, old_file);
 	const auto there = read.id == desc::invalid_node_id ? siblings.end() : std::ranges::find(siblings, read.id, &node::id);
 	if (there == siblings.end()) {
-		if (&parent != &root && read.id != desc::invalid_node_id && instance_has_child(parent, read.id, scope)) {
+		if (&parent != &root && read.id != desc::invalid_node_id && instance_has_child(parent, read.id)) {
 			record handed;
 			handed.op = record_op::add_node;
 			handed.value = &written;
 			handed.source = &written;
 			handed.old_file = old_file;
+			handed.written_in = scope;
 			parent.records.push_back(std::move(handed));
 			return;
 		}
@@ -509,18 +551,33 @@ void composer::add_or_merge(node& parent, const node& root, const json::value& w
 			const json::object* spelled = member.value().if_object();
 			const bool names_a_file = !spelled || spelled->contains("__parent")
 				|| (!under_type_key(member.key()) && !spelled->contains("__type") && res::reference_from_json(member.value()));
-			if (!names_a_file && changes_the_instance(*there, member.key())) {
+			const bool of_instance = changes_the_instance(*there, member.key());
+			if (of_instance && names_a_file) {
+				// What outer files changed of it so far goes: this one replaces it whole.
+				static const json::value nothing = json::object{};
+				for (record& one : there->records) {
+					if (!one.written_in || one.op == record_op::add_node || !one.target.empty() || one.component != member.key()) continue;
+					one.op = record_op::set;
+					one.path.clear();
+					one.value = &nothing;
+				}
+			}
+			if (of_instance && !names_a_file) {
 				record handed;
 				handed.component = member.key();
 				handed.value = &member.value();
 				handed.source = &member.value();
 				handed.old_file = old_file;
+				handed.written_in = scope;
 				there->records.push_back(std::move(handed));
 				continue;
 			}
 			const auto held = std::ranges::find(there->components, std::string_view{ member.key() }, &component::key);
 			if (held == there->components.end()) {
+				const prefab_file* before = prefab_of(*there);
 				set_component(*there, member.key(), member.value());
+				// The prefab a record puts on a node of an inner file is content of the record's file.
+				if (m_how == reading::after && !before && prefab_of(*there)) there->inside = scope;
 			} else if (member.value().is_object()) {
 				for (const auto& field : member.value().as_object()) {
 					if (!field.key().starts_with("__")) set_field(*held, field.key(), field.value());
@@ -528,7 +585,10 @@ void composer::add_or_merge(node& parent, const node& root, const json::value& w
 			}
 		}
 	}
-	std::ranges::move(read.records, std::back_inserter(there->records));
+	for (record& one : read.records) {
+		if (m_how == reading::after) one.written_in = scope;
+		there->records.push_back(std::move(one));
+	}
 	if (const json::value* children = value.if_contains("children"); children && children->is_array()) {
 		for (const json::value& child : children->as_array()) {
 			if (child.is_object()) add_or_merge(*there, root, child, old_file, scope);
@@ -538,9 +598,17 @@ void composer::add_or_merge(node& parent, const node& root, const json::value& w
 
 // A record for a node below an instance of another prefab is handed to that instance, which takes it once it is expanded; so is
 // one for the instance itself, but for the reference that makes it one (reading::before: see there).
-void composer::apply_records(node& root, const std::vector<record>& records, const std::shared_ptr<const file_scope>& scope, const node_path& at)
+void composer::apply_records(node& root, const std::vector<record>& records, const std::shared_ptr<const file_scope>& scope_of_node,
+	const node_path& at)
 {
 	for (const record& one : records) {
+		const std::shared_ptr<const file_scope>& scope = one.written_in ? one.written_in : scope_of_node;
+		const auto hand_down = [&one, &scope, this](node& instance, std::size_t depth) {
+			record handed = one;
+			handed.target.erase(handed.target.begin(), handed.target.begin() + static_cast<std::ptrdiff_t>(depth));
+			if (m_how == reading::after) handed.written_in = scope;
+			instance.records.push_back(std::move(handed));
+		};
 		node* parent = nullptr;
 		node* on = &root;
 		std::size_t depth = 0;
@@ -557,9 +625,7 @@ void composer::apply_records(node& root, const std::vector<record>& records, con
 		if (depth < one.target.size()) {
 			// `root` itself is expanded: only a node below it may still hold its content back.
 			if (on != &root && on->first_of(component_kind::prefab)) {
-				record handed = one;
-				handed.target.erase(handed.target.begin(), handed.target.begin() + static_cast<std::ptrdiff_t>(depth));
-				on->records.push_back(std::move(handed));
+				hand_down(*on, depth);
 				continue;
 			}
 			result.result = record_result::no_node;
@@ -568,9 +634,7 @@ void composer::apply_records(node& root, const std::vector<record>& records, con
 			continue;
 		}
 		if (on != &root && one.op != record_op::add_node && !one.component.empty() && changes_the_instance(*on, one.component)) {
-			record handed = one;
-			handed.target.clear();
-			on->records.push_back(std::move(handed));
+			hand_down(*on, one.target.size());
 			continue;
 		}
 		switch (one.op) {
@@ -592,9 +656,12 @@ void composer::apply_records(node& root, const std::vector<record>& records, con
 				}
 			}
 			break;
-		case record_op::set:
+		case record_op::set: {
+			const prefab_file* before = prefab_of(*on);
 			apply_set(*on, one, result);
+			if (const prefab_file* now = prefab_of(*on); m_how == reading::after && on != &root && now && now != before) on->inside = scope;
 			break;
+		}
 		}
 		m_records.push_back(std::move(result));
 	}

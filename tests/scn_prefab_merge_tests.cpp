@@ -3207,6 +3207,205 @@ BOOST_AUTO_TEST_CASE(HotReload_OfAnInstanceNode_RefusesAReferenceBackToTheFileIt
 	BOOST_TEST(spawned_nodes(fresh) == 2u);
 }
 
+// ---------------------------------------------------------------- what an outer file hands down to a nested instance (#2021)
+
+BOOST_FIXTURE_TEST_SUITE(NestedInstanceRoot, nested_root_fixture)
+
+// The loader does not see references inside add_node: these two files instantiate each other through them.
+BOOST_AUTO_TEST_CASE(PrefabsThatInstantiateEachOtherThroughAddedNodes_AreBuiltOnce)
+{
+	const auto looped = [](std::string_view other) {
+		return std::format(R"({{"__type":"prefab_desc","__version":3,"components":{{"body":"memory://t/empty.prefab.desc"}},"overrides":[
+			{{"target":[],"op":"add_node","value":{{"__id":"00000000000000b1","name":"k","components":{{"body":"memory://t/{}"}}}}}},
+			{{"target":[],"op":"add_node","value":{{"__id":"00000000000000b1","name":"k","children":[{{"__id":"00000000000000b2","name":"w"}}]}}}}]}})", other);
+	};
+	put("empty.prefab.desc", R"({"__type":"prefab_desc","__version":3})");
+	const auto tag = put("left.prefab.desc", looped("right.prefab.desc"));
+	put("right.prefab.desc", looped("left.prefab.desc"));
+	const auto left = load<scn::prefab_desc>(tag);
+	BOOST_REQUIRE(left);
+
+	root = reg.create();
+	scn::assemble_prefab(*assembler, reg, root, *left, "left", tag);
+
+	BOOST_TEST((child_names(reg, root) == std::vector<std::string>{ "k" }));
+	const entt::entity k = child_named(reg, root, "k");
+	BOOST_REQUIRE(reg.valid(k));
+	BOOST_TEST((child_names(reg, k) == std::vector<std::string>{ "k", "w" }));
+	BOOST_TEST((child_names(reg, child_named(reg, k, "k")) == std::vector<std::string>{ "w" }));
+}
+
+// The nested root of the model has a record that says so in the log each time the model is expanded.
+BOOST_AUTO_TEST_CASE(ALayerOverManyChildrenOfANestedInstance_ExpandsItOnce)
+{
+	constexpr int count = 40;
+	std::string parts;
+	std::string layer;
+	for (int i = 0; i < count; ++i) {
+		const std::string id = std::format("{:016x}", 0x100 + i);
+		parts += std::format(R"({}{{"__id":"{}","name":"part{}","transform":{{"scale":[2,2,2]}}}})", i ? "," : "", id, i);
+		layer += std::format(R"({}{{"__id":"{}","name":"part{}","transform":{{"position":[{},0,0]}}}})", i ? "," : "", id, i, i + 1);
+	}
+	put("parts.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":3,
+		"components":{{"stat":{{"__type":"stat_desc"}}}},"children":[{}]}})", parts));
+	put("robot.prefab.desc", R"({"__type":"prefab_desc","__version":3,"components":{"parts":"memory://t/parts.prefab.desc"},
+		"overrides":[{"target":[],"component":"stat","path":"","value":5}]})");
+
+	const log_count expansions(engine::log_level::warn, "can only be merged with an object at ''");
+	const entt::entity c1 = spawn_c1(std::format(R"({{"target":[],"op":"add_node","value":{{"__id":"00000000000000c1","name":"c1","children":[{}]}}}})", layer));
+
+	BOOST_TEST(expansions.count() == 1u);
+	BOOST_TEST(child_names(reg, c1).size() == static_cast<std::size_t>(count));
+	const entt::entity last = child_named(reg, c1, std::format("part{}", count - 1));
+	BOOST_REQUIRE(reg.valid(last));
+	BOOST_TEST((translation_of(reg, last) == glm::vec3{ static_cast<float>(count), 0, 0 }));
+	BOOST_TEST(scale_x_of(reg, last) == 2.0f, boost::test_tools::tolerance(1e-5f));
+}
+
+// The record is content of the level, for which squad is not open: it may put squad inside the robot that squad holds.
+BOOST_AUTO_TEST_CASE(ARecordOfTheLevel_PutsThePrefabInBetweenOnANodeOfTheModel_AlsoAfterAReload)
+{
+	const std::string squad = R"("memory://t/squad.prefab.desc")";
+	const std::vector<std::string> ways{
+		R"({"target":[],"op":"add_node","value":{"__id":"00000000000000c1","children":[{"__id":"00000000000000a1","components":{"held":)" + squad + "}}]}}",
+		R"({"target":["00000000000000c1","00000000000000a1"],"component":"held","path":"","value":)" + squad + "}",
+		R"({"target":["00000000000000c1"],"op":"add_node","value":{"__id":"00000000000000a1","children":[
+			{"__id":"00000000000000a7","name":"hand","components":{"held":)" + squad + "}}]}}",
+	};
+	for (const std::string& way : ways) {
+		BOOST_TEST_CONTEXT(way) {
+			put("robot.prefab.desc", ROBOT_PREFAB);
+			rs->signal_changed(robot);
+			pump();
+			const auto level = put("level.prefab.desc", prefab_with_children(
+				R"({"__id":"00000000000000f1","name":"n","components":{"ref":)" + squad + R"(},"overrides":[)" + way + "]}"));
+			rs->signal_changed(level);
+			pump();
+			const auto desc = load<scn::prefab_desc>(level);
+			BOOST_REQUIRE(desc);
+			entt::registry world;
+			const entt::entity top = world.create();
+			scn::assemble_prefab(*assembler, world, top, *desc, "level", level);
+
+			const auto holder = [&] {
+				const entt::entity c1 = child_named(world, child_named(world, top, "n"), "c1");
+				BOOST_REQUIRE(world.valid(c1));
+				const entt::entity arm = child_named(world, c1, "arm");
+				BOOST_REQUIRE(world.valid(arm));
+				const entt::entity hand = child_named(world, arm, "hand");
+				return world.valid(hand) ? hand : arm;
+			};
+			BOOST_TEST(world.all_of<scn::prefab_instance>(holder()));
+			BOOST_TEST((child_names(world, holder()) == std::vector<std::string>{ "c1" }));
+
+			put("robot.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
+				{"__id":"00000000000000a1","name":"arm","components":{"stat":{"__type":"stat_desc","hp":8}}}]})");
+			rs->signal_changed(robot);
+			pump();
+			scn::trigger_hot_reload(*assembler, world, require_loaded<desc::desc_base>(robot));
+			BOOST_TEST(world.all_of<scn::prefab_instance>(holder()));
+			BOOST_TEST((child_names(world, holder()) == std::vector<std::string>{ "c1" }));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(ALayerWithTheTypeOfTheComponent_IsNotStale)
+{
+	put("robot.prefab.desc", R"({"__type":"prefab_desc","__version":3,"components":{"light":{"__type":"directional_light_desc"}},
+		"children":[{"__id":"00000000000000a1","name":"arm","components":{"light":{"__type":"directional_light_desc"}}}]})");
+	const std::string value = R"("component":"light","path":"","value":{"__type":"directional_light_desc","shadow_distance":60})";
+	BOOST_TEST(stale(on_c1(value)).empty());
+	BOOST_TEST(stale(R"({"target":["00000000000000c1","00000000000000a1"],)" + value + "}").empty());
+
+	const log_count warnings(engine::log_level::warn, "has no such field any more");
+	spawn_c1(on_c1(value));
+	BOOST_TEST(warnings.count() == 0u);
+
+	const auto wrong = stale(on_c1(R"("component":"light","path":"","value":{"__type":"directional_light_desc","no_such_field":60})"));
+	BOOST_TEST(wrong.size() == 1u);
+}
+
+// The steps move the fields of such a value; its type stays with it.
+BOOST_AUTO_TEST_CASE(ALayerOfAnOlderVersionWithTheTypeOfTheComponent_FollowsTheSteps)
+{
+	descs->register_migration("stat_desc", 1, [](boost::json::object& o) {
+		if (const auto it = o.find("health"); it != o.end()) {
+			boost::json::value moved = it->value();
+			o.erase(it);
+			o["hp"] = std::move(moved);
+		}
+	});
+	const std::string records = on_c1(R"("component":"stat","path":"","version":1,"value":{"__type":"stat_desc","health":5})");
+	const auto& got = stat(spawn_c1(records));
+	BOOST_TEST(got.hp == 5);
+	BOOST_TEST(got.label == "robot");
+	BOOST_TEST(stale(records).empty());
+}
+
+BOOST_AUTO_TEST_CASE(RecordsBeforeAndAfterARemove_AreAppliedInTheirOrder)
+{
+	const auto& got = stat(spawn_c1(on_c1(R"("component":"stat","path":"","value":{"hp":5})") + "," + on_c1(R"("component":"stat","path":"/label","value":"x")")
+		+ "," + on_c1(R"("op":"remove","component":"stat")") + "," + on_c1(R"("component":"stat","path":"","value":{"__type":"stat_desc","hp":7})")));
+	BOOST_TEST(got.hp == 7);
+	BOOST_TEST(got.label == "default");
+	BOOST_TEST(got.limit_max == 0);
+}
+
+BOOST_AUTO_TEST_CASE(RecordsOfTheFileInBetweenAndOfTheOuterOne_AreBothApplied_TheOuterLast)
+{
+	put("army.prefab.desc", prefab_with_children(R"({"__id":"00000000000000d1","name":"s1","components":{"ref":"memory://t/squad.prefab.desc"},
+		"overrides":[)" + on_c1(R"("component":"stat","path":"","value":{"hp":20,"label":"army"})") + "]}"));
+	const auto level = parse(instance_of("army.prefab.desc",
+		R"({"target":["00000000000000d1","00000000000000c1"],"component":"stat","path":"","value":{"hp":30}})").c_str());
+	root = reg.create();
+	assemble_prefab_node(*assembler, reg, root, level.get_root());
+	const entt::entity s1 = child_named(reg, root, "s1");
+	BOOST_REQUIRE(reg.valid(s1));
+	const auto& got = stat(child_named(reg, s1, "c1"));
+	BOOST_TEST(got.hp == 30);
+	BOOST_TEST(got.label == "army");
+	BOOST_TEST(got.limit_max == 9);
+}
+
+BOOST_AUTO_TEST_CASE(AWholeComponentFromAFile_ReplacesWhatEarlierRecordsChanged_NotLaterOnes)
+{
+	put("gold.stat.desc", R"({"__type":"stat_desc","hp":50,"label":"gold"})");
+	const std::string whole = R"({"target":[],"op":"add_node","value":{"__id":"00000000000000c1","components":{
+		"stat":{"__type":"stat_desc","__parent":"memory://t/gold.stat.desc"}}}})";
+	const std::string partial = on_c1(R"("component":"stat","path":"","value":{"hp":5})");
+
+	BOOST_TEST(stat(spawn_c1(partial + "," + whole)).hp == 50);
+	const auto& later = stat(spawn_c1(whole + "," + partial));
+	BOOST_TEST(later.hp == 5);
+	BOOST_TEST(later.label == "gold");
+}
+
+BOOST_AUTO_TEST_CASE(AReloadOfThePrefabInBetween_KeepsTheTransformTheOuterFileGives)
+{
+	const auto level = put("level.prefab.desc", prefab_with_children(R"({"__id":"00000000000000f1","name":"n","components":{"ref":"memory://t/squad.prefab.desc"},
+		"overrides":[)" + on_c1(R"("component":"transform","path":"","value":{"position":[7,0,0]})") + "]}"));
+	const auto desc = load<scn::prefab_desc>(level);
+	BOOST_REQUIRE(desc);
+	root = reg.create();
+	scn::assemble_prefab(*assembler, reg, root, *desc, "level", level);
+
+	const auto squad = put("squad.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000c1","name":"c1","components":{"body":"memory://t/robot.prefab.desc"}},{"__id":"00000000000000c2","name":"c2"}]})");
+	rs->signal_changed(squad);
+	pump();
+	scn::trigger_hot_reload(*assembler, reg, require_loaded<desc::desc_base>(squad));
+
+	const entt::entity n = child_named(reg, root, "n");
+	BOOST_REQUIRE(reg.valid(n));
+	BOOST_TEST(reg.valid(child_named(reg, n, "c2")));
+	const entt::entity c1 = child_named(reg, n, "c1");
+	BOOST_REQUIRE(reg.valid(c1));
+	BOOST_TEST((translation_of(reg, c1) == glm::vec3{ 7, 0, 0 }));
+	BOOST_TEST(scale_x_of(reg, c1) == 2.0f, boost::test_tools::tolerance(1e-5f));
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
 // ---------------------------------------------------------------- a world built with its file open (#1039)
 
 // The editor builds a world from its tag-less copy with the world's file open, as a level load does: a record of the world

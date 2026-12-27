@@ -1260,6 +1260,66 @@ BOOST_FIXTURE_TEST_CASE(AnOldFileThatChangesAModelInsideAPrefab_KeepsTheRestOfTh
 
 BOOST_AUTO_TEST_SUITE(PmgAnimComposeTests)
 
+namespace
+{
+	// Every node the composer makes of `file` out of these texts, with why it is not known.
+	std::map<std::vector<std::uint64_t>, std::string> nodes_of(const std::map<std::string, std::string>& texts, const std::string& file)
+	{
+		std::map<std::string, json::value> parsed;
+		for (const auto& [name, text] : texts) parsed.emplace(name, json::parse(text));
+		std::map<std::string, pmg::anim::prefab_file> files;
+		const auto open = [&](const json::value& reference) -> const pmg::anim::prefab_file& {
+			const std::string name(reference.as_string());
+			pmg::anim::prefab_file& one = files[name];
+			one.name = name;
+			if (const auto text = parsed.find(name); text != parsed.end()) one.root = &text->second.as_object();
+			else one.problem = "missing";
+			return one;
+		};
+		std::map<std::vector<std::uint64_t>, std::string> out;
+		pmg::anim::composer composer(pmg::anim::reading::after, open, {});
+		const pmg::anim::prefab_file& top = open(json::value(file));
+		composer.visit(top, *top.root, {}, [&out](const pmg::anim::node_path& path, const pmg::anim::node& now) { out[path] = now.problem; });
+		return out;
+	}
+}
+
+// #2021: the same files as in ScnPrefabMergeTests/NestedInstanceRoot.
+BOOST_AUTO_TEST_CASE(TheComposer_EndsOnPrefabsThatInstantiateEachOtherThroughAddedNodes)
+{
+	const auto looped = [](std::string_view other) {
+		return std::format(R"({{"__type":"prefab_desc","__version":5,"components":{{"body":"res://empty.prefab.desc"}},"overrides":[
+			{{"target":[],"op":"add_node","value":{{"__id":"00000000000000b1","name":"k","components":{{"body":"res://{}"}}}}}},
+			{{"target":[],"op":"add_node","value":{{"__id":"00000000000000b1","name":"k","children":[{{"__id":"00000000000000b2","name":"w"}}]}}}}]}})", other);
+	};
+	const auto nodes = nodes_of({ { "res://empty.prefab.desc", R"({"__type":"prefab_desc","__version":5})" },
+		{ "res://left.prefab.desc", looped("right.prefab.desc") }, { "res://right.prefab.desc", looped("left.prefab.desc") } }, "res://left.prefab.desc");
+	BOOST_TEST(nodes.size() == 5u);
+	BOOST_REQUIRE(nodes.contains({ 0xb1, 0xb1 }));
+	BOOST_TEST(nodes.at({ 0xb1, 0xb1 }) == "res://left.prefab.desc is inside itself");
+	BOOST_TEST(nodes.contains({ 0xb1, 0xb1, 0xb2 }));
+	BOOST_TEST(nodes.contains({ 0xb1, 0xb2 }));
+}
+
+BOOST_AUTO_TEST_CASE(TheComposer_PutsThePrefabInBetweenOnANodeOfTheModel_WhenTheLevelSaysSo)
+{
+	const std::string robot_with_arm = R"({"__type":"prefab_desc","__version":5,"children":[{"__id":"00000000000000a1","name":"arm"}]})";
+	const std::string squad = R"({"__type":"prefab_desc","__version":5,"children":[{"__id":"00000000000000c1","components":{"body":"res://robot.prefab.desc"}}]})";
+	for (const std::string_view record : {
+		R"({"target":[],"op":"add_node","value":{"__id":"00000000000000c1","children":[{"__id":"00000000000000a1","components":{"held":"res://squad.prefab.desc"}}]}})",
+		R"({"target":["00000000000000c1","00000000000000a1"],"component":"held","path":"","value":"res://squad.prefab.desc"})" }) {
+		BOOST_TEST_CONTEXT(record) {
+			const auto nodes = nodes_of({ { "res://robot.prefab.desc", robot_with_arm }, { "res://squad.prefab.desc", squad },
+				{ "res://level.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":5,"children":[{{"__id":"00000000000000f1",
+					"components":{{"ref":"res://squad.prefab.desc"}},"overrides":[{}]}}]}})", record) } }, "res://level.prefab.desc");
+			BOOST_REQUIRE(nodes.contains({ 0xf1, 0xc1, 0xa1 }));
+			BOOST_TEST(nodes.at({ 0xf1, 0xc1, 0xa1 }).empty());
+			BOOST_TEST(nodes.contains({ 0xf1, 0xc1, 0xa1, 0xc1, 0xa1 }));
+			BOOST_TEST(nodes.size() == 6u);
+		}
+	}
+}
+
 // The migration composes the files by a copy of the engine's rules: here is where the two are held together.
 BOOST_AUTO_TEST_CASE(TheComposer_GivesWhatTheEngineExpands_BeforeAndAfterTheMigration)
 {

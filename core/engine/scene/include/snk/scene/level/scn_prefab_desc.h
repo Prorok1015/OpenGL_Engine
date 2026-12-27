@@ -82,7 +82,8 @@ namespace scn {
 	struct prefab_instance {
 		res::tag source_prefab;
 		scn::prefab_desc::prefab_node local_overrides;
-		// The file whose content the instance node is (empty when unknown, e.g. a plain prefab root); hot reload opens it (#993).
+		// The file whose content the instance node is (empty when unknown, e.g. a plain prefab root); hot reload opens it (#993), or the
+		// outermost one with records for the node, which it holds with its own (#2021).
 		res::tag content_of;
 	};
 
