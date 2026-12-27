@@ -1727,16 +1727,16 @@ namespace
 	// another process of the run is in.
 	struct own_container
 	{
-		// A Debug build copies and hashes the real decoder for seconds. `small` is a program of Windows that starts, fails with
-		// k_small_failed and decodes nothing: enough where only the copy or a refused start matters.
-		enum class program { real, small };
-		static constexpr std::string_view k_small_failed = "the decoder failed (more in the editor log)";
+		// A Debug build copies and hashes the real decoder for seconds. `tiny` is a program of Windows that starts, fails with
+		// k_tiny_failed and decodes nothing: enough where only the copy or a refused start matters.
+		enum class program { real, tiny };
+		static constexpr std::string_view k_tiny_failed = "the decoder failed (more in the editor log)";
 
 		explicit own_container(program which = program::real)
 		{
 			const std::string stem = std::format("snk_test_{}_decoder", GetCurrentProcessId());
 			config.decoder = dir.path() / (stem + ".exe");
-			if (which == program::small) {
+			if (which == program::tiny) {
 				std::wstring system(MAX_PATH, L'\0');
 				system.resize(GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size())));
 				fs::copy_file(fs::path(system) / "whoami.exe", config.decoder);
@@ -1985,13 +1985,13 @@ BOOST_AUTO_TEST_CASE(ACopyThatCouldNotBeMade_IsMadeForALaterImport)
 // the sandbox, and nothing is remembered.
 BOOST_AUTO_TEST_CASE(ADamagedCopyInUse_IsRefusedForNow_AlsoUnderOn)
 {
-	own_container own(own_container::program::small);
+	own_container own(own_container::program::tiny);
 	own_container::add_to_the_build(own.config.decoder, "held.txt");
 	const triangle_source source;
 	std::vector<edt::decoder_sandbox_status> heard;
 	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
 	const std::string first = refusal_of(*rs, decoder, source);
-	BOOST_REQUIRE_EQUAL(first, own_container::k_small_failed);
+	BOOST_REQUIRE_EQUAL(first, own_container::k_tiny_failed);
 	heard.clear();
 	const std::vector<fs::path> folders = own.folders_of_copies();
 	BOOST_REQUIRE_EQUAL(folders.size(), 1u);
@@ -2007,7 +2007,7 @@ BOOST_AUTO_TEST_CASE(ADamagedCopyInUse_IsRefusedForNow_AlsoUnderOn)
 	BOOST_CHECK(heard.empty());
 
 	const std::string later = refusal_of(*rs, decoder, source);
-	BOOST_CHECK_EQUAL(later, own_container::k_small_failed);
+	BOOST_CHECK_EQUAL(later, own_container::k_tiny_failed);
 	own.check_the_copy_is_whole();
 	for (const edt::decoder_sandbox_status& status : heard) {
 		BOOST_CHECK_MESSAGE(status.why.find("could not be started in its AppContainer") == std::string::npos, status.why);
@@ -2018,46 +2018,46 @@ BOOST_AUTO_TEST_CASE(ADamagedCopyInUse_IsRefusedForNow_AlsoUnderOn)
 // only a child that did start in its container fails by itself.
 BOOST_AUTO_TEST_CASE(ACopyThatWasCut_IsMadeAgain)
 {
-	own_container own(own_container::program::small);
+	own_container own(own_container::program::tiny);
 	own.config.sandbox = edt::sandbox_mode::required;
 	const triangle_source source;
 	const edt::process_decoder decoder(*rs, *descs, own.config);
 	const std::string first = refusal_of(*rs, decoder, source);
-	BOOST_REQUIRE_EQUAL(first, own_container::k_small_failed);
+	BOOST_REQUIRE_EQUAL(first, own_container::k_tiny_failed);
 	const std::vector<fs::path> folders = own.folders_of_copies();
 	BOOST_REQUIRE_EQUAL(folders.size(), 1u);
 	fs::resize_file(folders.front() / own.config.decoder.filename(), 100);
 
 	const std::string again = refusal_of(*rs, decoder, source);
-	BOOST_CHECK_EQUAL(again, own_container::k_small_failed);
+	BOOST_CHECK_EQUAL(again, own_container::k_tiny_failed);
 	own.check_the_copy_is_whole();
 }
 
 // Of the same size, so only its hash tells.
 BOOST_AUTO_TEST_CASE(ACopyWithADamagedStart_IsMadeAgain)
 {
-	own_container own(own_container::program::small);
+	own_container own(own_container::program::tiny);
 	own.config.sandbox = edt::sandbox_mode::required;
 	const triangle_source source;
 	const edt::process_decoder decoder(*rs, *descs, own.config);
 	const std::string first = refusal_of(*rs, decoder, source);
-	BOOST_REQUIRE_EQUAL(first, own_container::k_small_failed);
+	BOOST_REQUIRE_EQUAL(first, own_container::k_tiny_failed);
 	own.break_the_copy();
 
 	const std::string again = refusal_of(*rs, decoder, source);
-	BOOST_CHECK_EQUAL(again, own_container::k_small_failed);
+	BOOST_CHECK_EQUAL(again, own_container::k_tiny_failed);
 	own.check_the_copy_is_whole();
 }
 
 // As a virus scanner may have it for a moment: Windows starts no program that is open for writing.
 BOOST_AUTO_TEST_CASE(ADecoderOpenForWriting_IsRefusedForNow_AlsoUnderOn)
 {
-	own_container own(own_container::program::small);
+	own_container own(own_container::program::tiny);
 	const triangle_source source;
 	std::vector<edt::decoder_sandbox_status> heard;
 	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
 	const std::string first = refusal_of(*rs, decoder, source);
-	BOOST_REQUIRE_EQUAL(first, own_container::k_small_failed);
+	BOOST_REQUIRE_EQUAL(first, own_container::k_tiny_failed);
 	heard.clear();
 	const std::vector<fs::path> folders = own.folders_of_copies();
 	BOOST_REQUIRE_EQUAL(folders.size(), 1u);
@@ -2077,7 +2077,7 @@ BOOST_AUTO_TEST_CASE(ACopyTakenAwayBeforeTheStart_IsMadeAgainOnce_ThenRefused_Al
 {
 	for (const int times : { 1, 2 }) {
 		BOOST_TEST_CONTEXT("taken away " << times << " times") {
-			own_container own(times == 1 ? own_container::program::real : own_container::program::small);
+			own_container own(times == 1 ? own_container::program::real : own_container::program::tiny);
 			const triangle_source source;
 			int made = 0;
 			const auto log = engine::add_log_sink([&](std::string_view, engine::log_level, std::string_view message) {
@@ -2129,7 +2129,7 @@ BOOST_AUTO_TEST_CASE(AStartThatNoNewProfileHelps_FollowsTheMode_AndIsRefusedWith
 	for (const run_case& one : { run_case{ edt::sandbox_mode::best_effort, false, true }, run_case{ edt::sandbox_mode::required, false, false },
 			run_case{ edt::sandbox_mode::best_effort, true, false } }) {
 		BOOST_TEST_CONTEXT("mode " << edt::sandbox_mode_name(one.mode) << ", lock file taken: " << one.lock_file_taken) {
-			own_container own(one.decoded ? own_container::program::real : own_container::program::small);
+			own_container own(one.decoded ? own_container::program::real : own_container::program::tiny);
 			own.config.sandbox = one.mode;
 			own.config.container_wait = std::chrono::milliseconds(50);
 			const triangle_source source;
