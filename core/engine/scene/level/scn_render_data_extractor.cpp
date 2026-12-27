@@ -964,9 +964,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             };
             const glm::mat4 view_projection = packet.camera.projection_matrix * packet.camera.view_matrix;
             m_culler->set_view(view_projection);
-            const bool sees_too_many_lights = !placed_lights.empty()
-                && detail::pick_lights(placed_lights, ds::frustum_from(view_projection), packet.camera.view_position, packet.lights.points)
-                    > packet.lights.points.size();
+            // Not in one comparison: the size could be read before the lights are put in.
+            const std::size_t seen_lights = placed_lights.empty() ? 0
+                : detail::pick_lights(placed_lights, ds::frustum_from(view_projection), packet.camera.view_position, packet.lights.points);
+            const bool sees_too_many_lights = seen_lights > packet.lights.points.size();
             if (sees_too_many_lights) lights_left_out.emplace_back(&w, ent);
             std::optional<detail::shadow_fit> fit;
             if (casting && draws_shadows(context, packet.camera.pipeline)) {
