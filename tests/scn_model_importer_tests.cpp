@@ -562,7 +562,7 @@ BOOST_AUTO_TEST_CASE(Gltf_ABufferNextToTheModel_IsRead_OneAboveTheRootIsNot)
 	rs->store(res::tag{ "memory://models/g0/data/tri.bin" }, test_util::to_bytes(bin));
 	const auto beside = import("g0/tri.gltf", gltf_with_buffer_uri("data/tri.bin").c_str());
 	BOOST_REQUIRE(beside);
-	BOOST_TEST(has_child(serialized(*beside), "Child"));
+	BOOST_TEST(has_child(child_named(serialized(*beside), "Parent").as_object(), "Child"));
 
 	rs->store(res::tag{ "memory://tri.bin" }, test_util::to_bytes(bin));
 	BOOST_TEST(!import("g1/tri.gltf", gltf_with_buffer_uri("../../../tri.bin").c_str()));

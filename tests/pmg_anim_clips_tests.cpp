@@ -771,10 +771,9 @@ BOOST_AUTO_TEST_CASE(AClipThatMovesOnlyTheRootOfTheModel_StaysInside_AsNothingMo
 // A node with a name of its own was moved by the channel of that name, so it still is.
 BOOST_AUTO_TEST_CASE(AClipThatMovesANamedNodeThatHoldsIt_StillMovesIt)
 {
-	json::value prefab = json::parse(prefab_json(clip_json("Walk", "RobotRoot")));
-	prefab.as_object()["name"] = "RobotRoot";
-	prefab.as_object()["__id"] = desc::format_node_id(desc::derive_node_id("RobotRoot"));
-	write_text(at(k_prefab), json::serialize(prefab));
+	write_text(at(k_prefab), std::format(R"({{"__type":"prefab_desc","__version":5,"children":[
+		{{"__id":"00000000000000b0","name":"RobotRoot","components":{{"animation_collection_desc":{{"__type":"animation_collection_desc",
+			"__version":1,"clips":[{}]}}}}}}]}})", clip_json("Walk", "RobotRoot")));
 	migrate();
 	const auto timeline = load<scn::timeline_desc>(res::tag::make("models/robot.Walk.anim.desc"));
 	BOOST_REQUIRE(timeline);

@@ -143,10 +143,10 @@ namespace
 		}
 		if (has_no_ids_yet(*node)) return out;
 		node_targets targets;
-		// 0.3 found the node of a channel by name. The root of a model has no name in its file (only its id is made of the
-		// model's), so its channel never played there and is left out (#2107); a named node's own channel did.
+		// 0.3 found the node of a channel by name. The engine keeps no name on the root of a file (only its id is made of
+		// the model's), so the root's channel never played there and is left out (#2107); a named node's own channel did.
 		if (const json::value* channels = clip.as_object().if_contains("channels"); channels && channels->is_object()) {
-			const std::string_view own = text_in(*node, "name");
+			const std::string_view own = out.pointer.starts_with("/components/") ? std::string_view{} : text_in(*node, "name");
 			for (const auto& channel : channels->as_object()) {
 				if (!own.empty() && channel.key() == own) {
 					targets.emplace(std::string(own), std::vector<std::string>{});
