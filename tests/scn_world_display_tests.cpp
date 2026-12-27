@@ -303,6 +303,18 @@ BOOST_AUTO_TEST_CASE(TheEmbeddedWorldOfALinearScene_GivesLinearLight_UnlessSomet
 	BOOST_TEST((format() == drv::texture_format::RGBA16F));
 
 	const entt::entity monitor = room.view<scn::world_display>().front();
+	// The same picture over the window, where nothing would encode it.
+	std::string inner;
+	storage.require<scn::context_manager>().for_each([&](scn::world_context& world) {
+		if (world.get_name() != "room") inner = world.get_name();
+	});
+	const entt::entity screen = add_screen(world_of("room"), inner);
+	BOOST_TEST((format() == drv::texture_format::RGBA8));
+	BOOST_REQUIRE_EQUAL(packet_of(0).overlays.size(), 1u);
+	BOOST_CHECK(packet_of(0).overlays[0].texture == packet_of(0).per_draw.at(0).texture);
+	room.destroy(screen);
+	BOOST_TEST((format() == drv::texture_format::RGBA16F));
+
 	const auto material = room.get<scn::material_desc_component>(monitor).mlt_desc.get();
 	BOOST_REQUIRE(material);
 	auto mask = std::make_shared<scn::material_desc>(*material);
