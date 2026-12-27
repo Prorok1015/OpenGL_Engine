@@ -576,12 +576,14 @@ void rnd::driver::gl::driver::apply_pipeline(const pipeline_desc& desc)
 	});
 	for (std::size_t i = 0; i < desc.blend.size(); ++i) {
 		const blend_state& b = desc.blend[i];
+		const auto gl_factor = [](blend_state::factor factor) { return gBlendFactorToGL[static_cast<int>(factor)]; };
 		const state_cache::blend_funcs wanted = b.enabled
-			? state_cache::blend_funcs{ gBlendFactorToGL[static_cast<int>(b.src_factor)], gBlendFactorToGL[static_cast<int>(b.dst_factor)],
-				gBlendEquationToGL[static_cast<int>(b.blend_eq)] }
-			: state_cache::blend_funcs{ GL_ONE, GL_ZERO, GL_FUNC_ADD };
+			? state_cache::blend_funcs{ gl_factor(b.src_factor), gl_factor(b.dst_factor), gBlendEquationToGL[static_cast<int>(b.blend_eq)],
+				gl_factor(b.separate_alpha ? b.src_alpha_factor : b.src_factor),
+				gl_factor(b.separate_alpha ? b.dst_alpha_factor : b.dst_factor) }
+			: state_cache::blend_funcs{ GL_ONE, GL_ZERO, GL_FUNC_ADD, GL_ONE, GL_ZERO };
 		change(m_state.target_blend[i], wanted, [&] {
-			glBlendFunci(static_cast<GLuint>(i), wanted.src, wanted.dst);
+			glBlendFuncSeparatei(static_cast<GLuint>(i), wanted.src, wanted.dst, wanted.src_alpha, wanted.dst_alpha);
 			glBlendEquationi(static_cast<GLuint>(i), wanted.equation);
 		});
 	}

@@ -762,6 +762,21 @@ struct linear_picture_fixture : gl_picture_fixture
 		world = kept;
 	}
 
+	void add_red_spark(const glm::vec3& place)
+	{
+		auto& reg = world->state();
+		const entt::entity node = reg.create();
+		reg.emplace<scn::world_transform>(node).world[3] = glm::vec4{ place, 1.f };
+		auto& emitter = reg.emplace<scn::particle_emitter>(node);
+		emitter.rate = 0.f;
+		emitter.burst = 1;
+		emitter.speed = { 0.f, 0.f };
+		emitter.lifetime = { 100.f, 100.f };
+		emitter.size = { 0.8f, 0.8f };
+		emitter.color_start = emitter.color_end = glm::vec4{ 0.2f, 0.f, 0.f, 1.f };
+		emitter.blend = scn::particles::blend_mode::additive;
+	}
+
 	scn::material_desc unlit(float red, float green, float blue)
 	{
 		scn::material_desc out = material({}, "shaders/unlit.shader.desc");
@@ -901,6 +916,26 @@ BOOST_FIXTURE_TEST_CASE(TheCurveAndTheExposure_AreParamsOfThePass, linear_pictur
 			BOOST_TEST(pixel_at(glm::vec2{ k_bottom_right })[0] >= 250);
 		}
 	}
+}
+
+// #2040: an additive particle adds its light: 0.033 of red to the 0.523 of the quad, 197 on the screen.
+BOOST_FIXTURE_TEST_CASE(AnAdditiveParticle_AddsItsLightInALinearView, linear_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -0.5f }, res::tag::make("materials/unlit.mat.desc"));
+	add_red_spark(k_bottom_left);
+	draw();
+	check_point(glm::vec2{ k_bottom_left }, { 197, 191, 191 });
+}
+
+// The scene of the upper layer is empty under the particle: its light is added to the lower layer in screen numbers.
+BOOST_FIXTURE_TEST_CASE(AnAdditiveParticle_OfAnUpperLinearLayer_AddsOverItsEmptyBackground, linear_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	add_quad(k_bottom_left, unlit(0.75f, 0.75f, 0.75f));
+	in_world(add_layer(scn::camera_clear::depth, true), [&] { add_red_spark(k_bottom_left); });
+	draw();
+	check_point(glm::vec2{ k_bottom_left }, { 242, 191, 191 });
 }
 
 // 0.5 is 0.214 of light, twice that by the intensity, and 174 on the screen.
