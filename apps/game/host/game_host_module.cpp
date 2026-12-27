@@ -6,6 +6,7 @@
 #include <snk/common/logger/engine_log.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
+#include <snk/game/gs_audio_frame_stage.h>
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_user_settings_file.h>
 #include <snk/project/prj_project.h>
@@ -161,6 +162,7 @@ void snk::game_host::game_host_module::register_services(ds::app_data_storage& d
 	auto state = std::make_shared<start_level_state>();
 	data.require<app::frame_stage_registry>().add_stage(std::string{ k_start_level_stage }, app::builtin_stage::update,
 		app::stage_side::before, [state](app::stage_context& c) { step_start_level(*state, c.storage); });
+	gs::register_mute_in_background_stage(data.require<app::frame_stage_registry>());
 }
 
 void snk::game_host::game_host_module::initialize_services(ds::app_data_storage& data)

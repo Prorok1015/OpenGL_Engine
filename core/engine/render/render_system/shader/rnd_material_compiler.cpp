@@ -270,6 +270,7 @@ std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
 	auto out = std::make_shared<compiled_material>();
 	out->source = mat;
 	out->skinned = skinned;
+	out->culled_by_bounds = shader.desc && shader.desc->culling == shader_culling::bounds;
 	out->texture_generation = textures.generation();
 
 	rnd::shader_config cfg = compiler.compile(*mat, material_compile_context{ &textures, skinned, shader });

@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "edt_code_commands.h"
 #include "edt_code_location.h"
 #include "test_temp_dir.hpp"
 #include <filesystem>
@@ -60,6 +61,16 @@ BOOST_AUTO_TEST_CASE(NothingElseIsOpened_AndTheReasonIsSaid)
 	fs::create_symlink(dir.path() / "project" / "outside.cpp", code / "src" / "link.cpp", ec);
 	// Windows may refuse to make a link; then there is nothing to follow.
 	if (!ec) BOOST_TEST(!open("src/link.cpp").empty());
+	BOOST_TEST(opened.empty());
+}
+
+// Bytes of code page 1251 are no UTF-8, and the path conversion of MSVC throws on them (#2032).
+BOOST_AUTO_TEST_CASE(ANameThatIsNotUtf8_IsRefusedWithAReason)
+{
+	std::string why;
+	BOOST_CHECK_NO_THROW(why = open("C:\\\xC8\xE3\xF0\xE0\\code\\game.cpp"));
+	BOOST_TEST(!why.empty());
+	BOOST_TEST(edt::is_valid_utf8(why));
 	BOOST_TEST(opened.empty());
 }
 

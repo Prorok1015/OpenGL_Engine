@@ -13,6 +13,8 @@
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_component_memory.h>
 #include <snk/scene/scn_ecs_assembler.h>
+#include <snk/scene/scn_localization.h>
+#include <snk/scene/scn_text_key.h>
 #include <snk/scene/scn_setting_changed.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_transform_system.h>
@@ -40,6 +42,7 @@ void scn::register_engine_event_types(scn::context_manager &contexts) {
   contexts.add_event<scn::timeline_event>({}, &scn::timeline_event_json);
   contexts.add_event<scn::timeline_finished>({}, &scn::timeline_finished_json);
   contexts.add_event<scn::ui_pointer_event>({}, &scn::ui_pointer_event_json);
+  contexts.add_event<loc::strings_changed>({}, &loc::strings_changed_json);
   contexts.add_event<gs::setting_changed>({}, [](const gs::setting_changed& event) {
     return std::string{ R"({"name":")" } + event.name + R"("})";
   });
@@ -63,6 +66,9 @@ void scn::scene_init(ds::app_data_storage &store) {
   init_animation_system(sfactory);
   init_timeline_system(sfactory);
   init_transform_system(sfactory);
+  auto &localization = store.construct<loc::localization>(
+      resource, res::tag{loc::k_manifest}, loc::system_language());
+  init_localize_text_system(sfactory, localization);
   init_ui_grid_system(sfactory);
   init_ui_layout_system(sfactory);
   init_ui_pointer_system(sfactory);
@@ -88,7 +94,8 @@ void scn::scene_init(ds::app_data_storage &store) {
   // the former standalone light_extractor wrote a global scene_lights_t that nothing read.
   rnd::text_services* text = store.has_value<rnd::text_services>() ? &store.require<rnd::text_services>() : nullptr;
   frame_assembler.add_extractor(std::make_shared<scn::render_data_extractor>(
-      store.require<scn::context_manager>(), text, &resource));
+      store.require<scn::context_manager>(), text, &resource,
+      store.has_value<ds::task_system>() ? &store.require<ds::task_system>() : nullptr));
 
   auto& render_system = store.require<rnd::render_system>();
   render_system.set_skinning_manager(&store.require<rnd::skinning_manager>());
@@ -120,6 +127,8 @@ void scn::scene_term(ds::app_data_storage &store) {
   store.require<scn::context_manager>().set_shader_object_reads(nullptr);
   store.require<scn::context_manager>().set_metrics(nullptr);
   store.destruct<scn::context_manager>();
+  // The engine module destructs it earlier, a host of scene_init alone here.
+  if (store.has_value<loc::localization>()) store.destruct<loc::localization>();
   [[maybe_unused]] auto &sfactory = store.require<ecs::system_factory>();
   store.destruct<scn::ecs_assembler>();
 }

@@ -48,7 +48,14 @@ namespace edt
 			std::function<void(const std::string& id, std::function<bool()> poll)> each_frame;
 			// What a person should see: why a recording stopped or how a replay parted. Empty: nothing any more.
 			std::function<void(const std::string& message)> notify;
+			// Shows the texts as the recording did until it is called with nullopt. Null: the application has no localization.
+			std::function<void(const std::optional<std::string>& code)> set_language;
+			// The replay starts once the language is shown.
+			std::function<bool()> language_settled;
+			std::function<bool(const std::string& code)> has_language;
 			std::filesystem::path project_root;
+			// How long a replay waits for the tables of its language before it starts without them.
+			std::chrono::milliseconds language_patience{ 10000 };
 		};
 
 		enum class phase : std::uint8_t { none, loading, running, matched, diverged, stuck, stopped, refused };
@@ -108,6 +115,7 @@ namespace edt
 		void end_recording();
 		void finish_recording(std::string_view why);
 		void begin_replay();
+		void start_play();
 		void run_replay();
 		void end_replay(phase at, std::string message);
 		bool tick();

@@ -472,9 +472,9 @@ void scn::context_set::clear()
 
 	// The embedded worlds go with the others, now: nothing is left asked for.
 	m_embedded->closing = true;
+	m_sounds->worlds_go();
 	m_contexts.clear();
-	// After the worlds: what their observers asked for on the way out goes too.
-	m_sounds->drop_worlds();
+	m_sounds->worlds_gone();
 	m_context_ids.clear();
 	m_channel.clear();
 	m_embedded->closing = false;

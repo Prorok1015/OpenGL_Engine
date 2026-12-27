@@ -5,7 +5,7 @@
     "worlds" : [
         {
             "__type" : "world_desc",
-            "__version" : 5,
+            "__version" : 6,
             "name" : "room",
             "systems" : [
                 "inp::update_input_state",
@@ -95,13 +95,14 @@
         },
         {
             "__type" : "world_desc",
-            "__version" : 5,
+            "__version" : 6,
             "name" : "hud",
             "systems" : [
                 "inp::update_input_state",
                 "scn::ui_grid",
                 "scn::ui_pointer",
                 "sandbox::ui_room_hud",
+                "scn::localize_text",
                 "scn::ui_layout",
                 "scn::depth_system",
                 "scn::transform_system",
@@ -241,12 +242,13 @@
         },
         {
             "__type" : "world_desc",
-            "__version" : 5,
+            "__version" : 6,
             "name" : "monitor",
             "systems" : [
                 "inp::update_input_state",
                 "scn::ui_pointer",
                 "sandbox::ui_room_monitor",
+                "scn::localize_text",
                 "scn::ui_layout",
                 "scn::depth_system",
                 "scn::transform_system",

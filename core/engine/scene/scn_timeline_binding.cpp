@@ -21,6 +21,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_schema_components.h>
 #include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_fields.h>
 #include <snk/scene/scn_timeline_sample.h>
 #include <algorithm>
 #include <atomic>
@@ -723,33 +724,6 @@ namespace
 
 	constexpr std::size_t k_no_key = std::numeric_limits<std::size_t>::max();
 
-	bool kind_fits(scn::timeline_value_type type, desc::field_kind kind)
-	{
-		using scn::timeline_value_type;
-		switch (type) {
-		case timeline_value_type::float_: return kind == desc::field_kind::f32;
-		case timeline_value_type::vec2: return kind == desc::field_kind::vec2;
-		case timeline_value_type::vec3: return kind == desc::field_kind::vec3;
-		case timeline_value_type::vec4:
-		case timeline_value_type::color: return kind == desc::field_kind::vec4 || kind == desc::field_kind::color;
-		case timeline_value_type::quat: return kind == desc::field_kind::quat;
-		case timeline_value_type::bool_: return kind == desc::field_kind::boolean;
-		case timeline_value_type::enum_: return kind == desc::field_kind::enumeration;
-		case timeline_value_type::tag: return kind == desc::field_kind::res_tag || kind == desc::field_kind::desc_ref;
-		}
-		return false;
-	}
-
-	bool written_through_entry(scn::timeline_value_type type)
-	{
-		return type == scn::timeline_value_type::enum_ || type == scn::timeline_value_type::tag;
-	}
-
-	std::size_t field_bytes(scn::timeline_value_type type)
-	{
-		return type == scn::timeline_value_type::bool_ ? sizeof(bool) : scn::stride_of(type) * sizeof(float);
-	}
-
 	void log_off(const scn::timeline_bind_error& error)
 	{
 		egLOG_WARN("timeline", "track {} of a timeline is off: {} ({})", error.track, error.reason, error.pointer);
@@ -819,17 +793,6 @@ namespace
 		bound.errors.push_back(std::move(warning));
 	}
 
-	std::string not_animatable(const desc::resolved_field& field, const scn::timeline_track& track)
-	{
-		if (!field.addressable) {
-			return std::format("'{}' of '{}' is not animatable: its type, or a structure on the way, is polymorphic or has no default constructor, so its members have no known offset", track.path, track.component);
-		}
-		if (field.schema && field.schema->nullable) {
-			return std::format("'{}' of '{}' is not animatable: it is an optional value, which may be absent", track.path, track.component);
-		}
-		return std::format("'{}' of '{}' is not animatable: only a plain bool, float, vector, color or quat member is", track.path, track.component);
-	}
-
 	// The schema part: what the track's component and path are, checked against the track's type.
 	void resolve_track(clip_table& table, const scn::timeline_bind_context& ctx, bind_scratch& scratch, std::size_t index)
 	{
@@ -893,45 +856,15 @@ namespace
 			return;
 		}
 
-		state.entry = ctx.catalog ? ctx.catalog->find(track.component) : nullptr;
-		if (!state.entry) {
-			fail(table, index, "/component", std::format("no component '{}'", track.component));
-			return;
-		}
-		if (!state.entry->schema) {
-			fail(table, index, "/component", std::format("component '{}' has no schema: none of its fields can be animated", track.component));
-			return;
-		}
-		const desc::resolved_field field = desc::resolve_field(*state.entry->schema, track.path);
+		const scn::timeline_field field = scn::check_timeline_field(ctx.catalog, track.component, track.path, track.type, ctx.descs != nullptr);
+		state.entry = field.entry;
+		state.blob = field.blob;
 		if (!field.reason.empty()) {
-			fail(table, index, "/path", field.reason);
+			fail(table, index, field.at, field.reason);
 			return;
 		}
-		if (!kind_fits(track.type, field.kind)) {
-			fail(table, index, "/type", std::format("'{}' of '{}' is a {} field, the track's keys do not fit it", track.path, track.component, desc::to_string(field.kind)));
-			return;
-		}
-		state.blob = scn::is_schema_component(*state.entry);
-
-		if (!written_through_entry(track.type)) {
-			if (field.offset == desc::k_not_animatable) {
-				fail(table, index, "/path", not_animatable(field, track));
-				return;
-			}
+		if (!scn::is_written_through_entry(track.type)) {
 			state.offset = field.offset;
-			if (state.blob && field.offset + field_bytes(track.type) > state.entry->schema->schema->layout.size) {
-				fail(table, index, "/path", std::format("'{}' of '{}' lies outside the component", track.path, track.component));
-			}
-			return;
-		}
-
-		if (field.parent_offset == desc::k_not_animatable || !field.leaf || !field.leaf->equal || !field.leaf->assign || !state.entry->patch_field) {
-			fail(table, index, "/path", field.addressable ? std::format("'{}' of '{}' is not animatable: the structure that holds it has no known place in the component", track.path, track.component)
-				: not_animatable(field, track));
-			return;
-		}
-		if (field.kind == desc::field_kind::desc_ref && !ctx.descs) {
-			fail(table, index, "/path", std::format("'{}' of '{}' references descs: the bind has no desc_system to read them", track.path, track.component));
 			return;
 		}
 		state.leaf = field.leaf;
@@ -1053,7 +986,7 @@ namespace
 		if (a.leaf || b.leaf) {
 			return a.leaf == b.leaf && a.parent_offset == b.parent_offset;
 		}
-		return a.offset < b.offset + field_bytes(second.type) && b.offset < a.offset + field_bytes(first.type);
+		return a.offset < b.offset + scn::timeline_field_bytes(second.type) && b.offset < a.offset + scn::timeline_field_bytes(first.type);
 	}
 
 	void refuse_overlaps(clip_table& table)
@@ -1389,7 +1322,7 @@ namespace
 	// component's schema, which the track's offset does not fit.
 	// What a channel of a node holds before a track of this frame writes it: what an earlier binding wrote this frame
 	// (animated_trs), else what local_transform shows.
-	std::array<float, 4> channel_now(entt::registry& reg, entt::entity entity, std::uint8_t channel)
+	std::array<float, 4> channel_now(const entt::registry& reg, entt::entity entity, std::uint8_t channel)
 	{
 		if (const auto* trs = reg.try_get<scn::animated_trs>(entity); trs && (trs->mask & channel) != 0) {
 			if (channel == scn::k_trs_rotation) {
@@ -1520,7 +1453,7 @@ namespace
 	}
 
 	// What an object draws a material parameter with now: its own value where it set one, else its material's.
-	std::array<float, 4> material_now(entt::registry& reg, entt::entity entity, std::uint8_t slot)
+	std::array<float, 4> material_now(const entt::registry& reg, entt::entity entity, std::uint8_t slot)
 	{
 		if (const auto* own = reg.try_get<scn::material_params_override>(entity); own && (own->mask & (1u << slot)) != 0) {
 			const glm::vec4& value = own->values[slot];
@@ -1582,8 +1515,8 @@ namespace
 			}
 			if (state.info->trs ? other.info->trs_bit == state.info->trs_bit
 					: other.info->entry && state.info->entry && other.info->entry->id == state.info->entry->id && !other.info->leaf && against.timeline
-						&& i < against.timeline->tracks.size() && other.info->offset < state.info->offset + field_bytes(track.type)
-						&& state.info->offset < other.info->offset + field_bytes(against.timeline->tracks[i].type)) {
+						&& i < against.timeline->tracks.size() && other.info->offset < state.info->offset + scn::timeline_field_bytes(track.type)
+						&& state.info->offset < other.info->offset + scn::timeline_field_bytes(against.timeline->tracks[i].type)) {
 				return i;
 			}
 		}
@@ -1701,7 +1634,7 @@ namespace
 			return true;
 		}
 		const bool blend = weight < 1.0f;
-		const std::size_t size = field_bytes(track.type);
+		const std::size_t size = scn::timeline_field_bytes(track.type);
 		kept_value* kept = keep_number(bound, reg, state, size, index, refused);
 		if (!refused.empty()) {
 			return true;
@@ -1896,7 +1829,7 @@ namespace
 			return;
 		}
 		const scn::timeline_track& track = ctx.timeline->tracks[index];
-		if (!written_through_entry(track.type)) {
+		if (!scn::is_written_through_entry(track.type)) {
 			std::string refused;
 			if (!write_numbers(bound, *ctx.registry, index, state, track, t, weight, steps, refused)) {
 				fail(bound, index, "/component", std::format("the '{}' of this node was laid out by another version of its schema", track.component));
@@ -2053,7 +1986,7 @@ bool scn::read_track(bound_timeline& bound, const timeline_bind_context& ctx, st
 	}
 	const timeline_track& keys = bound.timeline->tracks[track];
 	const std::size_t stride = stride_of(keys.type);
-	if (written_through_entry(keys.type) || stride == 0 || out.size() < stride) {
+	if (scn::is_written_through_entry(keys.type) || stride == 0 || out.size() < stride) {
 		return false;
 	}
 	if (state.info->trs) {
@@ -2244,4 +2177,14 @@ void scn::finish_transforms(entt::registry& reg, ecs::event<transform_updated>& 
 		}
 		trs.mask = 0;
 	}
+}
+
+std::array<float, 4> scn::timeline_channel_now(const entt::registry& reg, entt::entity entity, std::uint8_t channel)
+{
+	return channel_now(reg, entity, channel);
+}
+
+std::array<float, 4> scn::timeline_material_now(const entt::registry& reg, entt::entity entity, std::uint8_t slot)
+{
+	return material_now(reg, entity, slot);
 }

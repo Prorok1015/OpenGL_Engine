@@ -229,6 +229,31 @@ void edt::play_replay::begin_replay()
 		end_replay(phase::refused, std::format("the level has no world '{}'", recorded.camera_world));
 		return;
 	}
+	if (m_ports.set_language) m_ports.set_language(recorded.language);
+	if (!m_ports.language_settled || m_ports.language_settled()) {
+		start_play();
+		return;
+	}
+	const auto deadline = std::chrono::steady_clock::now() + m_ports.language_patience;
+	m_ports.each_frame("replay.language", [this, deadline, serial = m_serial, alive = std::weak_ptr<int>(m_alive)] {
+		if (alive.expired() || serial != m_serial || m_state.at != phase::loading) return false;
+		if (!m_ports.language_settled()) {
+			if (std::chrono::steady_clock::now() < deadline) return true;
+			m_state.warnings.push_back("the string tables of the recording's language did not load, it starts without them");
+			egLOG_WARN("replay", "{}", m_state.warnings.back());
+		}
+		start_play();
+		return false;
+	});
+}
+
+void edt::play_replay::start_play()
+{
+	const gs::recording_header& recorded = m_recording->header();
+	if (!recorded.language.empty() && m_ports.has_language && !m_ports.has_language(recorded.language)) {
+		m_state.warnings.push_back(std::format("the recording was made in '{}', which the project does not have", recorded.language));
+		egLOG_WARN("replay", "{}", m_state.warnings.back());
+	}
 	play_session* play = m_ports.play();
 	if (!play) {
 		end_replay(phase::refused, "Play is not available");
@@ -286,6 +311,7 @@ void edt::play_replay::end_replay(phase at, std::string message)
 		m_ports.set_tape(nullptr);
 	}
 	restore_seed();
+	if (m_ports.set_language) m_ports.set_language(std::nullopt);
 	m_state.at = at;
 	m_state.message = std::move(message);
 	m_recording.reset();

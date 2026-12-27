@@ -1,5 +1,7 @@
 #include <snk/audio/aud_audio_system.h>
 #include <snk/audio/aud_pcm_stream.h>
+#include "aud_music.h"
+#include "aud_preview.h"
 #include "aud_sound_bank.h"
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
@@ -18,8 +20,6 @@
 namespace
 {
 	constexpr std::size_t k_max_waiting = 256;
-	// `auto` keeps a sound in memory up to this, about 11 s of stereo at 48 kHz.
-	constexpr std::size_t k_longest_in_memory = std::size_t{ 2 } << 20;
 
 	struct source_key
 	{
@@ -54,6 +54,8 @@ namespace
 		bool restored = false;
 		bool full_said = false;
 		bool streams_said = false;
+		// It has sources, or asked for a sound or a preload.
+		bool uses_sound = false;
 	};
 
 	struct voice
@@ -85,8 +87,6 @@ namespace
 		std::optional<std::size_t> clip{};
 		// It is decoded while it plays: long, or there was no room for it in memory.
 		bool as_stream = false;
-		// The room in memory when it got no stream. Changed since: it may fit into memory now.
-		std::optional<std::pair<std::size_t, std::uint64_t>> refused_at{};
 		std::shared_ptr<aud::pcm_stream> stream{};
 	};
 
@@ -163,11 +163,19 @@ namespace
 
 aud::sound_output::~sound_output() = default;
 
+void aud::sound_output::expect_sound(bool) {}
+
+aud::device_status aud::sound_output::status() const
+{
+	return {};
+}
+
 void aud::null_output::advance(mixer& voices, float seconds)
 {
 	const auto samples_in = [&voices](float time) {
 		return static_cast<std::size_t>(time * static_cast<float>(voices.sample_rate())) * mixer::k_channels;
 	};
+	if (voices.voice_count() == 0) return;
 	if (m_scratch.empty()) m_scratch.resize(samples_in(k_longest_seconds));
 	voices.render(std::span{ m_scratch }.first(std::min(samples_in(std::clamp(seconds, 0.f, k_longest_seconds)), m_scratch.size())));
 }
@@ -176,6 +184,8 @@ struct aud::audio_system::impl
 {
 	impl(res::resource_system& resources, ds::task_system& tasks) : bank(resources, tasks, k_default_pcm_budget)
 		, feeder(tasks.mode() == ds::policy::manual ? stream_feeder::mode::manual : stream_feeder::mode::threaded)
+		, music(bank, feeder)
+		, preview(feeder)
 	{
 		voices.reserve(2 * k_max_voices);
 	}
@@ -246,8 +256,9 @@ struct aud::audio_system::impl
 		// Other sources that are about to start count too, else they would take streams they have to give back.
 		if (!start.id) {
 			instances += std::ranges::count_if(streams, [&](const known_stream& known) {
+				if (known.plays || known.set != start.set || known.from != start.sound) return false;
 				const auto stream = known.stream.lock();
-				return stream && !known.plays && known.set == start.set && known.from == start.sound && stream != start.stream;
+				return stream && stream != start.stream;
 			});
 		}
 		if (instances >= settings.max_instances) {
@@ -266,15 +277,6 @@ struct aud::audio_system::impl
 			if (!cut) return settings.loop ? start_outcome::wait : start_outcome::no_voice;
 		}
 		return start_outcome::started;
-	}
-
-	static bool is_streamed(const sound_desc& settings, const clip_resource& clip)
-	{
-		// Such a loop would be decoded over and over, and in memory it is smaller than the ring of a stream.
-		const auto seconds = static_cast<double>(clip.info().frames) / clip.info().sample_rate;
-		if (settings.loop && seconds < pcm_stream::k_buffered_seconds) return false;
-		return settings.load == sound_load::stream
-			|| (settings.load == sound_load::automatic && sound_bank::pcm_bytes_of(clip) > k_longest_in_memory);
 	}
 
 	static bool is_short_stream(const voice& other) { return !other.ending && other.stream && !other.loop; }
@@ -340,12 +342,9 @@ struct aud::audio_system::impl
 		const std::shared_ptr<const clip_resource>& clip = loaded.clips()[*request.clip];
 		sound_bank::pcm_result decoded;
 		voice* cut_stream = nullptr;
-		const std::pair room{ bank.pcm_bytes(), memory_voices_ended };
-		if (!request.stream && request.refused_at && *request.refused_at != room) {
-			request.as_stream = false;
-			request.refused_at.reset();
-		}
-		if (!request.as_stream && !is_streamed(settings, *clip)) {
+		// Refused for its size before, and without a stream since: there may be room in memory now.
+		if (request.as_stream && !request.stream && !is_streamed(settings, clip->info()) && bank.fits(clip)) request.as_stream = false;
+		if (!request.as_stream && !is_streamed(settings, clip->info())) {
 			decoded = bank.pcm_of(clip);
 			if (decoded.status == sound_bank::pcm_state::decoding) return { .outcome = start_outcome::wait };
 			if (decoded.status == sound_bank::pcm_state::failed) return {};
@@ -354,9 +353,7 @@ struct aud::audio_system::impl
 		if (!request.as_stream) {
 			// In memory.
 		} else if (!request.stream) {
-			const start_outcome opened = open_stream(request, *clip, settings.loop, plan);
-			if (!request.stream) request.refused_at = room;
-			return { .outcome = opened };
+			return { .outcome = open_stream(request, *clip, settings.loop, plan) };
 		} else if (!request.stream->ready()) {
 			return { .outcome = start_outcome::wait };
 		} else if (request.stream->failed()) {
@@ -420,6 +417,12 @@ struct aud::audio_system::impl
 			if (waits_too_many(preloads.size())) return;
 			preloads.push_back({ .set = state.set, .sound = &bank.get(command.sound) });
 			return;
+		case sound_command::kind::play_music:
+			music.play(command.sound, command.fade_seconds);
+			return;
+		case sound_command::kind::stop_music:
+			music.stop(command.fade_seconds);
+			return;
 		case sound_command::kind::play: {
 			if (waits_too_many(waiting.size())) return;
 			const auto world = std::ranges::find(state.worlds, command.world, &world_sound_state::world);
@@ -475,7 +478,7 @@ struct aud::audio_system::impl
 			if (loaded == sound_bank::state::ready) {
 				const sound_resource& sound = *preload.sound->loaded;
 				for (const auto& clip : sound.clips()) {
-					if (!is_streamed(sound.settings(), *clip)) bank.pcm_of(clip);
+					if (!is_streamed(sound.settings(), clip->info())) bank.pcm_of(clip);
 				}
 			}
 			return true;
@@ -523,13 +526,17 @@ struct aud::audio_system::impl
 		}
 	}
 
+	void apply_master_gain()
+	{
+		if (output_mixer) output_mixer->set_master_gain(muted ? 0.f : volumes.master * volumes.master);
+	}
+
 	// Before the mixer: a decoded file is dropped only once no voice holds it. Destroyed after it.
 	sound_bank bank;
 	// The streams that play or are about to, without those of voices that end.
 	std::vector<known_stream> streams;
 	std::size_t max_streams = k_default_streams;
 	std::size_t streams_taken = 0;
-	std::uint64_t memory_voices_ended = 0;
 	std::unordered_set<res::tag> interrupted_said;
 	std::uint64_t interruptions = 0;
 	std::unique_ptr<mixer> output_mixer;
@@ -548,8 +555,15 @@ struct aud::audio_system::impl
 	// The time of the last frame, as far as it counts.
 	float frame_seconds = 0.f;
 	bool waiting_said = false;
-	// Last, so that its thread stops first.
+	player_volumes volumes;
+	bool muted = false;
+	bool focused = true;
+	// Of the current set: its uses_sound is known to be on.
+	bool set_uses_sound = false;
+	// After the rest, so that its thread stops first.
 	stream_feeder feeder;
+	music_places music;
+	sound_preview preview;
 };
 
 aud::audio_system::audio_system(res::resource_system& resources, ds::task_system& tasks)
@@ -569,6 +583,56 @@ void aud::audio_system::set_output(std::unique_ptr<sound_output> output)
 	m_impl->output = output ? std::move(output) : std::make_unique<null_output>();
 }
 
+void aud::audio_system::set_muted(bool muted)
+{
+	if (std::exchange(m_impl->muted, muted) != muted) m_impl->apply_master_gain();
+}
+
+void aud::audio_system::set_volumes(const player_volumes& volumes)
+{
+	if (std::exchange(m_impl->volumes, volumes) == volumes) return;
+	m_impl->apply_master_gain();
+	if (!m_impl->output_mixer) return;
+	for (std::size_t group = 0; group < k_category_count; ++group) {
+		m_impl->output_mixer->set_group_gain(static_cast<category>(group), volumes.groups[group] * volumes.groups[group]);
+	}
+}
+
+const aud::player_volumes& aud::audio_system::volumes() const
+{
+	return m_impl->volumes;
+}
+
+bool aud::audio_system::is_muted() const
+{
+	return m_impl->muted;
+}
+
+void aud::audio_system::play_preview(const clip_resource& clip, const preview_options& options)
+{
+	if (m_impl->output_mixer) m_impl->preview.play(*m_impl->output_mixer, clip, options);
+}
+
+void aud::audio_system::change_preview(float volume, float pitch)
+{
+	if (m_impl->output_mixer) m_impl->preview.change(*m_impl->output_mixer, volume, pitch);
+}
+
+void aud::audio_system::stop_preview()
+{
+	if (m_impl->output_mixer) m_impl->preview.stop(*m_impl->output_mixer);
+}
+
+aud::preview_status aud::audio_system::preview() const
+{
+	return m_impl->preview.status();
+}
+
+void aud::audio_system::set_focused(bool focused)
+{
+	m_impl->focused = focused;
+}
+
 void aud::audio_system::set_pcm_budget(std::size_t bytes)
 {
 	m_impl->bank.set_budget(bytes);
@@ -584,6 +648,7 @@ void aud::audio_system::begin_frame()
 	++m_impl->frame;
 	m_impl->current_set.reset();
 	for (set_record& set : m_impl->sets) set.seen = false;
+	m_impl->music.begin_frame();
 }
 
 void aud::audio_system::update_set(const set_sound_state& state)
@@ -602,12 +667,18 @@ void aud::audio_system::update_set(const set_sound_state& state)
 		set->epoch = state.queue->worlds_epoch();
 		set->full_said = false;
 		set->streams_said = false;
+		set->uses_sound = false;
 	}
 	set->restored = state.queue->take_restored();
 	set->running = state.running;
 	set->time_stands = state.time_stands;
 	set->seen = true;
 	self.current_set = state.set;
+	self.music.update_set(state.set, state.queue->music_ticket(), state.running);
+	set->uses_sound = set->uses_sound || std::ranges::any_of(self.commands, [](const sound_command& command) {
+		return command.what != sound_command::kind::stop && command.what != sound_command::kind::stop_music;
+	});
+	self.set_uses_sound = set->uses_sound;
 	for (const sound_command& command : self.commands) self.run(command, state);
 	self.start_waiting(state.set);
 }
@@ -616,7 +687,9 @@ void aud::audio_system::update_source(const world_sound_state& world, entt::enti
 {
 	impl& self = *m_impl;
 	if (!self.output_mixer || !self.current_set) return;
-	if (!source.playing || !source.sound.is_valid()) return;
+	if (!source.sound.is_valid()) return;
+	if (!std::exchange(self.set_uses_sound, true)) self.find_set(*self.current_set)->uses_sound = true;
+	if (!source.playing) return;
 
 	auto [it, added] = self.sources.try_emplace({ *self.current_set, world.world, entity });
 	source_record& record = it->second;
@@ -683,18 +756,21 @@ void aud::audio_system::end_frame(float seconds)
 	self.end_gone_sources();
 	self.start_preloads();
 	self.hold_voices();
+	self.music.end_frame(*self.output_mixer);
 	self.feeder.feed();
-	if (!self.voices.empty()) {
-		self.output->advance(*self.output_mixer, seconds);
+	self.preview.start_loaded(*self.output_mixer);
+	const bool game_may_sound = self.focused && std::ranges::any_of(self.sets, [](const set_record& set) { return set.running && set.uses_sound; });
+	self.output->expect_sound(game_may_sound || self.preview.is_loading());
+	self.output->advance(*self.output_mixer, seconds);
+	if (self.output_mixer->voice_count() > 0) {
 		self.output_mixer->collect();
 		self.say_troubles();
-		std::erase_if(self.voices, [&self](const voice& other) {
-			const bool gone = !self.output_mixer->has_voice(other.sound);
-			if (gone && !other.stream) ++self.memory_voices_ended;
-			return gone;
-		});
+		std::erase_if(self.voices, [&self](const voice& other) { return !self.output_mixer->has_voice(other.sound); });
 	}
-	if (self.sets.empty()) self.bank.clear();
+	self.music.forget_ended(*self.output_mixer);
+	if (const auto file = self.preview.damaged_file()) self.bank.say_damaged(*file);
+	self.preview.forget_ended(*self.output_mixer);
+	if (self.sets.empty() && self.music.empty()) self.bank.clear();
 }
 
 aud::audio_stats aud::audio_system::stats() const
@@ -707,6 +783,18 @@ aud::audio_stats aud::audio_system::stats() const
 		.sources = self.sources.size(),
 		.pcm_bytes = self.bank.pcm_bytes(),
 		.streams = static_cast<std::size_t>(std::ranges::count_if(self.voices, [](const voice& other) { return !other.ending && other.stream; })),
-		.interruptions = self.interruptions,
+		.interruptions = self.interruptions + self.music.interruptions(),
+		.music = self.music.playing(),
+		.music_fading = self.music.fading(),
 	};
+}
+
+const std::unordered_set<res::tag>& aud::audio_system::damaged_files() const
+{
+	return m_impl->bank.damaged();
+}
+
+aud::device_status aud::audio_system::device() const
+{
+	return m_impl->output->status();
 }

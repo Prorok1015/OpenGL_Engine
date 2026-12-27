@@ -11,6 +11,67 @@ namespace
 	constexpr std::string_view k_narrow_no_break_space = "\xE2\x80\xAF";
 	constexpr int k_fraction_digits = 6;
 
+	constexpr std::size_t k_pseudo_padding_percent = 35;
+
+	// Look-alikes of 'A'..'Z' and 'a'..'z' that Noto Sans draws; a letter without one stays.
+	constexpr std::array<char32_t, 26> k_pseudo_upper{ U'\u00C5', U'\u0181', U'\u00C7', U'\u00D0', U'\u00C9', U'\u0191',
+		U'\u011C', U'\u0124', U'\u00CE', U'\u0134', U'\u0136', U'\u013B', U'M', U'\u00D1', U'\u00D6', U'\u00DE', U'Q',
+		U'\u0154', U'\u0160', U'\u0162', U'\u00DB', U'V', U'\u0174', U'X', U'\u00DD', U'\u017D' };
+	constexpr std::array<char32_t, 26> k_pseudo_lower{ U'\u00E5', U'\u0180', U'\u00E7', U'\u00F0', U'\u00E9', U'\u0192',
+		U'\u011D', U'\u0125', U'\u00EE', U'\u0135', U'\u0137', U'\u013C', U'm', U'\u00F1', U'\u00F6', U'\u00FE', U'q',
+		U'\u0155', U'\u0161', U'\u0163', U'\u00FB', U'v', U'\u0175', U'x', U'\u00FD', U'\u017E' };
+
+	char32_t pseudo_letter(char32_t letter)
+	{
+		if (letter >= U'A' && letter <= U'Z') return k_pseudo_upper[letter - U'A'];
+		if (letter >= U'a' && letter <= U'z') return k_pseudo_lower[letter - U'a'];
+		switch (letter) {
+		case U'\u0410': return U'\u04D2';
+		case U'\u0430': return U'\u04D3';
+		case U'\u0415': return U'\u04D6';
+		case U'\u0435': return U'\u04D7';
+		case U'\u0418': return U'\u04E4';
+		case U'\u0438': return U'\u04E5';
+		case U'\u041E': return U'\u04E6';
+		case U'\u043E': return U'\u04E7';
+		case U'\u0423': return U'\u04F0';
+		case U'\u0443': return U'\u04F1';
+		case U'\u0427': return U'\u04F4';
+		case U'\u0447': return U'\u04F5';
+		default: return letter;
+		}
+	}
+
+	// Every letter pseudo_letter gives is below U+0800.
+	void append_utf8(std::string& out, char32_t code)
+	{
+		if (code < 0x80) {
+			out += static_cast<char>(code);
+		} else {
+			out += static_cast<char>(0xC0 | (code >> 6));
+			out += static_cast<char>(0x80 | (code & 0x3F));
+		}
+	}
+
+	// Accents the letters of `text` and adds to `visible` the characters it shows. The text is UTF-8; of the longer
+	// sequences nothing changes.
+	void append_pseudo(std::string& out, std::string_view text, std::size_t& visible)
+	{
+		for (std::size_t i = 0; i < text.size(); ++i) {
+			const auto byte = static_cast<unsigned char>(text[i]);
+			if ((byte & 0xC0) != 0x80 && byte != '\n') ++visible;
+			if (byte < 0x80) {
+				append_utf8(out, pseudo_letter(byte));
+			} else if ((byte & 0xE0) == 0xC0 && i + 1 < text.size()) {
+				const char32_t code = static_cast<char32_t>(((byte & 0x1F) << 6) | (static_cast<unsigned char>(text[i + 1]) & 0x3F));
+				append_utf8(out, pseudo_letter(code));
+				++i;
+			} else {
+				out += text[i];
+			}
+		}
+	}
+
 	enum class rule : std::uint8_t { one_other, zero_one_other, east_slavic };
 
 	struct language_rules
@@ -47,6 +108,40 @@ namespace
 	{
 		const language_rules* rules = find_rules(language);
 		return rules ? *rules : k_languages.front();
+	}
+
+	std::optional<std::int64_t> whole_number_of(const loc::argument& argument)
+	{
+		if (const auto* whole = std::get_if<std::int64_t>(&argument.value)) return *whole;
+		constexpr double k_limit = 9223372036854775808.0;
+		const auto* real = std::get_if<double>(&argument.value);
+		if (!real || !(*real >= -k_limit && *real < k_limit) || *real != std::trunc(*real)) return std::nullopt;
+		return static_cast<std::int64_t>(*real);
+	}
+
+	// Gives `literal` the text between the placeholders and `placeholder` each `{name}`, with how it is written.
+	template<class Literal, class Placeholder>
+	void scan_pattern(std::string_view pattern, Literal&& literal, Placeholder&& placeholder)
+	{
+		std::size_t at = 0;
+		while (at < pattern.size()) {
+			const std::size_t brace = pattern.find_first_of("{}", at);
+			literal(pattern.substr(at, brace - at));
+			if (brace == std::string_view::npos) return;
+			if (brace + 1 < pattern.size() && pattern[brace + 1] == pattern[brace]) {
+				literal(pattern.substr(brace, 1));
+				at = brace + 2;
+				continue;
+			}
+			const std::size_t end = pattern[brace] == '{' ? pattern.find('}', brace + 1) : std::string_view::npos;
+			if (end == std::string_view::npos) {
+				literal(pattern.substr(brace, 1));
+				at = brace + 1;
+				continue;
+			}
+			placeholder(pattern.substr(brace + 1, end - brace - 1), pattern.substr(brace, end - brace + 1));
+			at = end + 1;
+		}
 	}
 
 	// `digits` is what to_chars wrote: an optional '-', digits and an optional fraction after '.'.
@@ -140,33 +235,44 @@ bool loc::format_into(std::string& out, std::string_view pattern, std::span<cons
 	out.clear();
 	const language_rules& rules = rules_of(language);
 	bool every_name_found = true;
-	std::size_t at = 0;
-	while (at < pattern.size()) {
-		const std::size_t brace = pattern.find_first_of("{}", at);
-		out += pattern.substr(at, brace - at);
-		if (brace == std::string_view::npos) break;
-		if (brace + 1 < pattern.size() && pattern[brace + 1] == pattern[brace]) {
-			out += pattern[brace];
-			at = brace + 2;
-			continue;
-		}
-		const std::size_t end = pattern[brace] == '{' ? pattern.find('}', brace + 1) : std::string_view::npos;
-		if (end == std::string_view::npos) {
-			out += pattern[brace];
-			at = brace + 1;
-			continue;
-		}
-		const std::string_view name = pattern.substr(brace + 1, end - brace - 1);
+	scan_pattern(pattern, [&out](std::string_view text) { out += text; }, [&](std::string_view name, std::string_view written) {
 		const auto found = std::ranges::find(arguments, name, &argument::name);
 		if (found != arguments.end()) {
 			append_value(out, *found, rules);
 		} else {
-			out += pattern.substr(brace, end - brace + 1);
+			out += written;
 			every_name_found = false;
 		}
-		at = end + 1;
-	}
+	});
 	return every_name_found;
+}
+
+std::string loc::pseudo_localize(std::string_view pattern)
+{
+	std::string out = "[";
+	std::size_t visible = 0;
+	scan_pattern(pattern, [&](std::string_view text) {
+		if (text == "{" || text == "}") {
+			out += text;
+			out += text;
+			++visible;
+		} else {
+			append_pseudo(out, text, visible);
+		}
+	}, [&out](std::string_view, std::string_view written) { out += written; });
+	out.append((visible * k_pseudo_padding_percent + 99) / 100, '~');
+	out += ']';
+	return out;
+}
+
+std::vector<std::string> loc::placeholders_of(std::string_view pattern)
+{
+	std::vector<std::string> names;
+	scan_pattern(pattern, [](std::string_view) {}, [&names](std::string_view name, std::string_view) { names.emplace_back(name); });
+	std::ranges::sort(names);
+	const auto repeated = std::ranges::unique(names);
+	names.erase(repeated.begin(), repeated.end());
+	return names;
 }
 
 loc::string_catalog::string_catalog() = default;
@@ -208,26 +314,31 @@ const loc::string_entry* loc::string_catalog::find(std::string_view language, st
 	return nullptr;
 }
 
-bool loc::string_catalog::format(std::string& out, std::string_view language, std::string_view key,
+loc::format_problem loc::string_catalog::format(std::string& out, std::string_view language, std::string_view key,
 	std::span<const argument> arguments) const
 {
 	std::string_view found_in;
 	const string_entry* entry = find(language, key, &found_in);
 	const std::string* pattern = nullptr;
+	format_problem problem = format_problem::none;
+	const std::string_view rules_language = found_in == k_pseudo_language ? std::string_view{ m_base } : found_in;
 	if (entry) {
 		plural_form which = plural_form::other;
 		if (entry->plural) {
 			const auto count = std::ranges::find(arguments, k_count_argument, &argument::name);
-			if (count != arguments.end()) {
-				if (const auto* whole = std::get_if<std::int64_t>(&count->value)) which = plural_form_of(found_in, *whole);
+			const std::optional<std::int64_t> whole = count != arguments.end() ? whole_number_of(*count) : std::nullopt;
+			if (whole) {
+				which = plural_form_of(rules_language, *whole);
+			} else {
+				problem = format_problem::no_count;
 			}
 		}
 		pattern = entry->form(which);
 	}
 	if (!pattern) {
 		out.assign(key);
-		return false;
+		return format_problem::missing_key;
 	}
-	format_into(out, *pattern, arguments, found_in);
-	return true;
+	if (!format_into(out, *pattern, arguments, rules_language)) return format_problem::missing_argument;
+	return problem;
 }

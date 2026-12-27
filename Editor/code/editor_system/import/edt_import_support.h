@@ -21,6 +21,8 @@ namespace edt::import_support
 	std::string lowered(std::string text);
 	// A text out of a file or a request, shown to a person or an agent: control characters escaped, not longer than 1024.
 	std::string shown(std::string_view text);
+	// A path on the disk, with '/': a long one loses the end of its folders, never the file's name.
+	std::string shown_path(const std::filesystem::path& path);
 	std::string size_text(std::uintmax_t bytes);
 	// The extension of a name in lower case, with its dot; empty when it has none.
 	std::string extension_of(std::string_view name);

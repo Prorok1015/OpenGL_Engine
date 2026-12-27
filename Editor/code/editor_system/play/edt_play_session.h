@@ -290,6 +290,8 @@ namespace edt
 			std::uint64_t frames_run = 0;
 			std::uint32_t pending_steps = 0;
 			std::uint64_t last_sound = 0;
+			// Keeps the music where it is until the new set has it; it ends with this snapshot otherwise.
+			std::shared_ptr<void> music{};
 			scn::snapshot_report report{};
 			std::size_t bus_events = 0;
 			// The set's mail not delivered yet (#668): dropped, the outboxes and the external posts go with the worlds.

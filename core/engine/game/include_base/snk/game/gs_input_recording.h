@@ -80,6 +80,8 @@ namespace gs
 		std::vector<recorded_document> documents{};
 		// What the run used and the file does not hold, for a person to read.
 		std::vector<std::string> not_recorded{};
+		// The language the texts were shown in (EPIC-76); empty without localization.
+		std::string language{};
 	};
 
 	// Why a replay here may go another way than the recording: one line for each difference between the two hosts.

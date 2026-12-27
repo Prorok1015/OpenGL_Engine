@@ -16,6 +16,8 @@ namespace scn::detail
 		explicit text_problem_rows(entt::registry& world);
 		// A text that has letters, with what the text services gave for it this frame.
 		void add(entt::entity entity, const rnd::text_layout& layout);
+		// A text_key that is not shown; `row` says why.
+		void add(const text_problem& row);
 		// Makes the rows those of the world.
 		void publish();
 

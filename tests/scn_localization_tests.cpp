@@ -64,6 +64,15 @@ BOOST_AUTO_TEST_CASE(NamesAreReplaced_BracesAreDoubled_AnUnknownNameStays)
 	BOOST_CHECK(!loc::format_into(out, "{who}", arguments, "en"));
 }
 
+BOOST_AUTO_TEST_CASE(ThePseudoLocaleAccentsAndLengthensWhatIsSeen_NotThePlaceholders)
+{
+	BOOST_CHECK_EQUAL(loc::pseudo_localize("Hello {name}!\n{{x}}"), "[Ĥéļļö {name}!\n{{x}}~~~~]");
+	BOOST_CHECK_EQUAL(loc::pseudo_localize("{a_very_long_argument_name}ab"), "[{a_very_long_argument_name}åƀ~]");
+	BOOST_CHECK_EQUAL(loc::pseudo_localize("Да"), "[Дӓ~]");
+	BOOST_CHECK_EQUAL(loc::pseudo_localize("€ 5"), "[€ 5~~]");
+	BOOST_CHECK_EQUAL(loc::pseudo_localize(""), "[]");
+}
+
 BOOST_AUTO_TEST_CASE(NumbersTakeTheSeparatorsOfTheLanguage)
 {
 	const std::vector<loc::argument> arguments{ { "n", std::int64_t{ -1234567 } }, { "r", 1234.5 } };
@@ -120,7 +129,7 @@ BOOST_AUTO_TEST_CASE(AMissingStringIsTakenFromThePrimaryLanguage_ThenTheBase_Els
 	BOOST_CHECK_EQUAL(looked_up(catalog, "pt-BR", "c"), "c-en");
 	BOOST_CHECK_EQUAL(looked_up(catalog, "pt-BR", "empty"), "");
 	std::string out;
-	BOOST_CHECK(!catalog.format(out, "pt-BR", "menu.none"));
+	BOOST_CHECK(catalog.format(out, "pt-BR", "menu.none") == loc::format_problem::missing_key);
 	BOOST_CHECK_EQUAL(out, "menu.none");
 
 	const loc::string_table repeated = catalog.add("en", { { "a", plain("again") }, { "d", plain("d-en") } });
@@ -140,7 +149,12 @@ BOOST_AUTO_TEST_CASE(APluralStringTakesItsFormByCount_OfTheLanguageThatHasIt)
 	catalog.add("en", { { "cards", cards } });
 
 	BOOST_CHECK_EQUAL(looked_up(catalog, "en", "cards", { { "count", std::int64_t{ 1 } } }), "1 card");
-	BOOST_CHECK_EQUAL(looked_up(catalog, "en", "cards", { { "count", 1.0 } }), "1 cards");
+	BOOST_CHECK_EQUAL(looked_up(catalog, "en", "cards", { { "count", 1.0 } }), "1 card");
+	BOOST_CHECK_EQUAL(looked_up(catalog, "en", "cards", { { "count", 1.5 } }), "1.5 cards");
+	std::string out;
+	const std::vector<loc::argument> not_whole{ { "count", std::string("one") } };
+	BOOST_CHECK(catalog.format(out, "en", "cards", not_whole) == loc::format_problem::no_count);
+	BOOST_CHECK(catalog.format(out, "en", "cards") == loc::format_problem::missing_argument);
 	BOOST_CHECK_EQUAL(looked_up(catalog, "en", "cards"), "{count} cards");
 }
 

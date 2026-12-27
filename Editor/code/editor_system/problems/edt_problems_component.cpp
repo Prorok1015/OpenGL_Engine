@@ -16,6 +16,7 @@
 #include "edt_scene_editor.h"
 #include "edt_shader_source_documents.h"
 #include "edt_world_controller.h"
+#include <snk/audio/aud_audio_system.h>
 #include <snk/common/logger/engine_log.h>
 #include <format>
 #include <snk/editor/edt_asset_kind_registry.h>
@@ -33,6 +34,8 @@
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/level/scn_text_problems.h>
+#include <snk/scene/scn_localization.h>
+#include <snk/scene/scn_text_key.h>
 #include <snk/scene/level/scn_view_problems.h>
 #include <imgui.h>
 #include <algorithm>
@@ -233,13 +236,53 @@ void edt::problems_component::follow_timelines()
 		manager->for_each_set([&items](scn::context_set& set) {
 			set.for_each([&items](scn::world_context& world) {
 				std::vector<scn::timeline_player_problem> found = scn::timeline_player_problems(world.state());
-				// A preview's mirror of an unsaved clip is no file anyone can open; its window says what is wrong with it.
-				std::erase_if(found, [](const scn::timeline_player_problem& problem) { return problem.clip.view().starts_with(k_timeline_mirror_prefix); });
+				drop_mirror_problems(found);
 				items.insert(items.end(), std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
 			});
 		});
 		return items;
 	});
+}
+
+namespace
+{
+#if SNK_HAS_FREETYPE
+	// Changes with the bytes of the file; empty: no such file.
+	std::string stamp_of(const edt::asset_database& database, const res::tag& tag)
+	{
+		const edt::asset_record* record = database.find_any_case(tag);
+		if (!record) return {};
+		return std::format("{}:{}:{}:{}:{}", record->size, record->mtime, record->meta_size, record->meta_mtime, record->content_hash);
+	}
+#endif
+
+	std::vector<res::tag> files_named(const edt::asset_database& database, std::string_view suffix)
+	{
+		std::vector<res::tag> out;
+		for (const auto& [path, record] : database.records()) {
+			if (path.ends_with(suffix)) out.push_back(record.path);
+		}
+		return out;
+	}
+}
+
+void edt::problems_component::follow_sounds(const aud::audio_system* audio)
+{
+	if (audio) {
+		for (const res::tag& file : audio->damaged_files()) m_sounds.file_is_damaged(file);
+	}
+	asset_component* assets = m_ports.assets ? m_ports.assets() : nullptr;
+	if (!assets) {
+		m_sounds.clear(m_ports.context.problems());
+		return;
+	}
+	const asset_database& database = assets->database();
+	m_sounds.follow(m_ports.context.problems(), database.revision(), m_ports.context.resources(),
+		[&database] { return files_named(database, ".sound.desc"); }, [&database](const res::tag& tag) -> std::string {
+			// Without the hash, which comes later than the file: it would have every sound loaded twice.
+			const asset_record* record = database.find_any_case(tag);
+			return record ? std::format("{}:{}", record->size, record->mtime) : std::string{};
+		});
 }
 
 void edt::problems_component::follow_fonts()
@@ -252,19 +295,9 @@ void edt::problems_component::follow_fonts()
 	}
 	asset_database& database = assets->database();
 	m_fonts.follow(m_ports.context.problems(), database.revision(),
-		[&database] {
-			std::vector<res::tag> fonts;
-			for (const auto& [path, record] : database.records()) {
-				if (path.ends_with(".font.desc")) fonts.push_back(record.path);
-			}
-			return fonts;
-		},
+		[&database] { return files_named(database, ".font.desc"); },
 		[this](const res::tag& tag) { return load_font(m_ports.context.resources(), tag); },
-		[&database](const res::tag& tag) -> std::string {
-			const asset_record* record = database.find_any_case(tag);
-			if (!record) return {};
-			return std::format("{}:{}:{}:{}:{}", record->size, record->mtime, record->meta_size, record->meta_mtime, record->content_hash);
-		});
+		[&database](const res::tag& tag) { return stamp_of(database, tag); });
 #endif
 }
 
@@ -330,10 +363,50 @@ void edt::problems_component::follow_texts()
 #endif
 }
 
+void edt::problems_component::follow_localization()
+{
+	asset_component* assets = m_ports.assets ? m_ports.assets() : nullptr;
+	if (!assets) {
+		m_localization.clear(m_ports.context.problems());
+		return;
+	}
+	// The worlds of the level and the open prefabs, not those of Play, as follow_texts takes them.
+	const auto for_each_world = [this](const auto& visit) {
+		if (const scn::context_set* level = m_ports.services.level_set()) {
+			level->for_each([&](const scn::world_context& world) { visit(world.state(), m_ports.state.level_tag.string()); });
+		}
+		m_ports.context.documents().for_each([&visit](document& open) {
+			auto* prefab = dynamic_cast<prefab_document*>(&open);
+			const entt::registry* world = prefab && prefab->is_open() ? prefab->get_registry() : nullptr;
+			if (world) visit(*world, prefab->source_tag().string());
+		});
+	};
+	// Of the keys as they are in the worlds now, so a row never lags behind a world that is rebuilt later in the frame.
+	std::uint64_t keys_version = 14695981039346656037ull;
+	const auto mix = [&keys_version](std::uint64_t value) { keys_version = (keys_version ^ value) * 1099511628211ull; };
+	for_each_world([&mix](const entt::registry& world, const std::string& file) {
+		for (const auto [entity, named] : world.view<const scn::text_key>().each()) {
+			mix(std::hash<std::string_view>{}(file));
+			mix(std::hash<std::string_view>{}(named.key));
+		}
+	});
+	const std::uint64_t tables_revision = assets->database().revision();
+	if (!m_localization.moved(tables_revision, keys_version)) return;
+	std::vector<loc::named_key> keys;
+	for_each_world([&keys](const entt::registry& world, const std::string& file) {
+		for (const auto [entity, named] : world.view<const scn::text_key>().each()) {
+			if (!named.key.empty()) keys.push_back({ file, named.key });
+		}
+	});
+	m_localization.publish(m_ports.context.problems(), tables_revision, keys_version,
+		[this] { return load_string_tables(m_ports.context.resources(), res::tag{ loc::k_manifest }); }, keys);
+}
+
 void edt::problems_component::forget_fonts(bool context_alive)
 {
 	if (context_alive) {
 		m_texts.clear(m_ports.context.problems());
+		m_localization.clear(m_ports.context.problems());
 		m_atlas.clear(m_ports.context.problems());
 		m_fonts.clear(m_ports.context.problems());
 	} else {
@@ -347,7 +420,7 @@ void edt::problems_component::go_to_problem(const std::string& source, const pro
 		go_to_package_problem(item);
 		return;
 	}
-	if (source == font_problem_publisher::source || source == atlas_problem_publisher::source) {
+	if (source == font_problem_publisher::source || source == sound_problem_publisher::source || source == atlas_problem_publisher::source) {
 		if (item.file.empty()) return;
 		desc_target target;
 		target.resource = item.file;

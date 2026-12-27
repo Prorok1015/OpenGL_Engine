@@ -25,15 +25,14 @@
 #include <snk/scene/scn_bone_desc.h>
 #include <snk/scene/scn_skinning_desc.h>
 #include <snk/scene/scn_skin_weights_desc.h>
-#include <snk/scene/scn_animation_controller_desc.h>
 #include <snk/scene/scn_animated_node_desc.h>
-#include <snk/scene/scn_animation_clip_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_material_desc.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
 #include <filesystem>
 #include <memory>
+#include <format>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -132,6 +131,13 @@ struct ram_res_env
 		auto tag = tag_of(name);
 		rs->store(tag, to_bytes(content));
 		return tag;
+	}
+
+	// A clip of a model, `seconds` long: its .anim.desc is loaded, as an assembled collection has it. `tracks`: a JSON array.
+	scn::animation_clip_ref clip(std::string_view name, float seconds, std::string_view tracks = "[]")
+	{
+		return { std::string{ name }, require_loaded<scn::timeline_desc>(put(std::format("{}.anim.desc", name),
+			std::format(R"({{"__type":"timeline_desc","duration":{},"wrap":"loop","tracks":{}}})", seconds, tracks))) };
 	}
 
 	ds::task_system tasks{ manual_tasks() }; // outlives rs

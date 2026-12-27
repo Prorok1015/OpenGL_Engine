@@ -17,6 +17,10 @@ namespace scn
 		bool sticks_out = false;
 		std::uint32_t missing_glyphs = 0;
 		std::array<char32_t, 4> missing_examples{};
+		// The entity has a text_key that is not shown: the world does not list "scn::localize_text" (one row a world), or the
+		// entity has no text_component to draw it.
+		bool key_without_system = false;
+		bool key_without_text = false;
 
 		bool operator==(const text_problem&) const = default;
 	};

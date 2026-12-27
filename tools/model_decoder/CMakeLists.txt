@@ -16,6 +16,7 @@ endif()
 # and check_windows_deps.sh --deny check the binary.
 foreach(_target snk_model_decoder snk_model_decoder_selftest)
 	add_executable(${_target} main.cpp decoder_sandbox.cpp)
+	snk_utf8_code_page(${_target})
 	target_link_libraries(${_target} PRIVATE snk::model_decoder_side snk::platform snk::engine_logger snk::sanitizers)
 	if(WIN32)
 		# The DLLs it loads from its own folder, by name (#1054): the editor copies exactly these with it when its

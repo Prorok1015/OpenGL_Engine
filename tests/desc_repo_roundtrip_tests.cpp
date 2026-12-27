@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include <snk/audio/aud_sound_resource.h>
 #include <snk/desc/desc_template_files.h>
 #include <snk/model_import/mdl_model_adapter.h>
 #include <snk/render/rnd_render_service_init.h>
@@ -75,6 +76,7 @@ struct repo_fixture : test_util::scene_env
 	{
 		engine::render::register_render_descs(*descs);
 		engine::gui::register_gui_descs(*descs);
+		aud::register_sound_descs(*descs);
 		// Levels reference models that are imported into prefabs while they load.
 		rs->registrate_adapter<mdl::model_adapter>(mdl::model_adapter::INFO, std::ref(*descs), std::ref(*rs));
 		// Serve the repository's res:// and edt:// files from RAM so the test never touches the working directory.
@@ -91,6 +93,7 @@ struct repo_fixture : test_util::scene_env
 
 	~repo_fixture()
 	{
+		aud::unregister_sound_descs(*descs);
 		engine::gui::unregister_gui_descs(*descs);
 		engine::render::unregister_render_descs(*descs);
 	}

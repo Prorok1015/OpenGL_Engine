@@ -16,6 +16,7 @@
 #include "rnd_gpu_profiler.h"
 
 #include <boost/json.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <format>
@@ -62,6 +63,26 @@ namespace
 		return params;
 	}
 
+	// The matrix takes a position relative to `eye`: far from the origin the world's own has too few bits left for it.
+	rnd::shadow_params receiver_params(const rnd::shadow_view_t& shadow, std::uint32_t side, const glm::vec3& eye)
+	{
+		rnd::shadow_params params;
+		params.matrix = glm::mat4(glm::dmat4(shadow.projection_on(side)) * glm::dmat4(shadow.view)
+			* glm::translate(glm::dmat4(1.0), glm::dvec3(eye)));
+		// The projection is orthographic: a world unit along the light is half of -[2][2] of the depth range.
+		const float depth_bias = shadow.bias * -0.5f * shadow.projection[2][2];
+		params.values = { static_cast<float>(side), depth_bias, static_cast<float>(shadow.light), 1.0f };
+		return params;
+	}
+
+	rnd::global_params light_params(const rnd::shadow_view_t& shadow, const rnd::camera_render_data_t& camera, int side)
+	{
+		rnd::global_params params = view_params(camera);
+		params.view = shadow.view;
+		params.projection = shadow.projection_on(static_cast<std::uint32_t>(side));
+		return params;
+	}
+
 	class draw_pass final : public rnd::pass_instance
 	{
 	public:
@@ -80,6 +101,7 @@ namespace
 			m_from_material = !m_override
 				&& (!desc.shader || desc.shader->source.value_or(rnd::pass_shader_source::material) == rnd::pass_shader_source::material);
 			m_skip_empty = desc.when_empty.value_or(rnd::pass_when_empty::run) == rnd::pass_when_empty::skip;
+			m_reads_shadow = desc.inputs && !desc.inputs->empty();
 			if (desc.state) {
 				if (desc.state->depth) m_state.depth = desc.state->depth->to_driver();
 				if (desc.state->blend) {
@@ -97,7 +119,10 @@ namespace
 			const rnd::render_packet_t& packet = view.packet();
 			rnd::render_context& context = view.renderer();
 			// The view's lights go to set 0 for a material's own shaders, also when the pass is left out; the sky reads none.
-			if (m_from_material && m_queue != rnd::pass_filter_queue::sky) {
+			const bool casts = m_queue == rnd::pass_filter_queue::shadow;
+			// Without a light that casts the pass does not run at all; with one it clears its map also when nothing casts.
+			if (casts && !packet.shadow) return;
+			if (m_from_material && m_queue != rnd::pass_filter_queue::sky && !casts) {
 				context.write_lights(packet.lights.to_gpu_params());
 			}
 			if (m_queue == rnd::pass_filter_queue::sky) {
@@ -114,13 +139,24 @@ namespace
 			state.polygon = m_polygon == rnd::pass_polygon_mode::camera ? rnd::scene_polygon(packet.camera)
 				: m_polygon == rnd::pass_polygon_mode::line ? rnd::driver::polygon_mode::LINE : rnd::driver::polygon_mode::FILL;
 			rnd::driver::set_target_formats(drv, state, pass);
-			const bool clips = m_queue != rnd::pass_filter_queue::sky
+			// The rects of clipped draws are pixels of the view: a target of its own size has none of them.
+			const auto fixed = [&drv](const rnd::driver::attachment_desc& attachment) {
+				return attachment.texture && drv.info(attachment.texture).fixed_extent;
+			};
+			const bool whole_target = std::ranges::any_of(pass.colors, fixed) || (pass.depth_stencil && fixed(*pass.depth_stencil));
+			const bool clips = m_queue != rnd::pass_filter_queue::sky && !casts && !whole_target
 				&& std::ranges::any_of(packet.per_draw, [](const rnd::per_draw_params& own) { return own.clipped != 0; });
 			state.scissor_test = clips;
 			state.set_layouts = m_queue == rnd::pass_filter_queue::sky ? context.layouts().skybox() : context.layouts().scene();
 			rnd::pass_pipelines pipelines(drv, context, state);
 
-			context.write_view(view_params(packet.camera));
+			context.write_view(casts ? light_params(*packet.shadow, packet.camera, view.render_area().z) : view_params(packet.camera));
+			if (m_reads_shadow && !casts && packet.shadow) {
+				// A draw pass may name a colour target as its input, to run after its writer: only a depth that compares is a map.
+				if (const rnd::driver::texture_handle map = view.input(0); map && drv.info(map).depth_compare) {
+					context.write_shadow(receiver_params(*packet.shadow, drv.info(map).data.extent.width, packet.camera.view_position), map);
+				}
+			}
 			context.bind_frame();
 			drv.set_viewport(view.render_area());
 
@@ -133,8 +169,15 @@ namespace
 		}
 
 	private:
+		// Where the object of the i-th draw of opaque_draws() lies in the frame's ring.
+		std::uint32_t opaque_object(const rnd::render_packet_t& packet, std::size_t i) const
+		{
+			return m_queue == rnd::pass_filter_queue::shadow ? packet.shadow_object(i) : packet.opaque_object(i);
+		}
+
 		std::span<const rnd::draw_call_t> opaque_draws(const rnd::render_packet_t& packet) const
 		{
+			if (m_queue == rnd::pass_filter_queue::shadow) return packet.shadow_draws;
 			const bool wanted = m_queue == rnd::pass_filter_queue::opaque || m_queue == rnd::pass_filter_queue::all;
 			return wanted ? std::span<const rnd::draw_call_t>(packet.opaque_draws) : std::span<const rnd::draw_call_t>{};
 		}
@@ -221,7 +264,7 @@ namespace
 				draw_sorted(packet, opaque, transparent, draw);
 				return;
 			}
-			for (std::size_t i = 0; i < opaque.size(); ++i) draw(opaque[i], packet.opaque_object(i), true);
+			for (std::size_t i = 0; i < opaque.size(); ++i) draw(opaque[i], opaque_object(packet, i), true);
 			for (std::size_t i = 0; i < transparent.size(); ++i) draw(transparent[i], packet.transparent_object(i), false);
 		}
 
@@ -252,7 +295,7 @@ namespace
 			std::pmr::vector<queued> draws(ds::frame_allocator());
 			draws.reserve(opaque.size() + transparent.size());
 			for (std::size_t i = 0; i < opaque.size(); ++i) {
-				draws.push_back({ order_of(opaque[i]), packet.opaque_object(i), &opaque[i], true });
+				draws.push_back({ order_of(opaque[i]), opaque_object(packet, i), &opaque[i], true });
 			}
 			for (std::size_t i = 0; i < transparent.size(); ++i) {
 				draws.push_back({ order_of(transparent[i]), packet.transparent_object(i), &transparent[i], false });
@@ -299,6 +342,7 @@ namespace
 		rnd::pass_filter_queue m_queue = rnd::pass_filter_queue::opaque;
 		bool m_from_material = true;
 		bool m_skip_empty = false;
+		bool m_reads_shadow = false;
 		rnd::pass_sort_mode m_sort = rnd::pass_sort_mode::state;
 		std::uint32_t m_layers = rnd::k_all_layers;
 		rnd::pass_polygon_mode m_polygon = rnd::pass_polygon_mode::fill;
@@ -331,6 +375,9 @@ namespace
 		void validate(const boost::json::object& pass, std::vector<std::string>& problems) const override
 		{
 			const rnd::pass_desc desc = read(pass);
+			if (desc.inputs && desc.inputs->size() > 1) {
+				problems.push_back("a draw pass reads one input, the shadow map");
+			}
 			if (desc.shader && desc.shader->shader_override) {
 				const auto shader = override_of(desc);
 				if (!shader.is_ready() || shader.has_error()) {

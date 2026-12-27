@@ -248,6 +248,59 @@ BOOST_AUTO_TEST_CASE(WhatTheStartSceneReachesGoesInTheRestIsListed)
 	BOOST_TEST(pack->manifest().entries[level->dependencies.front()].paths.front() == "res://textures/a.png");
 }
 
+BOOST_AUTO_TEST_CASE(TheStringTablesGoInByTheirManifest_AndWhatIsWrongWithThemIsAWarning)
+{
+	asset("locale/localization.desc", desc_text("localization_desc", R"("base": "en", "languages": [
+		{ "code": "en", "name": "English", "tables": ["res://locale/ui.en.strings.desc"], "fonts": [] },
+		{ "code": "ru", "name": "Russian", "tables": ["res://locale/ui.ru.strings.desc"], "fonts": [] } ])"));
+	asset("locale/ui.en.strings.desc", desc_text("string_table_desc",
+		R"("language": "en", "strings": { "play": "Play {name}", "quit": "Quit" })"));
+	asset("locale/ui.ru.strings.desc", desc_text("string_table_desc", R"("language": "ru", "strings": { "play": "Play" })"));
+	level(R"("children": [ { "__id": "00000000000000a1", "name": "label",
+		"components": { "key": { "__type": "text_key_desc", "__version": 1, "key": "menu.none" } } } ])");
+
+	const gck::cook_report report = cook_cleaning();
+	BOOST_TEST((report.status == gck::cook_status::ok));
+	BOOST_TEST(packed(report, "res://locale/localization.desc"));
+	BOOST_TEST(packed(report, "res://locale/ui.en.strings.desc"));
+	BOOST_TEST(packed(report, "res://locale/ui.ru.strings.desc"));
+
+	const auto found = [&report](std::string_view key) {
+		return std::ranges::count_if(report.problems, [key](const gck::problem& problem) {
+			return problem.kind == gck::problem_kind::localization && problem.level == gck::severity::warning
+				&& std::ranges::find(problem.items, key) != problem.items.end();
+		});
+	};
+	// "quit" is not translated, "play" lost its {name}, "menu.none" is in no table.
+	BOOST_TEST(found("quit") == 1);
+	BOOST_TEST(found("play") == 1);
+	BOOST_TEST(found("menu.none") == 1);
+}
+
+BOOST_AUTO_TEST_CASE(AWorldInItsOwnFileGivesItsKeyOnce_AndACookWithoutTypesSaysItDidNotCheck)
+{
+	asset("locale/localization.desc", desc_text("localization_desc", R"("base": "en", "languages": [
+		{ "code": "en", "name": "English", "tables": ["res://locale/ui.en.strings.desc"], "fonts": [] } ])"));
+	asset("locale/ui.en.strings.desc", desc_text("string_table_desc", R"("language": "en", "strings": {})"));
+	asset("hud.desc", desc_text("world_desc", R"("children": [ { "__id": "00000000000000a1", "name": "label",
+		"components": { "key": { "__type": "text_key_desc", "__version": 1, "key": "menu.none" } } } ])"));
+	asset("main.desc", desc_text("level_desc", R"("name": "main", "worlds": ["res://hud.desc"])"));
+
+	const auto localization_rows = [](const gck::cook_report& report) {
+		std::vector<gck::problem> rows;
+		std::ranges::copy_if(report.problems, std::back_inserter(rows),
+			[](const gck::problem& problem) { return problem.kind == gck::problem_kind::localization; });
+		return rows;
+	};
+	const std::vector<gck::problem> checked = localization_rows(cook_cleaning());
+	BOOST_REQUIRE_EQUAL(checked.size(), 1u);
+	BOOST_TEST(checked.front().file == "res://hud.desc");
+
+	const std::vector<gck::problem> unchecked = localization_rows(cook());
+	BOOST_REQUIRE_EQUAL(unchecked.size(), 1u);
+	BOOST_TEST(unchecked.front().message.find("not checked") != std::string::npos);
+}
+
 BOOST_AUTO_TEST_CASE(TwoCooksGiveTheSameBytes)
 {
 	check_ok(cook());
@@ -463,6 +516,45 @@ BOOST_AUTO_TEST_CASE(TheBinaryFileOfAGeometryIsCheckedAndPacked)
 	BOOST_TEST((only_error(missing).kind == gck::problem_kind::missing_reference));
 }
 
+// #2047: a pack has no layers, so the cook writes down that a replaced vertex stage takes the culling promise back.
+BOOST_AUTO_TEST_CASE(AShaderWhoseVertexStageTheProjectReplacesIsPackedWithoutCulling)
+{
+	engine_file("shaders/a.vert", "#version 450 core\nvoid main() {}\n");
+	engine_file("shaders/b.vert", "#version 450 core\nvoid main() {}\n");
+	engine_file("shaders/a.frag", "#version 450 core\nvoid main() {}\n");
+	const std::string frag = R"("fragment": "res://shaders/a.frag", "culling": "bounds")";
+	engine_file("shaders/replaced.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/a.vert", )" + frag));
+	engine_file("shaders/kept.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/b.vert", )" + frag));
+	engine_file("shaders/move.glsl", "float moved;\n");
+	engine_file("shaders/c.vert", "#version 450 core\n#include \"move.glsl\"\nvoid main() {}\n");
+	engine_file("shaders/included.shader.desc", desc_text("shader_desc", R"("vertex": "res://shaders/c.vert", )" + frag));
+	asset("shaders/move.glsl", "float moved_far;\n");
+	asset("shaders/a.vert", "#version 450 core\nvoid main() {}\n");
+	// By its ID: the path written beside it is stale.
+	asset("child.shader.desc", desc_text("shader_desc", std::format(
+		R"("__parent": {{ "guid": "{}", "path": "res://shaders/moved.shader.desc" }}, "culling": "bounds")",
+		id_of("engine/shaders/replaced.shader.desc"))));
+	level(R"("first": "res://shaders/replaced.shader.desc", "second": "res://shaders/kept.shader.desc", "third": "res://child.shader.desc", "fourth": "res://shaders/included.shader.desc")");
+
+	const gck::cook_report report = cook();
+
+	check_ok(report);
+	const auto pack = res::pack_file::open(output).file;
+	BOOST_REQUIRE(pack);
+	const auto culling_of = [&](std::string_view path) {
+		const res::pack_entry* entry = pack->find(res::tag{ path });
+		BOOST_REQUIRE(entry);
+		std::vector<std::byte> bytes;
+		BOOST_REQUIRE(pack->read(*entry, bytes).empty());
+		const boost::json::value desc = boost::json::parse(std::string_view{ reinterpret_cast<const char*>(bytes.data()), bytes.size() });
+		return std::string{ desc.as_object().at("culling").as_string() };
+	};
+	BOOST_TEST(culling_of("res://shaders/replaced.shader.desc") == "none");
+	BOOST_TEST(culling_of("res://child.shader.desc") == "none");
+	BOOST_TEST(culling_of("res://shaders/included.shader.desc") == "none");
+	BOOST_TEST(culling_of("res://shaders/kept.shader.desc") == "bounds");
+}
+
 BOOST_AUTO_TEST_CASE(AFontBringsItsFileAndItsFallback)
 {
 	asset("fonts/a.ttf", "a");
@@ -500,6 +592,34 @@ BOOST_AUTO_TEST_CASE(ASoundBringsItsFiles_AsTheyAre)
 	std::vector<std::byte> bytes;
 	BOOST_REQUIRE(pack->read(*file, bytes).empty());
 	BOOST_TEST((std::string{ reinterpret_cast<const char*>(bytes.data()), bytes.size() } == "first file"));
+}
+
+// #1474: the clips of a model are files of their own. One that is left out is a model that stands still in the built game.
+BOOST_AUTO_TEST_CASE(AModelBringsTheFilesOfItsClips_AlsoThoseItsInstancesName)
+{
+	const auto clip = [this](const std::string& name) {
+		asset(name, desc_text("timeline_desc", R"("duration": 1.0, "tracks": [])"));
+	};
+	for (const char* name : { "models/robot.Idle.anim.desc", "models/robot.Run.anim.desc", "anim/own.anim.desc", "anim/chosen.anim.desc", "anim/unused.anim.desc" }) clip(name);
+	asset("models/robot.prefab.desc", desc_text("prefab_desc", std::format(R"("components": {{ "animation_collection_desc": {{
+		"__type": "animation_collection_desc", "__version": {}, "clips": [{{ "name": "Idle", "timeline": "res://models/robot.Idle.anim.desc" }},
+			{{ "name": "Run", "timeline": {{ "guid": "{}", "path": "res://models/robot.Run.anim.desc" }} }}] }},
+		"timeline_player_desc": {{ "__type": "timeline_player_desc", "clip": "res://models/robot.Idle.anim.desc" }} }})",
+		descs->current_version("animation_collection_desc"), id_of("project/res/models/robot.Run.anim.desc"))));
+	const auto instance = [this](std::string_view id, std::string_view more) {
+		return std::format(R"({{ "__id": "{}", "name": "robot", "components": {{ "model": {{ "__type": "prefab_desc", "__version": {},
+			"__parent": "res://models/robot.prefab.desc" }}{} }})", id, descs->current_version("prefab_desc"), more);
+	};
+	scene_leads_to("prefabs/crowd.prefab.desc", "prefab_desc", std::format(R"("children": [{}, {}])",
+		instance("00000000000000c1", R"(, "timeline_player_desc": { "__type": "timeline_player_desc", "clip": "res://anim/own.anim.desc" } })"),
+		instance("00000000000000c2", R"( }, "overrides": [{ "target": [], "component": "timeline_player_desc", "path": "/clip",
+			"value": "res://anim/chosen.anim.desc", "version": 1 }])")));
+	const gck::cook_report report = cook();
+	check_ok(report);
+	for (const char* name : { "res://models/robot.Idle.anim.desc", "res://models/robot.Run.anim.desc", "res://anim/own.anim.desc", "res://anim/chosen.anim.desc" }) {
+		BOOST_TEST(packed(report, name), name);
+	}
+	BOOST_TEST(!packed(report, "res://anim/unused.anim.desc"));
 }
 
 BOOST_AUTO_TEST_CASE(AFieldThatTakesAReferenceTakesNothingElse)

@@ -78,6 +78,10 @@ std::vector<edt::text_problem_publisher::row> edt::text_problem_publisher::to_ro
 		if (text.font_missing) add("text_without_font", "no font of it loaded, nothing is drawn");
 		if (text.missing_glyphs > 0) add("text_without_glyphs", missing_text(text));
 		if (text.sticks_out) add("text_overflows", "it does not fit its box (overflow: visible)");
+		if (text.key_without_system) {
+			add("text_key_without_system", "its key is not shown: add \"scn::localize_text\" to the \"systems\" of the world");
+		}
+		if (text.key_without_text) add("text_key_without_text", "it has a text_key and no text_component, nothing is drawn");
 	}
 	if (found->left_out > 0) {
 		row rest;

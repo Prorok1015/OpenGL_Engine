@@ -335,12 +335,14 @@ void scn::detail::view_refresh::remember(const world_context& world, entt::entit
 	}
 	state->has_text = has_text;
 	std::pmr::vector<std::uint32_t> materials(ds::frame_allocator());
-	materials.reserve(packet.opaque_draws.size() + packet.transparent_draws.size() + 1);
+	materials.reserve(packet.opaque_draws.size() + packet.transparent_draws.size() + packet.shadow_draws.size() + 1);
 	const auto add_material = [&](rnd::material_instance_id id) {
 		if (id.is_valid()) materials.push_back(id.index);
 	};
 	for (const rnd::draw_call_t& draw : packet.opaque_draws) add_material(draw.material);
 	for (const rnd::draw_call_t& draw : packet.transparent_draws) add_material(draw.material);
+	// What casts from outside the view changes the picture too.
+	for (const rnd::draw_call_t& draw : packet.shadow_draws) add_material(draw.material);
 	if (packet.skybox_material) add_material(packet.skybox_material->material);
 	std::ranges::sort(materials);
 	const auto repeated = std::ranges::unique(materials);

@@ -33,6 +33,7 @@
 namespace scn { class context_manager; class context_set; }
 namespace cmd { class command_registry; }
 namespace inp { class input_router; }
+namespace loc { class localization; }
 namespace rnd { class pipeline_pass_type; class render_system; }
 
 namespace gs
@@ -88,7 +89,7 @@ namespace gs
 		// (unload, code reload): a module's layers never outlive it in a set that survives it.
 		module_context(scn::scene_layer& layer, cmd::command_registry* commands, ds::task_system* tasks,
 			inp::input_router* input = nullptr, scn::context_manager* contexts = nullptr, rnd::render_system* render = nullptr,
-			package_assets* assets = nullptr, std::string_view module = {});
+			package_assets* assets = nullptr, std::string_view module = {}, loc::localization* localization = nullptr);
 
 		// A command in the process-wide registry; false when there is none or it refused the command (logged).
 		bool add_command(cmd::command_desc desc);
@@ -187,6 +188,11 @@ namespace gs
 		// The engine calls it on unload. Releases every image of the module; none is registered after it.
 		void release_images();
 
+		// The strings of the project (EPIC-76): the language shown, the player's choice, a string by key with arguments. A
+		// project without localization has an empty language() and formats a key as itself. A change is heard as the bus
+		// event loc::strings_changed.
+		loc::localization& localization() const;
+
 	private:
 		res::tag register_runtime(std::string_view name, const std::function<rnd::texture_id(const res::tag&)>& add);
 		// Null, with an error in the log, on another thread than the renderer's, and when there are none.
@@ -205,6 +211,7 @@ namespace gs
 		std::vector<std::shared_ptr<void>> m_pass_types;
 		package_assets* m_package_assets = nullptr;
 		std::string m_module;
+		loc::localization* m_localization = nullptr;
 		// Null: m_no_images says why.
 		std::shared_ptr<module_images> m_images;
 		std::string m_no_images;

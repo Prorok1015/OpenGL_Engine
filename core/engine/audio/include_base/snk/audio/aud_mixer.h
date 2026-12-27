@@ -34,6 +34,8 @@ namespace aud
 		float fade_in_seconds = 0.f;
 		// Starts held, as after set_paused(true).
 		bool paused = false;
+		// Heard at `volume`, whatever the master gain and the gain of the group are.
+		bool past_gains = false;
 	};
 
 	// Mixes voices into stereo float frames (EPIC-75 section 5, #1970). It opens no device: whoever wants the sound calls render(),
@@ -65,6 +67,8 @@ namespace aud
 		void set_paused(mixer_voice voice, bool paused);
 		// Spread over 20 ms, as the gains below. A value that is no volume changes nothing.
 		void set_volume(mixer_voice voice, float volume);
+		// At once. A value that is no pitch changes nothing.
+		void set_pitch(mixer_voice voice, float pitch);
 
 		// Gains, not the player's slider values. A change is spread over 20 ms, so it does not click.
 		void set_master_gain(float gain);
@@ -74,6 +78,10 @@ namespace aud
 		std::size_t collect();
 		std::size_t voice_count() const;
 		bool has_voice(mixer_voice voice) const;
+		// Whether a voice is there that is not held.
+		bool is_sounding() const;
+		// By render(), since the start.
+		std::uint64_t frames_mixed() const;
 
 		// Fills all of `out`, k_channels samples a frame; a sample left over past the last whole frame is 0.
 		void render(std::span<float> out);

@@ -479,6 +479,7 @@ std::string edt::play_session::capture_for_reload()
 	snapshot.frames_run = m_waiting ? m_waiting->frames_run : play->frames_run();
 	snapshot.pending_steps = m_waiting ? m_waiting->pending_steps : play->pending_steps();
 	snapshot.last_sound = play->sounds().last_voice();
+	snapshot.music = play->sounds().music_ticket();
 	if (m_options.input) {
 		snapshot.input_stack = m_options.input->stack(k_play_set).snapshot();
 		// An embedded world starts again with its world: what it had pushed has no world to go back to.
@@ -600,6 +601,7 @@ bool edt::play_session::restore_after_swap(scn::snapshot_report& report, std::st
 	}
 	// Neither run nor shown until what the restored components refer to has loaded (HOT_RELOAD_PLAY.md 6, step 6).
 	play.restore_run_state(saved.frames_run, 0, saved.last_sound);
+	play.sounds().keep_music(saved.music);
 	play.set_active(false);
 	m_waiting = resource_wait{ saved.mode, saved.frames_run, saved.pending_steps, now() };
 

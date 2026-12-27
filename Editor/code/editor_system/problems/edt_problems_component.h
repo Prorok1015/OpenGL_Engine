@@ -2,10 +2,12 @@
 #include "../controller/edt_render_pipeline_problems.h"
 #include "edt_anim_problems.h"
 #include "edt_atlas_problems.h"
+#include "edt_localization_problems.h"
 #include "edt_text_problems.h"
 #include "edt_desc_location.h"
 #include "edt_desc_problems.h"
 #include "edt_font_problems.h"
+#include "edt_sound_problems.h"
 #include "edt_play_preflight.h"
 #include "edt_shader_problems.h"
 #include "edt_world_problems.h"
@@ -19,6 +21,7 @@
 #include <string>
 #include <vector>
 
+namespace aud { class audio_system; }
 namespace gs { class input_actions; }
 namespace rnd { class text_services; }
 
@@ -107,12 +110,19 @@ namespace edt
 		// the frame hook, only when the asset database's revision moved or a font was still loading). Nothing without FreeType (no font
 		// adapter) or without a project.
 		void follow_fonts();
+		// The sounds of the project that do not load, and those known to be damaged, are rows of the source "audio" (#1976; the frame hook, only when the
+		// asset database's revision moved or a sound is being judged). Nothing without a project.
+		void follow_sounds(const aud::audio_system* audio);
+		// Found by an import.
+		void sound_is_damaged(const res::tag& file) { m_sounds.file_is_damaged(file); }
 		// What the glyph atlas reported (an atlas full, a glyph that cannot be rasterized) as rows of the source "fonts.atlas" (#1658; the frame
 		// hook, only when `text.problems_generation()` moved).
 		void follow_atlas(const rnd::text_services& text);
 		// The texts of the level's worlds and of the open prefabs with a problem as rows of the source "fonts.texts" (#1658; the frame
 		// hook, only when a world's scn::text_problems, the level or a prefab changed). Not the worlds of Play. Nothing without FreeType.
 		void follow_texts();
+		// The source "localization" (EPIC-76): the string tables when a file changes, the keys of the open level and prefabs.
+		void follow_localization();
 		// Drops the rows of "fonts.files" and the handles that keep the fonts loaded (before the font adapter goes). With the context gone
 		// (`context_alive` false) only the handles: its problem list is not there to touch.
 		void forget_fonts(bool context_alive);
@@ -142,10 +152,12 @@ namespace edt
 		anim_problem_publisher m_anim;
 		// The source "fonts.files" (#1652).
 		font_problem_publisher m_fonts;
+		sound_problem_publisher m_sounds;
 		// The source "fonts.atlas" (#1658).
 		atlas_problem_publisher m_atlas;
 		// The source "fonts.texts" (#1658).
 		text_problem_publisher m_texts;
+		localization_problem_publisher m_localization;
 		const void* m_embedded_set = nullptr;
 		std::uint64_t m_embedded_generation = 0;
 		const void* m_ui_layout_set = nullptr;

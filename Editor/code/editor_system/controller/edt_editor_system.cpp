@@ -1,4 +1,6 @@
 #include "edt_editor_system.h"
+#include "edt_timeline_commands.h"
+#include "edt_timeline_edit.h"
 #include "edt_instance_material.h"
 #include "edt_font_status.h"
 #include "edt_text_commands.h"
@@ -29,6 +31,7 @@
 #include <snk/editor/edt_search_sources.h>
 #include "edt_asset_search.h"
 #include "edt_scene_search.h"
+#include <snk/audio/aud_audio_system.h>
 #include <snk/common/eng_frame_metrics.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
@@ -114,6 +117,7 @@
 #include "edt_agent_server_settings.h"
 #include "edt_agent_component.h"
 #include "edt_agent_ui_component.h"
+#include "../audio/edt_audio_component.h"
 #include "../settings/edt_theme_settings_component.h"
 #include "../search/edt_reveal_highlight.h"
 #include <snk/gui/gui_theme.h>
@@ -146,6 +150,7 @@
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_start_level.h>
+#include <snk/scene/scn_localization.h>
 #include <snk/project/prj_create.h>
 #include <snk/project/prj_json_text.h>
 #include <snk/project/prj_project.h>
@@ -295,6 +300,7 @@ edt::editor_system::~editor_system()
 		// A clean exit: no autosave is left to recover. Before the documents go, after the writes stopped.
 		if (m_autosave) m_autosave->shutdown();
 		if (m_asset_open) m_asset_open->shutdown_windows();
+		if (m_audio) m_audio->shutdown();
 		context->documents().shutdown();
 	}
 	// Its "prefab" listener of document_closed reaches the problems component, which is declared before it and goes after it.
@@ -418,6 +424,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			return edt::unsaved_edits_holder(m_context->documents(), tag);
 		},
 		.project_open = [&data] { return data.has_value<prj::project_context>(); },
+		.sound_is_damaged = [this](const res::tag& file) { if (m_problems) m_problems->sound_is_damaged(file); },
 		// A copy: the export's job asks it off the main thread.
 		.guid_paths = [this]() -> paths_of_guid_fn {
 			if (!m_asset_component) return {};
@@ -500,6 +507,11 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	if (data.has_value<prj::project_context>()) {
 		m_context->problems().set(k_project_problem_source, code_link_problems(data.require<prj::project_context>()));
 	}
+
+	m_audio = std::make_unique<audio_component>(audio_component::ports{ .context = *m_context, .resources = m_res,
+		.audio = [held = std::weak_ptr<aud::audio_system>(data.require_shared<aud::audio_system>())] { return held.lock().get(); },
+		.play_active = [this] { return m_play && m_play->active(); },
+		.log_filter = agent_filter });
 
 	const auto asset_catalog = [this]() -> const picker::catalog* { return m_asset_component ? &m_asset_component->catalog() : nullptr; };
 	// Create panels
@@ -601,6 +613,11 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.open_is_quiet = [this] { return m_asset_open && m_asset_open->open_is_quiet(); },
 		.check_source = [this](const res::tag& source) { return check_shader_source_now(source); } });
 
+	m_audio->preview().set_ui_probe(m_panels->probe());
+	m_panels->inspector()->set_sound_preview(&m_audio->preview());
+	m_panels->inspector()->set_field_menu([this](std::string_view component, std::string_view pointer) {
+		if (m_asset_open) m_asset_open->data_documents().draw_animate_menu(component, pointer);
+	});
 	m_panels->inspector()->set_font_status_source([&data](std::string_view font_tag) { return font_status_of(data, font_tag); });
 	m_panels->inspector()->set_instance_hooks(instance_overrides_hooks{
 		.open_prefab = [this](const res::tag& tag) { m_prefab->open(tag); },
@@ -646,12 +663,14 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			if (!m_asset_component) return std::nullopt;
 			const usage_answer answer = m_asset_component->usages_of(asset);
 			return answer.ready ? std::optional<std::size_t>(answer.count) : std::nullopt;
-		} };
+		},
+		.open_sound_file = [this](const res::tag& file) { m_audio->open_file(file); } };
 	m_asset_open = std::make_unique<asset_open_component>(std::move(open_ports));
 	m_asset_open->install(m_registrations);
 	m_asset_open->data_documents().set_text_services([&data]() -> const rnd::text_services* {
 		return data.has_value<rnd::text_services>() ? &data.require<rnd::text_services>() : nullptr;
 	});
+	m_asset_open->data_documents().set_sound_preview(&m_audio->preview());
 	m_asset_open->data_documents().set_shown_prefab([this] {
 		const prefab_document* shown = m_prefab ? m_prefab->shown_prefab() : nullptr;
 		return shown ? shown->id() : document_id{};
@@ -692,6 +711,13 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		};
 		m_panels->asset_browser()->set_font_importer(fonts, pick);
 	}
+	m_panels->asset_browser()->set_sound_importer(m_import->sound_import(), [this](std::function<void(const std::filesystem::path&)> picked) {
+		pick_file_options options;
+		options.title = "Import Sound";
+		options.start_path = std::filesystem::current_path();
+		options.extensions = { ".wav", ".ogg" };
+		m_context->dialogs().pick_file(std::move(options), std::move(picked));
+	});
 
 	// Registration order is the render order and the View menu order (panels_component::install).
 	m_panels->install(m_registrations, [this] {
@@ -813,6 +839,33 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			m_registrations.push_back(std::move(command));
 		}
 	}
+	// #1993: timeline.* over the open .anim.desc documents.
+	{
+		timeline_command_ports timeline_ports{ .services = m_services, .layout = m_asset_open->desc_layout() };
+		timeline_ports.open = [this](const res::tag& source, std::string& why) -> data_document* {
+			document_manager& documents = m_context->documents();
+			document* open = documents.find_by_source(source);
+			if (!open) {
+				const open_outcome outcome = m_asset_open->open_for_agent(source);
+				why = outcome.why;
+				open = documents.find_by_source(source);
+			}
+			auto* data = dynamic_cast<data_document*>(open);
+			if (!data && why.empty()) why = "the file is not open as a data document";
+			return data;
+		};
+		timeline_ports.gesture_active = [this] { return person_is_editing(); };
+		timeline_ports.person_is_typing = [this](const data_document& clip) { return m_asset_open->data_documents().person_is_typing_in(clip.id()); };
+		timeline_ports.locked = [this] { return m_play && m_play->active(); };
+		timeline_ports.session_edit = [this](data_document& clip, const cmd::origin& from, const std::function<bool()>& edit) {
+			return m_agent ? m_agent->edit_document(clip, from, edit, &timeline_edit::problems_of) : edit();
+		};
+		timeline_ports.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr;
+		timeline_ports.events = &m_context->events();
+		for (auto& command : register_timeline_commands(m_context->actions().commands(), std::move(timeline_ports))) {
+			m_registrations.push_back(std::move(command));
+		}
+	}
 	// #746: parametric shapes (shape.create, shape.rebuild) as .poly.desc + .geom.desc files of res/.
 	mesh::shape_command_deps shape_deps{ m_res, desc_system, m_asset_open->desc_layout(), m_context->actions().commands(), &m_context->events() };
 	shape_deps.scene_blocker = [this]() -> std::string { return m_state.edits_locked() ? "the scene is playing: stop play first" : std::string{}; };
@@ -907,7 +960,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	create_play_session(data);
 	// A flagged level that is clean once Play stopped takes its file then (#1188).
 	m_play_stopped = m_context->events().play_state_changed.subscribe([this](play_state state, play_reason reason) {
-		if (state == play_state::stopped) m_level_ctrl.on_play_stopped(reason == play_reason::stopped_for_reload);
+		if (state != play_state::stopped) return;
+		m_level_ctrl.on_play_stopped(reason == play_reason::stopped_for_reload);
+		if (m_preview_language) m_preview_language->on_play_stopped();
 	});
 
 	m_build->install(m_registrations);
@@ -1037,6 +1092,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			m_modeller->drop_dirty();
 			m_shader_editor->drop_dirty();
 		};
+		agent_ports.document_busy = [this](const data_document& document) {
+			return person_is_editing() || m_asset_open->data_documents().person_is_typing_in(document.id());
+		};
 		agent_ports.request_stop = [&data] { data.require<app::app_loop_service_interface>().request_stop(); };
 		// The guard is in place before the server can take a call.
 		m_vcs->guard_config_files(editor_config_files());
@@ -1113,6 +1171,13 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			if (m_autosave->cache_root().empty()) return "No project is open: autosave has nowhere to write.";
 			return {};
 		} });
+	m_preview_language = std::make_unique<preview_language>(preview_language::ports{ .resources = m_res,
+		.localization = [&data]() -> loc::localization* {
+			return data.has_value<loc::localization>() ? &data.require<loc::localization>() : nullptr;
+		},
+		.persisted = !headless });
+	m_registrations.push_back(register_preview_language_command(m_context->actions(), *m_preview_language));
+	m_panels->viewport()->set_preview_language(m_preview_language.get());
 	m_modeller_settings = load_modeller_settings(m_res);
 	if (m_modeller) m_modeller->set_settings_source([this] { return m_modeller_settings; });
 	m_theme_settings->settings_panel().set_modeller(modeller_settings_port{
@@ -1129,6 +1194,14 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			: std::string{ "The settings could not be written: they apply until the editor closes." };
 	};
 	m_asset_open->data_documents().set_timeline_snap([this] { return m_timeline_settings.snap; }, set_timeline_snap);
+	m_asset_open->data_documents().set_timeline_widths(
+		[this] { return std::pair{ m_timeline_settings.names_width, m_timeline_settings.panel_width }; },
+		[this](float names, float panel) -> std::string {
+			m_timeline_settings.names_width = names;
+			m_timeline_settings.panel_width = panel;
+			return save_timeline_settings(m_res, m_timeline_settings) ? std::string{}
+				: std::string{ "The settings could not be written: they apply until the editor closes." };
+		});
 	m_theme_settings->settings_panel().set_timeline(timeline_settings_port{ .get = [this] { return m_timeline_settings; }, .set_snap = set_timeline_snap });
 	install_autosave_recovery(headless);
 	if (m_asset_component) {
@@ -1361,6 +1434,24 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			if (!data.has_value<gs::input_tape_slot>()) data.construct<gs::input_tape_slot>();
 			data.require<gs::input_tape_slot>().tape = std::move(tape);
 		},
+		.shown_language = [&data] {
+			return data.has_value<loc::localization>() ? data.require<loc::localization>().language() : std::string{};
+		},
+		.replay_language = [&data](const std::optional<std::string>& code) {
+			if (!data.has_value<loc::localization>()) return;
+			auto& localization = data.require<loc::localization>();
+			if (code) localization.override_language(*code);
+			else localization.end_override();
+		},
+		.language_settled = [&data] {
+			return !data.has_value<loc::localization>() || data.require<loc::localization>().settled();
+		},
+		.has_language = [&data](const std::string& code) {
+			if (!data.has_value<loc::localization>()) return false;
+			if (code == loc::k_pseudo_language) return true;
+			const auto& languages = data.require<loc::localization>().languages();
+			return std::ranges::find(languages, code, &loc::language_info::code) != languages.end();
+		},
 		.unfinished = [this](const scn::context_set& play) {
 			const auto contexts = m_services.ctx_manager.lock();
 			return contexts && m_tasks ? gs::unfinished_work(*contexts, play, m_res, *m_tasks) : std::size_t{ 0 };
@@ -1377,6 +1468,9 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		},
 		.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr });
 	m_play_component->install(m_registrations);
+	m_audio->install(m_registrations);
+	m_panels->game_view()->set_sound_button({ .is_muted = [this] { return m_audio->game_sound().is_muted(); },
+		.set_muted = [this](bool muted) { m_audio->game_sound().set_muted(muted); } });
 	m_panels->add(m_registrations, std::make_shared<play_breaks_panel>([this] { return m_play_component ? m_play_component->play() : nullptr; }),
 		dock_slot::floating, false);
 	m_play = m_play_component->play();
@@ -1400,14 +1494,17 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			m_asset_open->data_documents().follow_parents();
 			m_asset_open->data_documents().tick();
 		}
+		m_audio->tick();
 		if (m_context) m_problems->follow_shaders();
 		if (m_context) m_problems->follow_pipelines();
 		if (m_context) m_problems->follow_timelines();
 		if (m_context) m_problems->follow_embedded_worlds();
 		if (m_context) m_problems->follow_ui_layout();
 		if (m_context) m_problems->follow_fonts();
+		if (m_context) m_problems->follow_sounds(data.has_value<aud::audio_system>() ? &data.require<aud::audio_system>() : nullptr);
 		if (m_context && data.has_value<rnd::text_services>()) m_problems->follow_atlas(data.require<rnd::text_services>());
 		if (m_context) m_problems->follow_texts();
+		if (m_context) m_problems->follow_localization();
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
 		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
 		if (!m_context || !data.has_value<gs::input_actions>()) return;

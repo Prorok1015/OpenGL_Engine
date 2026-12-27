@@ -720,7 +720,7 @@ BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
 	for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
 		names.push_back(pass.name);
 	}
-	const std::vector<std::string> expected{ "prepass", "opaque_screen", "opaque_texture", "sky_screen", "sky_texture", "transparent",
+	const std::vector<std::string> expected{ "shadow_map", "prepass", "opaque_screen", "opaque_texture", "sky_screen", "sky_texture", "transparent",
 		"compose", "debug_screen", "debug_texture", "overlays" };
 	BOOST_TEST(names == expected, boost::test_tools::per_element());
 
@@ -757,6 +757,35 @@ BOOST_AUTO_TEST_CASE(EveryNestedSchema_HasAFactory)
 		const bool registered = descs().is_registered(nested[i]);
 		BOOST_CHECK_MESSAGE(registered, std::string{ "no factory for " } + nested[i]);
 	}
+}
+
+// #2038: a shadow map is a square of its own size, read by a comparing sampler.
+BOOST_AUTO_TEST_CASE(AFixedTarget_HasAResolution_AndItsPassHasOneSize)
+{
+	const std::string_view shadow = R"("shadow":{"format":"D32F","size":"fixed","resolution":1024,"sampler":{"filter":"linear","compare":true}})";
+	const std::string_view writes = R"({"name":"s","primitive":"draw","targets":{"depth":{"name":"shadow","load":"clear"}}})";
+	BOOST_TEST(problems_of(pipeline("ok.pipeline.desc", writes, shadow)).empty());
+
+	expect(pipeline("none.pipeline.desc", writes, R"("shadow":{"format":"D32F","size":"fixed"})"),
+		"/targets/shadow/resolution", "pipeline/target_size");
+	expect(pipeline("window.pipeline.desc",
+			R"({"name":"s","primitive":"draw","filter":{"queue":"shadow"},"targets":{"depth":{"name":"d","load":"clear"}}})",
+			std::format(R"({},"d":{{"format":"D32F"}})", shadow)),
+		"/passes/0/targets", "pipeline/target_size");
+	expect(pipeline("view.pipeline.desc", writes, R"("shadow":{"format":"D32F","resolution":1024})"),
+		"/targets/shadow/resolution", "pipeline/target_size");
+	expect(pipeline("camera.pipeline.desc", writes, R"("shadow":{"format":"D32F","size":"fixed","resolution":64,"camera":"depth_target"})"),
+		"/targets/shadow/camera", "pipeline/target_size");
+	expect(pipeline("kept.pipeline.desc", R"({"name":"s","primitive":"draw","targets":{"depth":{"name":"shadow","load":"camera"}}})", shadow),
+		"/passes/0/targets/depth/load", "pipeline/target_size");
+	expect(pipeline("own.pipeline.desc", "", R"("d":{"format":"D32F","camera":"depth_target","sampler":{"compare":true}})"),
+		"/targets/d/sampler/compare", "pipeline/target_format");
+	expect(pipeline("colour.pipeline.desc", "", R"("c":{"format":"RGBA8","sampler":{"compare":true}})"),
+		"/targets/c/sampler/compare", "pipeline/target_format");
+	expect(pipeline("mixed.pipeline.desc",
+			R"({"name":"s","primitive":"draw","targets":{"color":[{"name":"accum","load":"clear"}],"depth":{"name":"shadow","load":"clear"}}})",
+			std::format("{},{}", shadow, k_accum)),
+		"/passes/0/targets/depth/name", "pipeline/target_size");
 }
 
 BOOST_AUTO_TEST_SUITE_END()
