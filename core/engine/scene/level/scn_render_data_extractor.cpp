@@ -781,7 +781,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
         // Collect per-world lights
         rnd::scene_lights_t world_lights;
-        struct casting_light { glm::vec3 direction; float distance; };
+        struct casting_light { glm::vec3 direction; float distance; float bias; std::uint32_t index; };
         std::optional<casting_light> casting;
         for (auto [l_ent, light] : reg.view<scn::directional_light>().each()) {
             rnd::scene_lights_t::directional_light_t dl;
@@ -790,8 +790,11 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             dl.diffuse   = light.diffuse;
             dl.ambient   = light.ambient;
             dl.specular  = light.specular;
+            if (light.cast_shadows && !casting) {
+                casting = casting_light{ glm::vec3(dl.direction), light.shadow_distance, light.shadow_bias,
+                    static_cast<std::uint32_t>(world_lights.directional.size()) };
+            }
             world_lights.directional.push_back(dl);
-            if (light.cast_shadows && !casting) casting = casting_light{ glm::vec3(dl.direction), light.shadow_distance };
         }
 
         std::pmr::vector<rnd::debug_glyph_t> debug_glyphs(ds::frame_allocator());
@@ -1053,6 +1056,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 waits = waits || m_culler->waited();
                 packet.shadow->view = fit->view;
                 packet.shadow->projection = fit->projection(highest_caster);
+                packet.shadow->bias = casting->bias;
+                packet.shadow->light = casting->index;
             }
 
             if (images != 0 && m_ui_images && context.textures) {

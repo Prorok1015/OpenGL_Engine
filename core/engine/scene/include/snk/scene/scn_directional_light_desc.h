@@ -21,7 +21,8 @@ namespace desc {
 		f("ambient").color(),
 		f("specular").color(),
 		f("cast_shadows").write_if_not_default().tooltip("Objects throw shadows of this light; the first such light of a world alone does"),
-		f("shadow_distance").range(1, 500, 1).write_if_not_default().tooltip("How far from the camera shadows are drawn"));
+		f("shadow_distance").range(1, 500, 1).write_if_not_default().tooltip("How far from the camera shadows are drawn"),
+		f("shadow_bias").range(0, 0.1, 0.0001).write_if_not_default().tooltip("How far something must be in front of a surface to shade it, in world units; raise it if lit surfaces show stripes"));
 }
 
 namespace scn {
@@ -43,8 +44,9 @@ namespace scn {
 		glm::vec4 specular{ 1 };
 		bool cast_shadows = false;
 		float shadow_distance = 30.f;
+		float shadow_bias = 0.0005f;
 
-		BOOST_DESCRIBE_CLASS(directional_light_desc, (), (direction, diffuse, ambient, specular, cast_shadows, shadow_distance), (), ())
+		BOOST_DESCRIBE_CLASS(directional_light_desc, (), (direction, diffuse, ambient, specular, cast_shadows, shadow_distance, shadow_bias), (), ())
 	};
 
 	void assemble_directional_light(entt::registry& reg, entt::entity e, const directional_light_desc& desc, const std::string_view name);
