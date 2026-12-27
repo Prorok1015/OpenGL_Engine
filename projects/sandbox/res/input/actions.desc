@@ -47,6 +47,38 @@
                     "mouse" : "LEFT"
                 }
             ]
+        },
+        {
+            "name" : "NextTune",
+            "bindings" : [
+                {
+                    "key" : "M"
+                }
+            ]
+        },
+        {
+            "name" : "Silence",
+            "bindings" : [
+                {
+                    "key" : "S"
+                }
+            ]
+        },
+        {
+            "name" : "MusicLouder",
+            "bindings" : [
+                {
+                    "key" : "UP"
+                }
+            ]
+        },
+        {
+            "name" : "MusicQuieter",
+            "bindings" : [
+                {
+                    "key" : "DOWN"
+                }
+            ]
         }
     ]
 }
