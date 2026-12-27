@@ -1299,6 +1299,144 @@ BOOST_AUTO_TEST_CASE(TheColorOfASampler_ReachesTheBindingsOfALinearView)
 	}
 }
 
+// #2042: the engine's linear pipeline draws the scene into a target of its own and lays the encoded picture over the view by
+// its alpha. A view of the window gets the depth of the scene too: debug lines and the passes of modules test it.
+BOOST_AUTO_TEST_CASE(TheLinearPipeline_DrawsTheSceneApart_AndEncodesItIntoTheView)
+{
+	pipeline_call_fixture fx;
+	const res::tag tag = fx.storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc");
+	const res::tag target{ res::tag::memory, "fixture/linear" };
+	int layer = 0;
+	for (const char* name : { "window", "texture" }) {
+		auto& world = fx.add_world(name);
+		fx.add_camera(world, layer, k_vp, layer == 0 ? res::tag{} : target);
+		world.state().emplace<scn::camera_pipeline>(world.state().view<scn::camera_component>().front()).pipeline = tag;
+		populate_full_scene(fx, world);
+		++layer;
+	}
+	for (int i = 0; i < 12; ++i) {
+		test_util::pump(fx.tasks);
+		BOOST_REQUIRE_EQUAL(fx.run_frames(1), 1);
+	}
+	const recorded_frame frame = fx.capture_frame();
+	BOOST_TEST(pass_names(frame) == (std::vector<std::string>{
+		"prepass", "opaque", "sky", "transparent", "compose", "tonemap_screen", "debug_screen",
+		"prepass", "opaque", "sky", "transparent", "compose", "tonemap_texture", "debug_texture" }), boost::test_tools::per_element());
+
+	const recorded_pass& opaque = pass_named(frame, "opaque");
+	BOOST_REQUIRE_EQUAL(opaque.colors.size(), 1u);
+	BOOST_TEST((opaque.colors[0].format == drv::texture_format::RGBA16F));
+	BOOST_TEST((opaque.colors[0].load == drv::load_op::clear));
+	BOOST_TEST((opaque.colors[0].clear_color == glm::vec4{ 0.f }));
+	BOOST_CHECK(pass_named(frame, "compose").colors.at(0).target == opaque.colors[0].target);
+
+	for (const char* name : { "tonemap_screen", "tonemap_texture" }) {
+		BOOST_TEST_CONTEXT(name) {
+			const recorded_pass& pass = pass_named(frame, name);
+			const bool window = pass.backbuffer;
+			BOOST_TEST(window == (std::string_view{ name } == "tonemap_screen"));
+			BOOST_REQUIRE_EQUAL(pass.draws.size(), 1u);
+			const recorded_pipeline_state& state = pass.draws[0].pipeline;
+			BOOST_REQUIRE_EQUAL(state.blend.size(), 1u);
+			BOOST_TEST((state.blend[0].src_factor == drv::blend_state::factor::ONE));
+			BOOST_TEST((state.blend[0].dst_factor == drv::blend_state::factor::ONE_MINUS_SRC_ALPHA));
+			BOOST_TEST(state.depth.write == window);
+			BOOST_TEST(has_define(state.shader, "PASS_PARAM_curve 0"));
+			BOOST_TEST(std::ranges::any_of(state.shader.defines, [](const std::string& define) {
+				return define.starts_with("PASS_PARAM_write_depth");
+			}) == window);
+			if (!window) BOOST_CHECK(pass.colors.at(0).target == target);
+		}
+	}
+}
+
+namespace
+{
+	// Binds what a draw of the view's first object would read.
+	class reading_pass final : public rnd::render_pass_interface
+	{
+	public:
+		void execute(rnd::render_context& context, drv::driver_interface& driver) override
+		{
+			const rnd::render_packet_t& packet = context.packets().front();
+			drv::render_pass_desc pass;
+			pass.debug_name = "module";
+			pass.backbuffer = true;
+			driver.begin_render_pass(pass);
+			context.bind_frame();
+			context.bind_material(packet.opaque_draws.at(0).material);
+			context.bind_object(packet.opaque_object(0), res::tag::null);
+			driver.end_render_pass();
+		}
+	};
+}
+
+// #2042: a module's pass draws over the finished picture, so its material, object and lights keep the colours of the screen.
+BOOST_AUTO_TEST_CASE(APassOfAModuleOverALinearView_ReadsTheColoursOfTheScreen)
+{
+	pipeline_call_fixture fx;
+	auto& rs = fx.storage.require<res::resource_system>();
+	const res::tag material{ "memory://fixture_materials/half.desc" };
+	{
+		scn::material_desc half;
+		half.queue = scn::pass_queue::OPAQUE;
+		half.shader = rs.require<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
+		half.set_uniform("albedo", boost::json::array{ 0.5f, 0.5f, 0.5f, 0.5f });
+		rs.pin_resource(material, std::move(half));
+	}
+	auto& world = fx.add_world("linear");
+	fx.add_camera(world, 0, k_vp);
+	auto& reg = world.state();
+	reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).pipeline = rs.engine_file("pipelines/linear.pipeline.desc");
+	const entt::entity box = fx.add_mesh(world, "box", k_box_geom, k_box_vertices, k_box_indices, rs.require<scn::material_desc>(material), { 0.f, 0.f, -6.f });
+	auto& own = reg.emplace<scn::material_params_override>(box);
+	own.block = rnd::shared_phong_block();
+	own.mask = 0b10u;
+	own.values[1] = glm::vec4{ 0.5f };
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+		.diffuse = glm::vec4{ 0.5f }, .ambient = glm::vec4{ 0.f }, .specular = glm::vec4{ 0.f } });
+	auto& render = fx.storage.require<rnd::render_system>();
+	const auto added = std::make_shared<reading_pass>();
+	render.add_render_pass(added);
+	for (int i = 0; i < 12; ++i) {
+		test_util::pump(fx.tasks);
+		BOOST_REQUIRE_EQUAL(fx.run_frames(1), 1);
+	}
+	drv::null::driver& driver = fx.call_recorder().inner();
+	driver.record_bindings(true);
+	const recorded_frame frame = fx.capture_frame();
+	render.remove_render_pass(added);
+	BOOST_REQUIRE(!frame.passes.empty());
+	BOOST_TEST(frame.passes.back().name == "module");
+
+	// The first bind of the frame is of the linear pipeline, the last of the module.
+	const auto x_of = [&](std::uint32_t set, std::size_t entry, std::size_t from, bool of_module) {
+		const auto& log = driver.bind_log();
+		const drv::null::driver::bind_record* found = nullptr;
+		for (const auto& bind : log) {
+			if (bind.set == set && bind.frame == log.back().frame && (of_module || !found)) found = &bind;
+		}
+		BOOST_REQUIRE(found);
+		const drv::bind_group_desc* group = driver.group_info(found->group);
+		BOOST_REQUIRE(group);
+		const drv::binding_res& res = group->entries[entry];
+		const auto* bytes = driver.buffer_bytes(res.buffer, found->frame_slot);
+		const std::size_t at = res.offset + (found->dynamic_offsets.empty() ? 0 : found->dynamic_offsets[0]) + from;
+		BOOST_REQUIRE(bytes);
+		BOOST_REQUIRE(at + sizeof(float) <= bytes->size());
+		float value = -1.f;
+		std::memcpy(&value, bytes->data() + at, sizeof(value));
+		return value;
+	};
+	constexpr std::size_t own_emissive = offsetof(rnd::object_data, params) + sizeof(glm::vec4);
+	BOOST_TEST(std::abs(x_of(drv::material_set, 0, 0, false) - 0.21404f) < 1e-3f);
+	BOOST_TEST(std::abs(x_of(drv::object_set, 0, own_emissive, false) - 0.21404f) < 1e-3f);
+	BOOST_TEST(x_of(drv::material_set, 0, 0, true) == 0.5f);
+	BOOST_TEST(x_of(drv::object_set, 0, own_emissive, true) == 0.5f);
+	BOOST_TEST(x_of(drv::frame_set, rnd::bindings::lights_slot, offsetof(rnd::lights_params::directional_light, diffuse), true) == 0.5f);
+	BOOST_TEST(x_of(drv::frame_set, rnd::bindings::matrices_slot, offsetof(rnd::global_params, linear_view), true) == 0.f);
+}
+
 // #1676: an edit of the shader's parameters reaches the object's own value through the material cache and the timeline
 // binding: the object draws it in every frame, in the block its material is drawn with then.
 BOOST_AUTO_TEST_CASE(AnEditOfTheShadersParameters_KeepsTheObjectsOwnValueDrawn)

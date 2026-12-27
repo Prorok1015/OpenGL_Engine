@@ -15,6 +15,8 @@ SNK_UBO(0, 0) uniform Matrices
     // Seconds of the camera's world (Pause stops it, Step and the time scale move it; Play starts at 0), wrapped to
     // 0 every 1024*pi s (~53.6 min): sin/cos(k * time) of an integer k stay smooth, anything else jumps there.
     float time;
+    // 1 in a view of a linear pipeline: the colours a shader gets from the engine are linear (#2042). Else 0.
+    float linearView;
     vec3 cameraPosition;
 };
 

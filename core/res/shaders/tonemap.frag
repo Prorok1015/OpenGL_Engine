@@ -1,0 +1,53 @@
+#version 450 core
+
+// The last step of a linear pipeline (EPIC-86 section 7): the light of `scene` squeezed into what a screen shows, in sRGB.
+// Its params: exposure, curve (0 none, 1 neutral, 2 aces), write_depth for a view of the window, which has a depth of its own.
+in vec2 texel;
+layout (location = 0) out vec4 frag;
+
+SNK_UBO(1, 0) uniform PassParams { vec4 pass_params[16]; };
+SNK_TEX(1, 0) uniform sampler2D scene;
+#ifdef PASS_PARAM_write_depth
+SNK_TEX(1, 1) uniform sampler2D sceneDepth;
+#endif
+
+// Khronos PBR Neutral without its Fresnel offset: a colour up to 0.8 stays as it is.
+vec3 neutral(vec3 color)
+{
+    const float start = 0.8;
+    float peak = max(color.r, max(color.g, color.b));
+    if (peak <= start) return color;
+    float range = 1.0 - start;
+    float squeezed = 1.0 - range * range / (peak + range - start);
+    float white = 1.0 - 1.0 / (0.15 * (peak - squeezed) + 1.0);
+    return mix(color * (squeezed / peak), vec3(squeezed), white);
+}
+
+// Narkowicz's fit.
+vec3 aces(vec3 color)
+{
+    return color * (2.51 * color + 0.03) / (color * (2.43 * color + 0.59) + 0.14);
+}
+
+vec3 encode(vec3 color)
+{
+    return mix(1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, color * 12.92, lessThanEqual(color, vec3(0.0031308)));
+}
+
+void main()
+{
+    ivec2 at = ivec2(texel);
+    vec4 lit = texelFetch(scene, at, 0);
+    float alpha = clamp(lit.a, 0.0, 1.0);
+    // The scene holds colours times their alpha, the curves are of the colour itself.
+    vec3 color = alpha > 0.0 ? lit.rgb / alpha : lit.rgb;
+    color = max(color, vec3(0.0)) * pass_params[PASS_PARAM_exposure].x;
+    float curve = pass_params[PASS_PARAM_curve].x;
+    if (curve > 1.5) color = aces(color);
+    else if (curve > 0.5) color = neutral(color);
+    color = encode(clamp(color, 0.0, 1.0));
+    frag = vec4(alpha > 0.0 ? color * alpha : color, alpha);
+#ifdef PASS_PARAM_write_depth
+    gl_FragDepth = texelFetch(sceneDepth, at, 0).r;
+#endif
+}

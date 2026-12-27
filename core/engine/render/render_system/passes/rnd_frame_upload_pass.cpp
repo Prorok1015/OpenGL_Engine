@@ -19,7 +19,7 @@ glm::vec4 sampler0_uv_rect(const rnd::per_draw_params *own, const rnd::render_co
   return rects.empty() ? rnd::whole_uv_rect : rects.front();
 }
 
-rnd::object_data object_of(const rnd::render_context &context, const rnd::render_packet_t &packet, const rnd::draw_call_t &dc) {
+rnd::object_data object_of(const rnd::render_context &context, const rnd::render_packet_t &packet, const rnd::draw_call_t &dc, bool linear) {
   rnd::object_data object;
   object.world = dc.transform;
   object.bone_offset = packet.bone_base + dc.bone_offset;
@@ -28,7 +28,7 @@ rnd::object_data object_of(const rnd::render_context &context, const rnd::render
     for (std::uint32_t i = 0; i < rnd::object_param_vectors; ++i) {
       object.params[i] = params->values[i];
     }
-    if (packet.linear_color && params->mask != 0 && dc.material.is_valid()) {
+    if (linear && params->mask != 0 && dc.material.is_valid()) {
       const rnd::compiled_material &material = context.material(dc.material);
       if (material.knows_colors) {
         rnd::decode_object_colors(*material.params_block, params->mask, object.params);
@@ -58,8 +58,14 @@ void frame_upload_pass::execute(render_context &context,
 
   std::size_t object_count = 0;
   std::size_t bone_count = 0;
+  const auto draws_of = [](const rnd::render_packet_t &packet) {
+    return packet.opaque_draws.size() + packet.transparent_draws.size() + packet.shadow_draws.size();
+  };
+  const auto shown_twice = [this](const rnd::render_packet_t &packet) {
+    return m_added_passes && packet.linear_color && rnd::is_window_view(packet);
+  };
   for (const auto &packet : packets) {
-    object_count += packet.opaque_draws.size() + packet.transparent_draws.size() + packet.shadow_draws.size();
+    object_count += draws_of(packet) * (shown_twice(packet) ? 2 : 1);
     bone_count += packet.bones.matrices.size();
   }
 
@@ -82,14 +88,17 @@ void frame_upload_pass::execute(render_context &context,
     bones.insert(bones.end(), packet.bones.matrices.begin(),
                  packet.bones.matrices.end());
 
-    for (const auto &dc : packet.opaque_draws) {
-      objects.push_back(object_of(context, packet, dc));
-    }
-    for (const auto &dc : packet.transparent_draws) {
-      objects.push_back(object_of(context, packet, dc));
-    }
-    for (const auto &dc : packet.shadow_draws) {
-      objects.push_back(object_of(context, packet, dc));
+    const auto push_draws = [&](bool linear) {
+      for (const auto *draws : {&packet.opaque_draws, &packet.transparent_draws, &packet.shadow_draws}) {
+        for (const auto &dc : *draws) {
+          objects.push_back(object_of(context, packet, dc, linear));
+        }
+      }
+    };
+    push_draws(packet.linear_color);
+    if (shown_twice(packet)) {
+      packet.display_object_base = static_cast<uint32_t>(objects.size());
+      push_draws(false);
     }
   }
 

@@ -584,6 +584,69 @@ BOOST_AUTO_TEST_CASE(TheTransparentMaterial_IsDrawnHalfOverWhatIsBehindIt, * tt:
 	BOOST_TEST_CONTEXT("opaque of alpha 0.9") { check_point(glm::vec2{ k_bottom_right }, { 143, 143, 143 }); }
 }
 
+// #2042: the numbers of EPIC-86 section 7.2. What light does not change keeps its colour; the light adds up as light does.
+BOOST_AUTO_TEST_CASE(TheLinearPipeline_AddsLightAndBlendsInLinearColour, * tt::disabled())
+{
+	auto& reg = world->state();
+	reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).pipeline =
+		storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc");
+	add_quad(k_bottom_left, res::tag::make("materials/unlit.mat.desc"));
+	add_quad(k_top_left + glm::vec3{ 0.f, 0.f, -0.5f }, res::tag::make("materials/unlit.mat.desc"));
+	face_the_camera(add_quad(k_top_left, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	face_the_camera(add_quad(k_bottom_right, white), 1.f, 1.f);
+	const entt::entity sun = reg.create();
+	const auto shine = [&](float diffuse, float ambient) {
+		reg.emplace_or_replace<scn::directional_light>(sun, scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+			.diffuse = { diffuse, diffuse, diffuse, 1.f }, .ambient = { ambient, ambient, ambient, 1.f }, .specular = glm::vec4{ 0.f } });
+	};
+
+	shine(0.f, 0.f);
+	draw();
+	BOOST_TEST_CONTEXT("unlit 0.75") { check_point(glm::vec2{ k_bottom_left }, { 191, 191, 191 }); }
+	BOOST_TEST_CONTEXT("half black over it") { check_point(glm::vec2{ k_top_left }, { 140, 140, 140 }); }
+	BOOST_TEST_CONTEXT("nothing drawn") { check_pixel(96, 32, { 0, 0, 0, 0 }); }
+	shine(0.5f, 0.f);
+	draw();
+	BOOST_TEST_CONTEXT("a light of 0.5") { check_point(glm::vec2{ k_bottom_right }, { 128, 128, 128 }); }
+	shine(0.5f, 0.5f);
+	draw();
+	BOOST_TEST_CONTEXT("and an ambient of 0.5") { check_point(glm::vec2{ k_bottom_right }, { 175, 175, 175 }); }
+	shine(1.f, 1.f);
+	draw();
+	BOOST_TEST_CONTEXT("twice white") { check_point(glm::vec2{ k_bottom_right }, { 252, 252, 252 }); }
+}
+
+// #2042: the layers of one picture, each with a scene of its own.
+BOOST_AUTO_TEST_CASE(ALinearLayer_LiesOverTheOneBelowByItsAlpha, * tt::disabled())
+{
+	const res::tag linear = storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc");
+	const auto use_linear = [&](scn::world_context& view) -> scn::camera_component& {
+		const entt::entity camera = view.state().view<scn::camera_component>().front();
+		view.state().emplace<scn::camera_pipeline>(camera).pipeline = linear;
+		return view.state().get<scn::camera_component>(camera);
+	};
+	use_linear(*world);
+	for (const glm::vec3& place : { k_bottom_left, k_bottom_right, k_top_left }) add_quad(place, res::tag::make("materials/unlit.mat.desc"));
+
+	auto& above = add_shown_world("above", target, { 0, 0, k_side, k_side });
+	auto& camera = use_linear(above);
+	camera.layer = 1;
+	camera.clear = scn::camera_clear::depth;
+	auto* const below = std::exchange(world, &above);
+	scn::material_desc green = material({}, "shaders/unlit.shader.desc");
+	green.set_uniform("albedo", json::array{ 0.f, 0.75f, 0.f, 1.f });
+	add_quad(k_bottom_left, green);
+	face_the_camera(add_quad(k_bottom_right, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
+	world = below;
+
+	draw();
+	BOOST_TEST_CONTEXT("opaque above") { check_point(glm::vec2{ k_bottom_left }, { 0, 191, 0 }); }
+	BOOST_TEST_CONTEXT("half black above") { check_point(glm::vec2{ k_bottom_right }, { 96, 96, 96 }); }
+	BOOST_TEST_CONTEXT("nothing above") { check_point(glm::vec2{ k_top_left }, { 191, 191, 191 }); }
+}
+
 // #2039: the engine's unlit material keeps its colour under a light that leaves the lit one the ambient part alone.
 BOOST_AUTO_TEST_CASE(AnUnlitMaterial_KeepsItsColour_WhereTheLitOneIsDark, * tt::disabled())
 {

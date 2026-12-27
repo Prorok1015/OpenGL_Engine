@@ -292,6 +292,12 @@ void rnd::ShaderManager::update_global_sun(const lights_params& val) const
 	drv->update_buffer(m_lights, 0, std::as_bytes(std::span{ &val, 1 }));
 }
 
+void rnd::ShaderManager::clear_linear_view() const
+{
+	constexpr float display = 0.f;
+	drv->update_buffer(m_matrices, offsetof(global_params, linear_view), std::as_bytes(std::span{ &display, 1 }));
+}
+
 void rnd::ShaderManager::bind_frame() const
 {
 	drv->set_bind_group(driver::frame_set, m_shadow_group ? m_shadow_group : m_frame_group);

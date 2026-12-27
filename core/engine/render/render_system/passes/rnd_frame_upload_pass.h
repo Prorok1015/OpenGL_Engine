@@ -11,5 +11,10 @@ public:
                        driver::driver_interface &drv) override;
   // The ring of per-draw data covers the packets of every group.
   virtual bool once_per_frame() const override { return true; }
+  // Whether a pass is added over the pictures of the window's views.
+  void set_added_passes(bool added) { m_added_passes = added; }
+
+private:
+  bool m_added_passes = false;
 };
 } // namespace rnd

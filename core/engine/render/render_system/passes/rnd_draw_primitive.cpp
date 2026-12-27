@@ -54,13 +54,14 @@ namespace
 		0, 3, 4,  4, 3, 5
 	};
 
-	rnd::global_params view_params(const rnd::camera_render_data_t& camera)
+	rnd::global_params view_params(const rnd::camera_render_data_t& camera, bool linear)
 	{
 		rnd::global_params params;
 		params.view = camera.view_matrix;
 		params.projection = camera.projection_matrix;
 		params.view_position = glm::vec4(camera.view_position, 1.0f);
 		params.time = camera.time;
+		params.linear_view = linear ? 1.f : 0.f;
 		return params;
 	}
 
@@ -76,9 +77,9 @@ namespace
 		return params;
 	}
 
-	rnd::global_params light_params(const rnd::shadow_view_t& shadow, const rnd::camera_render_data_t& camera, int side)
+	rnd::global_params light_params(const rnd::shadow_view_t& shadow, const rnd::camera_render_data_t& camera, int side, bool linear)
 	{
-		rnd::global_params params = view_params(camera);
+		rnd::global_params params = view_params(camera, linear);
 		params.view = shadow.view;
 		params.projection = shadow.projection_on(static_cast<std::uint32_t>(side));
 		return params;
@@ -152,7 +153,8 @@ namespace
 			state.set_layouts = m_queue == rnd::pass_filter_queue::sky ? context.layouts().skybox() : context.layouts().scene();
 			rnd::pass_pipelines pipelines(drv, context, state);
 
-			context.write_view(casts ? light_params(*packet.shadow, packet.camera, view.render_area().z) : view_params(packet.camera));
+			context.write_view(casts ? light_params(*packet.shadow, packet.camera, view.render_area().z, packet.linear_color)
+				: view_params(packet.camera, packet.linear_color));
 			if (m_reads_shadow && !casts && packet.shadow) {
 				// A draw pass may name a colour target as its input, to run after its writer: only a depth that compares is a map.
 				if (const rnd::driver::texture_handle map = view.input(0); map && drv.info(map).depth_compare) {

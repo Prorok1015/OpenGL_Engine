@@ -943,6 +943,28 @@ BOOST_AUTO_TEST_CASE(TheRowOfAPipelineNoCameraNamesAnyMoreGoes_AndIsBackWhenName
 	BOOST_TEST(renderer.draws_pipeline(missing));
 }
 
+// #2042.
+BOOST_AUTO_TEST_CASE(ALinearPipelineThatEncodesNothing_IsAWarning_TheEnginesIsNot)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const auto warned = [&renderer] {
+		return std::ranges::count(renderer.pipeline_problems(), rnd::k_linear_not_encoded_code, &rnd::pipeline_problem::code);
+	};
+	const res::tag dark{ res::tag::memory, "dark.pipeline.desc" };
+	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,"color":"linear",
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"color":[{"name":"view.color","load":"clear"}]}}]})";
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(memory_files->store(dark, std::vector<std::byte>(data, data + text.size())));
+	name_pipeline(dark);
+	(void)passes_of_a_frame();
+	BOOST_TEST(warned() == 1);
+
+	name_pipeline(storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc"));
+	BOOST_TEST(passes_of_a_frame() > 0u);
+	const auto problems = renderer.pipeline_problems();
+	BOOST_TEST(std::ranges::none_of(problems, [&dark](const rnd::pipeline_problem& problem) { return problem.scope != dark; }));
+}
+
 BOOST_AUTO_TEST_CASE(ASettingNobodyHasIsAWarning_UntilAVariableOfThatNameAppears)
 {
 	auto& renderer = storage.require<rnd::render_system>();

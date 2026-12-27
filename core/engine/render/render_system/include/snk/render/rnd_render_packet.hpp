@@ -473,6 +473,9 @@ namespace rnd {
 
 		// Appended (#2042): its pipeline computes light in linear colour. Set by the renderer before the frame's first pass.
 		bool linear_color = false;
+		// Set by frame_upload_pass: where the packet's elements lie again with the colours as the screen has them, for the
+		// passes added over the finished picture of a linear view.
+		uint32_t display_object_base = 0;
 	};
 
 	// Whether the packet is a layer of the window's picture, wherever the host has it drawn.

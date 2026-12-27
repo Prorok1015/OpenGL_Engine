@@ -9,7 +9,7 @@ std::vector<edt::problem> edt::pipeline_problem_publisher::to_problems(const std
 	out.reserve(items.size());
 	for (const rnd::pipeline_problem& item : items) {
 		problem row;
-		row.severity = item.code == rnd::k_mode_without_program_code || item.code == rnd::k_unknown_setting_code
+		row.severity = item.code == rnd::k_mode_without_program_code || item.code == rnd::k_unknown_setting_code || item.code == rnd::k_linear_not_encoded_code
 			? problem_severity::warning : problem_severity::error;
 		row.file = std::string(item.scope.view());
 		row.code = item.code;
