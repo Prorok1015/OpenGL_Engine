@@ -1285,10 +1285,10 @@ namespace
 	// Every node the composer makes of `file` out of these texts, with why it is not known.
 	std::map<std::vector<std::uint64_t>, std::string> nodes_of(const std::map<std::string, std::string>& texts, const std::string& file)
 	{
-		json::parse_options deep;
-		deep.max_depth = 512; // a chain of instances in one text is deeper than the default
+		json::parse_options as_the_files; // res::parse_json_body
+		as_the_files.max_depth = 128;
 		std::map<std::string, json::value> parsed;
-		for (const auto& [name, text] : texts) parsed.emplace(name, json::parse(text, {}, deep));
+		for (const auto& [name, text] : texts) parsed.emplace(name, json::parse(text, {}, as_the_files));
 		std::map<std::string, pmg::anim::prefab_file> files;
 		const auto open = [&](const json::value& reference) -> const pmg::anim::prefab_file& {
 			const std::string name(reference.as_string());
@@ -1372,16 +1372,21 @@ BOOST_AUTO_TEST_CASE(TheComposer_EndsOnPrefabsThatAddEachOther)
 	}
 }
 
-BOOST_AUTO_TEST_CASE(TheComposer_CutsAChainOfInstancesInOneFile_AtTheLimit)
+// Two files: one that holds the whole chain is nested deeper than a desc may be.
+BOOST_AUTO_TEST_CASE(TheComposer_CutsAChainOfInstances_AtTheLimit)
 {
 	constexpr std::size_t limit = prj::prefab_spawn_limits::k_max_instances_on_path;
-	std::string chain;
-	for (std::size_t i = limit + 2; i > 0; --i) {
-		chain = std::format(R"({{"__id":"{:016x}","components":{{"ref":"res://link.prefab.desc"}},"children":[{}]}})", i, chain);
-	}
-	const auto nodes = nodes_of({ { "res://link.prefab.desc", R"({"__type":"prefab_desc","__version":5})" },
-		{ "res://chain.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[)" + chain + "]}" } }, "res://chain.prefab.desc");
-	BOOST_TEST(nodes.size() == limit + 3);
+	constexpr std::size_t links = 50;
+	static_assert(2 * links + 1 > limit);
+	const auto chain_above = [](std::string inner) {
+		for (std::size_t i = links; i > 0; --i) {
+			inner = std::format(R"({{"__id":"{:016x}","components":{{"ref":"res://link.prefab.desc"}},"children":[{}]}})", i, inner);
+		}
+		return R"({"__type":"prefab_desc","__version":5,"children":[)" + inner + "]}";
+	};
+	const auto nodes = nodes_of({ { "res://link.prefab.desc", R"({"__type":"prefab_desc","__version":5})" }, { "res://lower.prefab.desc", chain_above("") },
+		{ "res://upper.prefab.desc", chain_above(R"({"__id":"00000000000000f1","components":{"ref":"res://lower.prefab.desc"}})") } }, "res://upper.prefab.desc");
+	BOOST_TEST(nodes.size() == 2 * links + 2);
 	for (const auto& [path, problem] : nodes) {
 		BOOST_TEST_CONTEXT(path.size() << " instances deep") {
 			BOOST_TEST((problem.find("stand one inside another") != std::string::npos) == (path.size() > limit));
