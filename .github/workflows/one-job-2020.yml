@@ -1,0 +1,81 @@
+name: One job 2020
+on:
+  push:
+    branches: [ci/2020-one-job]
+permissions:
+  contents: read
+jobs:
+  sdk-package:
+    name: SDK package (Linux)
+    runs-on: ubuntu-latest
+
+    env:
+      # Configures without a preset (the package consumer, the project template) take the same pinned GCC (#585).
+      CC: gcc-15
+      CXX: g++-15
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      SDK_PREFIX_STATIC: ${{ github.workspace }}/sdk-install-static
+      SDK_PREFIX_SHARED: ${{ github.workspace }}/sdk-install-shared
+      SDK_PREFIX: ${{ github.workspace }}/sdk-install
+      EDITOR_PREFIX: ${{ github.workspace }}/editor-install
+      PACKAGE_OUT: ${{ github.workspace }}/package_out
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-sdk-linux
+
+      - name: Cache FetchContent (Boost)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.FC_DIR }}
+          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Configure (shared)
+        run: cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+
+      - name: Build SDK targets (shared)
+        run: cmake --build build/ci-linux-gcc-release --target snk_sdk --parallel
+
+      - name: Install SDK
+        id: install_sdk
+        run: cmake --install build/ci-linux-gcc-release --prefix "${SDK_PREFIX}" --component snake_sdk
+
+      # #2020: the public headers must keep to Clang 18, the oldest one build-game.md promises (its nesting limits are lower
+      # than those of the clang-21 of the PR checks). An object file only: a module linked here would need an engine built with
+      # the same Clang to load.
+      - name: Install Clang 18
+        if: ${{ !cancelled() && steps.install_sdk.outcome == 'success' }}
+        uses: ./.github/actions/apt-install
+        with:
+          packages: clang-18
+
+      - name: Compile the project template's module with Clang 18 against the prefix
+        if: ${{ !cancelled() && steps.install_sdk.outcome == 'success' }}
+        env:
+          CC: clang-18
+          CXX: clang++-18
+        run: |
+          proj="${RUNNER_TEMP}/template_clang18"
+          rm -rf "$proj"
+          cp -r Editor/data/templates/projects/empty "$proj"
+          export SNAKE_SDK_DIR="${SDK_PREFIX}/lib/cmake/snake_sdk"
+          cd "$proj/code"
+          cmake --preset debuggame -DSNK_GAME_EDITOR=OFF
+          object="CMakeFiles/game.dir/src/game_module.cpp.o"
+          cmake --build --preset debuggame --verbose --target "$object"
+          test -s "$proj/build/debuggame/$object"
+
