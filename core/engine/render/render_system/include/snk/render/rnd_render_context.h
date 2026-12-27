@@ -16,7 +16,7 @@
 namespace rnd
 {
 	// +1 on any change to the virtual functions below: the module layout key mixes it in, tools/ci/vtable_pins.json pins them (#922).
-	inline constexpr std::uint32_t render_context_abi_revision = 1;
+	inline constexpr std::uint32_t render_context_abi_revision = 2;
 
 	// What a render pass sees of the renderer. The texture, shader and geometry managers stay behind it: a pass asks
 	// for a texture, a program or a vertex array and gets the object, it cannot reach the cache that keeps them.
@@ -68,6 +68,9 @@ namespace rnd
 		{
 			return true;
 		}
+
+		// Set 0: the shadow map and how to read it, until the next write_view. Not pure, and nothing by default. Last.
+		virtual void write_shadow(const shadow_params& /*shadow*/, driver::texture_handle /*map*/) {}
 	};
 
 	// Binds what a draw of `material` reads from set 2.
