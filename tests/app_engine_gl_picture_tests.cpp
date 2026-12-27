@@ -557,6 +557,21 @@ BOOST_AUTO_TEST_CASE(ACardLyingOnATable_ShadesIt, * tt::disabled())
 	BOOST_TEST(pixel_at({ 0.08f, 0.f })[0] <= 80);
 }
 
+// #2039: the engine's transparent material lets half of what is behind it through.
+BOOST_AUTO_TEST_CASE(TheTransparentMaterial_IsDrawnHalfOverWhatIsBehindIt, * tt::disabled())
+{
+	add_quad({ -0.5f, -0.5f, -2.5f }, res::tag::make("materials/unlit.mat.desc"));
+	add_quad(k_bottom_left, res::tag::make("materials/transparent.mat.desc"));
+	auto& reg = world->state();
+	// Along the plane of the quads: a light that falls on them adds its alpha to the material's and makes them opaque.
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 1.f, 0.f, 0.f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f } });
+
+	draw();
+	// Half of 0.25 * 0.75 over half of the unlit 0.75.
+	check_point(glm::vec2{ k_bottom_left }, { 120, 120, 120 });
+}
+
 // #2039: the engine's unlit material keeps its colour under a light that leaves the lit one the ambient part alone.
 BOOST_AUTO_TEST_CASE(AnUnlitMaterial_KeepsItsColour_WhereTheLitOneIsDark, * tt::disabled())
 {
