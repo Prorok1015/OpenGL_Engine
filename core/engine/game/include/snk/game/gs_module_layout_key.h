@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <initializer_list>
 #include <type_traits>
 #include <boost/json/value.hpp>
 #include <boost/version.hpp>
@@ -78,9 +79,7 @@
 #include <snk/scene/scn_anchor_desc.h>
 #include <snk/scene/scn_animated_node_desc.h>
 #include <snk/scene/scn_animation.h>
-#include <snk/scene/scn_animation_clip_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
-#include <snk/scene/scn_animation_controller_desc.h>
 #include <snk/scene/scn_blackboard_catalog.h>
 #include <snk/scene/scn_bone_desc.h>
 #include <snk/scene/scn_camera_desc.h>
@@ -252,8 +251,8 @@ namespace gs
 			scn::mesh_node_desc, scn::camera_desc, scn::camera_viewport, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc, scn::camera_pipeline_desc,
 			scn::camera_refresh, scn::ortho_rect, scn::world_display_desc, scn::display_output, scn::display_anchors, scn::display_camera_path,
 			scn::display_input_desc, scn::display_input_mode, scn::display_fit_desc, scn::display_fit_mode,
-			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc, scn::animation_clip_desc,
-			scn::animation_collection_desc, scn::animation_controller_desc, scn::animated_node_desc, scn::scene_anchor_desc,
+			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc,
+			scn::animation_collection_desc, scn::animation_collection_desc::entry, scn::animation_clip_ref, scn::animated_node_desc, scn::scene_anchor_desc,
 			scn::timeline_desc, scn::timeline_player_desc, desc::dynamic_desc, gui::theme_desc,
 			// #1630: the desc of an embedded world; context_set::embedded_world_problems hands out its rows by reference.
 			scn::embedded_world_desc, scn::embedded_world_problem, scn::world_time_scale,
@@ -277,11 +276,10 @@ namespace gs
 			// #1965: the event a module reads.
 			loc::strings_changed,
 			// What their fields hold, where the desc's own size does not show it (a container's size is not its element's):
-			// clip channels (animation_node and its keys; scale_key is pos_key's type), the input action entries, a world's
-			// input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:
+			// the input action entries, a world's input stack; input_action_list and input_gamepad_settings a module builds for their json_codec. Already listed:
 			// res::tag, res_handle<int> (every res_handle member), driver::texture_header, prefab_node and its parts,
 			// override_record, inp::gamepad_config, desc::dyn_blob, desc::schema_binding, glm::mat4, boost::json::value.
-			scn::animation_node, scn::animation_pos_key, scn::animation_rotate_key, scn::input_action_list,
+			scn::input_action_list,
 			scn::input_action_entry, scn::input_binding_entry, scn::input_gamepad_settings, scn::input_stack_desc,
 			// A material's sampler list and their uv rects (the types of their json_codecs); a timeline's tracks, events and the parts of their codecs.
 			rnd::material_texture_list, rnd::material_uv_rect_list, scn::timeline_track, scn::timeline_marker, scn::timeline_interp, scn::timeline_interp_list,
@@ -337,8 +335,18 @@ namespace gs
 		{
 		};
 
+		// Over an array, not a fold: a fold of this many types is past the nesting limit of older clang (#2037).
 		template<class T, class... Types>
-		struct list_contains<T, scn::type_list<Types...>> : std::bool_constant<(std::is_same_v<T, Types> || ...)>
+		consteval bool is_one_of()
+		{
+			for (const bool matches : { std::is_same_v<T, Types>... }) {
+				if (matches) return true;
+			}
+			return false;
+		}
+
+		template<class T, class... Types>
+		struct list_contains<T, scn::type_list<Types...>> : std::bool_constant<is_one_of<T, Types...>()>
 		{
 		};
 

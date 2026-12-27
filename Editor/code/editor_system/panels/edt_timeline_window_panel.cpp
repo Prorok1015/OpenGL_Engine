@@ -11,6 +11,7 @@
 #include <imgui_internal.h>
 #include <misc/cpp/imgui_stdlib.h>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 
@@ -105,12 +106,32 @@ edt::timeline_window_panel::timeline_window_panel(data_document& document, edito
 void edt::timeline_window_panel::refresh_model(bool own_edit)
 {
 	if (m_read && m_read_generation == m_timeline.generation()) return;
+	// Data that does not parse stays with its event: found again by what it was.
+	std::optional<std::pair<float, std::string>> typed_for;
 	// An undo, a reload or an agent's edit: an index may name another key now.
-	if (m_read && !own_edit) m_model.forget_indices();
+	if (m_read && !own_edit) {
+		if (m_event_text && !m_event_text->data_error.empty() && m_event_text->event < m_model.clip().events.size()) {
+			const scn::timeline_marker& event = m_model.clip().events[m_event_text->event];
+			typed_for = std::pair{ event.time, event.name };
+		}
+		m_model.forget_indices();
+	}
 	m_read = true;
 	m_read_generation = m_timeline.generation();
-	const json::value shown = m_timeline.shown();
-	if (const json::object* timeline = shown.if_object()) m_model.refresh(*timeline);
+	// After the window's own edit of a file without a parent `own` is what is shown, and needs no composing.
+	if (own_edit && !m_timeline.own().contains("__parent")) {
+		m_model.refresh(m_timeline.own());
+	} else if (const json::value shown = m_timeline.shown(); shown.is_object()) {
+		m_model.refresh(shown.get_object());
+	}
+	if (!typed_for) return;
+	for (std::size_t i = 0; i < m_model.clip().events.size(); ++i) {
+		const scn::timeline_marker& event = m_model.clip().events[i];
+		if (event.time != typed_for->first || event.name != typed_for->second) continue;
+		m_model.select_event(i);
+		m_event_text->event = i;
+		break;
+	}
 }
 
 bool edt::timeline_window_panel::drag_is_stale() const
@@ -156,14 +177,10 @@ bool edt::timeline_window_panel::apply(Operation&& operation)
 	return static_cast<bool>(result);
 }
 
-bool edt::timeline_window_panel::put_list(const json::object& timeline, std::string_view list)
+bool edt::timeline_window_panel::put_list(json::object timeline, std::string_view list)
 {
-	const bool changed = m_timeline.edit([&timeline, list](json::value& shown) {
-		const json::value* items = timeline.if_contains(list);
-		if (!shown.is_object() || !items) return false;
-		shown.get_object()[list] = *items;
-		return true;
-	});
+	json::value* items = timeline.if_contains(list);
+	const bool changed = items && items->is_array() && m_timeline.set_own_list(list, std::move(items->get_array()));
 	refresh_model(true);
 	return changed;
 }
@@ -172,6 +189,11 @@ void edt::timeline_window_panel::draw_body()
 {
 	refresh_model();
 	if (m_snap.get) m_model.set_snap(m_snap.get());
+	// Not while an edge is held, nor in the frame it is let go in: what was dragged is stored only when the edge is drawn.
+	if (m_widths.get && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+		std::tie(m_columns_width.names_width, m_columns_width.panel_width) = m_widths.get();
+	}
+	filter_tracks();
 	if (drag_is_stale()) m_drag.reset();
 	// Also when the graph is not drawn any more: the selection went with an edit from outside.
 	if (m_bezier_drag && (m_bezier_drag->generation != m_timeline.generation() || !ImGui::IsMouseDown(ImGuiMouseButton_Left))) {
@@ -190,6 +212,7 @@ void edt::timeline_window_panel::draw_body()
 		if (problem->track < m_model.clip().tracks.size()) {
 			ImGui::SameLine();
 			if (ImGui::SmallButton("Show##problem")) {
+				m_search.clear();
 				m_model.expand_group_of(problem->track);
 				m_model.select_track(problem->track);
 			}
@@ -200,12 +223,12 @@ void edt::timeline_window_panel::draw_body()
 
 	const float available = ImGui::GetContentRegionAvail().x;
 	const bool side = available >= em(600.0f);
-	const float panel_width = side ? em(240.0f) : 0.0f;
+	const float panel_width = side ? std::min(em(m_columns_width.panel_width), available * 0.6f) : 0.0f;
 	const float panel_height = side ? 0.0f : ImGui::GetFrameHeightWithSpacing() * 6.0f;
 	const ImVec2 size{ side ? available - panel_width - ImGui::GetStyle().ItemSpacing.x : 0.0f, side ? 0.0f : -panel_height };
 	if (ImGui::BeginChild("##timeline", size, ImGuiChildFlags_Borders,
 			ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNavInputs)) {
-		const float names_width = std::min(em(180.0f), ImGui::GetContentRegionAvail().x * 0.45f);
+		const float names_width = std::min(em(m_columns_width.names_width), ImGui::GetContentRegionAvail().x * 0.7f);
 		const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x - names_width);
 		const float lanes = width - em(k_lane_pad_px);
 		if (m_fit) m_view_moved = false;
@@ -220,7 +243,13 @@ void edt::timeline_window_panel::draw_body()
 	ImGui::EndChild();
 	handle_keys(read_only);
 	follow_preview();
-	if (side) ImGui::SameLine();
+	m_panel_edge.reset();
+	if (side) {
+		ImGui::SameLine(0.0f, 0.0f);
+		m_panel_edge = draw_edge("##panel_edge", ImGui::GetStyle().ItemSpacing.x, ImGui::GetItemRectSize().y,
+			m_columns_width.panel_width, -1.0f, k_timeline_min_panel_width);
+		ImGui::SameLine(0.0f, 0.0f);
+	}
 	if (ImGui::BeginChild("##key", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNavInputs)) draw_key_panel(read_only);
 	ImGui::EndChild();
 }
@@ -269,6 +298,7 @@ bool edt::timeline_window_panel::add_track(const timeline_target_node& node, con
 		return result;
 	});
 	if (added) {
+		m_search.clear();
 		m_model.expand_group_of(made);
 		m_model.clear_selection();
 		m_model.select_track(made);
@@ -427,11 +457,15 @@ void edt::timeline_window_panel::follow_preview()
 	const timeline_node_preview::status shown = preview.status_of(id());
 	if (!shown.active) return;
 	// A version held back stays due, so the last one arrives, after the release at the latest.
-	const bool due = !ImGui::IsAnyItemActive() || ImGui::GetTime() - m_published_at >= k_drag_publish_period;
+	// A large clip is costly to publish: during a drag at most a tenth of the time goes to it.
+	const bool due = !ImGui::IsAnyItemActive()
+		|| ImGui::GetTime() - m_published_at >= std::max(k_drag_publish_period, 10.0 * m_publish_cost);
 	if (due && m_published_generation != m_timeline.generation() && m_preview.bytes) {
 		m_published_at = ImGui::GetTime();
 		m_published_generation = m_timeline.generation();
+		const auto started = std::chrono::steady_clock::now();
 		preview.publish(id(), m_preview.bytes());
+		m_publish_cost = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 	}
 	if (m_model.cursor() != m_shown_time) {
 		// The person moved the cursor: that moment is held.
@@ -443,6 +477,40 @@ void edt::timeline_window_panel::follow_preview()
 	}
 }
 
+void edt::timeline_window_panel::filter_tracks()
+{
+	std::vector<bool> hidden;
+	if (!m_search.empty()) {
+		const auto lower = [](std::string text) {
+			for (char& c : text) {
+				if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+			}
+			return text;
+		};
+		const std::string wanted = lower(m_search);
+		hidden.reserve(m_model.clip().tracks.size());
+		for (const scn::timeline_track& track : m_model.clip().tracks) {
+			const std::optional<std::string> found = m_preview.node_name ? m_preview.node_name(track.target) : std::nullopt;
+			const std::string text = target_label(track.target, found) + " " + track.component + track.path;
+			hidden.push_back(lower(text).find(wanted) == std::string::npos);
+		}
+	}
+	m_model.set_hidden(std::move(hidden));
+}
+
+std::optional<edt::timeline_window_panel::point> edt::timeline_window_panel::draw_edge(const char* id, float width, float height,
+	float& column, float sign, float least)
+{
+	const ImVec2 at = ImGui::GetCursorScreenPos();
+	ImGui::InvisibleButton(id, { std::max(width, dpi_px(4.0f)), std::max(height, 1.0f) });
+	if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+	if (ImGui::IsItemActive()) {
+		column = std::clamp(column + sign * ImGui::GetIO().MouseDelta.x / em(1.0f), least, k_timeline_max_column_width);
+	}
+	if (ImGui::IsItemDeactivated() && m_widths.set) refuse(m_widths.set(m_columns_width.names_width, m_columns_width.panel_width));
+	return point{ at.x + width * 0.5f, at.y + std::min(height, ImGui::GetFrameHeight()) * 0.5f };
+}
+
 void edt::timeline_window_panel::draw_ruler(float names_width, float width)
 {
 	const ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -451,6 +519,8 @@ void edt::timeline_window_panel::draw_ruler(float names_width, float width)
 	m_lanes_left = origin.x + names_width + pad;
 	m_lanes_width = width - pad;
 	m_ruler_y = origin.y + height * 0.5f;
+	ImGui::SetNextItemWidth(std::max(1.0f, names_width - em(8.0f)));
+	ImGui::InputTextWithHint("##search", "Find node or field", &m_search);
 	ImGui::SetCursorScreenPos({ m_lanes_left, origin.y });
 	ImGui::InvisibleButton("##ruler", { m_lanes_width, height });
 	if (ImGui::IsItemActive()) {
@@ -467,7 +537,8 @@ void edt::timeline_window_panel::draw_ruler(float names_width, float width)
 		const float x = m_lanes_left + m_model.x_of(time);
 		list.AddLine({ x, origin.y + height * 0.6f }, { x, origin.y + height }, ImGui::GetColorU32(ImGuiCol_TextDisabled));
 		const std::string label = std::format("{:.2f}", time);
-		list.AddText({ x + dpi_px(2.0f), origin.y }, ImGui::GetColorU32(ImGuiCol_TextDisabled), label.c_str());
+		// Clear of the cursor's handle, which is wider than the tick.
+		list.AddText({ x + em(6.0f), origin.y }, ImGui::GetColorU32(ImGuiCol_TextDisabled), label.c_str());
 	}
 	const float cursor = m_lanes_left + m_model.x_of(m_model.cursor());
 	list.AddTriangleFilled({ cursor - em(5.0f), origin.y }, { cursor + em(5.0f), origin.y }, { cursor, origin.y + height * 0.5f },
@@ -500,6 +571,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 		const float pad = em(k_lane_pad_px);
 		const float lanes_from = m_lanes_left - pad;
 		shade_past_end(list, m_lanes_left + m_model.x_of(m_model.length()), lanes_from, m_lanes_left + m_lanes_width, top, bottom_edge);
+		const float edge = em(4.0f);
 		const auto on_screen = [&] { return y + row > top && y < bottom_edge; };
 		const auto name = [&](const std::string& text, float indent) {
 			list.PushClipRect({ origin.x, y }, { lanes_from - dpi_px(4.0f), y + row }, true);
@@ -520,23 +592,27 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 			return point{ at.x, at.y };
 		};
 		for (const timeline_window_model::group& group : m_model.groups()) {
-			const bool expanded = m_model.is_expanded(group.label);
+			const auto shown_count = static_cast<std::size_t>(std::ranges::count_if(group.tracks,
+				[this](std::size_t track) { return !m_model.is_hidden(track); }));
+			if (shown_count == 0) continue;
+			const bool expanded = !m_search.empty() || m_model.is_expanded(group.label);
 			if (on_screen()) {
 				ImGui::SetCursorScreenPos({ origin.x, y });
 				ImGui::PushID(group.label.c_str());
-				if (ImGui::InvisibleButton("##group", { names_width, row })) m_model.toggle_expanded(group.label);
+				if (ImGui::InvisibleButton("##group", { names_width - edge, row })) m_model.toggle_expanded(group.label);
 				ImGui::PopID();
 				const float arrow = ImGui::GetFontSize() * 0.7f;
 				ImGui::RenderArrow(&list, { origin.x, y + (row - arrow) * 0.5f }, ImGui::GetColorU32(ImGuiCol_Text),
 					expanded ? ImGuiDir_Down : ImGuiDir_Right, 0.7f);
 				const std::vector<std::string>& target = clip.tracks[group.tracks.front()].target;
 				const std::optional<std::string> found = m_preview.node_name ? m_preview.node_name(target) : std::nullopt;
-				name(std::format("{} ({})", target_label(target, found), group.tracks.size()), em(13.0f));
+				name(std::format("{} ({})", target_label(target, found), shown_count), em(13.0f));
 				if (!expanded) {
 					list.PushClipRect({ lanes_from, y }, { m_lanes_left + m_lanes_width, y + row }, true);
 					// One mark a column of pixels: a node may have hundreds of tracks keyed at the same times.
 					m_columns.assign(static_cast<std::size_t>(m_lanes_width + 2.0f * radius) + 1, false);
 					for (const std::size_t track : group.tracks) {
+						if (m_model.is_hidden(track)) continue;
 						const auto [first, last] = visible(track);
 						for (std::size_t key = first; key < last; ++key) {
 							const float column = m_model.x_of(clip.tracks[track].times[key]) + radius;
@@ -551,6 +627,7 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 			y += row;
 			if (!expanded) continue;
 			for (const std::size_t track : group.tracks) {
+				if (m_model.is_hidden(track)) continue;
 				m_rows.push_back({ track, y - origin.y + row * 0.5f });
 				if (m_reveal_track == track) {
 					ImGui::SetScrollFromPosY(y + row * 0.5f - ImGui::GetWindowPos().y, 0.5f);
@@ -598,9 +675,14 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 		}
 		list.PopClipRect();
 		y += row;
-		const float bottom = std::max(y, origin.y + ImGui::GetContentRegionAvail().y);
+		// The items end with the content or one window below its top, so a list that got shorter scrolls back.
+		const float bottom = std::max(y, origin.y + ImGui::GetWindowHeight());
 		const float cursor = m_lanes_left + m_model.x_of(m_model.cursor());
-		if (cursor >= lanes_from) list.AddLine({ cursor, origin.y }, { cursor, bottom }, ImGui::ColorConvertFloat4ToU32(colors().info));
+		if (cursor >= lanes_from) {
+			list.AddLine({ cursor, origin.y }, { cursor, std::max(y, bottom_edge) }, ImGui::ColorConvertFloat4ToU32(colors().info));
+		}
+		ImGui::SetCursorScreenPos({ origin.x + names_width - edge, origin.y });
+		m_names_edge = draw_edge("##names_edge", edge, bottom - origin.y, m_columns_width.names_width, 1.0f, k_timeline_min_names_width);
 		ImGui::SetCursorScreenPos({ lanes_from, origin.y });
 		ImGui::InvisibleButton("##canvas", { m_lanes_width + pad, std::max(row, bottom - origin.y) },
 			ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
@@ -708,7 +790,7 @@ void edt::timeline_window_panel::handle_canvas(bool read_only)
 			const timeline_edit::result result = m_drag->event
 				? m_model.move_event(moved, *m_drag->event, m_drag->grabbed_time + shift) : m_model.move_selected(moved, shift);
 			if (result) {
-				put_list(moved, m_drag->event ? "events" : "tracks");
+				put_list(std::move(moved), m_drag->event ? "events" : "tracks");
 				m_drag->generation = m_timeline.generation();
 			} else {
 				refuse(result.error);

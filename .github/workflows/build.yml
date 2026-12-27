@@ -351,6 +351,11 @@ jobs:
           if command -v sccache >/dev/null; then sccache --show-stats; fi
           if command -v ccache >/dev/null; then ccache -s; fi
 
+      # sccache does not cache compilations with a PCH: a cache of the PCH build saves it no time.
+      - name: Save compiler cache
+        if: matrix.preset != 'ci-windows-msvc-pch-debug'
+        uses: ./.github/actions/compiler-cache-save
+
       # #1077: the model decoder imports no window, GDI, GL or engine DLL directly. Only its direct imports are checked: a
       # system DLL it imports (shell32) may still load user32/gdi32, which win32k lockdown (#1054) must rule out. unit_tests
       # builds both decoders; the shipped one is copied next to it, the self-test build stays in tools/model_decoder.
@@ -765,8 +770,8 @@ jobs:
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
         with:
-          # Not the smoke job's key, though it builds the same preset: two jobs saving one key in a run collide (#582).
-          key: cc-ci-linux-gcc-shared
+          # The smoke job reads the same cache: it builds a part of this preset's targets.
+          key: cc-ci-linux-gcc-debug
 
       - name: Cache FetchContent (Boost)
         uses: actions/cache@v4
@@ -802,6 +807,9 @@ jobs:
       - name: Compiler cache statistics
         if: always()
         run: ccache -s
+
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
 
       - name: Run unit tests
         timeout-minutes: 10
@@ -1146,6 +1154,9 @@ jobs:
         if: always()
         run: ccache -s
 
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
+
       - name: Run unit tests
         timeout-minutes: 10
         working-directory: build/ci-linux-no-assimp
@@ -1210,6 +1221,9 @@ jobs:
       - name: Compiler cache statistics
         if: always()
         run: ccache -s
+
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
 
       - name: Run unit tests under sanitizer
         # TSan runs the null-backend scene tests ~10x slower (about 30-60 s each) and the whole run took 23 of the former
@@ -1360,6 +1374,9 @@ jobs:
       - name: Compiler cache statistics
         if: always()
         run: ccache -s
+
+      - name: Save compiler cache
+        uses: ./.github/actions/compiler-cache-save
 
       # Keep going when a test fails: a coverage report of a red run is still useful, and the
       # step fails at the end so the job is red. The job is blocking: it carries the GL-only and desc byte-stability gates; only the report steps are continue-on-error.
@@ -1516,7 +1533,7 @@ jobs:
         with:
           packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick
 
-      # Own ccache key; the preset is the one the removed Linux GCC Debug build job used.
+      # Linux GCC Shared builds the same preset with more targets and stores this cache; two jobs must not (#582).
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
         with:
@@ -1665,6 +1682,21 @@ jobs:
           if [ "$rc" -ne 0 ]; then echo "::error::the MCP migration smoke failed (rc $rc, 124 = timed out)"; exit 1; fi
           grep -q "agent server: MCP over stdin/stdout" "$err"
           if grep -E '\[(error|critical)\]' "$err"; then echo "::error::errors in the headless MCP migration log"; exit 1; fi
+
+      # timeline.* over MCP (#1993): a clip made, edited, saved and previewed in a copy of tools/headless/card_glow. Under
+      # Xvfb: the pictures of the viewport show that the preview moved the node and put it back.
+      - name: MCP timeline
+        run: |
+          mkdir -p headless_out/mcp_timeline
+          err=headless_out/mcp_timeline/stderr.log
+          rc=0
+          LIBGL_ALWAYS_SOFTWARE=1 vblank_mode=0 xvfb-run -a -s "-screen 0 1600x900x24 -noreset -nolisten tcp" \
+            timeout 420 python3 tools/headless_mcp_smoke.py --editor "$EDITOR_BIN" \
+            --stderr "$err" --timeline tools/headless/card_glow -- --config Editor/config/editor.cfg \
+            --set editor/startup_level levels/flip_cards.desc || rc=$?
+          tail -n 30 "$err" "$err.window" || true
+          if [ "$rc" -ne 0 ]; then echo "::error::the MCP timeline smoke failed (rc $rc, 124 = timed out)"; exit 1; fi
+          if grep -E '\[(error|critical)\]' "$err" "$err.window"; then echo "::error::errors in the headless MCP timeline log"; exit 1; fi
 
       - name: Smoke run (smoke_level)
         run: |
@@ -1890,6 +1922,21 @@ jobs:
           done
           tools/headless/check_card_glow.sh headless_out/card_glow/glow_cards_plain/scene.png headless_out/card_glow/glow_cards/scene.png \
             headless_out/card_glow/flip_cards/scene.png
+
+      # #2038: a card 2 mm above a table, with and without a light that casts shadows.
+      - name: Capture run (shadows)
+        run: |
+          for level in shadow_off shadow_on; do
+            out="$PWD/headless_out/shadows/$level"
+            HEADLESS_USER_DIR="$out/user" \
+            tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot "$out/final.png" \
+              --wait-for-log 'captured viewport' \
+              -- --project tools/headless/card_glow --set editor/startup_level "levels/$level.desc" capture/on_settled "$out/scene.png"
+            if ! grep -q "level loaded: .*$level.desc" "$out/editor.log"; then
+              echo "::error::the level $level did not load"; tail -20 "$out/editor.log"; exit 1
+            fi
+          done
+          tools/headless/check_shadows.sh headless_out/shadows/shadow_off/scene.png headless_out/shadows/shadow_on/scene.png
 
       # #713: every run above started with the repository root as the working directory (a GL backend under Xvfb included):
       # none of them may have left the layout file or a log folder there.

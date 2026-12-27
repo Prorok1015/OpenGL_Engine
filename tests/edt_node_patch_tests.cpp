@@ -658,7 +658,7 @@ BOOST_AUTO_TEST_CASE(ASkyboxAnObjectAndAnAnchor_GiveWhatARebuildGives)
 BOOST_AUTO_TEST_CASE(ATypeThatReadsOtherNodesOrKeepsStaleStateIsStillRebuilt)
 {
 	const entt::entity box = live(reg, BOX_ID);
-	for (const char* type : { "mesh_node_desc", "skinning_desc", "skin_weights_desc", "bone_desc", "animation_controller_desc",
+	for (const char* type : { "mesh_node_desc", "skinning_desc", "skin_weights_desc", "bone_desc",
 			"animated_node_desc", "animation_collection_desc" }) {
 		scn::prefab_desc::prefab_comp_node comp;
 		comp.type_name = type;

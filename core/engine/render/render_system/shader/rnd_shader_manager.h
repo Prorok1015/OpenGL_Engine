@@ -75,9 +75,12 @@ namespace rnd
 		std::vector<shader_problem> check(const shader_config::constant_data& cdata, std::vector<res::tag>* files = nullptr,
 			std::string* program = nullptr) const;
 
+		// The view's blocks; what set_shadow gave the view before is taken back.
 		void update_global_uniform(const global_params& val) const;
 		void update_global_sun(const lights_params& val) const;
-		// Binds set 0 (Matrices, GlobalLights); inside a render pass, before its draws.
+		// The map the lights of the view read until the next view.
+		void set_shadow(const shadow_params& val, driver::texture_handle map) const;
+		// Binds set 0 (Matrices, GlobalLights, Shadows and its map); inside a render pass, before its draws.
 		void bind_frame() const;
 	private:
 		struct program_slot
@@ -96,6 +99,12 @@ namespace rnd
 		driver::buffer_handle m_matrices;
 		driver::buffer_handle m_lights;
 		driver::bind_group_handle m_frame_group;
+		driver::buffer_handle m_shadows;
+		// Bound where there is no map: a shader that declares the sampler needs a depth texture there.
+		driver::texture_handle m_no_shadow_map;
+		mutable driver::bind_group_handle m_shadow_group;
+		driver::bind_group_desc frame_group_of(driver::texture_handle shadow_map) const;
+		void drop_shadow() const;
 		struct built_program
 		{
 			std::unique_ptr<rnd::driver::shader_interface> program;

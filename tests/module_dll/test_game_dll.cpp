@@ -20,6 +20,7 @@
 #include <snk/model_codec/res_tag.h>
 #include <snk/scene/ui/scn_ui_pointer.h>
 #include <snk/scene/scn_animation.h>
+#include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/level/scn_prefab_spawn.h>
 #include <snk/scene/level/scn_scene_switch.h>
 #include <snk/scene/scn_component_catalog.h>
@@ -212,12 +213,17 @@ void dll_move(entt::view<entt::get_t<dll_game::dll_component>> view)
 	}
 }
 
-void dll_animate(entt::registry& reg, entt::view<entt::get_t<scn::animation_controller_component>> models)
+void dll_animate(entt::registry& reg, entt::view<entt::get_t<const scn::animation_collection_component>> models)
 {
-	for (auto&& [model, controller] : models.each()) {
-		if (controller.current_animation == "idle") {
+	for (auto&& [model, clips] : models.each()) {
+		const auto* player = reg.try_get<scn::timeline_player>(model);
+		const auto plays = [&clips, player](std::string_view name) {
+			const scn::animation_clip_ref* clip = clips.find(name);
+			return player && clip && player->clip == clip->timeline.get_tag();
+		};
+		if (plays("idle")) {
 			scn::play_animation(reg, model, "walk");
-		} else if (controller.current_animation == "walk") {
+		} else if (plays("walk")) {
 			scn::play_animation(reg, model, "jump", false);
 		}
 	}
@@ -446,7 +452,7 @@ private:
 			};
 			data.require<gs::module_context>().add_command(std::move(ping));
 		}
-		data.require<gs::module_context>().run(ds::lane::compute, ds::task_desc{ .name = "dll.task" }, [frames](ds::task_context&) {})
+		data.require<gs::module_context>().run(ds::lane::compute, ds::task_desc{ .name = "dll.task" }, [](ds::task_context&) {})
 			.then_main(layer.tasks(), [frames](ds::task_result<void>&) { ++*frames; });
 	}
 };

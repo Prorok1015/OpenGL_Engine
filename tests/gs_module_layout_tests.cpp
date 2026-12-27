@@ -73,6 +73,9 @@ BOOST_AUTO_TEST_CASE(a_type_added_to_a_listed_type_list_changes_the_key)
 	static_assert(gs::detail::layout_of<std::uint16_t, before>() != gs::detail::layout_of<std::uint16_t, after>());
 	static_assert(gs::detail::layout_of<std::uint16_t, after>() == gs::detail::layout_of<std::uint16_t, std::uint32_t, stand_in>());
 	static_assert(gs::detail::layout_of<std::uint16_t, scn::type_list<>>() == gs::detail::layout_of<std::uint16_t>());
+	using ordered = scn::type_list<std::uint16_t, std::uint32_t, std::uint64_t>;
+	static_assert(gs::detail::layout_of<ordered>() == gs::detail::layout_of<std::uint16_t, std::uint32_t, std::uint64_t>());
+	static_assert(gs::detail::layout_of<ordered>() != gs::detail::layout_of<std::uint64_t, std::uint32_t, std::uint16_t>());
 	BOOST_TEST((gs::detail::layout_of<before>() != gs::detail::layout_of<after>()));
 }
 

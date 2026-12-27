@@ -5,14 +5,14 @@
     "worlds" : [
         {
             "__type" : "world_desc",
-            "__version" : 5,
+            "__version" : 6,
             "name" : "3d_scene",
             "systems" : [
                 "inp::update_input_state",
                 "inp::update_actions",
                 "game::spin",
-                "scn::animation_controller_update",
-                "scn::animation_system_node",
+                "scn::timeline",
+                "scn::timeline_trs",
                 "scn::depth_system",
                 "scn::transform_system",
                 "scn::localize_text",
@@ -51,7 +51,8 @@
                             "__version" : 1,
                             "direction" : [-0.15, -0.8, -0.55, 0.0],
                             "diffuse" : [0.9, 0.9, 0.9, 1.0],
-                            "ambient" : [0.25, 0.25, 0.25, 1.0]
+                            "ambient" : [0.25, 0.25, 0.25, 1.0],
+                            "cast_shadows" : true
                         }
                     }
                 },
