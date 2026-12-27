@@ -34,6 +34,12 @@ namespace desc
 	};
 
 	template<>
+	struct enum_names<scn::particles::blend_mode>
+	{
+		static constexpr std::string_view name = "particle_blend_mode";
+	};
+
+	template<>
 	inline constexpr auto field_attrs<scn::particle_emitter_desc> = attrs(
 		f("playing").tooltip("Off: no new particles, the living ones fly on"),
 		f("rate").range(0, 10000, 1).tooltip("Particles born per second"),
