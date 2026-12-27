@@ -20,6 +20,7 @@ namespace edt
 		project_settings_panel(project_settings::ports ports, catalog_getter catalog);
 
 	protected:
+		void on_before_begin() override;
 		void on_render() override;
 
 	private:
