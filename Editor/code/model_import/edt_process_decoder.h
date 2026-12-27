@@ -132,8 +132,8 @@ namespace edt {
 		mutable bool m_container_making = false;
 		mutable std::shared_ptr<const platform::app_container> m_container;
 		mutable time_point m_container_since;
-		// A renewed profile did not help then: what stops the start is not the profile, so it is left alone for a while.
-		mutable std::optional<time_point> m_renewed_in_vain;
+		// Making the profile again did not help then: something else stops the start, and an import does not wait for it each time.
+		mutable std::optional<time_point> m_repaired_in_vain;
 		mutable std::once_flag m_version_once;
 		mutable std::string m_version;
 	};

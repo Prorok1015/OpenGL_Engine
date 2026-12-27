@@ -8,7 +8,6 @@
 #include <memory>
 #include <stop_token>
 #include <string>
-#include <string_view>
 #include <utility>
 
 #ifdef _WIN32
@@ -18,7 +17,6 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <optional>
 #include <system_error>
 #include <thread>
@@ -34,6 +32,11 @@ std::shared_ptr<const platform::app_container> platform::app_container::ensure(s
 bool platform::app_container_setup::busy(const app_container& container)
 {
 	return container.m_state->busy;
+}
+
+bool platform::app_container_setup::guarded(const app_container& container)
+{
+	return container.m_state->guarded;
 }
 
 #ifdef _WIN32
@@ -120,16 +123,6 @@ platform::lock_attempt platform::app_container_setup::lock(const std::wstring& n
 	return file_lock::acquire(folder->parent_path(), folder->filename() / (name + L".lock"));
 }
 
-std::string platform::app_container_setup::generation(const std::wstring& name)
-{
-	const std::optional<fs::path> folder = lock_folder();
-	if (!folder) return {};
-	std::ifstream file(*folder / (name + L".renewed"), std::ios::binary);
-	std::string text;
-	std::getline(file, text);
-	return text;
-}
-
 std::shared_ptr<const platform::app_container> platform::app_container_setup::ensure(std::wstring name, std::chrono::milliseconds wait,
 	std::stop_token stop)
 {
@@ -146,6 +139,7 @@ std::shared_ptr<const platform::app_container> platform::app_container_setup::en
 		held->error = std::format("cannot use the AppContainer profile '{}': {}, try again", name_text(held->name), why_no_lock(turn, wait));
 		return done();
 	}
+	held->guarded = turn.lock.has_value();
 	if (!turn.lock) egLOG_WARN("platform", "the AppContainer profile '{}': {}", name_text(held->name), why_no_lock(turn, wait));
 	const HRESULT made = make_with_retries(held->name, held->sid, stop);
 	if (SUCCEEDED(made)) return done();
@@ -156,30 +150,6 @@ std::shared_ptr<const platform::app_container> platform::app_container_setup::en
 	return done();
 }
 
-std::shared_ptr<const platform::app_container> platform::app_container_setup::renew(std::wstring name, std::string_view seen,
-	std::chrono::milliseconds wait, std::stop_token stop)
-{
-	auto held = std::make_unique<app_container::state>();
-	held->name = std::move(name);
-	const auto done = [&held] { return std::shared_ptr<const app_container>(new app_container(std::move(held))); };
-	const lock_attempt turn = wait_for_lock(held->name, wait, stop);
-	if (!turn.lock) {
-		held->busy = true;
-		held->error = std::format("cannot repair the AppContainer profile '{}': {}, try again", name_text(held->name), why_no_lock(turn, wait));
-		return done();
-	}
-	if (generation(held->name) == seen) {
-		const HRESULT removed = DeleteAppContainerProfile(held->name.c_str());
-		egLOG_WARN("platform", "no process starts in the AppContainer profile '{}': it is made again (removed: HRESULT {:#010x})", name_text(held->name),
-			static_cast<std::uint32_t>(removed));
-		std::ofstream(*lock_folder() / (held->name + L".renewed"), std::ios::binary | std::ios::trunc)
-			<< std::format("{}.{}", GetCurrentProcessId(), std::chrono::system_clock::now().time_since_epoch().count());
-	}
-	const HRESULT made = make_with_retries(held->name, held->sid, stop);
-	if (FAILED(made)) held->error = std::format("cannot make the AppContainer profile '{}' again: {}", name_text(held->name), hresult_text(made));
-	return done();
-}
-
 #else
 
 platform::lock_attempt platform::app_container_setup::lock(const std::wstring&)
@@ -187,17 +157,6 @@ platform::lock_attempt platform::app_container_setup::lock(const std::wstring&)
 	lock_attempt none;
 	none.error = "this system has no AppContainer";
 	return none;
-}
-
-std::string platform::app_container_setup::generation(const std::wstring&)
-{
-	return {};
-}
-
-std::shared_ptr<const platform::app_container> platform::app_container_setup::renew(std::wstring name, std::string_view, std::chrono::milliseconds,
-	std::stop_token)
-{
-	return ensure(std::move(name));
 }
 
 std::shared_ptr<const platform::app_container> platform::app_container_setup::ensure(std::wstring name, std::chrono::milliseconds, std::stop_token)

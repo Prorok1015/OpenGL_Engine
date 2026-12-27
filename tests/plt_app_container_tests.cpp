@@ -19,7 +19,6 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -49,7 +48,6 @@ namespace
 			remove();
 			std::error_code ec;
 			fs::remove(lock_file(), ec);
-			fs::remove(lock_file().replace_extension(".renewed"), ec);
 		}
 		own_profile(const own_profile&) = delete;
 		own_profile& operator=(const own_profile&) = delete;
@@ -66,6 +64,7 @@ namespace
 		std::wstring name;
 	};
 
+	// None also for a profile that lost the registry key of its SID, in which nothing starts (#2113).
 	std::optional<fs::path> folder_of(PSID sid)
 	{
 		LPWSTR text = nullptr;
@@ -130,49 +129,20 @@ BOOST_AUTO_TEST_CASE(AProfileAnotherHolderIsMaking_IsBusy_AndIsThereOnceItLetsGo
 	const auto made = platform::app_container_setup::ensure(profile.name, std::chrono::milliseconds(50));
 	BOOST_REQUIRE_MESSAGE(made->ok(), made->error());
 	BOOST_TEST(!platform::app_container_setup::busy(*made));
+	BOOST_TEST(platform::app_container_setup::guarded(*made));
 }
 
-BOOST_AUTO_TEST_CASE(ALockFileThatCannotBeOpened_KeepsNobodyFromTheProfile_ButItIsNotRemovedThen)
+BOOST_AUTO_TEST_CASE(ALockFileThatCannotBeOpened_KeepsNobodyFromTheProfile_ButIsSaid)
 {
 	const own_profile profile(L"unshared");
 	{ const platform::lock_attempt makes_the_file = platform::app_container_setup::lock(profile.name); }
 	const HANDLE unshared = CreateFileW(profile.lock_file().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
 	BOOST_REQUIRE(unshared != INVALID_HANDLE_VALUE);
 	const auto found = platform::app_container_setup::ensure(profile.name, std::chrono::milliseconds(50));
-	const auto kept = platform::app_container_setup::renew(profile.name, "", std::chrono::milliseconds(50), {});
 	CloseHandle(unshared);
 	BOOST_REQUIRE_MESSAGE(found->ok(), found->error());
-	BOOST_TEST(!kept->ok());
-	BOOST_TEST(platform::app_container_setup::busy(*kept));
+	BOOST_TEST(!platform::app_container_setup::guarded(*found));
 	BOOST_TEST(folder_of(found->sid()).has_value());
-}
-
-// Of two that found the profile damaged the second takes what the first made, or they would remove it under each other for ever.
-BOOST_AUTO_TEST_CASE(ARenewal_IsDoneOnceForAllThatSawTheSameProfile)
-{
-	const own_profile profile(L"renew");
-	const auto first = platform::app_container::ensure(profile.name);
-	BOOST_REQUIRE_MESSAGE(first->ok(), first->error());
-	const std::string seen = platform::app_container_setup::generation(profile.name);
-	BOOST_TEST(seen.empty());
-	const std::optional<fs::path> old_folder = folder_of(first->sid());
-	BOOST_REQUIRE(old_folder.has_value());
-	{ std::ofstream(*old_folder / "old.txt") << "old"; }
-
-	const auto renewed = platform::app_container_setup::renew(profile.name, seen, std::chrono::seconds(10), {});
-	BOOST_REQUIRE_MESSAGE(renewed->ok(), renewed->error());
-	const std::optional<fs::path> folder = folder_of(renewed->sid());
-	BOOST_REQUIRE(folder.has_value());
-	BOOST_TEST(!fs::exists(*folder / "old.txt"));
-	BOOST_TEST(EqualSid(renewed->sid(), first->sid())); // a container held from before still names the profile
-	const std::string generation = platform::app_container_setup::generation(profile.name);
-	BOOST_TEST(!generation.empty());
-
-	{ std::ofstream(*folder / "new.txt") << "new"; }
-	const auto late = platform::app_container_setup::renew(profile.name, seen, std::chrono::seconds(10), {});
-	BOOST_REQUIRE_MESSAGE(late->ok(), late->error());
-	BOOST_TEST(fs::exists(*folder / "new.txt"));
-	BOOST_TEST(platform::app_container_setup::generation(profile.name) == generation);
 }
 
 BOOST_AUTO_TEST_CASE(AProfileWindowsRefuses_IsAnErrorWithItsCode_NotBusy)

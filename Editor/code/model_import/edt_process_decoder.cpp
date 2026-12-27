@@ -1045,51 +1045,44 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 		return std::nullopt;
 	};
 	// This system can have the container, another process stands in the way: never without it then, whatever the mode.
-	const auto refused_as_busy = [](const platform::app_container& container) {
+	const auto refused_now = [](const std::string& reason) {
 		decode_outcome refused;
 		refused.sandbox_refused = true;
-		refused.error = "the model decoder cannot run in its sandbox now: " + container.error();
+		refused.error = "the model decoder cannot run in its sandbox now: " + reason;
 		return refused;
 	};
 	// Takes the container for the next start; the outcome is set when there is to be none.
 	const auto take_container = [&](std::shared_ptr<const platform::app_container> container) -> std::optional<decode_outcome> {
 		if (!container) return stopped_short();
-		if (platform::app_container_setup::busy(*container)) return refused_as_busy(*container);
+		if (platform::app_container_setup::busy(*container)) return refused_now(container->error());
 		config.container = std::move(container);
 		if (!config.container->ok()) why = config.container->error();
 		return std::nullopt;
 	};
 
-	std::string generation = platform::app_container_setup::generation(config.container_name);
 	if (std::optional<decode_outcome> end = take_container(container(config, stop, deadline, false))) return *std::move(end);
 	if (config.container->ok()) {
 		if (std::optional<decode_outcome> done = try_confined()) return *std::move(done);
 	}
 	const bool in_vain_lately = [&] {
 		const std::lock_guard lock(m_container_mutex);
-		return m_renewed_in_vain && clock::now() - *m_renewed_in_vain < k_ask_windows_again;
+		return m_repaired_in_vain && clock::now() - *m_repaired_in_vain < k_ask_windows_again;
 	}();
 	if (config.container->ok() && suspect_profile && !in_vain_lately) {
-		// Whoever is making the profile gets the time to finish it.
-		for (const std::chrono::milliseconds pause : { std::chrono::milliseconds(100), std::chrono::milliseconds(400), std::chrono::milliseconds(1000) }) {
+		egLOG_WARN("edt/decoder", "the decoder does not start in its AppContainer, the profile is made again: {}", why);
+		// Made again, which repairs it; more than once, for a maker without the lock (an editor before #2113) may still be at it.
+		for (const std::chrono::milliseconds pause : { std::chrono::milliseconds(0), std::chrono::milliseconds(400), std::chrono::milliseconds(1000) }) {
 			if (!wait_unless_stopped(std::min(pause, left()), stop)) return stopped_short();
-			generation = platform::app_container_setup::generation(config.container_name);
 			if (std::optional<decode_outcome> end = take_container(container(config, stop, deadline, true))) return *std::move(end);
 			if (!config.container->ok()) break;
 			if (std::optional<decode_outcome> done = try_confined()) return *std::move(done);
 			if (!suspect_profile) break;
 		}
-		if (config.container->ok() && suspect_profile) {
-			if (std::optional<decode_outcome> end = take_container(platform::app_container_setup::renew(config.container_name, generation,
-					std::min(left(), config.container_wait), stop))) {
-				return stop.stop_requested() || left() == std::chrono::milliseconds::zero() ? stopped_short() : *std::move(end);
-			}
-			if (config.container->ok()) {
-				if (std::optional<decode_outcome> done = try_confined()) return *std::move(done);
-			}
-			const std::lock_guard lock(m_container_mutex);
-			m_renewed_in_vain = clock::now();
-		}
+		const std::lock_guard lock(m_container_mutex);
+		m_repaired_in_vain = clock::now();
+	}
+	if (config.container->ok() && suspect_profile && !platform::app_container_setup::guarded(*config.container)) {
+		return refused_now(why + "; the lock that keeps other processes from its AppContainer could not be taken");
 	}
 
 	if (config.sandbox == sandbox_mode::required) {

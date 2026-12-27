@@ -39,7 +39,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <sddl.h>
 #include <userenv.h>
+#pragma comment(lib, "advapi32")
 #pragma comment(lib, "userenv")
 #endif
 
@@ -1746,25 +1748,26 @@ namespace
 
 		fs::path lock_folder() const { return edt::decoder_copy_base().parent_path() / "app_container"; }
 		fs::path lock_file() const { return lock_folder() / (config.container_name + L".lock"); }
-		fs::path profile_folder() const
-		{
-			return edt::decoder_copy_base().parent_path().parent_path() / "Packages" / config.container_name;
-		}
-
 		void forget() const
 		{
 			DeleteAppContainerProfile(config.container_name.c_str());
 			std::error_code ec;
 			fs::remove(lock_file(), ec);
-			fs::remove(lock_folder() / (config.container_name + L".renewed"), ec);
 			fs::remove_all(edt::decoder_copy_base() / config.decoder.stem(), ec);
 		}
 
-		// What a maker that died half-way, or a child that wrote into its profile, can leave.
+		// What two makers at once leave: the profile without the registry key of its SID, in which nothing starts.
 		void damage_profile() const
 		{
-			fs::remove_all(profile_folder());
-			std::ofstream(profile_folder()) << "no folder";
+			PSID sid = nullptr;
+			BOOST_REQUIRE(SUCCEEDED(DeriveAppContainerSidFromAppContainerName(config.container_name.c_str(), &sid)));
+			LPWSTR text = nullptr;
+			BOOST_REQUIRE(ConvertSidToStringSidW(sid, &text));
+			const std::wstring key = std::wstring(L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\"
+				L"AppContainer\\Mappings\\") + text;
+			LocalFree(text);
+			FreeSid(sid);
+			BOOST_REQUIRE_EQUAL(RegDeleteTreeW(HKEY_CURRENT_USER, key.c_str()), ERROR_SUCCESS);
 		}
 
 		test_util::temp_dir dir{ "own_decoder" };
@@ -1835,45 +1838,35 @@ BOOST_AUTO_TEST_CASE(AStop_EndsTheWaitForTheContainer)
 	BOOST_CHECK_THROW(decoder.import(source, &ctx), ds::task_cancelled);
 }
 
-BOOST_AUTO_TEST_CASE(AProfileNoChildStartsIn_IsMadeAgain_AndTheModelIsDecodedInIt)
+// Also when another program holds the lock file without sharing it (a scanner): the profile is repaired without the lock then.
+BOOST_AUTO_TEST_CASE(AProfileNoChildStartsIn_IsRepaired_AndTheModelIsDecodedInIt)
 {
-	own_container own;
-	const triangle_source source;
-	std::vector<edt::decoder_sandbox_status> heard;
-	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
-	for (const res::tag& tag : decoder.import(source, nullptr).created_tags) rs->erase(tag);
-	BOOST_TEST(platform::app_container_setup::generation(own.config.container_name).empty());
+	for (const bool lock_file_taken : { false, true }) {
+		BOOST_TEST_CONTEXT("lock file taken: " << lock_file_taken) {
+			own_container own;
+			own.config.container_wait = std::chrono::milliseconds(50);
+			const triangle_source source;
+			std::vector<edt::decoder_sandbox_status> heard;
+			const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+			for (const res::tag& tag : decoder.import(source, nullptr).created_tags) rs->erase(tag);
+			own.damage_profile();
+			const HANDLE unshared = lock_file_taken
+				? CreateFileW(own.lock_file().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr) : nullptr;
+			BOOST_REQUIRE(unshared != INVALID_HANDLE_VALUE);
+			std::size_t refused_starts = 0;
+			const auto log = engine::add_log_sink([&refused_starts](std::string_view, engine::log_level, std::string_view message) {
+				if (message.find("the profile is made again") != std::string_view::npos) ++refused_starts;
+			});
 
-	own.damage_profile();
-	const edt::import_intermediate imported = decoder.import(source, nullptr);
+			const std::string refusal = refusal_of(decoder, source);
+			if (unshared != nullptr) CloseHandle(unshared);
 
-	BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
-	BOOST_TEST(!platform::app_container_setup::generation(own.config.container_name).empty());
-	for (const edt::decoder_sandbox_status& status : heard) BOOST_CHECK_MESSAGE(status.reported && status.fs && status.syscalls, status.why);
-	for (const res::tag& tag : imported.created_tags) rs->erase(tag);
-}
-
-// A program that holds the lock file without sharing it (a scanner) is no "held": the profile is found all the same, but a damaged
-// one cannot be repaired then, and a model is not decoded without the container for that.
-BOOST_AUTO_TEST_CASE(ADamagedProfileThatCannotBeLocked_RefusesTheModel_NeverDecodesItUnconfined)
-{
-	own_container own;
-	own.config.container_wait = std::chrono::milliseconds(50);
-	const triangle_source source;
-	std::vector<edt::decoder_sandbox_status> heard;
-	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
-	for (const res::tag& tag : decoder.import(source, nullptr).created_tags) rs->erase(tag);
-	heard.clear();
-	own.damage_profile();
-	const HANDLE unshared = CreateFileW(own.lock_file().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-	BOOST_REQUIRE(unshared != INVALID_HANDLE_VALUE);
-
-	const std::string refusal = refusal_of(decoder, source);
-	CloseHandle(unshared);
-
-	BOOST_CHECK_MESSAGE(refusal.find("cannot run in its sandbox now") != std::string::npos, refusal);
-	BOOST_CHECK_MESSAGE(refusal.find("lock") != std::string::npos, refusal);
-	BOOST_CHECK(heard.empty());
+			BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
+			BOOST_TEST(refused_starts == 1u); // the damage did stop the start
+			BOOST_REQUIRE_EQUAL(heard.size(), 2u);
+			for (const edt::decoder_sandbox_status& status : heard) BOOST_CHECK_MESSAGE(status.reported && status.fs && status.syscalls, status.why);
+		}
+	}
 }
 
 // #1054: another editor of another build removes the copies it does not use: a copy that is gone is made again, and
