@@ -27,6 +27,9 @@ namespace edt
 		bool apply(boost::json::object& value, bool forward) const;
 		// Whether every place the edit changed still holds what apply(value, !forward) left there.
 		bool holds(const boost::json::object& value, bool forward) const;
+		// apply() of those steps only that hold (and, with `only`, are marked there): a change of several independent places
+		// (what a save rewrote) is moved where it still can be. Answers which steps were applied.
+		std::vector<bool> apply_held(boost::json::object& value, bool forward, const std::vector<bool>* only = nullptr) const;
 
 	private:
 		using token = std::variant<std::string, std::size_t>;
@@ -67,6 +70,8 @@ namespace edt
 			std::variant<keys_step, splice_step, value_step> change;
 		};
 
+		static bool apply_step(boost::json::value& root, const step& step, bool forward);
+		static bool step_holds(const boost::json::object& value, const step& step, bool forward);
 		step& add_step(const std::vector<token>& path);
 		// The changed stretches of an array of numbers or strings that kept its length, a splice each.
 		void add_stretches(const std::vector<token>& path, const boost::json::array& was, const boost::json::array& now);
