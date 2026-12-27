@@ -18,6 +18,7 @@ struct platform::app_container::state
 	std::string error;
 	// app_container_setup::busy.
 	bool busy = false;
+	bool guarded = false;
 #ifdef _WIN32
 	PSID sid = nullptr;
 #endif

@@ -1,4 +1,5 @@
 #include <snk/platform/plt_process.h>
+#include <snk/platform/plt_app_container_setup.h>
 #include "plt_app_container_state.h"
 #include <snk/common/logger/engine_log.h>
 #include <algorithm>
@@ -580,7 +581,7 @@ platform::process_result platform::run_process(const fs::path& program, const st
 			options.working_dir.empty() ? nullptr : options.working_dir.c_str(), &startup.StartupInfo, &process);
 	};
 	if (start() == FALSE) {
-		process_result failed = system_failure(confinement != nullptr ? "cannot start confined" : "cannot start", program);
+		process_result failed = system_failure(confinement != nullptr ? app_container_setup::start_refused : "cannot start", program);
 		failed.confinement_failed = confinement != nullptr;
 		return failed;
 	}

@@ -22,8 +22,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
+#include <utility>
 #pragma comment(lib, "userenv")
 #pragma comment(lib, "ole32")
 #pragma comment(lib, "advapi32")
@@ -62,19 +64,19 @@ namespace
 		std::wstring name;
 	};
 
-	// Whether Windows has finished the profile: the last thing it makes is the folder.
-	bool has_folder(PSID sid)
+	// None also for a profile that lost the registry key of its SID, in which nothing starts (#2113).
+	std::optional<fs::path> folder_of(PSID sid)
 	{
 		LPWSTR text = nullptr;
-		if (!ConvertSidToStringSidW(sid, &text)) return false;
+		if (!ConvertSidToStringSidW(sid, &text)) return std::nullopt;
 		PWSTR folder = nullptr;
 		const HRESULT got = GetAppContainerFolderPath(text, &folder);
 		LocalFree(text);
-		if (FAILED(got)) return false;
-		std::error_code ec;
-		const bool there = fs::is_directory(folder, ec);
+		if (FAILED(got)) return std::nullopt;
+		fs::path path(folder);
 		CoTaskMemFree(folder);
-		return there;
+		std::error_code ec;
+		return fs::is_directory(path, ec) ? std::optional(std::move(path)) : std::nullopt;
 	}
 }
 
@@ -96,7 +98,7 @@ BOOST_AUTO_TEST_CASE(ManyThatMakeTheSameNewProfileAtOnce_AllGetItFinished)
 					threads[i] = std::jthread([&, i] {
 						start.arrive_and_wait();
 						made[i] = platform::app_container::ensure(profile.name);
-						finished[i] = made[i]->ok() && has_folder(made[i]->sid());
+						finished[i] = made[i]->ok() && folder_of(made[i]->sid()).has_value();
 					});
 				}
 			}
@@ -127,6 +129,20 @@ BOOST_AUTO_TEST_CASE(AProfileAnotherHolderIsMaking_IsBusy_AndIsThereOnceItLetsGo
 	const auto made = platform::app_container_setup::ensure(profile.name, std::chrono::milliseconds(50));
 	BOOST_REQUIRE_MESSAGE(made->ok(), made->error());
 	BOOST_TEST(!platform::app_container_setup::busy(*made));
+	BOOST_TEST(platform::app_container_setup::guarded(*made));
+}
+
+BOOST_AUTO_TEST_CASE(ALockFileThatCannotBeOpened_KeepsNobodyFromTheProfile_ButIsSaid)
+{
+	const own_profile profile(L"unshared");
+	{ const platform::lock_attempt makes_the_file = platform::app_container_setup::lock(profile.name); }
+	const HANDLE unshared = CreateFileW(profile.lock_file().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	BOOST_REQUIRE(unshared != INVALID_HANDLE_VALUE);
+	const auto found = platform::app_container_setup::ensure(profile.name, std::chrono::milliseconds(50));
+	CloseHandle(unshared);
+	BOOST_REQUIRE_MESSAGE(found->ok(), found->error());
+	BOOST_TEST(!platform::app_container_setup::guarded(*found));
+	BOOST_TEST(folder_of(found->sid()).has_value());
 }
 
 BOOST_AUTO_TEST_CASE(AProfileWindowsRefuses_IsAnErrorWithItsCode_NotBusy)

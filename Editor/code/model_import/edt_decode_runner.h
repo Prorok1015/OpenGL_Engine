@@ -62,6 +62,9 @@ namespace edt {
 		decoder_sandbox_status m_status;
 	};
 
+	// How decode_outcome::error begins when the child could not be started.
+	inline constexpr std::string_view decode_could_not_run = "the decoder could not run: ";
+
 	struct decode_outcome
 	{
 		// Set when the child ended normally and wrote a readable bundle (its manifest may still say "error").
@@ -72,8 +75,6 @@ namespace edt {
 		bool cancelled = false;
 		// The child refused to run without its sandbox (k_decoder_sandbox_exit_code); `error` says why.
 		bool sandbox_refused = false;
-		// With sandbox_refused: another process is making the sandbox, a later run may have it.
-		bool sandbox_busy = false;
 		// The child process was started (it may still have failed, been killed or answered nothing usable).
 		bool started = false;
 		// The confinement could not be set up (`error` says why): nothing was started.
