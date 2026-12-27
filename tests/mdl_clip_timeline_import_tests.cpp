@@ -208,6 +208,9 @@ BOOST_AUTO_TEST_CASE(ClipsOfOneName_AreClipsOfTheirOwn_EachWithItsTracksAndItsLe
 	};
 	check("memory://clips/m.Move.anim.desc", 2.0, json::array{});
 	check("memory://clips/m.Move_2.anim.desc", 1.0, json::array{ json::string(tilted) });
+	BOOST_REQUIRE_EQUAL(out.renamed_clips.size(), 1u);
+	BOOST_TEST(out.renamed_clips[0].from == "Move");
+	BOOST_TEST(out.renamed_clips[0].to == "Move_2");
 }
 
 BOOST_AUTO_TEST_CASE(ARepeatedName_IsNotGivenANameTheModelHas)

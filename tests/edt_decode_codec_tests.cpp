@@ -143,6 +143,39 @@ BOOST_AUTO_TEST_CASE(MissingTextures_RoundTripWithTheirCount_AndAListOverTheLimi
 	BOOST_CHECK(!edt::import_intermediate_from_json(negative).has_value());
 }
 
+BOOST_AUTO_TEST_CASE(RenamedClips_RoundTripWithTheirCount_AndAListTheImporterNeverMakesIsRefused)
+{
+	edt::import_intermediate imported;
+	imported.geom_tag = res::tag("memory://m/m.geom.desc");
+	imported.prefab_tag = res::tag("memory://m/m.prefab.desc");
+	imported.renamed_clips = { { "Move", "Move_2" }, { "", "clip_2" } };
+	imported.renamed_clips_not_listed = 3;
+	const auto back = edt::import_intermediate_from_json(edt::to_json(imported));
+	BOOST_REQUIRE(back.has_value());
+	BOOST_REQUIRE_EQUAL(back->renamed_clips.size(), 2u);
+	BOOST_CHECK_EQUAL(back->renamed_clips[0].from, "Move");
+	BOOST_CHECK_EQUAL(back->renamed_clips[0].to, "Move_2");
+	BOOST_CHECK_EQUAL(back->renamed_clips[1].from, "");
+	BOOST_CHECK_EQUAL(back->renamed_clips_not_listed, 3u);
+
+	const auto refused = [&imported](boost::json::value clips) {
+		boost::json::object object = edt::to_json(imported);
+		object["renamed_clips"] = std::move(clips);
+		return !edt::import_intermediate_from_json(object).has_value();
+	};
+	const boost::json::object good{ { "from", "Move" }, { "to", "Move_2" } };
+	BOOST_CHECK(!refused(boost::json::array{ good }));
+	BOOST_CHECK(refused(boost::json::array(257, good)));
+	BOOST_CHECK(refused("Move"));
+	BOOST_CHECK(refused(boost::json::array{ "Move" }));
+	BOOST_CHECK(refused(boost::json::array{ boost::json::object{ { "from", "Move" } } }));
+	BOOST_CHECK(refused(boost::json::array{ boost::json::object{ { "from", "Move" }, { "to", "" } } }));
+	BOOST_CHECK(refused(boost::json::array{ boost::json::object{ { "from", std::string(1025, 'x') }, { "to", "Move_2" } } }));
+	boost::json::object negative = edt::to_json(imported);
+	negative["renamed_clips_not_listed"] = -1;
+	BOOST_CHECK(!edt::import_intermediate_from_json(negative).has_value());
+}
+
 BOOST_AUTO_TEST_CASE(ADigest_RoundTripsThroughHex_AndRefusesBadText)
 {
 	const edt::referenced_file file = sample_file();
