@@ -520,7 +520,8 @@ namespace desc
 		f("targets").ref("pass_targets_desc").tooltip("Color and depth render target attachments"),
 		f("when_empty").tooltip("Whether a draw pass with no matching draws still runs (clears) or is skipped"),
 		f("source").tooltip("What a composite pass lays over the view: overlays (the screen displays, by their z)"),
-		f("params").kind(field_kind::custom).keyed().write_if_valid().tooltip("Uniform values of a fullscreen pass by name (vec4 pass_params[16], slot PASS_PARAM_<name>), or the params of a module's pass type"));
+		f("params").kind(field_kind::custom).keyed().write_if_valid().tooltip("Uniform values of a fullscreen pass by name (vec4 pass_params[16], slot PASS_PARAM_<name>), or the params of a module's pass type"),
+		f("encodes").tooltip("A fullscreen pass of a linear pipeline: its shader turns the linear colours of its inputs into those of the screen"));
 }
 
 namespace rnd
@@ -555,7 +556,8 @@ namespace rnd
 				&& targets == other.targets
 				&& when_empty == other.when_empty
 				&& source == other.source
-				&& params == other.params;
+				&& params == other.params
+				&& encodes == other.encodes;
 		}
 
 		std::optional<std::string> primitive;
@@ -568,8 +570,9 @@ namespace rnd
 		std::optional<pass_composite_source> source;
 		// By name, merged by name over a __parent's; the shader's slot of each is its place in this order.
 		std::map<std::string, pass_param_value, std::less<>> params;
+		std::optional<bool> encodes;
 
-		BOOST_DESCRIBE_CLASS(pass_desc, (), (primitive, filter, shader, inputs, state, targets, when_empty, source, params), (), ())
+		BOOST_DESCRIBE_CLASS(pass_desc, (), (primitive, filter, shader, inputs, state, targets, when_empty, source, params, encodes), (), ())
 	};
 
 	// Expands the shorthands the schema has no form for: "inputs": ["accum"] (and "target" for "name"), "blend": "none"

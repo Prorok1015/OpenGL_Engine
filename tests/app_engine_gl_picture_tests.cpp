@@ -42,6 +42,7 @@
 #include <memory>
 #include <memory_resource>
 #include <span>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -626,27 +627,193 @@ BOOST_AUTO_TEST_CASE(TheLinearPipeline_AddsLightAndBlendsInLinearColour, * tt::d
 	BOOST_TEST_CONTEXT("twice white") { check_point(glm::vec2{ k_bottom_right }, { 252, 252, 252 }); }
 }
 
-// #2042: the layers of one picture, each with a scene of its own.
-BOOST_AUTO_TEST_CASE(ALinearLayer_LiesOverTheOneBelowByItsAlpha, * tt::disabled())
+struct linear_picture_fixture : gl_picture_fixture
+{
+	// A second view of the same square over the picture's.
+	scn::world_context& add_layer(scn::camera_clear clear, bool linear)
+	{
+		auto& above = add_shown_world("above", target, { 0, 0, k_side, k_side });
+		auto& camera = linear ? use_linear(above) : above.state().get<scn::camera_component>(above.state().view<scn::camera_component>().front());
+		camera.layer = 1;
+		camera.clear = clear;
+		return above;
+	}
+
+	void in_world(scn::world_context& other, const std::function<void()>& make)
+	{
+		scn::world_context* const kept = std::exchange(world, &other);
+		make();
+		world = kept;
+	}
+
+	scn::material_desc unlit(float red, float green, float blue)
+	{
+		scn::material_desc out = material({}, "shaders/unlit.shader.desc");
+		out.set_uniform("albedo", json::array{ red, green, blue, 1.f });
+		return out;
+	}
+
+	void check_layers(bool lower_linear, bool upper_linear)
+	{
+		if (lower_linear) use_linear(*world);
+		for (const glm::vec3& place : { k_bottom_left, k_bottom_right, k_top_left }) add_quad(place, unlit(0.75f, 0.75f, 0.75f));
+		in_world(add_layer(scn::camera_clear::depth, upper_linear), [&] {
+			add_quad(k_bottom_left, unlit(0.f, 0.75f, 0.f));
+			face_the_camera(add_quad(k_bottom_right, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
+		});
+		draw();
+		BOOST_TEST_CONTEXT("opaque above") { check_point(glm::vec2{ k_bottom_left }, { 0, 191, 0 }); }
+		BOOST_TEST_CONTEXT("half black above") { check_point(glm::vec2{ k_bottom_right }, { 96, 96, 96 }); }
+		BOOST_TEST_CONTEXT("nothing above") { check_point(glm::vec2{ k_top_left }, { 191, 191, 191 }); }
+	}
+
+	// The engine's linear pipeline with `edit` applied to its JSON, for the camera of the picture.
+	void use_edited(std::string_view name, const std::function<void(json::object&)>& edit)
+	{
+		auto& rs = storage.require<res::resource_system>();
+		const auto file = rs.require_sync<res::text_resource>(rs.engine_file("pipelines/linear.pipeline.desc")).get_sync();
+		BOOST_REQUIRE(file);
+		json::object pipeline = json::parse(std::string{ file->str() }).as_object();
+		edit(pipeline);
+		const res::tag tag = res::tag::make(std::format("pipelines/__{}__.pipeline.desc", name));
+		BOOST_REQUIRE(rs.store(tag, test_util::to_bytes(json::serialize(pipeline))));
+		auto& reg = world->state();
+		reg.emplace_or_replace<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).pipeline = tag;
+	}
+
+	static json::object& pass_of(json::object& pipeline, std::string_view name)
+	{
+		for (json::value& pass : pipeline.at("passes").as_array()) {
+			if (pass.at("name").as_string() == name) return pass.as_object();
+		}
+		throw std::runtime_error("no pass " + std::string{ name });
+	}
+};
+
+// #2042: the layers of one picture, each with its own pipeline: they meet as finished pictures.
+BOOST_FIXTURE_TEST_CASE(ALinearLayer_LiesOverALinearOneByItsAlpha, linear_picture_fixture, * tt::disabled()) { check_layers(true, true); }
+BOOST_FIXTURE_TEST_CASE(ALinearLayer_LiesOverADisplayOneByItsAlpha, linear_picture_fixture, * tt::disabled()) { check_layers(false, true); }
+BOOST_FIXTURE_TEST_CASE(ADisplayLayer_LiesOverALinearOneByItsAlpha, linear_picture_fixture, * tt::disabled()) { check_layers(true, false); }
+
+// A camera that clears nothing goes on with the depth of the layer below.
+BOOST_FIXTURE_TEST_CASE(ALinearLayerThatClearsNothing_IsHiddenByTheOneBelow, linear_picture_fixture, * tt::disabled())
 {
 	use_linear(*world);
-	for (const glm::vec3& place : { k_bottom_left, k_bottom_right, k_top_left }) add_quad(place, res::tag::make("materials/unlit.mat.desc"));
+	for (const glm::vec3& place : { k_bottom_left, k_bottom_right }) add_quad(place, unlit(0.75f, 0.75f, 0.75f));
+	in_world(add_layer(scn::camera_clear::none, true), [&] {
+		add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -1.f }, unlit(0.f, 0.75f, 0.f));
+		add_quad(k_bottom_right + glm::vec3{ 0.f, 0.f, 1.f }, unlit(0.f, 0.75f, 0.f));
+	});
+	draw();
+	BOOST_TEST_CONTEXT("behind the quad below") { check_point(glm::vec2{ k_bottom_left }, { 191, 191, 191 }); }
+	BOOST_TEST_CONTEXT("before it") { check_point(glm::vec2{ k_bottom_right }, { 0, 191, 0 }); }
+}
 
-	auto& above = add_shown_world("above", target, { 0, 0, k_side, k_side });
-	auto& camera = use_linear(above);
-	camera.layer = 1;
-	camera.clear = scn::camera_clear::depth;
-	auto* const below = std::exchange(world, &above);
-	scn::material_desc green = material({}, "shaders/unlit.shader.desc");
-	green.set_uniform("albedo", json::array{ 0.f, 0.75f, 0.f, 1.f });
-	add_quad(k_bottom_left, green);
-	face_the_camera(add_quad(k_bottom_right, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
-	world = below;
+BOOST_FIXTURE_TEST_CASE(TwoLinearViewsBesideEachOther_KeepToTheirHalves, linear_picture_fixture, * tt::disabled())
+{
+	const glm::vec3 middle{ 0.f, 0.f, -2.f };
+	use_linear(*world).m_viewport = scn::viewport{ glm::ivec4{ 0, 0, k_side / 2, k_side } };
+	add_quad(middle, unlit(0.75f, 0.75f, 0.75f));
+	auto& right = add_shown_world("right", target, { k_side / 2, 0, k_side / 2, k_side });
+	use_linear(right);
+	in_world(right, [&] { add_quad(middle, unlit(0.f, 0.75f, 0.f)); });
+	draw();
+	check_pixel(k_side / 4, k_side / 2, { 191, 191, 191, 255 });
+	check_pixel(k_side * 3 / 4, k_side / 2, { 0, 191, 0, 255 });
+	check_pixel(k_side / 4, 4, { 0, 0, 0, 0 });
+}
+
+// Twice white by each curve: cut, Neutral at half the exposure (1.0), ACES. And a colour past every range is no black.
+BOOST_FIXTURE_TEST_CASE(TheCurveAndTheExposure_AreParamsOfThePass, linear_picture_fixture, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	face_the_camera(add_quad(k_bottom_left, white), 1.f, 1.f);
+	scn::material_desc blinding = material({}, "shaders/unlit.shader.desc");
+	blinding.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	blinding.set_uniform("emissive", json::array{ 1e6f, 1e6f, 1e6f, 1.f });
+	add_quad(k_bottom_right, blinding);
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+		.diffuse = glm::vec4{ 1.f }, .ambient = glm::vec4{ 1.f }, .specular = glm::vec4{ 0.f } });
+	struct setting { const char* name; int curve; double exposure; int shown; };
+	for (const setting& each : { setting{ "cut", 0, 1.0, 255 }, setting{ "neutral", 1, 0.5, 243 }, setting{ "aces", 2, 1.0, 245 } }) {
+		BOOST_TEST_CONTEXT(each.name) {
+			use_edited(each.name, [&](json::object& pipeline) {
+				pass_of(pipeline, "tonemap_texture")["params"] = json::object{ { "curve", each.curve }, { "exposure", each.exposure } };
+			});
+			draw();
+			check_point(glm::vec2{ k_bottom_left }, { each.shown, each.shown, each.shown });
+			BOOST_TEST(pixel_at(glm::vec2{ k_bottom_right })[0] >= 250);
+		}
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(ACutoutOfALinearView_LetsWhatIsBehindItThrough, linear_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	scn::material_desc holed = material({ "USE_TXM_AS_DIFFUSE" });
+	holed.samplers_textures.push_back(atlas("gl_picture/linear_holed", 120, [](int column, int) { return column < 2 ? 0 : 255; }));
+	add_quad(k_bottom_left, holed);
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -1.f }, unlit(0.f, 0.75f, 0.f));
+	draw();
+	check_at(k_bottom_left, { 0.25f, 0.6f }, { 0, 191, 0 });
+	check_at(k_bottom_left, { 0.625f, 0.625f }, cell_color(2, 2, 120));
+}
+
+// The sky fills the view: a layer below is hidden whatever alpha its picture has.
+BOOST_FIXTURE_TEST_CASE(TheSkyOfALinearLayer_HidesTheOneBelow, linear_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	add_quad(k_bottom_left, unlit(0.75f, 0.f, 0.f));
+	const auto add_sky = [this] {
+		auto& reg = world->state();
+		const entt::entity sky = reg.create();
+		reg.emplace<scn::local_transform>(sky);
+		reg.emplace<scn::world_transform>(sky);
+		reg.emplace<scn::renderable>(sky);
+		reg.emplace<scn::sky_component>(sky);
+		reg.emplace<scn::material_desc_component>(sky, scn::material_desc_component{
+			storage.require<res::resource_system>().require<scn::material_desc>(res::tag::make("skybox/sky_material.desc")), true });
+	};
+	in_world(add_layer(scn::camera_clear::depth, true), add_sky);
+	draw();
+	draw();
+	const color over_red = pixel_at(glm::vec2{ k_bottom_left });
+	world->state().clear<scn::renderable>();
+	draw();
+	check_point(glm::vec2{ k_bottom_left }, over_red);
+	check_pixel(k_side / 4, k_side * 3 / 4, { over_red[0], over_red[1], over_red[2], 255 });
+}
+
+// What a view of the window does: the pass writes the depth of the scene into the depth the lines are tested against. The window
+// itself cannot be read back, so its depth stands in a texture here; the window's own program is built by the second camera.
+BOOST_FIXTURE_TEST_CASE(TheDepthTheTonemapPassWrites_HidesLinesBehindThings, linear_picture_fixture, * tt::disabled())
+{
+	constexpr float pixel = 2.f / static_cast<float>(k_side);
+	use_edited("own_depth", [](json::object& pipeline) {
+		pipeline.at("targets").as_object()["shown"] = json::parse(R"({"format":"D32","size":"view"})");
+		json::object& tonemap = pass_of(pipeline, "tonemap_texture");
+		const json::object& screen = pass_of(pipeline, "tonemap_screen");
+		for (const char* key : { "inputs", "state", "params" }) tonemap[key] = screen.at(key);
+		tonemap["targets"] = json::parse(R"({"depth":{"name":"shown","load":"clear"}})");
+		pass_of(pipeline, "debug_texture")["targets"] = json::parse(R"({"depth":{"name":"shown","load":"load"}})");
+	});
+	add_quad(k_bottom_left, unlit(0.75f, 0.75f, 0.75f));
+	const auto patch = [&](const glm::vec3& corner) {
+		scn::debug_draw::grid(world->state(), corner, { pixel, 0.f, 0.f }, { 0.f, 0.25f, 0.f }, { 16, 1 },
+			{ .color = { 1.f, 0.f, 0.f, 1.f }, .seconds = 1e6f, .depth_test = true });
+	};
+	patch({ -0.625f, -0.625f, -5.f });
+	patch({ -0.625f, -0.25f, -1.f });
+	auto& window = add_shown_world("window", target, { 0, 0, k_side, k_side });
+	use_linear(window).color_targets.clear();
+	in_world(window, [&] { add_quad(k_bottom_left, unlit(0.75f, 0.75f, 0.75f)); });
 
 	draw();
-	BOOST_TEST_CONTEXT("opaque above") { check_point(glm::vec2{ k_bottom_left }, { 0, 191, 0 }); }
-	BOOST_TEST_CONTEXT("half black above") { check_point(glm::vec2{ k_bottom_right }, { 96, 96, 96 }); }
-	BOOST_TEST_CONTEXT("nothing above") { check_point(glm::vec2{ k_top_left }, { 191, 191, 191 }); }
+	BOOST_TEST_CONTEXT("behind the quad") { check_point({ -0.5f, -0.5f }, { 191, 191, 191 }); }
+	BOOST_TEST_CONTEXT("before it") { check_point({ -0.5f, -0.1f }, { 255, 0, 0 }); }
+	BOOST_TEST(storage.require<rnd::render_system>().shader_problems().empty());
 }
 
 // #2039: the engine's unlit material keeps its colour under a light that leaves the lit one the ambient part alone.

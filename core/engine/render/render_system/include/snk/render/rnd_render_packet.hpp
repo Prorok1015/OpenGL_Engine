@@ -471,11 +471,12 @@ namespace rnd {
 			return object_base + static_cast<uint32_t>(opaque_draws.size() + transparent_draws.size() + draw);
 		}
 
-		// Appended (#2042): its pipeline computes light in linear colour. Set by the renderer before the frame's first pass.
+		// Appended (#2042), set by the renderer: the pass being drawn reads linear colours.
 		bool linear_color = false;
-		// Set by frame_upload_pass: where the packet's elements lie again with the colours as the screen has them, for the
-		// passes added over the finished picture of a linear view.
-		uint32_t display_object_base = 0;
+		// A linear view some of whose passes draw objects into the finished picture: their elements lie in the ring a second time,
+		// with the colours of the screen. Where those of the other kind of pass start; object_base is of the pass being drawn.
+		bool has_display_objects = false;
+		uint32_t other_object_base = 0;
 	};
 
 	// Whether the packet is a layer of the window's picture, wherever the host has it drawn.

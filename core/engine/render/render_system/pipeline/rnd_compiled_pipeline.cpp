@@ -147,6 +147,10 @@ namespace
 			}
 		}
 
+		if (pass.encodes && pass.primitive != "fullscreen") {
+			problems.push_back(make_problem(scope, "pipeline/invalid_encodes", pass_ptr + "/encodes",
+				std::format("pass '{}': only a fullscreen pass takes 'encodes'", name)));
+		}
 		if (pass.source && pass.primitive != "composite") {
 			problems.push_back(make_problem(scope, "pipeline/invalid_source", pass_ptr + "/source",
 				std::format("pass '{}': only a composite pass takes 'source'", name)));
