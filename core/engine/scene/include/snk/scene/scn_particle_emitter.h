@@ -8,7 +8,7 @@
 #include <span>
 #include <vector>
 
-// The simulation of one particle emitter (#2040), without a component or a renderer. Base only.
+// The simulation of one particle emitter (#2040), without a component or a renderer.
 namespace scn::particles
 {
 	inline constexpr std::uint32_t k_max_per_emitter = 10000;
