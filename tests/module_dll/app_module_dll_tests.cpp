@@ -362,6 +362,32 @@ BOOST_AUTO_TEST_CASE(module_code_hears_the_events_and_the_end_of_a_timeline)
 	BOOST_TEST(got.data_seen);
 }
 
+// #1475: a clip that loops in its file, played once by module code.
+BOOST_AUTO_TEST_CASE(module_code_plays_a_looping_clip_once_with_a_blend)
+{
+	scn::init_timeline_system(sf);
+	loader.load(game_library(), root);
+	BOOST_REQUIRE(contexts().load_level(put("once_lv.desc", R"({"__type":"level_desc","name":"lv","worlds":[
+		{"__type":"world_desc","name":"w0","systems":["dll::timeline_start","scn::timeline","scn::timeline_trs","dll::timeline_heard"]}]})")));
+	pump();
+	auto* world = contexts().level_set().find("w0");
+	BOOST_REQUIRE(world != nullptr);
+	contexts().level_set().set_mode(ecs::run_mode::play);
+	auto& reg = world->state();
+
+	const res::tag clip = put("dll_once.anim.desc", R"({"__type":"timeline_desc","duration":0.5,"wrap":"loop"})");
+	const entt::entity card = reg.create();
+	reg.emplace<dll_game::dll_timeline_request>(card, dll_game::dll_timeline_request{ std::string(clip.view()), false, true });
+	for (int i = 0; i < 20 && reg.view<dll_game::dll_timeline_heard>().empty(); ++i) {
+		contexts().update(std::chrono::duration<float>(0.2f));
+		pump();
+	}
+	auto heard = reg.view<dll_game::dll_timeline_heard>();
+	BOOST_REQUIRE(!heard.empty());
+	BOOST_TEST((reg.get<dll_game::dll_timeline_heard>(heard.front()).order == std::vector<std::string>{ "finished" }));
+	BOOST_TEST(!reg.get<scn::timeline_player>(card).playing);
+}
+
 // #1472 PR 3b: module code tweens a field with scn::tween; the engine's player moves it.
 BOOST_AUTO_TEST_CASE(module_code_tweens_a_position)
 {

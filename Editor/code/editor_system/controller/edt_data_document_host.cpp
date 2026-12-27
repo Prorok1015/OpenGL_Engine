@@ -1,4 +1,5 @@
 #include "edt_data_document_host.h"
+#include "edt_imported_clip.h"
 #include "edt_render_pipeline_problems.h"
 #include "edt_breadcrumbs.h"
 #include "edt_data_document.h"
@@ -439,6 +440,7 @@ void edt::data_document_host::attach_window(document_id id, data_document& data,
 				for (const std::string& id : below) node->path.push_back(desc::parse_node_id(id).value_or(0));
 				return m_timeline_preview->node_name(*node);
 			} });
+		timeline->set_copy_port([this, id, node_of_clip] { offer_own_clip(id, node_of_clip()); return std::string{}; });
 		panel = std::move(timeline);
 	} else if (kind == data_window_kind::by_type && data.type() == k_sound_type && m_sound_preview && m_services.writable_resources()) {
 		panel = std::make_shared<sound_window_panel>(data, m_services, *m_sound_preview, *m_services.writable_resources(), id, quiet);
@@ -512,6 +514,56 @@ bool edt::data_document_host::person_is_typing_in(document_id id) const
 	if (found == m_windows.end()) return false;
 	const auto* timeline = dynamic_cast<const timeline_window_panel*>(found->second.panel.get());
 	return timeline && timeline->has_typed_text();
+}
+
+void edt::data_document_host::offer_own_clip(document_id id, const std::optional<timeline_node_preview::target>& node)
+{
+	const auto found = m_windows.find(id);
+	if (found == m_windows.end() || asks(id)) return;
+	const res::tag original = found->second.data->source();
+	const std::optional<timeline_node_preview::target> player =
+		node ? m_timeline_preview->player_above(original, *node) : std::nullopt;
+	std::vector<std::string> options{ "Make a copy", "Cancel" };
+	std::string text = std::format("Copy '{}' into a file of your own, beside it?", original.view());
+	if (player) {
+		options = { "Copy and switch the player", "Copy only", "Cancel" };
+		text += std::format("\n\n'{}' plays the imported clip: it can play the copy instead (undo switches it back).",
+			m_timeline_preview->node_name(*player));
+	}
+	// A dialog, so the new window opens outside the drawing of this one.
+	const std::uint64_t serial = serial_of(id);
+	const std::size_t cancel = options.size() - 1;
+	const dialog_service::dialog_id asked = m_context.dialogs().choose("Make my own copy", std::move(text), std::move(options),
+		[this, id, serial, player, cancel, alive = std::weak_ptr<int>(m_alive)](std::optional<std::size_t> answer) {
+			if (!alive.lock() || !answered(id, serial) || !answer || *answer == cancel) return;
+			make_own_clip(id, player && *answer == 0 ? player : std::nullopt);
+		});
+	m_asset_questions[id] = asset_question{ serial, asked };
+}
+
+void edt::data_document_host::make_own_clip(document_id id, const std::optional<timeline_node_preview::target>& player)
+{
+	const auto found = m_windows.find(id);
+	res::resource_system* writer = m_services.writable_resources();
+	const desc::desc_system* descs = m_services.descs();
+	if (found == m_windows.end() || !writer || !descs) return;
+	const data_document& original = *found->second.data;
+	const clip_copy copy = copy_imported_clip(*writer, *descs, m_layout(), original.source(), original.own());
+	if (!copy.error.empty()) {
+		m_context.dialogs().message(message_level::error, copy.error);
+		return;
+	}
+	open(copy.file, false);
+	if (!player) return;
+	boost::json::array path;
+	for (const std::uint64_t node : player->path) path.emplace_back(desc::format_node_id(node));
+	const cmd::result switched = m_context.actions().commands().invoke("timeline.player.set_clip",
+		boost::json::object{ { "ref", boost::json::object{ { "context", player->world }, { "path", std::move(path) } } },
+			{ "clip", copy.file.view() } }, cmd::origin::ui());
+	if (!switched.ok) {
+		m_context.dialogs().message(message_level::error,
+			std::format("The copy is made; the player was not switched: {}", switched.error));
+	}
 }
 
 void edt::data_document_host::draw_animate_menu(std::string_view component, std::string_view pointer)

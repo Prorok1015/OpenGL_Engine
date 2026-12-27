@@ -4,6 +4,7 @@
 #include "edt_desc_file_commands.h"
 #include "edt_embedded_desc.h"
 #include "edt_embedded_references.h"
+#include "edt_imported_clip.h"
 #include "edt_override_edit.h"
 #include "edt_schema_inspector.h"
 #include "edt_version_notice.h"
@@ -19,6 +20,7 @@
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_pipeline_desc.h>
 #include <snk/resource/res_system.h>
+#include <snk/resource/res_asset_meta.h>
 #include <snk/resource/res_pretty_json.h>
 #include <boost/json/parse.hpp>
 #include <algorithm>
@@ -477,8 +479,17 @@ void edt::data_document::apply(const res::tag& file, loaded&& state)
 	m_chain_problem.clear();
 	m_disk.clear();
 	refresh_shown_chain(true);
+	refresh_import();
 	++m_generation;
 	watch_files();
+}
+
+bool edt::data_document::refresh_import()
+{
+	res::tag from = !m_embedded && m_files.top_layer ? imported_with(m_files.top_layer(), m_source) : res::tag{};
+	if (from == m_imported_from) return false;
+	m_imported_from = std::move(from);
+	return true;
 }
 
 bool edt::data_document::refresh_shown_chain(bool files_changed)
@@ -758,7 +769,15 @@ void edt::data_document::watch_files()
 	std::vector<res::tag> wanted;
 	if (!m_embedded) wanted.push_back(m_source);
 	wanted.insert(wanted.end(), m_parents.begin(), m_parents.end());
+	// A re-import that leaves this clip as it was still rewrites the record that names it.
+	if (const res::tag record = import_record(); record.is_valid()) wanted.push_back(record);
 	sync_watches(wanted);
+}
+
+res::tag edt::data_document::import_record() const
+{
+	if (!m_imported_from.is_valid()) return {};
+	return res::tag::make(std::string{ m_imported_from.relative() } + std::string{ res::asset_meta_suffix });
 }
 
 void edt::data_document::sync_watches(const std::vector<res::tag>& wanted)
@@ -810,6 +829,14 @@ void edt::data_document::announce() const
 void edt::data_document::on_changed(const res::tag& tag)
 {
 	if (!m_open) {
+		return;
+	}
+	if (const res::tag record = import_record(); record.is_valid() && tag == record) {
+		if (refresh_import()) {
+			watch_files();
+			++m_generation;
+			announce();
+		}
 		return;
 	}
 	if (!m_embedded && tag == m_source) {

@@ -28,6 +28,8 @@ namespace edt
 		std::string history_problem;
 		// An embedded value whose record in its owner is no longer the one it read: its save is refused until it is read again.
 		bool record_changed = false;
+		// The prefab whose import wrote the file (#1995); empty: the person's own.
+		std::string imported_from;
 	};
 
 	// "Outdated file: v1 -> v2. Opened migrated in memory; the file is not changed until you save, and saving writes v2." With

@@ -78,7 +78,10 @@ set(ENGINE_PROFILE_MODE "NONE" CACHE STRING "Profiling mode: NONE, INTERNAL, TRA
 set_property(CACHE ENGINE_PROFILE_MODE PROPERTY STRINGS NONE INTERNAL TRACY)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    add_compile_options(-gdwarf -fstandalone-debug)
+    # -gdwarf after the -g1 of the CI presets would bring back the full debug info (#2066).
+    if(NOT CMAKE_CXX_FLAGS_DEBUG MATCHES "-g1")
+        add_compile_options(-gdwarf -fstandalone-debug)
+    endif()
     string(REPLACE "-gcodeview" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
     string(REPLACE "-gcodeview" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
 endif()

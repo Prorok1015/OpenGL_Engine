@@ -110,6 +110,8 @@ namespace edt {
 		std::optional<made_files> made{};
 		std::string code{};
 		std::string error{};
+		// The `.resource` is there and cannot be read or parsed.
+		bool damaged = false;
 
 		bool ok() const { return error.empty(); }
 	};
