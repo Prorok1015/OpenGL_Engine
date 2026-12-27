@@ -31,7 +31,9 @@ if(SNK_SANITIZE AND NOT SNK_SANITIZE STREQUAL "none")
 		else()
 			message(FATAL_ERROR "SNK_SANITIZE must be none, address or thread (got '${SNK_SANITIZE}')")
 		endif()
-		target_compile_options(snk_sanitizers INTERFACE ${_snk_san_flags} -fno-omit-frame-pointer -g)
+		# Debug and RelWithDebInfo bring their own -g; a bare one after the -g1 of the CI presets would raise it to -g2.
+		target_compile_options(snk_sanitizers INTERFACE ${_snk_san_flags} -fno-omit-frame-pointer
+			$<$<NOT:$<CONFIG:Debug,RelWithDebInfo>>:-g>)
 		target_link_options(snk_sanitizers INTERFACE ${_snk_san_flags})
 		if(SNK_SANITIZE STREQUAL "address" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
 			# The data the sanitizers add to unit_tests (a record per UBSan check, a descriptor per ASan global) outgrew

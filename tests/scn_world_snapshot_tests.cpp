@@ -156,6 +156,26 @@ namespace snapshot_test
 		scn::component_catalog catalog;
 		scn::component_catalog layer;
 	};
+
+	void erase_versions(json::value& value)
+	{
+		if (json::object* object = value.if_object()) {
+			object->erase("__version");
+			for (auto& member : *object) erase_versions(member.value());
+		} else if (json::array* array = value.if_array()) {
+			for (json::value& element : *array) erase_versions(element);
+		}
+	}
+
+	// As capture_world without a desc system wrote it before module API 5.0; a game may keep such snapshots in its saves.
+	json::object without_versions(json::object snapshot)
+	{
+		erase_versions(snapshot.at("ctx"));
+		erase_versions(snapshot.at("entities"));
+		snapshot.erase("typed_versions");
+		snapshot.erase("component_versions");
+		return snapshot;
+	}
 }
 
 using namespace snapshot_test;
@@ -522,25 +542,13 @@ BOOST_AUTO_TEST_CASE(AComponentOfANewerVersion_IsNotRestored)
 	BOOST_TEST(target.state().view<bullet>().size() == 0u);
 }
 
-// The deprecated capture records no versions: its values are read as they are, as before #1233.
+// A capture from before module API 5.0 may record no versions: its values are read as they are, as before #1233.
 BOOST_AUTO_TEST_CASE(ASnapshotWithoutVersions_IsReadAsBefore)
 {
 	scn::world_context source{ 1, "main" };
 	source.state().emplace<bullet>(source.state().create(), bullet{ 7, entt::null, 2.5f });
 	scn::snapshot_report report;
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#else
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-#endif
-	const json::object snapshot = scn::capture_world(source, layer, report);
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#else
-#pragma GCC diagnostic pop
-#endif
+	const json::object snapshot = without_versions(scn::capture_world(source, layer, *descs, report));
 	BOOST_TEST(!snapshot.contains("component_versions"));
 	descs->register_migration("test.bullet", 1, [](json::object& o) { o["speed"] = 0.0; });
 
@@ -686,7 +694,7 @@ BOOST_AUTO_TEST_CASE(AnInlineDescOfATypeWithSteps_ComesBackUnchanged)
 	BOOST_TEST((restored.mlt_desc.get_sync()->queue == scn::pass_queue::TRANSPARENT));
 }
 
-// The deprecated capture_world writes no versions inside: restore_world brings up only an older root then, so an inline
+// A capture from before module API 5.0 may hold no versions inside: restore_world brings up only an older root then, so an inline
 // desc of a type with steps comes back as it was, not run through them as version 1.
 BOOST_AUTO_TEST_CASE(ASnapshotWithoutVersionsInside_ComesBackUnchanged)
 {
@@ -701,19 +709,7 @@ BOOST_AUTO_TEST_CASE(ASnapshotWithoutVersionsInside_ComesBackUnchanged)
 	source.state().emplace<scn::name_component>(entity, scn::name_component{ "Inline" });
 	source.state().emplace<scn::material_desc_component>(entity, scn::material_desc_component{ sky->material, false });
 	scn::snapshot_report report;
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#else
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-#endif
-	const json::object snapshot = scn::capture_world(source, layer, report);
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#else
-#pragma GCC diagnostic pop
-#endif
+	const json::object snapshot = without_versions(scn::capture_world(source, layer, *descs, report));
 	BOOST_TEST(!snapshot.contains("typed_versions"));
 
 	scn::world_context target{ 1, "main" };

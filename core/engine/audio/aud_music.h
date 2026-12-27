@@ -41,6 +41,7 @@ namespace aud
 		std::size_t playing() const;
 		std::size_t fading() const;
 		std::uint64_t interruptions() const { return m_interruptions; }
+		std::uint64_t started() const { return m_started; }
 
 	private:
 		struct track
@@ -93,5 +94,6 @@ namespace aud
 		std::minstd_rand m_rng;
 		std::unordered_set<res::tag> m_interrupted_said;
 		std::uint64_t m_interruptions = 0;
+		std::uint64_t m_started = 0;
 	};
 }

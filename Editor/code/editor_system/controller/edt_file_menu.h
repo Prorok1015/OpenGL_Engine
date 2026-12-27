@@ -154,6 +154,8 @@ namespace edt
 
 		void new_level();
 		void open_level();
+		// The same for a file already picked (a double click in the asset browser).
+		void open_level_file(const std::filesystem::path& file);
 		// Save As: always asks for a path (File > Save Level As..., no chord: Ctrl+Shift+S is Save All).
 		void save_level();
 		// Save: overwrites the saved level, asks for a path if it has none yet (Ctrl+S).
