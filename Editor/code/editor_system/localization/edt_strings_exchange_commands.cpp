@@ -421,7 +421,7 @@ std::string edt::load_project_tables(res::resource_system& resources, const desc
 	const res::tag manifest_tag{ std::string(loc::k_manifest) };
 	if (!resources.exists(manifest_tag)) return std::format("the project has no {}", loc::k_manifest);
 	const auto manifest = resources.require_sync<loc::localization_desc>(manifest_tag).get_sync();
-	if (!manifest) return "res://locale/localization.desc did not load";
+	if (!manifest) return std::format("{} did not load", loc::k_manifest);
 	out.base = manifest->base;
 	for (const loc::localization_language& language : manifest->languages) {
 		out.languages.push_back(language.code);

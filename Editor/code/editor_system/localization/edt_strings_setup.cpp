@@ -284,17 +284,17 @@ edt::strings_setup_result edt::add_language(const strings_setup_ports& ports, st
 
 	const res::tag manifest_tag{ std::string(loc::k_manifest) };
 	if (ports.edited_elsewhere && ports.edited_elsewhere(manifest_tag)) {
-		return { "res://locale/localization.desc is open with unsaved changes: save or discard them first" };
+		return { std::format("{} is open with unsaved changes: save or discard them first", loc::k_manifest) };
 	}
 	const desc_file_read before = read_desc_file(ports.resources, ports.descs, ports.layout(), manifest_tag);
 	if (!before.error.empty()) return { before.error };
-	if (!before.top_layer) return { "res://locale/localization.desc is not a file of the project to write" };
+	if (!before.top_layer) return { std::format("{} is not a file of the project to write", loc::k_manifest) };
 	std::optional<json::object> root = object_of(before.bytes);
 	json::value* languages = root ? root->if_contains("languages") : nullptr;
-	if (!root || (languages && !languages->is_array())) return { "res://locale/localization.desc cannot be read" };
+	if (!root || (languages && !languages->is_array())) return { std::format("{} cannot be read", loc::k_manifest) };
 	if (!languages) {
 		if (root->if_contains("__parent")) {
-			return { "res://locale/localization.desc takes its languages from __parent: a list here would hide them, add the language there" };
+			return { std::format("{} takes its languages from __parent: a list here would hide them, add the language there", loc::k_manifest) };
 		}
 		(*root)["languages"] = json::array{};
 		languages = root->if_contains("languages");
@@ -313,10 +313,10 @@ edt::strings_setup_result edt::add_language(const strings_setup_ports& ports, st
 
 	languages->as_array().push_back(json::object{ { "code", language }, { "name", name }, { "tables", json::array{ table_reference(ports, tag) } } });
 	if (read_desc_file(ports.resources, ports.descs, ports.layout(), manifest_tag).bytes != before.bytes) {
-		return { "res://locale/localization.desc changed on disk meanwhile: try again" };
+		return { std::format("{} changed on disk meanwhile: try again", loc::k_manifest) };
 	}
 	if (!ports.resources.store_sync(manifest_tag, res::pretty_json_bytes(json::value(std::move(*root))))) {
-		return { "res://locale/localization.desc could not be written" };
+		return { std::format("{} could not be written", loc::k_manifest) };
 	}
 	ports.resources.signal_changed(manifest_tag);
 	if (guard) guard->keep();

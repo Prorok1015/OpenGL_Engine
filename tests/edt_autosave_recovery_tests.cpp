@@ -177,8 +177,6 @@ struct recovery_fixture : test_util::scene_env
 	~recovery_fixture()
 	{
 		recovery.reset();
-		prefab.reset();
-		mesh.reset();
 		autosave.reset();
 		documents.shutdown();
 		rs->unregistrate_resolver(res::tag::cache);
@@ -335,20 +333,22 @@ struct recovery_fixture : test_util::scene_env
 		};
 		openers.open_prefab = [this](const res::tag& tag) {
 			before_open();
-			prefab = std::make_unique<edt::prefab_document>(services);
-			prefab->assign_id(70);
+			auto made = std::make_unique<edt::prefab_document>(services);
+			prefab = made.get();
+			documents.adopt(std::move(made));
 			prefab->set_files(layout());
 			prefab->open(tag);
 		};
 		openers.prefab_opening = [this](const res::tag&) { return prefab_frames > 0 && prefab_frames-- > 0; };
-		openers.prefab = [this](const res::tag&) { return prefab.get(); };
+		openers.prefab = [this](const res::tag&) { return prefab; };
 		openers.open_mesh = [this](const res::tag& tag) {
 			before_open();
-			mesh = std::make_unique<edt::mesh_document>(mesh_services);
-			mesh->assign_id(90);
+			auto made = std::make_unique<edt::mesh_document>(mesh_services);
+			mesh = made.get();
+			documents.adopt(std::move(made));
 			mesh->set_files(layout());
 			mesh->open(tag);
-			return mesh.get();
+			return mesh;
 		};
 		openers.open_data = [this](const res::tag& tag) -> edt::data_document* {
 			before_open();
@@ -481,8 +481,9 @@ struct recovery_fixture : test_util::scene_env
 	edt::problem_list problems;
 	edt::autosave_component::clock::time_point now{ std::chrono::hours(1) };
 	std::unique_ptr<edt::autosave_component> autosave;
-	std::unique_ptr<edt::prefab_document> prefab;
-	std::unique_ptr<edt::mesh_document> mesh;
+	// Owned by `documents`, as the editor's are: a record of a document that is not there is taken as closed.
+	edt::prefab_document* prefab = nullptr;
+	edt::mesh_document* mesh = nullptr;
 	fs::path lower_layer;
 	std::unique_ptr<edt::autosave_recovery> recovery;
 	std::vector<asked_question> asked;
@@ -518,7 +519,7 @@ BOOST_AUTO_TEST_CASE(TheOwnSession_IsMadeBeforeTheFirstRecord_AndACleanExitLeave
 	autosave->tick();
 	now += 61s;
 	autosave->tick();
-	BOOST_TEST(fs::exists(folder / "scene" / "untitled"));
+	BOOST_TEST(fs::exists(cache / edt::autosave_meta_of(edt::autosave_file_of(autosave->session(), "scene", res::tag{}))));
 
 	autosave->shutdown();
 	BOOST_TEST(!fs::exists(folder));

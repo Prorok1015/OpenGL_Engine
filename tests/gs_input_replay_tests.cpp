@@ -377,7 +377,7 @@ BOOST_AUTO_TEST_CASE(ATableReadAgainInTheRecordedRunAlone_IsNamed_NotTakenForThe
 	{
 		auto tape = recorder_of(first, text);
 		for (int i = 0; i < 20; ++i) {
-			if (i == 3) first.rs->signal_changed(res::tag::make("memory://t/en.strings.desc"));
+			if (i == 3) first.rs->signal_changed(res::tag{ "memory://t/en.strings.desc" });
 			if (i == 10) BOOST_REQUIRE(recorded.service.set_language("ru"));
 			first.frame(0.01f, tape.get());
 			first.pump();
@@ -665,7 +665,7 @@ BOOST_AUTO_TEST_CASE(ABrokenManifestWhileAReplayHolds_LeavesTheStringsShown)
 	two_languages held(game);
 	held.service.hold_strings(true);
 	game.put("localization.desc", "not json");
-	game.rs->signal_changed(res::tag::make("memory://t/localization.desc"));
+	game.rs->signal_changed(res::tag{ "memory://t/localization.desc" });
 	for (int i = 0; i < 5; ++i) {
 		held.service.update();
 		game.pump();
