@@ -1822,7 +1822,7 @@ BOOST_AUTO_TEST_CASE(ABlendIntoAClipPlayedOnce_LetsTheLoopItLeavesGoOnLooping)
 	const entt::entity card = node(reg, { 1 });
 	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("rise.anim.desc")));
 	step(1.3f);
-	BOOST_REQUIRE(reg.get<gauge>(card).value == 3.0f, boost::test_tools::tolerance(1e-4f));
+	BOOST_TEST_REQUIRE(reg.get<gauge>(card).value == 3.0f, boost::test_tools::tolerance(1e-4f));
 
 	BOOST_REQUIRE(scn::play_timeline(reg, card, tag_of("top.anim.desc"), 1.0f, 0.5f, scn::timeline_player_wrap::once));
 	std::vector<res::tag> finished;
