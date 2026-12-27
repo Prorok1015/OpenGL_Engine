@@ -87,7 +87,7 @@ namespace
 			}
 		}
 		order.meta.saved_at = edt::autosave_time_now();
-		return edt::write_autosave_files(order.root, order.file, bytes, edt::autosave_meta_text(order.meta));
+		return edt::write_autosave_files(order.root, order.file, bytes, order.meta);
 	}
 
 	std::string run_write(write_order& order) noexcept
@@ -213,7 +213,7 @@ void edt::autosave_component::follow(document& doc, clock::time_point now, bool 
 	if (!gesture) {
 		gesture = m_ports.gesture_active && m_ports.gesture_active();
 	}
-	if (*gesture) {
+	if (const auto* source = dynamic_cast<const autosave_source*>(&doc); *gesture && !(source && source->captures_during_gesture())) {
 		return;
 	}
 	write(doc, record, id);
@@ -283,6 +283,8 @@ void edt::autosave_component::finish_write(document_id id, const std::string& er
 		report(id, {}, {});
 	} else {
 		egLOG_WARN("editor/autosave", "cache://{} could not be written: {}", record.disk_file, error);
+		// Tried again an interval later, whether or not the document is edited meanwhile.
+		record.written_generation.reset();
 		report(id, record.disk_file, std::format("cache://{} could not be autosaved: {}", record.disk_file, error));
 	}
 	// Written under a cache folder that is no longer the project's: nothing will ever look for it there.
@@ -302,8 +304,17 @@ void edt::autosave_component::discard(tracked& record)
 		record.remove_after = true;
 		return;
 	}
-	remove_files(record.root, record.disk_file);
 	record.on_disk = false;
+	// A document closed and opened again writes the same record, which is the newer one's by now.
+	if (!is_held(record.root, record.disk_file)) remove_files(record.root, record.disk_file);
+}
+
+bool edt::autosave_component::is_held(const fs::path& root, const std::string& file) const
+{
+	return std::ranges::any_of(m_tracked, [&](const auto& entry) {
+		const tracked& other = entry.second;
+		return other.on_disk && other.root == root && other.disk_file == file;
+	});
 }
 
 void edt::autosave_component::forget(document_id id)
@@ -323,8 +334,22 @@ void edt::autosave_component::remove_files(const fs::path& root, const std::stri
 {
 	if (root.empty() || file.empty()) return;
 	try {
-		if (const std::string error = remove_autosave_files(root, file); !error.empty()) {
-			egLOG_WARN("editor/autosave", "cache://{} could not be removed: {}", file, error);
+		const auto warn = [file](const std::string& error) {
+			if (!error.empty()) egLOG_WARN("editor/autosave", "cache://{} could not be removed: {}", file, error);
+		};
+		// At exit there is no later: it waits for the writer.
+		if (!m_ports.jobs || m_shut) {
+			warn(remove_autosave_files(root, file));
+		} else if (const std::optional<std::string> done = try_remove_autosave_files(root, file)) {
+			warn(*done);
+		} else {
+			m_ports.jobs->start(ds::lane::io, ds::task_desc{ "Remove an autosave", "editor/autosave", false }, m_lifetime,
+				[remove = deferred_autosave_removal(root, file), warn](ds::task_context&) {
+					std::string error = remove();
+					warn(error);
+					return error;
+				},
+				[](ds::task_result<std::string>&) {});
 		}
 	} catch (...) {
 		// Called from shutdown() in a destructor: a failed log line must not end the program.
@@ -453,13 +478,18 @@ void edt::autosave_component::end_session() noexcept
 	}
 }
 
-void edt::autosave_component::adopt(document_id id, std::uint64_t generation)
+void edt::autosave_component::adopt(document_id id, std::uint64_t generation, const std::string& adopted)
 {
 	document* doc = nullptr;
 	m_ports.documents.for_each([&doc, id](document& open) {
 		if (open.id() == id) doc = &open;
 	});
-	if (!doc || m_root.empty() || m_session_root != m_root) return;
+	if (m_root.empty() || m_session_root != m_root) return;
+	if (!doc) {
+		// Closed while its record was on the way: left there it would be offered again after a crash.
+		if (!is_held(m_root, adopted)) remove_files(m_root, adopted);
+		return;
+	}
 	tracked& record = m_tracked[id];
 	std::string file = autosave_file_of(m_session, doc->kind(), doc->source());
 	if (record.on_disk && !record.in_flight && record.disk_file != file) discard(record);
@@ -470,7 +500,9 @@ void edt::autosave_component::adopt(document_id id, std::uint64_t generation)
 		record.on_disk = true;
 	}
 	record.due.reset();
-	record.written_generation = generation;
+	// A write in flight holds an older content and may end after the restored one: it is written again then.
+	if (record.in_flight) record.written_generation.reset();
+	else record.written_generation = generation;
 }
 
 void edt::autosave_component::report(document_id id, std::string file, std::string message)

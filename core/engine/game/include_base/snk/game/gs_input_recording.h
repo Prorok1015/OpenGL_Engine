@@ -30,7 +30,9 @@
 namespace gs
 {
 	inline constexpr std::string_view k_recording_format = "snk.input_recording";
-	inline constexpr int k_recording_version = 1;
+	// 2: the frames the strings changed in are marked.
+	inline constexpr int k_recording_version = 2;
+	inline constexpr std::size_t k_recording_max_language = 32;
 	inline constexpr std::uint64_t k_recording_max_bytes = 64ull * 1024 * 1024;
 	inline constexpr std::uint64_t k_recording_max_frames = 5'000'000;
 	// A file comes from anyone: what is over these is refused, and never written. A line, the header apart:
@@ -134,6 +136,9 @@ namespace gs
 		// The worlds were replaced by the level the set had asked for.
 		// Known only after the frame: recording_writer::level_switched writes it, not add().
 		bool level_switched = false;
+		// The strings changed in the frame (loc::strings_changed): the language shown from it on. Known only after the
+		// frame, as level_switched: recording_writer::strings_changed writes it.
+		std::optional<std::string> strings{};
 		// The actions as the player has them bound; null: none.
 		std::shared_ptr<const inp::action_map> actions{};
 		std::vector<inp::input_router::queued_injection> injected{};
@@ -175,6 +180,8 @@ namespace gs
 		std::string add(const recorded_frame& frame);
 		// The last frame added replaced the worlds.
 		std::string level_switched();
+		// The strings changed in the last frame added; `language` is the one shown now.
+		std::string strings_changed(std::string_view language);
 		// The state after the last frame added.
 		std::string check(const state_digest& digest);
 		// Before the next frame. A text already in the file is not written again.
@@ -212,6 +219,7 @@ namespace gs
 
 		const recording_header& header() const { return m_header; }
 		std::uint64_t frames() const { return m_frames; }
+		std::uint64_t version() const { return m_version; }
 		// The digest after the frame, nullopt when the file has none for it.
 		std::optional<state_digest> check_after(std::uint64_t frame) const;
 		// The last frame with one.
@@ -253,6 +261,8 @@ namespace gs
 		std::vector<text_line> m_lines;
 		std::map<std::uint64_t, text_line> m_checks;
 		std::set<std::uint64_t> m_switches;
+		std::map<std::uint64_t, std::string> m_strings;
+		std::uint64_t m_version = 0;
 		std::size_t m_action_maps = 0;
 		std::set<std::string> m_unchecked;
 		std::vector<recorded_mark> m_marks;

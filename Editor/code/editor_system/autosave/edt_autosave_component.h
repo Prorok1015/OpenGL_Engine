@@ -84,8 +84,9 @@ namespace edt
 		// Whether the session holds its session.lock.
 		bool session_locked() const { return m_lock.has_value(); }
 		// The autosave of document `id` lies in this session's folder already (recovery wrote it there, of the document at
-		// `generation`): it is this component's to remove, as if it had written it.
-		void adopt(document_id id, std::uint64_t generation);
+		// `generation`), as the record `file`: it is this component's to remove, as if it had written it; a document closed
+		// meanwhile has it removed at once.
+		void adopt(document_id id, std::uint64_t generation, const std::string& file);
 
 		void set_clock_for_tests(std::function<clock::time_point()> clock) { m_clock = std::move(clock); }
 		using lock_port = std::function<platform::lock_attempt(const std::filesystem::path& root, const std::filesystem::path& relative,
@@ -132,6 +133,8 @@ namespace edt
 		void write(document& doc, tracked& record, document_id id);
 		void finish_write(document_id id, const std::string& error);
 		void discard(tracked& record);
+		// Some document's autosave is the record `file` below `root`.
+		bool is_held(const std::filesystem::path& root, const std::string& file) const;
 		void forget(document_id id);
 		void remove_files(const std::filesystem::path& root, const std::string& file) noexcept;
 		// Empty `message` clears the document's row.
