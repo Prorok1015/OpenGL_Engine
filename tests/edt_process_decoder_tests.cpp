@@ -1785,7 +1785,6 @@ namespace
 			BOOST_REQUIRE_EQUAL(broken, 1u);
 		}
 
-<<<<<<< HEAD
 		// As an editor from before #2114 does, which knows no locks.
 		void take_the_copies_away() const
 		{
@@ -1805,7 +1804,8 @@ namespace
 		{
 			std::ofstream(decoder.parent_path() / name) << "x";
 			std::ofstream(fs::path(decoder).replace_extension(".deps"), std::ios::app) << "\n" << name << "\n";
-=======
+		}
+
 		// Everyone is not every AppContainer. Where the build folder can be read by them (the CI machines) no copy would be made.
 		static void make_folder_no_container_reads(const fs::path& folder)
 		{
@@ -1815,7 +1815,6 @@ namespace
 			const BOOL made = CreateDirectoryW(folder.c_str(), &attributes);
 			LocalFree(attributes.lpSecurityDescriptor);
 			BOOST_REQUIRE(made);
->>>>>>> wip/2113-app-container-race
 		}
 
 		test_util::temp_dir dir{ "own_decoder" };
