@@ -153,7 +153,8 @@ struct commands_fixture : test_util::scene_env
 };
 
 const std::vector<const char*> all_commands = { "scene.node.create", "scene.node.delete", "scene.node.duplicate",
-	"prefab.create_from_node", "scene.node.reparent", "scene.node.rename", "component.add", "component.remove", "component.set", "transform.set", "shape.add_base", "shape.update_nodes", "timeline.preview" };
+	"prefab.create_from_node", "scene.node.reparent", "scene.node.rename", "component.add", "component.remove", "component.set", "transform.set", "shape.add_base", "shape.update_nodes", "timeline.preview",
+	"timeline.player.set_clip" };
 
 }
 

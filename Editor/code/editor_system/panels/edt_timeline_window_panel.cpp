@@ -1,5 +1,6 @@
 #include "edt_timeline_window_panel.h"
 #include "edt_data_document.h"
+#include "edt_imported_clip.h"
 #include "edt_ui_metrics.h"
 #include <snk/desc/desc_float_text.h>
 #include <snk/editor/edt_editor_services.h>
@@ -153,6 +154,7 @@ void edt::timeline_window_panel::on_hidden()
 std::string edt::timeline_window_panel::read_only_note() const
 {
 	if (!m_timeline.read_only_reason().empty()) return m_timeline.read_only_reason();
+	if (m_timeline.imported_from().is_valid()) return imported_clip_reason(m_timeline.imported_from());
 	if (!m_model.readable()) return "The tracks of this file cannot be read, so nothing here edits it.";
 	if (!(m_model.clip().duration > 0.0f)) return "The duration of this clip is not above zero: \"Open as data\" to fix it.";
 	if (m_timeline.own().contains("__parent")) {
@@ -203,6 +205,7 @@ void edt::timeline_window_panel::draw_body()
 	const bool read_only = !note.empty();
 	// The document's own reason is above the toolbar already.
 	if (read_only && m_timeline.read_only_reason().empty()) ImGui::TextColored(colors().info, "%s", note.c_str());
+	if (m_timeline.imported_from().is_valid() && m_make_copy && ImGui::Button("Make my own copy")) refuse(m_make_copy());
 	draw_clip_header(read_only);
 	draw_add_track(read_only);
 	draw_preview_bar();

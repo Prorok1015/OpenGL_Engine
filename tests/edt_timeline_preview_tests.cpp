@@ -525,6 +525,29 @@ BOOST_AUTO_TEST_CASE(APreviewPlayedToItsEnd_SavesTheSameBytes_WithNoPreviewField
 
 // The Inspector's "+ Add Component": the type is offered, the component goes into the node and the edit is committed; the
 // player is in the live world, in the saved file and in the level opened again.
+BOOST_AUTO_TEST_CASE(SetClipCommand_ChangesThePlayersClip_OrGivesANodeOne_AsOneStepOfUndo)
+{
+	open_level();
+	const auto set_clip = [&](std::uint64_t id) {
+		const std::string args = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(id)
+			+ R"("]},"clip":"res://marked.anim.desc"})";
+		return commands.invoke("timeline.player.set_clip", json::parse(args), cmd::origin::ui());
+	};
+	const auto clip_of = [&](std::uint64_t id) { return std::string{ world().get<scn::timeline_player>(entity(id)).clip.view() }; };
+
+	const cmd::result on_card = set_clip(k_card);
+	BOOST_REQUIRE_MESSAGE(on_card.ok, on_card.error);
+	BOOST_TEST(clip_of(k_card) == "res://marked.anim.desc");
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST(clip_of(k_card) == "res://flip.anim.desc");
+
+	const cmd::result on_crate = set_clip(k_crate);
+	BOOST_REQUIRE_MESSAGE(on_crate.ok, on_crate.error);
+	BOOST_TEST(clip_of(k_crate) == "res://marked.anim.desc");
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST(!world().all_of<scn::timeline_player>(entity(k_crate)));
+}
+
 BOOST_AUTO_TEST_CASE(APlayerAddedInEdit_IsSaved_AndThereWhenTheLevelOpensAgain)
 {
 	open_level();

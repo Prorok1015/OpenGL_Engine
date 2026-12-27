@@ -163,6 +163,9 @@ void edt::data_document_panel::on_render()
 	if (!status.history_problem.empty()) {
 		ImGui::TextColored(colors().warning, "%s", status.history_problem.c_str());
 	}
+	if (!status.imported_from.empty()) {
+		ImGui::TextColored(colors().warning, "Imported with %s: a re-import overwrites this file.", status.imported_from.c_str());
+	}
 	if (status.record_changed) {
 		ImGui::TextColored(colors().warning, status.dirty ? "The level changed this value since it was read: your edits cannot be saved."
 			: "The level changed this value since it was read.");
