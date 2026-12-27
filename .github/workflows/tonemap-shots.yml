@@ -1,0 +1,118 @@
+name: Linear colour pictures (temporary)
+
+# Branch wip/2042-tonemap-shots only, never merged: one editor, the engine's shaders as they are and three prototypes of #2042.
+on:
+  push:
+    branches: [wip/2042-tonemap-shots]
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    name: Before and after
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      EDITOR_BIN: ${{ github.workspace }}/build/ci-linux-gcc-debug/Editor/editor
+      OUT: ${{ github.workspace }}/headless_out
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Fetch the card samples
+        run: |
+          sha=$(git rev-parse HEAD:projects/sandbox/res/samples)
+          samples=projects/sandbox/res/samples
+          git -C "$samples" init -q
+          git -C "$samples" remote add origin https://github.com/Prorok1015/OpenGL_Engine_samples.git
+          git -C "$samples" fetch -q --depth 1 --filter=blob:none origin "$sha"
+          git -C "$samples" sparse-checkout set card
+          git -C "$samples" checkout -q FETCH_HEAD
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-debug
+
+      - name: Cache FetchContent (Boost)
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.FC_DIR }}
+          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Build editor
+        run: |
+          cmake --preset ci-linux-gcc-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+          cmake --build build/ci-linux-gcc-debug --target editor --parallel
+
+      - name: Pictures
+        run: |
+          project="$RUNNER_TEMP/template"
+          cp -r Editor/data/templates/projects/empty "$project"
+          python3 tools/tmp2042/make_scenes.py "$project"
+          # NAME PROJECT LEVEL
+          cat > "$RUNNER_TEMP/scenes" <<SCENES
+          robot projects/sandbox levels/smoke_level.desc
+          cards projects/sandbox samples/card/card_demo.desc
+          plain $project levels/plain.desc
+          two_lights $project levels/two_lights.desc
+          bright $project levels/bright.desc
+          glass $project levels/glass.desc
+          card_shadow tools/headless/card_glow levels/shadow_on.desc
+          card_glow tools/headless/card_glow levels/glow_cards.desc
+          SCENES
+          failed=0
+          for mode in now clamp neutral aces; do
+            git checkout -q -- core/res/shaders
+            [ "$mode" = now ] || python3 tools/tmp2042/patch_shaders.py "$mode"
+            while read -r name where level; do
+              out="$OUT/$mode/$name"
+              mkdir -p "$out"
+              HEADLESS_USER_DIR="$out/user" tools/run_headless.sh --editor "$EDITOR_BIN" --frames 60 --size 1600x900 --shot "$out/final.png" \
+                --wait-for-log 'captured viewport' \
+                -- --project "$where" --allow-engine-version-mismatch --set editor/startup_level "$level" capture/on_settled "$out/scene.png" < /dev/null \
+                > "$out/run.log" 2>&1 || true
+              grep -E '\[(error|critical)\]' "$out/editor.log" | sort -u | head -5 || true
+              if [ ! -f "$out/scene.png" ]; then echo "::warning::$mode/$name: no picture"; tail -15 "$out/run.log"; failed=1; fi
+            done < "$RUNNER_TEMP/scenes"
+          done
+          git checkout -q -- core/res/shaders
+          exit $failed
+
+      - name: Side by side
+        if: always()
+        run: |
+          cd "$OUT"
+          mkdir -p sheets
+          for name in robot cards plain two_lights bright glass card_shadow card_glow; do
+            files=()
+            for mode in now clamp neutral aces; do
+              [ -f "$mode/$name/scene.png" ] && files+=(-label "$mode" "$mode/$name/scene.png")
+            done
+            [ "${#files[@]}" -eq 0 ] || montage "${files[@]}" -tile 2x2 -geometry 800x+6+6 -background '#202020' -fill white -pointsize 22 "sheets/$name.png"
+          done
+          for mode in now clamp neutral aces; do
+            for name in robot cards plain two_lights bright glass card_shadow card_glow; do
+              [ -f "$mode/$name/scene.png" ] && echo "$mode $name $(convert "$mode/$name/scene.png" -format '%[fx:int(255*mean.r)] %[fx:int(255*mean.g)] %[fx:int(255*mean.b)]' info:)"
+            done
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linear-colour
+          path: |
+            headless_out/sheets/*.png
+            headless_out/*/*/scene.png
+            headless_out/*/*/editor.log
