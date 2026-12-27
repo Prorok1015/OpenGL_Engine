@@ -118,6 +118,9 @@ namespace aud
 		bool damaged = false;
 	};
 
+	// Voices started since the start, by category; a preview is none of them.
+	using sound_starts = std::array<std::uint64_t, k_category_count>;
+
 	struct audio_stats
 	{
 		// Without those fading out.
@@ -194,6 +197,9 @@ namespace aud
 		preview_status preview() const;
 
 		audio_stats stats() const;
+		sound_starts starts() const;
+		// One line in the log, for the end of a program: what was started and through which device. Nothing when nothing was.
+		void log_summary() const;
 		// Of which a broken part was skipped since the start, a preview's too; one repaired since stays among them.
 		const std::unordered_set<res::tag>& damaged_files() const;
 		device_status device() const;

@@ -39,17 +39,6 @@ namespace scn {
 		res::tag geom_tag;
 	};
 
-    struct animation_controller_component {
-        std::string current_animation;
-        float current_time = 0.f;
-        float speed = 1.f;
-        bool playing = false;
-        bool loop = true;
-        // Cached from animation metadata when animation is selected:
-        float duration = 0.f;
-        float ticks_per_second = 25.f;
-    };
-
 	struct object_component {
 	};
 

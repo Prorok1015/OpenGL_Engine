@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include <snk/scene/scn_timeline_player_desc.h>
 #include <memory>
 #include <string_view>
 #include <boost/json.hpp>
@@ -23,7 +24,7 @@ BOOST_FIXTURE_TEST_CASE(CopyToAcrossMismatchedHandwrittenTypesDoesNotCorrupt, te
 {
 	constexpr std::string_view types[] = {
 		"directional_light_desc", "camera_desc", "anchor_desc", "object_desc", "bone_desc",
-		"animation_controller_desc", "animated_node_desc", "skinning_desc",
+		"animation_collection_desc", "animated_node_desc", "skinning_desc",
 	};
 	for (const auto from : types) {
 		for (const auto to : types) {
@@ -38,15 +39,15 @@ BOOST_FIXTURE_TEST_CASE(CopyToAcrossMismatchedHandwrittenTypesDoesNotCorrupt, te
 
 BOOST_FIXTURE_TEST_CASE(CopyToAcrossMismatchedTypesLeavesUnrelatedFieldsAlone, test_util::scene_env)
 {
-	auto controller = std::dynamic_pointer_cast<scn::animation_controller_desc>(descs->create_instance("animation_controller_desc", res::tag{}));
+	auto player = std::dynamic_pointer_cast<scn::timeline_player_desc>(descs->create_instance("timeline_player_desc", res::tag{}));
 	auto light = std::dynamic_pointer_cast<scn::directional_light_desc>(descs->create_instance("directional_light_desc", res::tag{}));
 	auto skinning = std::dynamic_pointer_cast<scn::skinning_desc>(descs->create_instance("skinning_desc", res::tag{}));
 	auto bone = std::dynamic_pointer_cast<scn::bone_desc>(descs->create_instance("bone_desc", res::tag{}));
-	BOOST_REQUIRE(controller && light && skinning && bone);
+	BOOST_REQUIRE(player && light && skinning && bone);
 
-	controller->speed = 3.0f;
+	player->speed = 3.0f;
 	const glm::vec4 before = light->diffuse;
-	controller->copy_to(*light);
+	player->copy_to(*light);
 	BOOST_TEST((light->diffuse == before));
 
 	skinning->bone_count = 12;

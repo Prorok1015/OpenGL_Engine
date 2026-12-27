@@ -338,11 +338,8 @@ public:
 				return clip_obj;
 			};
 			json::array clips_arr;
-			for (auto const& [anim_name, clip] : clip_map) {
-				clips_arr.push_back(clip_json(anim_name, clip));
-			}
 			for (const std::string& anim_name : clip_order) {
-				m_clips.emplace_back(anim_name, clip_json(anim_name, clip_map.at(anim_name)));
+				clips_arr.push_back(collection_entry(anim_name, clip_json(anim_name, clip_map.at(anim_name))));
 			}
 			json::object collection_comp;
 			collection_comp["__type"] = "animation_collection_desc";
@@ -373,8 +370,9 @@ public:
 		checkpoint(m_options);
 		if (!store_geometry()) return;
 		// After the geometry: an import the geometry fails leaves no .anim.desc of it behind.
-		for (const auto& [anim_name, clip] : m_clips) {
-			store_clip_timeline(anim_name, clip);
+		for (const auto& [tag, file] : m_clip_files) {
+			m_sink.store(tag, file);
+			refer(tag);
 		}
 
 		m_out.prefab["__type"] = "prefab_desc";
@@ -414,51 +412,49 @@ private:
 		const std::string prefab{ m_options.prefab_tag.view() };
 		const std::size_t slash = prefab.rfind('/');
 		if (prefab.empty() || slash == std::string::npos) return {};
-		std::string stem = prefab.substr(slash + 1);
-		for (const std::string_view own : { std::string_view{ ".prefab.desc" }, std::string_view{ ".desc" } }) {
-			if (stem.size() > own.size() && stem.ends_with(own)) {
-				stem.resize(stem.size() - own.size());
-				break;
-			}
-		}
-		// Room for "_" and a number of up to 4 digits after the clip's name.
-		constexpr std::size_t numbering = 5;
-		const std::size_t used = stem.size() + 1 + suffix.size() + numbering;
-		if (used >= res::max_sanitized_part_length) return {};
-		std::string clip;
-		for (const char c : clip_name) {
-			if (clip.size() == res::max_sanitized_part_length - used) break;
-			const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
-			clip += plain ? c : '_';
-		}
-		if (clip.empty()) clip = "clip";
+		const std::string stem = scn::clip_timeline_stem(std::string_view{ prefab }.substr(slash + 1), clip_name);
+		if (stem.empty()) return {};
 		const std::string folder = prefab.substr(0, slash + 1);
 		const auto lower = [](std::string text) {
 			std::ranges::transform(text, text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 			return text;
 		};
-		std::string name = std::format("{}.{}{}", stem, clip, suffix);
-		for (int n = 2; m_clip_names.contains(lower(name)) && n < 10000; ++n) name = std::format("{}.{}_{}{}", stem, clip, n, suffix);
+		std::string name = std::format("{}{}", stem, suffix);
+		for (int n = 2; m_clip_names.contains(lower(name)) && n < 10000; ++n) name = std::format("{}_{}{}", stem, n, suffix);
 		if (!m_clip_names.insert(lower(name)).second) return {};
 		return folder + name;
 	}
 
-	// EPIC-83 US-83-C (#1474): each clip also as a .anim.desc beside the prefab, tracks on the bones by node id. Written on
-	// every import, as the geometry is: it follows the model, and an older file of the same name is stale. A clip that is
-	// no timeline (past a limit of one file) is logged and left as the inline clip only.
-	void store_clip_timeline(const std::string& clip_name, const json::object& clip)
+	// EPIC-83 US-83-C (#1474): each clip is a .anim.desc beside the prefab, tracks on the bones by node id, and the
+	// collection (version 2) refers to it. Written on every import, as the geometry is: it follows the model, and an older
+	// file of the same name is stale. A clip that is no timeline (past a limit of one file) is logged and kept in the
+	// collection under "inline", which nothing plays.
+	json::object collection_entry(const std::string& clip_name, json::object clip)
+	{
+		const std::string path = clip_file(clip_name, clip);
+		json::object entry{ { "name", clip_name } };
+		if (path.empty()) {
+			entry["inline"] = std::move(clip);
+		} else {
+			entry["timeline"] = path;
+		}
+		return entry;
+	}
+
+	// The path of the clip's .anim.desc, its bytes put in m_clip_files; "" with a warning when it makes none.
+	std::string clip_file(const std::string& clip_name, const json::object& clip)
 	{
 		std::string error;
 		std::vector<std::string> skipped;
 		// res::json_byte_limit's limit for a .anim.desc; the decoder process links no resource system to ask it.
-		const std::vector<std::byte> file = scn::timeline_file_of_clip(clip, [this](std::string_view node) -> std::optional<std::vector<std::string>> {
+		std::vector<std::byte> file = scn::timeline_file_of_clip(clip, [this](std::string_view node) -> std::optional<std::vector<std::string>> {
 			const auto found = m_node_targets.find(std::string(node));
 			if (found == m_node_targets.end()) return std::nullopt;
 			return found->second;
 		}, res::max_json_bytes, error, skipped);
 		if (!error.empty()) {
 			egLOG_WARN(k_log, "model '{}': {}: no .anim.desc for it", logged(m_options.display_name), logged(error));
-			return;
+			return {};
 		}
 		if (!skipped.empty()) {
 			constexpr std::size_t k_listed = 5;
@@ -473,11 +469,10 @@ private:
 		if (path.empty()) {
 			egLOG_WARN(k_log, "model '{}': clip '{}': no file name of it fits beside the prefab: no .anim.desc for it",
 				logged(m_options.display_name), logged(clip_name));
-			return;
+			return {};
 		}
-		const res::tag tag{ path };
-		m_sink.store(tag, file);
-		refer(tag);
+		m_clip_files.emplace_back(res::tag{ path }, std::move(file));
+		return path;
 	}
 
 	// Once per name: a glTF material names one texture as diffuse and as base color. An embedded texture's name ("*3") says
@@ -996,7 +991,7 @@ private:
 	std::unordered_map<std::string, std::vector<std::string>> m_node_targets;
 	std::unordered_set<res::tag> m_referred;
 	std::unordered_set<std::string> m_clip_names;
-	std::vector<std::pair<std::string, json::object>> m_clips;
+	std::vector<std::pair<res::tag, std::vector<std::byte>>> m_clip_files;
 	std::unordered_set<std::string> m_missing_seen;
 	const std::string m_texture_stem;
 	std::unordered_map<unsigned int, json::value> m_embedded;

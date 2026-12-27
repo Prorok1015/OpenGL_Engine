@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include <boost/json/serialize.hpp>
 #include "test_scene_env.hpp"
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -14,7 +15,7 @@
 #include <snk/scene/scn_geometry_holds.h>
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include <snk/scene/scn_model.h>
-#include <snk/scene/scn_animation_clip_desc.h>
+#include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_skybox_desc.h>
@@ -100,7 +101,7 @@ namespace snapshot_test
 					"skin":{"__type":"skinning_desc","bone_count":3}},
 					"children":[{"__id":"00000000000000b4","name":"Hand","transform":{"rotation":[0,45,0]},
 						"components":{"bone":{"__type":"bone_desc"}}}]},
-				{"__id":"00000000000000b5","name":"Animator","components":{"controller":{"__type":"animation_controller_desc"}}}
+				{"__id":"00000000000000b5","name":"Animator","components":{"player":{"__type":"timeline_player_desc"}}}
 			]})");
 			const entt::entity root = reg.create();
 			scn::assemble_prefab(*assembler, reg, root, *load<scn::prefab_desc>(tag), "level", tag);
@@ -155,6 +156,26 @@ namespace snapshot_test
 		scn::component_catalog catalog;
 		scn::component_catalog layer;
 	};
+
+	void erase_versions(json::value& value)
+	{
+		if (json::object* object = value.if_object()) {
+			object->erase("__version");
+			for (auto& member : *object) erase_versions(member.value());
+		} else if (json::array* array = value.if_array()) {
+			for (json::value& element : *array) erase_versions(element);
+		}
+	}
+
+	// As capture_world without a desc system wrote it before module API 5.0; a game may keep such snapshots in its saves.
+	json::object without_versions(json::object snapshot)
+	{
+		erase_versions(snapshot.at("ctx"));
+		erase_versions(snapshot.at("entities"));
+		snapshot.erase("typed_versions");
+		snapshot.erase("component_versions");
+		return snapshot;
+	}
 }
 
 using namespace snapshot_test;
@@ -521,25 +542,13 @@ BOOST_AUTO_TEST_CASE(AComponentOfANewerVersion_IsNotRestored)
 	BOOST_TEST(target.state().view<bullet>().size() == 0u);
 }
 
-// The deprecated capture records no versions: its values are read as they are, as before #1233.
+// A capture from before module API 5.0 may record no versions: its values are read as they are, as before #1233.
 BOOST_AUTO_TEST_CASE(ASnapshotWithoutVersions_IsReadAsBefore)
 {
 	scn::world_context source{ 1, "main" };
 	source.state().emplace<bullet>(source.state().create(), bullet{ 7, entt::null, 2.5f });
 	scn::snapshot_report report;
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#else
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-#endif
-	const json::object snapshot = scn::capture_world(source, layer, report);
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#else
-#pragma GCC diagnostic pop
-#endif
+	const json::object snapshot = without_versions(scn::capture_world(source, layer, *descs, report));
 	BOOST_TEST(!snapshot.contains("component_versions"));
 	descs->register_migration("test.bullet", 1, [](json::object& o) { o["speed"] = 0.0; });
 
@@ -549,6 +558,29 @@ BOOST_AUTO_TEST_CASE(ASnapshotWithoutVersions_IsReadAsBefore)
 	const auto view = target.state().view<bullet>();
 	BOOST_REQUIRE(view.size() == 1u);
 	BOOST_TEST(view.get<bullet>(view.front()).speed == 2.5f);
+}
+
+// #1474: the clips of such a snapshot are gone with its controllers, so play_animation would find none.
+BOOST_AUTO_TEST_CASE(ASnapshotWithAnimationControllers_SaysHowToMoveTheModelsAgain)
+{
+	scn::world_context source{ 1, "main" };
+	source.state().emplace<bullet>(source.state().create(), bullet{ 7 });
+	scn::snapshot_report report;
+	json::object snapshot = scn::capture_world(source, layer, *descs, report);
+	snapshot.at("entities").as_array().at(0).as_object().at("components").as_object()["scn.animation_controller"] =
+		json::object{ { "current_time", 0.5 }, { "playing", true } };
+
+	std::vector<std::string> warnings;
+	const engine::log_sink_handle sink = engine::add_log_sink([&warnings](std::string_view, engine::log_level level, std::string_view text) {
+		if (level == engine::log_level::warn && text.find("animation controller") != std::string_view::npos) warnings.emplace_back(text);
+	});
+	scn::world_context target{ 1, "main" };
+	scn::snapshot_report restored;
+	BOOST_REQUIRE(scn::restore_world(target, snapshot, layer, read_context(), restored));
+	BOOST_TEST(target.state().view<bullet>().size() == 1u);
+	BOOST_REQUIRE(warnings.size() == 1u);
+	BOOST_TEST(warnings[0].find("until the game calls scn::play_timeline") != std::string::npos, warnings[0]);
+	BOOST_TEST(warnings[0].find("scn::play_animation finds none") != std::string::npos, warnings[0]);
 }
 
 // #601 (HOT_RELOAD_PLAY.md 7): a field the schema no longer has is dropped, and the report says which type lost one.
@@ -575,7 +607,7 @@ BOOST_AUTO_TEST_CASE(DescReferencesComeBackThroughTheDescSystem)
 	const auto material_tag = put("plain.material.desc", R"({"__type":"material_desc","queue":"transparent"})");
 	const auto sky_tag = put("sky.desc", R"({"__type":"skybox_desc","material":{"__type":"material_desc","queue":"transparent",
 		"shader":"res://shaders/sky.shader.desc"}})");
-	const auto clip_tag = put("run.clip.desc", R"({"__type":"animation_clip_desc","name":"Run","duration":2.0,"ticks_per_second":30.0,"channels":{}})");
+	const scn::animation_clip_ref run = clip("Run", 2.0f);
 	const auto sky = std::dynamic_pointer_cast<scn::skybox_desc>(require_loaded<desc::desc_base>(sky_tag).get_sync());
 	BOOST_REQUIRE(sky && sky->material.is_valid());
 	BOOST_REQUIRE(desc::is_override_tag(sky->material.get_tag().view()));
@@ -589,9 +621,7 @@ BOOST_AUTO_TEST_CASE(DescReferencesComeBackThroughTheDescSystem)
 	};
 	from.emplace<scn::material_desc_component>(named("Tagged"), scn::material_desc_component{ require_loaded<scn::material_desc>(material_tag), false });
 	from.emplace<scn::material_desc_component>(named("Inline"), scn::material_desc_component{ sky->material, false });
-	scn::animation_collection_component clips;
-	clips.clips.push_back(require_loaded<scn::animation_clip_desc>(clip_tag));
-	from.emplace<scn::animation_collection_component>(named("Animator"), clips);
+	from.emplace<scn::animation_collection_component>(named("Animator"), scn::animation_collection_component{ { run } });
 	scn::prefab_instance instance;
 	instance.source_prefab = tag_of("p.prefab.desc");
 	instance.local_overrides.name = "Root";
@@ -624,7 +654,8 @@ BOOST_AUTO_TEST_CASE(DescReferencesComeBackThroughTheDescSystem)
 
 	const auto& restored_clips = to.get<scn::animation_collection_component>(find_named(to, "Animator")).clips;
 	BOOST_REQUIRE_EQUAL(restored_clips.size(), 1u);
-	BOOST_TEST((restored_clips[0].get_tag() == clip_tag));
+	BOOST_TEST(restored_clips[0].name == "Run");
+	BOOST_TEST((restored_clips[0].timeline.get_tag() == run.timeline.get_tag()));
 
 	const auto& restored_instance = to.get<scn::prefab_instance>(find_named(to, "Instance"));
 	BOOST_TEST((restored_instance.source_prefab == instance.source_prefab));
@@ -663,7 +694,7 @@ BOOST_AUTO_TEST_CASE(AnInlineDescOfATypeWithSteps_ComesBackUnchanged)
 	BOOST_TEST((restored.mlt_desc.get_sync()->queue == scn::pass_queue::TRANSPARENT));
 }
 
-// The deprecated capture_world writes no versions inside: restore_world brings up only an older root then, so an inline
+// A capture from before module API 5.0 may hold no versions inside: restore_world brings up only an older root then, so an inline
 // desc of a type with steps comes back as it was, not run through them as version 1.
 BOOST_AUTO_TEST_CASE(ASnapshotWithoutVersionsInside_ComesBackUnchanged)
 {
@@ -678,19 +709,7 @@ BOOST_AUTO_TEST_CASE(ASnapshotWithoutVersionsInside_ComesBackUnchanged)
 	source.state().emplace<scn::name_component>(entity, scn::name_component{ "Inline" });
 	source.state().emplace<scn::material_desc_component>(entity, scn::material_desc_component{ sky->material, false });
 	scn::snapshot_report report;
-#if defined(_MSC_VER)
-#pragma warning(push)
-#pragma warning(disable : 4996)
-#else
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-#endif
-	const json::object snapshot = scn::capture_world(source, layer, report);
-#if defined(_MSC_VER)
-#pragma warning(pop)
-#else
-#pragma GCC diagnostic pop
-#endif
+	const json::object snapshot = without_versions(scn::capture_world(source, layer, *descs, report));
 	BOOST_TEST(!snapshot.contains("typed_versions"));
 
 	scn::world_context target{ 1, "main" };
