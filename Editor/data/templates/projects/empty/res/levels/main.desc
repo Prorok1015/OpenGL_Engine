@@ -125,8 +125,8 @@
                     "__id" : "2a8f05c9b4e7136d",
                     "name" : "Unlit Ball",
                     "transform" : {
-                        "position" : [-0.68, -0.925, -2.4],
-                        "scale" : [0.4, 0.4, 0.4]
+                        "position" : [-0.6875, -0.9375, -2.375],
+                        "scale" : [0.375, 0.375, 0.375]
                     },
                     "components" : {
                         "mesh" : {
