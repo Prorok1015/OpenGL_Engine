@@ -1340,7 +1340,7 @@ BOOST_AUTO_TEST_CASE(TheLinearPipeline_DrawsTheSceneApart_AndEncodesItIntoTheVie
 			BOOST_REQUIRE_EQUAL(state.blend.size(), 1u);
 			BOOST_TEST((state.blend[0].src_factor == drv::blend_state::factor::ONE));
 			BOOST_TEST((state.blend[0].dst_factor == drv::blend_state::factor::ONE_MINUS_SRC_ALPHA));
-			BOOST_TEST(state.depth.write == window);
+			BOOST_TEST(state.depth.write_mask == window);
 			BOOST_TEST(has_define(state.shader, "PASS_PARAM_curve 0"));
 			BOOST_TEST(std::ranges::any_of(state.shader.defines, [](const std::string& define) {
 				return define.starts_with("PASS_PARAM_write_depth");
