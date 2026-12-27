@@ -164,6 +164,18 @@ std::optional<root_rest> rest_of_uniform_scale(const aiMatrix4x4& m)
 	return root_rest{ convert_to_glm(pos), convert_to_glm(rot), scale.x };
 }
 
+// Keys half a turn apart have a dot product of zero, whose sign picks the way round; moving the keys to the rest pose
+// rounds it anew. A key in the middle, taken from the model's own keys, keeps the way the model turns.
+void split_half_turns(std::vector<std::pair<double, glm::quat>>& keys)
+{
+	for (std::size_t i = 1; i < keys.size(); ++i) {
+		if (std::abs(glm::dot(keys[i - 1].second, keys[i].second)) >= 1e-4f) continue;
+		const std::pair<double, glm::quat> middle{ 0.5 * (keys[i - 1].first + keys[i].first), glm::slerp(keys[i - 1].second, keys[i].second, 0.5f) };
+		keys.insert(keys.begin() + static_cast<std::ptrdiff_t>(i), middle);
+		++i;
+	}
+}
+
 // What the one geometry of `scene` keeps (#1092): triangles when any mesh has them, else lines, else points. Faces of
 // another kind are dropped; aiProcess_Triangulate leaves lines and points as they are.
 rnd::geometry_topology kept_topology_of(const aiScene* scene)
@@ -309,7 +321,7 @@ public:
 		if (root_has_channel()) {
 			m_root_rest = rest_of_uniform_scale(m_scene->mRootNode->mTransformation);
 			if (!m_root_rest) {
-				egLOG_WARN("mdl/import", "the animated root '{}' has not one scale on every axis: the node below the prefab's root keeps "
+				egLOG_WARN("mdl/import", "the animated root '{}' has a scale that is zero or differs by axis: the node below the prefab's root keeps "
 					"its rest pose, so an instance that was already moved applies that pose twice", m_scene->mRootNode->mName.C_Str());
 			}
 		}
@@ -331,11 +343,16 @@ public:
 						{"time", chan->mPositionKeys[k].mTime}
 					});
 				}
+				std::vector<std::pair<double, glm::quat>> rotations;
+				rotations.reserve(chan->mNumRotationKeys);
 				for (unsigned int k = 0; k < chan->mNumRotationKeys; ++k) {
-					const auto rotation = convert_to_glm(chan->mRotationKeys[k].mValue);
+					rotations.emplace_back(chan->mRotationKeys[k].mTime, convert_to_glm(chan->mRotationKeys[k].mValue));
+				}
+				if (rest) split_half_turns(rotations);
+				for (const auto& [time, rotation] : rotations) {
 					rot_keys.push_back(json::object{
 						{"value", json::value_from(rest ? rest->relative_rotation(rotation) : rotation)},
-						{"time", chan->mRotationKeys[k].mTime}
+						{"time", time}
 					});
 				}
 				for (unsigned int k = 0; k < chan->mNumScalingKeys; ++k) {

@@ -449,6 +449,39 @@ BOOST_AUTO_TEST_CASE(Gltf_AnAnimatedRootOfUnevenScale_KeepsItsRestOnTheMovingNod
 	BOOST_TEST(child_named(out, "Parent").as_object().contains("transform"));
 }
 
+// A turntable of half turns, relative to the rest pose (a quarter turn about y), still turns the model's way (#2107).
+BOOST_AUTO_TEST_CASE(Gltf_HalfTurnsOfAnAnimatedRoot_GetAKeyBetween)
+{
+	json::object gltf = json::parse(GLTF_TRIANGLE).as_object();
+	// Times 0 and 1, then the rotations identity and half a turn about y.
+	gltf.at("buffers").as_array().push_back(json::object{ { "byteLength", 40 },
+		{ "uri", "data:application/octet-stream;base64,AAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAgD8AAAAAAAAAAA==" } });
+	json::array& views = gltf.at("bufferViews").as_array();
+	const std::size_t view = views.size();
+	views.push_back(json::object{ { "buffer", 1 }, { "byteOffset", 0 }, { "byteLength", 8 } });
+	views.push_back(json::object{ { "buffer", 1 }, { "byteOffset", 8 }, { "byteLength", 32 } });
+	json::array& accessors = gltf.at("accessors").as_array();
+	const std::size_t accessor = accessors.size();
+	accessors.push_back(json::object{ { "bufferView", view }, { "componentType", 5126 }, { "count", 2 }, { "type", "SCALAR" },
+		{ "min", json::array{ 0 } }, { "max", json::array{ 1 } } });
+	accessors.push_back(json::object{ { "bufferView", view + 1 }, { "componentType", 5126 }, { "count", 2 }, { "type", "VEC4" } });
+	gltf["animations"] = json::array{ json::object{ { "name", "Turn" },
+		{ "samplers", json::array{ json::object{ { "input", accessor }, { "output", accessor + 1 }, { "interpolation", "LINEAR" } } } },
+		{ "channels", json::array{ json::object{ { "sampler", 0 }, { "target", json::object{ { "node", 0 }, { "path", "rotation" } } } } } } } };
+	const std::string text = json::serialize(gltf);
+	BOOST_REQUIRE(import("turn.gltf", text.c_str()));
+
+	const auto file = std::ranges::find_if(ram->files, [](const auto& stored) { return stored.first.view().ends_with("turn.Turn.anim.desc"); });
+	BOOST_REQUIRE(file != ram->files.end());
+	const auto timeline = require_loaded<scn::timeline_desc>(file->first).get_sync();
+	BOOST_REQUIRE(timeline);
+	const auto rotation = std::ranges::find_if(timeline->tracks, [](const scn::timeline_track& t) { return t.path == "/rotation"; });
+	BOOST_REQUIRE(rotation != timeline->tracks.end());
+	BOOST_REQUIRE_EQUAL(rotation->values.size(), 12u);
+	// From the rest's quarter turn back, through the rest, to the quarter turn on.
+	BOOST_TEST(std::abs(rotation->values[4]) == 1.0f, boost::test_tools::tolerance(1e-5f));
+}
+
 BOOST_AUTO_TEST_CASE(Gltf_CombinedRotationRoundTripsThroughPrefabTransform)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);

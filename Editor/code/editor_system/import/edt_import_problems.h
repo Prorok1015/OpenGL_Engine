@@ -80,7 +80,7 @@ namespace edt {
 		if (const std::string_view root = root_that_keeps_its_pose(imported.prefab_json); !root.empty()) {
 			problem item;
 			item.severity = problem_severity::warning;
-			item.message = std::format("'{}': the animated root '{}' has not one scale on every axis: its rest pose stays on the node that "
+			item.message = std::format("'{}': the animated root '{}' has a scale that is zero or differs by axis: its rest pose stays on the node that "
 				"moves, so an instance already moved in a level applies that pose twice", model_name, text_escape::escaped_text(root, 256));
 			out.push_back(std::move(item));
 		}

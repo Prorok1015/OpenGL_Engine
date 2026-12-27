@@ -758,7 +758,8 @@ BOOST_AUTO_TEST_CASE(ARecordWithATypeOverAController_ChangesOnlyTheFieldsItHas)
 // The root of a model has no name in its file, so 0.3 never moved it (#2107): its clip stays inside, and says why.
 BOOST_AUTO_TEST_CASE(AClipThatMovesOnlyTheRootOfTheModel_StaysInside_AsNothingMovedInTheGame)
 {
-	json::value prefab = json::parse(prefab_json(clip_json("Walk", "RobotRoot")));
+	// A second clip that moves: a step with nothing to move is not planned.
+	json::value prefab = json::parse(prefab_json(clip_json("Walk", "RobotRoot") + "," + clip_json("Run")));
 	prefab.at("components").as_object()["animated_node_desc"] = json::object{ { "__type", "animated_node_desc" }, { "__version", 1 } };
 	prefab.as_object()["__id"] = desc::format_node_id(desc::derive_node_id("RobotRoot"));
 	write_text(at(k_prefab), json::serialize(prefab));

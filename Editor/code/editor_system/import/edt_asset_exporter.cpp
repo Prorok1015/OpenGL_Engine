@@ -541,9 +541,17 @@ edt::edit_state worse(edt::edit_state a, edt::edit_state b)
 
 namespace {
 
-// The node the import puts an animated root of the model in (#2107): the only child of the prefab's root, with the id
-// the importer makes of its name. Empty when `prefab` has none.
-std::string animated_root_of(const json::value& prefab)
+// Where the import keeps an animated root of the model (#2107).
+struct animated_root
+{
+	// The node below the prefab's root, with the id the importer makes of its name; empty when there is none.
+	std::string name;
+	// The rest pose is on that node, not on the prefab's root.
+	bool posed_below = false;
+	json::value rest{};
+};
+
+animated_root animated_root_of(const json::value& prefab)
 {
 	const json::object* root = prefab.if_object();
 	const json::value* children = root ? root->if_contains("children") : nullptr;
@@ -553,7 +561,10 @@ std::string animated_root_of(const json::value& prefab)
 	const json::value* id = child ? child->if_contains("__id") : nullptr;
 	if (!name || !name->is_string() || !id || !id->is_string()) return {};
 	const std::string of_name = std::string(name->as_string()) + "/#animated";
-	return id->as_string() == desc::format_node_id(desc::derive_node_id(of_name)) ? std::string(name->as_string()) : std::string{};
+	if (id->as_string() != desc::format_node_id(desc::derive_node_id(of_name))) return {};
+	const bool posed_below = child->contains("transform");
+	const json::value* rest = posed_below ? child->if_contains("transform") : root->if_contains("transform");
+	return { std::string(name->as_string()), posed_below, rest ? *rest : json::value{} };
 }
 
 std::string root_layout_note(const std::filesystem::path& file, const std::vector<std::byte>& planned)
@@ -570,12 +581,16 @@ std::string root_layout_note(const std::filesystem::path& file, const std::vecto
 	if (ec) {
 		return "The prefab there cannot be compared with the new one: check the overrides of levels on nodes inside the model.";
 	}
-	const std::string had = animated_root_of(was);
-	const std::string has = animated_root_of(now);
-	if (had.empty() == has.empty()) return {};
-	return std::format("This import {} the movement of the model's root in a node '{}' below the prefab's root. Overrides made in "
-		"levels on nodes inside the model (Problems lists them) and your copies of its clips will not find those nodes.",
-		has.empty() ? "no longer puts" : "puts", has.empty() ? had : has);
+	const animated_root had = animated_root_of(was);
+	const animated_root has = animated_root_of(now);
+	constexpr std::string_view copies = " Your copies of its clips do not follow: check them.";
+	if (had.name.empty() != has.name.empty()) {
+		return std::format("This import {} the movement of the model's root in a node '{}' below the prefab's root. Overrides made in "
+			"levels on nodes inside the model (Problems lists them) will not find those nodes.{}",
+			has.name.empty() ? "no longer puts" : "puts", has.name.empty() ? had.name : has.name, copies);
+	}
+	if (has.name.empty() || (had.posed_below == has.posed_below && had.rest == has.rest)) return {};
+	return std::format("The rest pose of the model's animated root changed.{}", copies);
 }
 
 }

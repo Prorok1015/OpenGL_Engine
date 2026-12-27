@@ -155,11 +155,15 @@ namespace
 				}
 			}
 		}
+		// As the step wrote it before, the root first: the file of an import of 0.3 is told by it.
+		const std::string root_channel = out.left_root;
 		node_targets with_the_root;
-		if (!out.left_root.empty()) with_the_root.emplace(out.left_root, std::vector<std::string>{});
+		if (!root_channel.empty()) {
+			with_the_root.emplace(root_channel, std::vector<std::string>{});
+			collect_targets(*node, {}, with_the_root, 0);
+		}
 		collect_targets(*node, {}, targets, 0);
 		if (!out.left_root.empty()) {
-			collect_targets(*node, {}, with_the_root, 0);
 			// A node below of the root's name is what the channel moved.
 			if (targets.contains(out.left_root)) out.left_root.clear();
 		}
@@ -177,7 +181,7 @@ namespace
 		}
 		std::erase(out.skipped_nodes, out.left_root);
 		out.file_text.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-		if (!out.left_root.empty()) {
+		if (!root_channel.empty()) {
 			std::string problem;
 			std::vector<std::string> skipped;
 			const std::vector<std::byte> earlier = scn::timeline_file_of_clip(clip.as_object(),
@@ -282,6 +286,7 @@ namespace
 				return std::nullopt;
 			}
 			std::optional<std::string> changed;
+			last_kept_changed = false;
 			for (int n = 1; n < k_max_numbered; ++n) {
 				const std::string name = n == 1 ? std::format("{}{}", stem, k_clip_suffix) : std::format("{}_{}{}", stem, n, k_clip_suffix);
 				if (!m_context.assets.assets().contains(m_folder + name)) break;
@@ -291,7 +296,9 @@ namespace
 				// Untouched since the import: it moves the root, which the game of 0.3 did not.
 				if (!clip.earlier_text.empty() && held == clip.earlier_text && m_made.contains(name)) {
 					m_context.files.write(m_folder + name, clip.file_text);
-					return refer(name, false);
+					json::value rewritten = refer(name, false);
+					last_note = std::format("{}{}, written again without the root's movement", m_folder, name);
+					return rewritten;
 				}
 				if (!changed && m_made.contains(name)) changed = name;
 			}
@@ -300,6 +307,8 @@ namespace
 		}
 
 		std::string last_note;
+		// The last file_of kept a file of the import that someone changed.
+		bool last_kept_changed = false;
 
 	private:
 		static constexpr int k_max_numbered = 1000;
@@ -314,6 +323,7 @@ namespace
 		json::value refer(const std::string& name, bool changed)
 		{
 			m_taken.insert(name);
+			last_kept_changed = changed;
 			last_note = changed ? std::format("{}{}, which the import made and which is not the same as the clip any more: kept as it is", m_folder, name)
 				: std::format("{}{}, which was there already", m_folder, name);
 			return reference(name, m_context.assets.id_of(std::string_view{ m_folder + name }));
@@ -388,7 +398,10 @@ namespace
 			}
 			root.at_pointer(clip.pointer) = json::object{ { "name", clip.name }, { "timeline", std::move(*reference) } };
 			context.warn(std::format("{}: now in {}", where(path, clip), files.last_note));
-			if (!clip.left_root.empty()) {
+			if (!clip.left_root.empty() && files.last_kept_changed) {
+				context.warn(std::format("{}: that file may still move the model's root '{}', and so the instance", where(path, clip),
+					journal_path_text(clip.left_root)));
+			} else if (!clip.left_root.empty()) {
 				context.warn(std::format("{}: the movement of the model's root '{}' is left out: 0.3 moved it only in a level node of that name; import the model "
 					"again to get it",
 					where(path, clip), journal_path_text(clip.left_root)));
