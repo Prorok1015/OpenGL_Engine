@@ -26,6 +26,8 @@
 #include <string>
 #include <string_view>
 #include <span>
+#include <stdexcept>
+#include <stop_token>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -1715,42 +1717,163 @@ BOOST_AUTO_TEST_CASE(WhereNoContainerCanStart_OnDecodesWithoutIt_AndTheEditorSay
 	for (const res::tag& tag : imported.created_tags) rs->erase(tag);
 }
 
+namespace
+{
+	// A decoder of these tests alone: its AppContainer profile and its copy are nobody else's, so breaking them breaks no test that
+	// another process of the run is in.
+	struct own_container
+	{
+		own_container()
+		{
+			const fs::path built = SNK_MODEL_DECODER_PATH;
+			const std::string stem = std::format("snk_test_{}_decoder", GetCurrentProcessId());
+			config.decoder = dir.path() / (stem + ".exe");
+			fs::copy_file(built, config.decoder);
+			fs::path deps = built;
+			fs::copy_file(deps.replace_extension(".deps"), dir.path() / (stem + ".deps"));
+			std::ifstream names(deps);
+			for (std::string line; std::getline(names, line);) {
+				if (!line.empty() && line.back() == '\r') line.pop_back();
+				if (!line.empty()) fs::copy_file(built.parent_path() / line, dir.path() / line, fs::copy_options::skip_existing);
+			}
+			config.container_name = std::format(L"snk.test.decoder.{}", GetCurrentProcessId());
+			config.sandbox = edt::sandbox_mode::best_effort;
+			forget();
+		}
+		~own_container() { forget(); }
+		own_container(const own_container&) = delete;
+		own_container& operator=(const own_container&) = delete;
+
+		fs::path lock_folder() const { return edt::decoder_copy_base().parent_path() / "app_container"; }
+		fs::path lock_file() const { return lock_folder() / (config.container_name + L".lock"); }
+		fs::path profile_folder() const
+		{
+			return edt::decoder_copy_base().parent_path().parent_path() / "Packages" / config.container_name;
+		}
+
+		void forget() const
+		{
+			DeleteAppContainerProfile(config.container_name.c_str());
+			std::error_code ec;
+			fs::remove(lock_file(), ec);
+			fs::remove(lock_folder() / (config.container_name + L".renewed"), ec);
+			fs::remove_all(edt::decoder_copy_base() / config.decoder.stem(), ec);
+		}
+
+		// What a maker that died half-way, or a child that wrote into its profile, can leave.
+		void damage_profile() const
+		{
+			fs::remove_all(profile_folder());
+			std::ofstream(profile_folder()) << "no folder";
+		}
+
+		test_util::temp_dir dir{ "own_decoder" };
+		edt::decode_runner_config config = decoder_config();
+	};
+
+	struct triangle_source : edt::import_source
+	{
+		triangle_source()
+		{
+			path = "x.obj";
+			preloaded = &bytes;
+			allowed = &nothing;
+		}
+		const std::vector<std::byte> bytes = bytes_of(k_triangle_obj);
+		const std::vector<edt::referenced_file> nothing;
+	};
+
+	// Why the import was refused; empty when it was not.
+	std::string refusal_of(const edt::process_decoder& decoder, const edt::import_source& source)
+	{
+		try {
+			decoder.import(source, nullptr);
+			return {};
+		} catch (const std::runtime_error& e) {
+			return e.what();
+		}
+	}
+}
+
 // #2113: while another process makes the profile the decoder waits and then refuses, also under `on`: this system can have the
 // container, so nothing is decoded without it. The next import finds it.
 BOOST_AUTO_TEST_CASE(WhileAnotherProcessMakesTheContainer_NothingIsDecodedWithoutIt_AndTheNextImportGoesOn)
 {
-	const std::vector<std::byte> bytes = bytes_of(k_triangle_obj);
-	const std::vector<edt::referenced_file> nothing;
-	edt::import_source source;
-	source.path = "x.obj";
-	source.preloaded = &bytes;
-	source.allowed = &nothing;
-	auto config = decoder_config();
-	config.sandbox = edt::sandbox_mode::best_effort;
-	// Not the profile of the other tests: another process of the test run may be making that one.
-	config.container_name = std::format(L"snk.test.decoder.{}", GetCurrentProcessId());
-	config.container_wait = std::chrono::milliseconds(50);
+	own_container own;
+	own.config.container_wait = std::chrono::milliseconds(50);
+	const triangle_source source;
 	std::vector<edt::decoder_sandbox_status> heard;
-	const edt::process_decoder decoder(*rs, *descs, config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
 	{
-		const platform::lock_attempt other = platform::app_container_setup::lock(config.container_name);
+		const platform::lock_attempt other = platform::app_container_setup::lock(own.config.container_name);
 		BOOST_REQUIRE_MESSAGE(other.lock.has_value(), other.error);
-		try {
-			decoder.import(source, nullptr);
-			BOOST_FAIL("a model was decoded while the container was not there");
-		} catch (const std::runtime_error& e) {
-			BOOST_CHECK_MESSAGE(std::string(e.what()).find("another process") != std::string::npos, e.what());
-			BOOST_CHECK_MESSAGE(std::string(e.what()).find("import/decoder_sandbox") == std::string::npos, e.what());
-		}
+		const std::string refusal = refusal_of(decoder, source);
+		BOOST_CHECK_MESSAGE(refusal.find("another process") != std::string::npos, refusal);
 		BOOST_CHECK(heard.empty());
 	}
 	const edt::import_intermediate imported = decoder.import(source, nullptr);
 	BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
 	BOOST_CHECK_MESSAGE(imported.sandbox.reported && imported.sandbox.fs && imported.sandbox.syscalls, imported.sandbox.why);
 	for (const res::tag& tag : imported.created_tags) rs->erase(tag);
-	DeleteAppContainerProfile(config.container_name.c_str());
-	std::error_code ec;
-	fs::remove(edt::decoder_copy_base().parent_path() / "app_container" / (config.container_name + L".lock"), ec);
+}
+
+BOOST_AUTO_TEST_CASE(AStop_EndsTheWaitForTheContainer)
+{
+	own_container own;
+	own.config.container_wait = std::chrono::hours(1);
+	const triangle_source source;
+	const edt::process_decoder decoder(*rs, *descs, own.config);
+	const platform::lock_attempt other = platform::app_container_setup::lock(own.config.container_name);
+	BOOST_REQUIRE_MESSAGE(other.lock.has_value(), other.error);
+	std::stop_source stop;
+	ds::task_context ctx;
+	ctx.stop = stop.get_token();
+	std::jthread stopper([&stop] {
+		std::this_thread::sleep_for(std::chrono::milliseconds(100));
+		stop.request_stop();
+	});
+	BOOST_CHECK_THROW(decoder.import(source, &ctx), ds::task_cancelled);
+}
+
+BOOST_AUTO_TEST_CASE(AProfileNoChildStartsIn_IsMadeAgain_AndTheModelIsDecodedInIt)
+{
+	own_container own;
+	const triangle_source source;
+	std::vector<edt::decoder_sandbox_status> heard;
+	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+	for (const res::tag& tag : decoder.import(source, nullptr).created_tags) rs->erase(tag);
+	BOOST_TEST(platform::app_container_setup::generation(own.config.container_name).empty());
+
+	own.damage_profile();
+	const edt::import_intermediate imported = decoder.import(source, nullptr);
+
+	BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
+	BOOST_TEST(!platform::app_container_setup::generation(own.config.container_name).empty());
+	for (const edt::decoder_sandbox_status& status : heard) BOOST_CHECK_MESSAGE(status.reported && status.fs && status.syscalls, status.why);
+	for (const res::tag& tag : imported.created_tags) rs->erase(tag);
+}
+
+// A program that holds the lock file without sharing it (a scanner) is no "held": the profile is found all the same, but a damaged
+// one cannot be repaired then, and a model is not decoded without the container for that.
+BOOST_AUTO_TEST_CASE(ADamagedProfileThatCannotBeLocked_RefusesTheModel_NeverDecodesItUnconfined)
+{
+	own_container own;
+	own.config.container_wait = std::chrono::milliseconds(50);
+	const triangle_source source;
+	std::vector<edt::decoder_sandbox_status> heard;
+	const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+	for (const res::tag& tag : decoder.import(source, nullptr).created_tags) rs->erase(tag);
+	heard.clear();
+	own.damage_profile();
+	const HANDLE unshared = CreateFileW(own.lock_file().c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	BOOST_REQUIRE(unshared != INVALID_HANDLE_VALUE);
+
+	const std::string refusal = refusal_of(decoder, source);
+	CloseHandle(unshared);
+
+	BOOST_CHECK_MESSAGE(refusal.find("cannot run in its sandbox now") != std::string::npos, refusal);
+	BOOST_CHECK_MESSAGE(refusal.find("lock") != std::string::npos, refusal);
+	BOOST_CHECK(heard.empty());
 }
 
 // #1054: another editor of another build removes the copies it does not use: a copy that is gone is made again, and
