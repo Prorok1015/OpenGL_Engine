@@ -557,6 +557,24 @@ BOOST_AUTO_TEST_CASE(ACardLyingOnATable_ShadesIt, * tt::disabled())
 	BOOST_TEST(pixel_at({ 0.08f, 0.f })[0] <= 80);
 }
 
+// #2071: the light a face turns to changes the colour of the transparent material, not how much it lets through.
+BOOST_AUTO_TEST_CASE(TheTransparentMaterial_FacingTheLight_IsDrawnHalfOverWhatIsBehindIt, * tt::disabled())
+{
+	add_quad({ -0.5f, -0.5f, -2.5f }, res::tag::make("materials/unlit.mat.desc"));
+	face_the_camera(add_quad(k_bottom_left, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
+	auto& reg = world->state();
+
+	draw();
+	// Without a light it is black, and half of the unlit 0.75 is left.
+	BOOST_TEST_CONTEXT("no light") { check_point(glm::vec2{ k_bottom_left }, { 96, 96, 96 }); }
+
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f } });
+	draw();
+	// Half of 0.75 * 0.75 over half of 0.75.
+	BOOST_TEST_CONTEXT("facing the light") { check_point(glm::vec2{ k_bottom_left }, { 167, 167, 167 }); }
+}
+
 // #2039: the engine's unlit material keeps its colour under a light that leaves the lit one the ambient part alone.
 BOOST_AUTO_TEST_CASE(AnUnlitMaterial_KeepsItsColour_WhereTheLitOneIsDark, * tt::disabled())
 {

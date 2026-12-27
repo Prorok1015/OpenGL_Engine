@@ -203,7 +203,6 @@ vec4 calculatePhongModel(vec3 norm, vec3 surfaceNorm, vec4 materialColor, vec4 m
     for(int i = 0; i < min(dirLightCount, MAX_LIGHT_COUNT); i++) {
         vec4 lit = calcDirectionalLight(dirlights[i], norm, materialColor, materialSpecular, viewDir);
         if (i == int(shadowValues.z)) {
-            // The colour alone: alpha decides what is cut out, a shadow must not.
             vec3 ambient = vec3(dirlights[i].ambient * materialColor);
             lit.rgb = ambient + (lit.rgb - ambient) * visibility;
         }
@@ -216,6 +215,9 @@ vec4 calculatePhongModel(vec3 norm, vec3 surfaceNorm, vec4 materialColor, vec4 m
 
     // phase 3: Spot light
     //result += CalcSpotLight(spotLight, norm, FragPos, viewDir);
+
+    // Light changes the colour alone: alpha says what is cut out and what is seen through (#2071).
+    result.a = materialColor.a;
 #else
     result = materialColor;
 #endif
