@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  TEST_SHA: 98cafac89c19e834882c99b632b4d99e7b657224
+  TEST_SHA: 2244e35ae58d9d30d4f469f4242ca3f6a6d61523
 
 jobs:
   editor-smoke:
@@ -296,6 +296,17 @@ jobs:
           tools/headless/check_smoke.sh headless_out/drag_drop/final.png headless_out/drag_drop/editor.log 200x200+860+450 0
           tools/headless/check_log.sh headless_out/drag_drop/editor.log 'Editor/Drop' "Added 'base_material' to scene"
 
+      # Its own user folder: the run switches the sound of the game off, which the editor remembers.
+      - name: Smoke run (listening to a sound)
+        if: ${{ !cancelled() }}
+        run: |
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --actions tools/headless/sound.actions --size 1920x1080 \
+            --shot headless_out/sound/final.png \
+            -- --project projects/sandbox --set editor/startup_level levels/sound_check.desc editor/ui_probe true \
+            editor/show_game_view true editor/user_data_path "${RUNNER_TEMP}/sound_user"
+          tools/headless/check_smoke.sh headless_out/sound/final.png headless_out/sound/editor.log 200x200+860+450 0
+          grep -q '"game_is_muted":true' "${RUNNER_TEMP}/sound_user/settings/audio.json"
+
       # #1109: the same tour under every shipped theme preset (engine://themes/<variant>.desc), kept in the artifact
       # (headless_out/themes/<variant>/). No reference: only a crash or an error in the log fails a run.
       - name: Theme snapshots
@@ -410,6 +421,22 @@ jobs:
           done
           tools/headless/check_card_glow.sh headless_out/card_glow/glow_cards_plain/scene.png headless_out/card_glow/glow_cards/scene.png \
             headless_out/card_glow/flip_cards/scene.png
+
+      # #2038: a card 2 mm above a table, with and without a light that casts shadows.
+      - name: Capture run (shadows)
+        if: ${{ !cancelled() }}
+        run: |
+          for level in shadow_off shadow_on; do
+            out="$PWD/headless_out/shadows/$level"
+            HEADLESS_USER_DIR="$out/user" \
+            tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --size 1600x900 --shot "$out/final.png" \
+              --wait-for-log 'captured viewport' \
+              -- --project tools/headless/card_glow --set editor/startup_level "levels/$level.desc" capture/on_settled "$out/scene.png"
+            if ! grep -q "level loaded: .*$level.desc" "$out/editor.log"; then
+              echo "::error::the level $level did not load"; tail -20 "$out/editor.log"; exit 1
+            fi
+          done
+          tools/headless/check_shadows.sh headless_out/shadows/shadow_off/scene.png headless_out/shadows/shadow_on/scene.png
 
       # #713: every run above started with the repository root as the working directory (a GL backend under Xvfb included):
       # none of them may have left the layout file or a log folder there.
