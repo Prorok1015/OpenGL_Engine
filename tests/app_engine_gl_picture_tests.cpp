@@ -579,19 +579,28 @@ BOOST_AUTO_TEST_CASE(AParticle_IsARoundDotOfItsColour, * tt::disabled())
 	BOOST_TEST(pixel_at(glm::vec2{ k_bottom_left } + glm::vec2{ 0.36f, 0.36f })[0] < 128);
 }
 
-// #2039: the engine's transparent material lets half of what is behind it through.
+// #2039, #2071: the engine's transparent material lets half of what is behind it through, and the light a face turns to
+// changes its colour, not how much it lets through.
 BOOST_AUTO_TEST_CASE(TheTransparentMaterial_IsDrawnHalfOverWhatIsBehindIt, * tt::disabled())
 {
 	add_quad({ -0.5f, -0.5f, -2.5f }, res::tag::make("materials/unlit.mat.desc"));
-	add_quad(k_bottom_left, res::tag::make("materials/transparent.mat.desc"));
+	face_the_camera(add_quad(k_bottom_left, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
+	// Only the transparent path reads the material's alpha so: a lit opaque material a little under 1 stays drawn.
+	scn::material_desc solid = material({ "LIGHTS_ENABLED" });
+	solid.set_uniform("albedo", boost::json::array{ 0.75f, 0.75f, 0.75f, 0.9f });
+	face_the_camera(add_quad(k_bottom_right, std::move(solid)), 1.f, 1.f);
 	auto& reg = world->state();
-	// Along the plane of the quads: a light that falls on them adds its alpha to the material's and makes them opaque.
-	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 1.f, 0.f, 0.f, 0.f },
-		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f } });
 
 	draw();
-	// Half of 0.25 * 0.75 over half of the unlit 0.75.
-	check_point(glm::vec2{ k_bottom_left }, { 120, 120, 120 });
+	// Without a light it is black, and half of the unlit 0.75 is left.
+	BOOST_TEST_CONTEXT("no light") { check_point(glm::vec2{ k_bottom_left }, { 96, 96, 96 }); }
+
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f } });
+	draw();
+	// Half of 0.75 * 0.75 over half of 0.75.
+	BOOST_TEST_CONTEXT("facing the light") { check_point(glm::vec2{ k_bottom_left }, { 167, 167, 167 }); }
+	BOOST_TEST_CONTEXT("opaque of alpha 0.9") { check_point(glm::vec2{ k_bottom_right }, { 143, 143, 143 }); }
 }
 
 // #2039: the engine's unlit material keeps its colour under a light that leaves the lit one the ambient part alone.

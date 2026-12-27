@@ -879,7 +879,8 @@ jobs:
           for language in en ru; do
             run="sandbox_ui_language_$language"
             tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
-              -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set engine/language "$language"
+              -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set engine/language "$language" \
+                 editor/show_game_view true
             grep -q "level loaded: .*ui_language.desc" "headless_out/$run/editor.log"
             grep -q "the language shown is '$language'" "headless_out/$run/editor.log"
             if errors "$run"; then exit 1; fi
@@ -889,10 +890,21 @@ jobs:
           # The pseudo-locale of the editor's preview, to see what a longer translation does to the layout.
           run="sandbox_ui_language_qps"
           tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
-            -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set editor/preview_language qps
+            -- --project "$proj" --trust-project --set editor/startup_level levels/ui_language.desc --set editor/preview_language qps \
+               editor/show_game_view true
           grep -q "the language shown is 'qps'" "headless_out/$run/editor.log"
           if errors "$run"; then exit 1; fi
           if grep -E '\[warning\] \[loc' "headless_out/$run/editor.log"; then exit 1; fi
+          # The UI of the level is on the screen only, so in the Game view: its texts must differ from language to language.
+          for language in en ru qps; do
+            convert "headless_out/sandbox_ui_language_$language/final.png" -crop 540x600+975+150 +repage "${RUNNER_TEMP}/ui_$language.png"
+          done
+          for pair in "en ru" "en qps" "ru qps"; do
+            read -r one other <<< "$pair"
+            changed="$(compare -metric AE -fuzz 5% "${RUNNER_TEMP}/ui_$one.png" "${RUNNER_TEMP}/ui_$other.png" null: 2>&1 || true)"
+            echo "Game view, $one against $other: $changed pixels differ"
+            awk -v n="$changed" 'BEGIN { exit !(n + 0 >= 500) }' || { echo "::error::the pictures of $one and $other show the same texts"; exit 1; }
+          done
 
       # EPIC-76: the pictures of the level in each language, to be looked at.
       - name: Upload the pictures of the languages
