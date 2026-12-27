@@ -462,18 +462,62 @@ void composer::apply_set(node& on, const record& one, applied_record& result)
 	set_field(held, std::string_view{ one.path }.substr(1), *one.value);
 }
 
-// Overlays a node that is there: only what the JSON spells out changes.
-void composer::add_or_merge(std::vector<node>& siblings, const json::object& value, bool old_file, const std::shared_ptr<const file_scope>& scope)
+bool composer::changes_the_instance(const node& on, std::string_view key)
 {
+	if (m_how == reading::before) return false;
+	const auto held = std::ranges::find_if(on.components, [this](const component& one) {
+		return one.kind == component_kind::prefab && m_open(one.reference).root;
+	});
+	return held != on.components.end() && held->key != key;
+}
+
+bool composer::instance_has_child(const node& instance, std::uint64_t id, const std::shared_ptr<const file_scope>& scope)
+{
+	if (!changes_the_instance(instance, {})) return false;
+	const std::size_t told = m_records.size();
+	node expanded;
+	const bool found = materialize(instance, expanded, scope, {})
+		&& std::ranges::find(expanded.children, id, &node::id) != expanded.children.end();
+	m_records.resize(told);
+	return found;
+}
+
+// Overlays a node that is there: only what the JSON spells out changes.
+void composer::add_or_merge(node& parent, const node& root, const json::value& written, bool old_file, const std::shared_ptr<const file_scope>& scope)
+{
+	const json::object& value = written.as_object();
+	std::vector<node>& siblings = parent.children;
 	node read = read_node(value, false, old_file);
 	const auto there = read.id == desc::invalid_node_id ? siblings.end() : std::ranges::find(siblings, read.id, &node::id);
 	if (there == siblings.end()) {
+		if (&parent != &root && read.id != desc::invalid_node_id && instance_has_child(parent, read.id, scope)) {
+			record handed;
+			handed.op = record_op::add_node;
+			handed.value = &written;
+			handed.source = &written;
+			handed.old_file = old_file;
+			parent.records.push_back(std::move(handed));
+			return;
+		}
 		read.inside = scope;
 		siblings.push_back(std::move(read));
 		return;
 	}
 	if (const json::value* components = value.if_contains("components"); components && components->is_object()) {
 		for (const auto& member : components->as_object()) {
+			// One that names another file is spelled out whole: it does replace the prefab's.
+			const json::object* spelled = member.value().if_object();
+			const bool names_a_file = !spelled || spelled->contains("__parent")
+				|| (!under_type_key(member.key()) && !spelled->contains("__type") && res::reference_from_json(member.value()));
+			if (!names_a_file && changes_the_instance(*there, member.key())) {
+				record handed;
+				handed.component = member.key();
+				handed.value = &member.value();
+				handed.source = &member.value();
+				handed.old_file = old_file;
+				there->records.push_back(std::move(handed));
+				continue;
+			}
 			const auto held = std::ranges::find(there->components, std::string_view{ member.key() }, &component::key);
 			if (held == there->components.end()) {
 				set_component(*there, member.key(), member.value());
@@ -487,14 +531,13 @@ void composer::add_or_merge(std::vector<node>& siblings, const json::object& val
 	std::ranges::move(read.records, std::back_inserter(there->records));
 	if (const json::value* children = value.if_contains("children"); children && children->is_array()) {
 		for (const json::value& child : children->as_array()) {
-			if (child.is_object()) add_or_merge(there->children, child.as_object(), old_file, scope);
+			if (child.is_object()) add_or_merge(*there, root, child, old_file, scope);
 		}
 	}
 }
 
-// A record for a node below an instance of another prefab is handed to that instance, which takes it once it is expanded. One
-// for the instance itself changes the node as it is written, before it is expanded: the components it makes there replace the
-// prefab's.
+// A record for a node below an instance of another prefab is handed to that instance, which takes it once it is expanded; so is
+// one for the instance itself, but for the reference that makes it one (reading::before: see there).
 void composer::apply_records(node& root, const std::vector<record>& records, const std::shared_ptr<const file_scope>& scope, const node_path& at)
 {
 	for (const record& one : records) {
@@ -524,9 +567,15 @@ void composer::apply_records(node& root, const std::vector<record>& records, con
 			m_records.push_back(std::move(result));
 			continue;
 		}
+		if (on != &root && one.op != record_op::add_node && !one.component.empty() && changes_the_instance(*on, one.component)) {
+			record handed = one;
+			handed.target.clear();
+			on->records.push_back(std::move(handed));
+			continue;
+		}
 		switch (one.op) {
 		case record_op::add_node:
-			add_or_merge(on->children, one.value->as_object(), one.old_file, scope);
+			add_or_merge(*on, root, *one.value, one.old_file, scope);
 			break;
 		case record_op::remove:
 			if (one.component.empty()) {

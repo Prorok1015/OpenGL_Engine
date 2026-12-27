@@ -24,6 +24,8 @@ namespace prj::migration::anim
 
 	// before: as the engine of 0.3 read the files, with controllers. after: as this one does. A controller plays nothing then, but
 	// it still takes its key: a record of that key changes the dead component, whatever type the record has.
+	// A record for the root of an instance inside another prefab (#2021): 0.3 made a component of the node's own of it, which
+	// replaced the prefab's whole; now it changes the prefab's.
 	enum class reading { before, after };
 
 	// other: it plays nothing, but it takes a key a controller or a player may have elsewhere.
@@ -189,7 +191,10 @@ namespace prj::migration::anim
 		bool materialize(const node& from, node& out, const std::shared_ptr<const file_scope>& scope, const node_path& at);
 		void apply_records(node& root, const std::vector<record>& records, const std::shared_ptr<const file_scope>& scope, const node_path& at);
 		void apply_set(node& on, const record& one, applied_record& result);
-		void add_or_merge(std::vector<node>& siblings, const boost::json::object& value, bool old_file, const std::shared_ptr<const file_scope>& scope);
+		// `root`: the node the records are on, which is expanded.
+		void add_or_merge(node& parent, const node& root, const boost::json::value& value, bool old_file, const std::shared_ptr<const file_scope>& scope);
+		bool changes_the_instance(const node& on, std::string_view key);
+		bool instance_has_child(const node& instance, std::uint64_t id, const std::shared_ptr<const file_scope>& scope);
 		void walk(const node& raw, const node_path& at, const std::shared_ptr<const file_scope>& scope,
 			const skipper& skip, const visitor& call);
 

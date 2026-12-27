@@ -892,6 +892,35 @@ BOOST_AUTO_TEST_CASE(ARecordOfOneField_IsApplied)
 	BOOST_TEST(stale(records).empty());
 }
 
+// Under the name of its type the lost fields were the defaults: nothing said that they were.
+BOOST_AUTO_TEST_CASE(ARecordOfAComponentUnderTheNameOfItsType_KeepsItsOtherFields)
+{
+	put("robot.prefab.desc", R"({"__type":"prefab_desc","__version":3,
+		"components":{"stat_desc":{"__type":"stat_desc","hp":10,"label":"robot"}}})");
+	const auto& got = stat(spawn_c1(on_c1(R"("component":"stat_desc","path":"","value":{"hp":5})")));
+	BOOST_TEST(got.hp == 5);
+	BOOST_TEST(got.label == "robot");
+}
+
+BOOST_AUTO_TEST_CASE(TwoInstancesOfOnePrefab_KeepTheirRecordsApart)
+{
+	put("squad.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
+		{"__id":"00000000000000c1","name":"c1","components":{"body":"memory://t/robot.prefab.desc"}},
+		{"__id":"00000000000000c2","name":"c2","components":{"body":"memory://t/robot.prefab.desc"}}]})");
+	const std::string second = R"({"target":["00000000000000c2"],"component":"stat","path":"","value":{"label":"second"}})";
+	const auto& first = stat(spawn_c1(on_c1(R"("component":"stat","path":"","value":{"hp":5})") + "," + second));
+	BOOST_TEST(first.hp == 5);
+	BOOST_TEST(first.label == "robot");
+	const auto& other = stat(child_named(reg, root, "c2"));
+	BOOST_TEST(other.hp == 10);
+	BOOST_TEST(other.label == "second");
+
+	// Nor do they reach the prefabs: the next instance has none of them.
+	const auto& again = stat(spawn_c1(""));
+	BOOST_TEST(again.hp == 10);
+	BOOST_TEST(again.label == "robot");
+}
+
 BOOST_AUTO_TEST_CASE(ARecordReachesARootTwoInstancesDown)
 {
 	put("army.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
@@ -948,6 +977,7 @@ BOOST_AUTO_TEST_CASE(AComponentThePrefabDoesNotHave_IsAddedByAWholeRecord_AndAFi
 	BOOST_REQUIRE_EQUAL(gone.size(), 1u);
 	BOOST_TEST(gone[0].index == 0u);
 	BOOST_TEST((gone[0].why == scn::stale_override::reason::component_gone));
+	BOOST_TEST(gone[0].what.find("'c1'") != std::string::npos, gone[0].what);
 }
 
 BOOST_AUTO_TEST_CASE(ATransformRecordOfOneField_KeepsTheRestOfThePrefabsPlacement)
@@ -974,6 +1004,21 @@ BOOST_AUTO_TEST_CASE(AnAddNodeRecordOverTheNode_MergesIntoThePrefabsComponent)
 		"components":{"stat":{"__type":"stat_desc","hp":5}}}})"));
 	BOOST_TEST(got.hp == 5);
 	BOOST_TEST(got.label == "robot");
+}
+
+BOOST_AUTO_TEST_CASE(AnAddNodeRecordOverTheNode_MergesItsChildrenIntoThoseOfThePrefab_AndAddsTheNewOnes)
+{
+	const entt::entity c1 = spawn_c1(R"({"target":[],"op":"add_node","value":{"__id":"00000000000000c1","name":"c1","transform":{"position":[7,0,0]},
+		"children":[{"__id":"00000000000000a1","name":"arm","components":{"stat":{"__type":"stat_desc","hp":4}}},
+			{"__id":"00000000000000a9","name":"tail"}]}})");
+	auto names = child_names(reg, c1);
+	std::ranges::sort(names);
+	BOOST_TEST((names == std::vector<std::string>{ "arm", "tail" }));
+	const auto& arm = stat(child_named(reg, c1, "arm"));
+	BOOST_TEST(arm.hp == 4);
+	BOOST_TEST(arm.label == "arm");
+	BOOST_TEST((translation_of(reg, c1) == glm::vec3{ 7, 0, 0 }));
+	BOOST_TEST(scale_x_of(reg, c1) == 2.0f, boost::test_tools::tolerance(1e-5f));
 }
 
 BOOST_AUTO_TEST_CASE(ARecordThatPutsAnotherPrefabInPlaceOfTheReference_StillDoes)

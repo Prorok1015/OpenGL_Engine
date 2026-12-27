@@ -806,7 +806,7 @@ std::string edt::override_edit::fold_record(scn::prefab_desc& prefab, const scn:
 	}
 
 	std::string error;
-	if (record.component == scn::transform_pseudo_component) {
+	if (record.component == scn::transform_pseudo_component && (node->has_transform || !instantiates_prefab(*node))) {
 		error = write_transform_record(*node, record);
 	} else if (node->components.contains(record.component)) {
 		error = write_component_record(*node, record);
