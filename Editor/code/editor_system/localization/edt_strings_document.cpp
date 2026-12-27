@@ -3,8 +3,10 @@
 #include "edt_strings_exchange_commands.h"
 #include "../controller/edt_desc_file_commands.h"
 
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/text_escape.h>
+#include <snk/platform/plt_beneath.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/scn_localization.h>
 
@@ -166,7 +168,7 @@ edt::strings_document::restored edt::strings_document::restore(std::span<const s
 		return out;
 	}
 	flush();
-	const std::vector<edited_string> refused = m_model.restore(read.edits);
+	const std::vector<edited_string> refused = m_model.restore(read.edits, "recovered edits");
 	for (const edited_string& edit : refused) {
 		// Whole: the file written from these is the one place a person reads them in full.
 		std::string entry = std::format("{} in {}:", text_escape::escaped_text(edit.key, k_max_strings_autosave), edit.file.string());
@@ -260,7 +262,66 @@ void edt::strings_document::changed()
 	if (m_events) m_events->document_changed.emit(id(), m_generation);
 }
 
-edt::save_result edt::strings_document::write(bool over)
+edt::strings_document::merged edt::strings_document::keep_edits(std::optional<bool> mine_wins)
+{
+	if (std::string why = flush(); !why.empty()) return { std::move(why) };
+	strings_exchange::project_tables project;
+	std::vector<res::tag> read_only;
+	if (std::string why = load_project_tables(m_ports.resources, m_ports.descs, m_ports.layout(), project, read_only); !why.empty()) {
+		return { std::move(why) };
+	}
+	// A table gone from disk (another branch checked out) is taken as last read: a save makes it again.
+	for (strings_exchange::table_file& table : project.tables) {
+		const std::string* known = m_model.file_text(table.file);
+		if (!known || m_ports.resources.exists(table.file)) continue;
+		table.text = *known;
+		table.error.clear();
+		std::erase(read_only, table.file);
+	}
+	strings_model fresh;
+	fresh.load(std::move(project), std::move(read_only));
+
+	merged out;
+	std::vector<edited_string> take;
+	for (edited_string edit : m_model.unsaved()) {
+		if (!fresh.can_take(edit.file, edit.key)) {
+			return { std::format("the edit of '{}' cannot go into {} as it is now: fix the file and try again",
+				strings_exchange::shown(edit.key), edit.file.string()) };
+		}
+		const std::optional<loc::string_entry> disk = fresh.entry_in(edit.file, edit.key);
+		if (disk != edit.was && disk != edit.now) {
+			out.clashes.push_back(std::format("{} in {}", strings_exchange::shown(edit.key), edit.file.string()));
+			if (!mine_wins.value_or(false)) continue;
+			edit.was = disk;
+		}
+		take.push_back(std::move(edit));
+	}
+	if (!out.clashes.empty() && !mine_wins) return out;
+	out.clashes.clear();
+	if (!fresh.restore(take, "kept edits").empty()) return { "the edits could not be put on the tables as they are now" };
+
+	unwatch();
+	m_model = std::move(fresh);
+	watch();
+	m_disk_changed = false;
+	m_manifest_changed = false;
+	m_manifest_stale = false;
+	m_conflicted = false;
+	m_reload_error.clear();
+	changed();
+	return out;
+}
+
+bool edt::strings_document::remove_table(const res::tag& file)
+{
+	const std::filesystem::path relative = fs_paths::path_from_utf8(file.relative());
+	platform::beneath::pinned_root root{ m_ports.layout().top_layer() };
+	if (!platform::beneath::remove_beneath(root, relative.parent_path(), relative.filename(), true).empty()) return false;
+	m_ports.resources.signal_changed(file);
+	return true;
+}
+
+edt::save_result edt::strings_document::write()
 {
 	if (const std::string why = flush(); !why.empty()) return save_result::failure(why);
 	const desc_file_layout layout = m_ports.layout();
@@ -276,17 +337,23 @@ edt::save_result edt::strings_document::write(bool over)
 			return save_result::failure(std::format("{} is open with unsaved changes in another window: save or discard them first",
 				file.file.string()));
 		}
+		// A file that is gone is made again; a save that fails later takes it away.
+		if (!m_ports.resources.exists(file.file)) {
+			file.previous.clear();
+			continue;
+		}
 		const desc_file_read read = read_desc_file(m_ports.resources, m_ports.descs, layout, file.file);
 		if (!read.error.empty()) return save_result::failure(read.error);
 		std::string current(reinterpret_cast<const char*>(read.bytes.data()), read.bytes.size());
-		if (!over && current != file.previous) {
+		if (current != file.previous) {
 			m_conflicted = true;
 			changed();
-			return save_result::failure(std::format("{} changed on disk: reload it or overwrite it", file.file.string()));
+			return save_result::failure(std::format("{} changed on disk: reload it or keep your edits", file.file.string()));
 		}
 		file.previous = std::move(current);
 	}
 	const std::string failed = strings_exchange::write_tables(plan.files, [this](const res::tag& file, const std::string& text) {
+		if (text.empty()) return remove_table(file);
 		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
 		if (!m_ports.resources.store_sync(file, std::vector<std::byte>(data, data + text.size()))) return false;
 		m_ports.resources.signal_changed(file);

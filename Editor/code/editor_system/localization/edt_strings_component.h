@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -89,6 +90,7 @@ namespace edt
 		strings_setup_result create(const std::string& code, const std::string& name, bool connect);
 		strings_setup_result add(const std::string& code, const std::string& name, bool connect);
 		void reload();
+		void keep_edits(std::optional<bool> mine_wins);
 		void report(const std::string& why) const;
 
 		ports m_ports;

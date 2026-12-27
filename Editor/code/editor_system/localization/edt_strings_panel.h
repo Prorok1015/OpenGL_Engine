@@ -25,7 +25,7 @@ namespace edt
 			// The window is on screen without one: open it. Empty, or why it could not be.
 			std::function<std::string()> open;
 			std::function<void()> save;
-			std::function<void()> overwrite;
+			std::function<void()> keep_edits;
 			std::function<void()> reload;
 			std::function<void()> close;
 			std::function<void()> show_manifest;

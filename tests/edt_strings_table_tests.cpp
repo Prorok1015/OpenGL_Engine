@@ -90,7 +90,7 @@ namespace
 	{
 		explicit panel_driver(edt::strings_document& document)
 			: panel({ .document = [&document] { return &document; }, .open = [] { return std::string{}; }, .save = [] {},
-				.overwrite = [] {}, .reload = [] {}, .close = [] {}, .show_manifest = [] {},
+				.keep_edits = [] {}, .reload = [] {}, .close = [] {}, .show_manifest = [] {},
 				.on_cell = [this](const std::string& cell, float x, float y) { cells[cell] = ImVec2(x, y); } })
 		{
 			frames(3);
@@ -246,8 +246,68 @@ BOOST_FIXTURE_TEST_CASE(ASaveWritesTheChangedTable_AndNotOverAChangeOnDisk, docu
 	BOOST_CHECK(!refused.saved);
 	BOOST_CHECK(document.conflicted());
 	BOOST_CHECK(read_text(russian).find("Старт") != std::string::npos);
-	BOOST_CHECK(document.overwrite().saved);
+
+	const edt::strings_document::merged asked = document.keep_edits();
+	BOOST_CHECK(asked.error.empty());
+	BOOST_CHECK_EQUAL(asked.clashes.size(), 1u);
+	BOOST_CHECK(document.conflicted());
+	BOOST_CHECK(document.keep_edits(true).error.empty());
+	BOOST_CHECK(!document.conflicted());
+	BOOST_REQUIRE(document.save().saved);
 	BOOST_CHECK(read_text(russian).find("Старт") == std::string::npos);
+}
+
+BOOST_FIXTURE_TEST_CASE(KeepingTheEditsLeavesWhatChangedOnDiskInOtherKeys, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	const std::filesystem::path russian = res_root / "locale" / "ui.ru.strings.desc";
+
+	BOOST_REQUIRE(document.set("ru", "play", k_other, "Играть").empty());
+	write_text(russian, table("ru", R"({"pulled": "Чужая"})"));
+	const edt::strings_document::merged done = document.keep_edits();
+	BOOST_CHECK(done.error.empty());
+	BOOST_CHECK(done.clashes.empty());
+	BOOST_CHECK(document.is_dirty());
+	BOOST_REQUIRE(document.save().saved);
+	BOOST_CHECK(read_text(russian).find("Чужая") != std::string::npos);
+	BOOST_CHECK(read_text(russian).find("Играть") != std::string::npos);
+}
+
+BOOST_FIXTURE_TEST_CASE(ATableGoneFromDiskIsMadeAgainBySave, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	const std::filesystem::path russian = res_root / "locale" / "ui.ru.strings.desc";
+
+	BOOST_REQUIRE(document.set("ru", "play", k_other, "Играть").empty());
+	std::filesystem::remove(russian);
+	BOOST_CHECK(document.keep_edits().error.empty());
+	const edt::save_result saved = document.save();
+	BOOST_CHECK_MESSAGE(saved.saved, saved.error);
+	BOOST_CHECK(read_text(russian).find("Играть") != std::string::npos);
+}
+
+BOOST_FIXTURE_TEST_CASE(ASaveWhoseSecondTableFailsPutsTheFirstBack_AndTakesAMadeOneAway, document_fixture)
+{
+	const std::filesystem::path english = res_root / "locale" / "ui.en.strings.desc";
+	const std::filesystem::path russian = res_root / "locale" / "ru" / "ui.strings.desc";
+	write_text(russian, read_text(res_root / "locale" / "ui.ru.strings.desc"));
+	write_text(res_root / "locale" / "localization.desc", R"({"__type": "localization_desc", "base": "en", "languages": [
+		{"code": "en", "name": "English", "tables": ["res://locale/ui.en.strings.desc"]},
+		{"code": "ru", "name": "Russian", "tables": ["res://locale/ru/ui.strings.desc"]}]})");
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	BOOST_REQUIRE(document.set("en", "play", k_other, "Go").empty());
+	BOOST_REQUIRE(document.set("ru", "play", k_other, "Играть").empty());
+	std::filesystem::remove(english);
+	// A file where its folder was: the second table cannot be written.
+	std::filesystem::remove_all(russian.parent_path());
+	write_text(russian.parent_path(), "taken");
+
+	BOOST_CHECK(!document.save().saved);
+	BOOST_CHECK(!std::filesystem::exists(english));
+	BOOST_CHECK(document.is_dirty());
 }
 
 BOOST_FIXTURE_TEST_CASE(WhatIsTypedInACellIsOfTheDocument_UntilEscTakesItBack, document_fixture)
@@ -508,7 +568,7 @@ BOOST_AUTO_TEST_CASE(TheQuestionToConnectATable_GoesWithTheCodeItWasAskedAbout)
 {
 	int calls = 0;
 	edt::strings_panel::ports ports{ .document = [] { return static_cast<edt::strings_document*>(nullptr); },
-		.open = [] { return std::string{}; }, .save = [] {}, .overwrite = [] {}, .reload = [] {}, .close = [] {}, .show_manifest = [] {} };
+		.open = [] { return std::string{}; }, .save = [] {}, .keep_edits = [] {}, .reload = [] {}, .close = [] {}, .show_manifest = [] {} };
 	ports.missing = [] { return true; };
 	ports.create = [&calls](const std::string&, const std::string&, bool) {
 		++calls;

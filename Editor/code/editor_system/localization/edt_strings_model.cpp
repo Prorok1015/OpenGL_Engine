@@ -116,7 +116,14 @@ bool edt::strings_model::takes_form(std::string_view language, const std::string
 {
 	if (!plural(key)) return form == k_other;
 	const loc::string_entry* entry = strings_exchange::entry_of(m_tables, language, key);
-	return (entry && entry->forms[form]) || strings_exchange::forms_of(language).contains(form);
+	return (entry && entry->forms[form]) || forms_in(language).contains(form);
+}
+
+const std::set<std::size_t>& edt::strings_model::forms_in(std::string_view language) const
+{
+	auto found = m_forms.find(language);
+	if (found == m_forms.end()) found = m_forms.emplace(language, strings_exchange::forms_of(language)).first;
+	return found->second;
 }
 
 std::optional<std::string> edt::strings_model::value(std::string_view language, const std::string& key, std::size_t form) const
@@ -140,7 +147,7 @@ bool edt::strings_model::missing(std::string_view language, const std::string& k
 	const loc::string_entry* entry = strings_exchange::entry_of(m_tables, language, key);
 	if (!entry) return true;
 	if (!plural(key)) return !entry->forms[k_other].has_value();
-	return std::ranges::any_of(strings_exchange::forms_of(language), [&](std::size_t form) {
+	return std::ranges::any_of(forms_in(language), [&](std::size_t form) {
 		return !entry->forms[form].has_value();
 	});
 }
@@ -213,10 +220,26 @@ std::optional<edt::edited_string> edt::strings_model::preview(std::string_view l
 	return edited_string{ m_tables[one->table].file, key, saved_entry(one->table, key), one->after };
 }
 
-std::vector<edt::edited_string> edt::strings_model::restore(const std::vector<edited_string>& edits)
+bool edt::strings_model::can_take(const res::tag& file, const std::string& key) const
+{
+	return std::ranges::any_of(m_tables, [&](const strings_exchange::table& each) {
+		return each.file == file && each.refused.empty() && !each.strings.unreadable.contains(key);
+	});
+}
+
+std::optional<loc::string_entry> edt::strings_model::entry_in(const res::tag& file, const std::string& key) const
+{
+	for (const strings_exchange::table& each : m_tables) {
+		if (each.file != file) continue;
+		if (const auto found = each.strings.entries.find(key); found != each.strings.entries.end()) return found->second;
+	}
+	return std::nullopt;
+}
+
+std::vector<edt::edited_string> edt::strings_model::restore(const std::vector<edited_string>& edits, const std::string& label)
 {
 	std::vector<edited_string> refused;
-	step_record step{ {}, "recovered edits" };
+	step_record step{ {}, label };
 	std::set<std::pair<std::size_t, std::string>> taken;
 	for (const edited_string& edit : edits) {
 		const auto found = std::ranges::find_if(m_tables, [&](const strings_exchange::table& each) {

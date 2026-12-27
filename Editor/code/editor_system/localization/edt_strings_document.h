@@ -51,9 +51,17 @@ namespace edt
 		// Moves when a string may read otherwise; typing in a cell moves the generation alone.
 		std::uint64_t revision() const { return m_revision; }
 		std::string add_key(const std::string& key, const std::string& base_text, bool plural, const res::tag& table);
-		// Writes over a table that changed on disk since it was read.
-		save_result overwrite() { return write(true); }
-		// A table changed on disk while there are unsaved edits: the person reloads or overwrites.
+		struct merged
+		{
+			// Not empty: nothing was taken in.
+			std::string error;
+			// The keys changed both here and on disk, when no side was named: nothing was taken in.
+			std::vector<std::string> clashes = {};
+		};
+		// Reads the tables again and puts the unsaved edits on top of them, key by key; nothing is written.
+		// `mine_wins` says whose string a key changed on both sides keeps.
+		merged keep_edits(std::optional<bool> mine_wins = std::nullopt);
+		// A table changed on disk while there are unsaved edits: the person reloads or keeps the edits.
 		bool conflicted() const { return m_conflicted; }
 		// Empty, or why the last reading of the tables on its own failed; what is shown is from before.
 		const std::string& reload_error() const { return m_reload_error; }
@@ -84,7 +92,7 @@ namespace edt
 		std::string read_only_reason(std::string_view language, const std::string& key) const;
 		std::uint64_t generation() const override { return m_generation; }
 		bool can_save() const override { return true; }
-		save_result save() override { return write(false); }
+		save_result save() override { return write(); }
 		bool undo() override;
 		bool redo() override;
 		std::optional<history_entry> next_undo_entry() const override;
@@ -101,7 +109,8 @@ namespace edt
 		};
 
 		bool typed_differs() const;
-		save_result write(bool over);
+		save_result write();
+		bool remove_table(const res::tag& file);
 		void changed();
 		void read_again();
 		void watch();

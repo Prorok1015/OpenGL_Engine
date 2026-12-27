@@ -293,6 +293,9 @@ edt::strings_setup_result edt::add_language(const strings_setup_ports& ports, st
 	json::value* languages = root ? root->if_contains("languages") : nullptr;
 	if (!root || (languages && !languages->is_array())) return { "res://locale/localization.desc cannot be read" };
 	if (!languages) {
+		if (root->if_contains("__parent")) {
+			return { "res://locale/localization.desc takes its languages from __parent: a list here would hide them, add the language there" };
+		}
 		(*root)["languages"] = json::array{};
 		languages = root->if_contains("languages");
 	}

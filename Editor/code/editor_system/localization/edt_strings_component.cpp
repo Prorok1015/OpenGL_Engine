@@ -35,11 +35,7 @@ edt::strings_component::strings_component(ports from)
 		.document = [this] { return document(); },
 		.open = [this] { return open(); },
 		.save = [this] { save_dirty(); },
-		.overwrite = [this] {
-			if (strings_document* open_document = document()) {
-				if (const save_result saved = open_document->overwrite(); !saved.saved) report(saved.error);
-			}
-		},
+		.keep_edits = [this] { keep_edits(std::nullopt); },
 		.reload = [this] { reload(); },
 		.close = [this] { request_close(); },
 		.show_manifest = [this] {
@@ -60,7 +56,10 @@ void edt::strings_component::install(std::vector<registration>& out)
 	out.push_back(m_ports.context.panels().add({
 		.id = m_panel->get_id(), .title = m_panel->get_title(), .slot = dock_slot::floating, .open_by_default = false, .panel = m_panel }));
 	out.push_back(m_ports.context.asset_kinds().add({ .id = "string_tables", .suffix = "/localization.desc", .icon = "[S]",
-		.open = [this](editor_context&, const res::tag&) { open(); } }));
+		.open = [this](editor_context&, const res::tag& manifest) {
+			// A manifest the window cannot read is repaired as a file.
+			if (!open().empty()) m_ports.show_manifest(manifest);
+		} }));
 	out.push_back(m_ports.context.actions().add({ .id = "localization.table", .label = "String Tables...", .menu_path = "Project",
 		.execute = no_args([this] { open(); }), .expose_as_tool = false, .category = cmd::agent_category::not_for_agents }));
 	m_connections.push_back(m_ports.context.events().document_closed.subscribe([this](document_id id) {
@@ -139,8 +138,9 @@ edt::strings_component::restore_result edt::strings_component::restore(std::span
 	strings_document& open_document = *document();
 	strings_document::restored done = open_document.restore(bytes);
 	std::string listed;
+	std::string whole;
 	if (!done.left_out.empty()) {
-		const std::string whole = write_left_out(done.left_out);
+		whole = write_left_out(done.left_out);
 		// Without the file the record stays where it was: the texts are not shown in full anywhere else.
 		if (whole.empty()) {
 			return { "the texts that do not go back could not be written beside the project; what went back is in the window" };
@@ -152,8 +152,9 @@ edt::strings_component::restore_result edt::strings_component::restore(std::span
 		listed += "\nThe whole texts: " + whole;
 		egLOG_WARN("editor/autosave", "{} strings were not restored, they are in {}", done.left_out.size(), whole);
 	}
-	if (!done.error.empty()) return { done.error + listed };
 	if (!listed.empty()) report("Not restored, the table has changed since:" + listed);
+	// The path first: what shows this answer cuts a long one.
+	if (!done.error.empty()) return { whole.empty() ? done.error : std::format("see {}: {}", whole, done.error) };
 	return { {}, m_shown, open_document.generation(), std::move(done.content) };
 }
 
@@ -202,6 +203,22 @@ void edt::strings_component::reload()
 			if (strings_document* open_document = document()) {
 				if (const std::string why = open_document->reload(); !why.empty()) report(why);
 			}
+		});
+}
+
+void edt::strings_component::keep_edits(std::optional<bool> mine_wins)
+{
+	strings_document* open_document = document();
+	if (!open_document) return;
+	const strings_document::merged done = open_document->keep_edits(mine_wins);
+	if (!done.error.empty()) report(done.error);
+	if (done.clashes.empty()) return;
+	std::string question = "These strings were changed both here and on disk:";
+	for (std::size_t i = 0; i < done.clashes.size() && i < k_shown_left_out; ++i) question += "\n" + done.clashes[i];
+	if (done.clashes.size() > k_shown_left_out) question += std::format("\n... and {} more", done.clashes.size() - k_shown_left_out);
+	m_ports.context.dialogs().choose("Keep my edits", question, { "Use mine", "Use the file's", "Cancel" },
+		[this, alive = std::weak_ptr<int>(m_alive)](std::optional<std::size_t> choice) {
+			if (alive.lock() && choice && *choice < 2) keep_edits(*choice == 0);
 		});
 }
 

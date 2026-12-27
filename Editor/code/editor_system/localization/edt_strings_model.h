@@ -3,7 +3,9 @@
 
 #include <array>
 #include <cstddef>
+#include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -67,7 +69,10 @@ namespace edt
 			const std::string& text) const;
 		// Puts `edits` of another run in, as one step of undo. An edit is taken where the table still has what it was
 		// made over; one that is in already is left; the others come back.
-		std::vector<edited_string> restore(const std::vector<edited_string>& edits);
+		std::vector<edited_string> restore(const std::vector<edited_string>& edits, const std::string& label);
+		// Whether `file` is a table an edit of `key` can be put into.
+		bool can_take(const res::tag& file, const std::string& key) const;
+		std::optional<loc::string_entry> entry_in(const res::tag& file, const std::string& key) const;
 
 		bool undo();
 		bool redo();
@@ -106,6 +111,7 @@ namespace edt
 			std::string label;
 		};
 
+		const std::set<std::size_t>& forms_in(std::string_view language) const;
 		const strings_exchange::table* target(std::string_view language, const std::string& key) const;
 		std::optional<change> change_for(std::string_view language, const std::string& key, std::size_t form,
 			const std::string& text) const;
@@ -120,5 +126,7 @@ namespace edt
 		std::vector<loc::string_table> m_saved;
 		std::vector<step_record> m_done;
 		std::vector<step_record> m_undone;
+		// The window asks for every key at every letter of a search, and the answer takes two hundred plural rules.
+		mutable std::map<std::string, std::set<std::size_t>, std::less<>> m_forms;
 	};
 }

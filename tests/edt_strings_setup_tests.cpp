@@ -51,6 +51,14 @@ namespace
 
 		~setup_fixture() { rs->unregistrate_resolver(res::tag::default_protocol()); }
 
+		// The tables can be written, the manifest cannot.
+		void refuse_the_manifest()
+		{
+			rs->unregistrate_resolver(res::tag::default_protocol());
+			rs->registrate_resolver<res::vfs_resolver>(res::tag::default_protocol(), std::vector<fs::path>{ res_root },
+				res::mount_access::read_write, res::write_policy{ res::tag::default_protocol(), { "res://locale/ui.*" } });
+		}
+
 		edt::strings_setup_ports ports()
 		{
 			return { .resources = *rs, .descs = *descs, .layout = [this] {
@@ -169,6 +177,32 @@ BOOST_FIXTURE_TEST_CASE(ARefusedLanguage_LeavesNothing, setup_fixture)
 	BOOST_CHECK(!edt::add_language(ports(), "de", "", false).ok());
 	BOOST_CHECK(!fs::exists(german));
 	BOOST_CHECK_EQUAL(read_text(manifest_file), k_manifest_text);
+}
+
+BOOST_FIXTURE_TEST_CASE(AManifestThatCannotBeWritten_TakesTheNewTableAndItsFolderBack, setup_fixture)
+{
+	refuse_the_manifest();
+	BOOST_CHECK(!edt::create_localization(ports(), "de", "Deutsch", false).ok());
+	BOOST_CHECK(!fs::exists(res_root / "locale"));
+}
+
+BOOST_FIXTURE_TEST_CASE(ALanguageTheManifestCannotName_LeavesNoTable, setup_fixture)
+{
+	manifest(k_manifest_text);
+	refuse_the_manifest();
+	BOOST_CHECK(!edt::add_language(ports(), "de", "Deutsch", false).ok());
+	BOOST_CHECK(!fs::exists(german));
+	BOOST_CHECK_EQUAL(read_text(manifest_file), std::string(k_manifest_text));
+}
+
+BOOST_FIXTURE_TEST_CASE(AManifestThatInheritsItsLanguages_GetsNoListOfItsOwn, setup_fixture)
+{
+	constexpr std::string_view inherited = R"({"__type": "localization_desc", "__parent": "res://base/localization.desc"})";
+	manifest(inherited);
+	const std::string why = edt::add_language(ports(), "de", "Deutsch", false).error;
+	BOOST_CHECK_MESSAGE(why.find("__parent") != std::string::npos, why);
+	BOOST_CHECK(!fs::exists(german));
+	BOOST_CHECK_EQUAL(read_text(manifest_file), std::string(inherited));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

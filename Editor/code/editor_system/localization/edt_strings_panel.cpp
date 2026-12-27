@@ -135,7 +135,7 @@ void edt::strings_panel::draw_toolbar(strings_document& document)
 		ImGui::SameLine();
 		if (ImGui::SmallButton("Reload")) m_ports.reload();
 		ImGui::SameLine();
-		if (ImGui::SmallButton("Overwrite")) m_ports.overwrite();
+		if (ImGui::SmallButton("Keep my edits")) m_ports.keep_edits();
 	}
 	for (const std::string& why : document.model().refusals()) {
 		ImGui::TextColored(colors().warning, "Read only: %s", why.c_str());
