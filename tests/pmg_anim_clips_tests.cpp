@@ -336,6 +336,27 @@ BOOST_AUTO_TEST_CASE(AClipInsideAPrefab_BecomesAFileBesideIt_OnTheAnimatedNodeOf
 	BOOST_TEST(!planned(plan()));
 }
 
+// #2107: 0.3 never played the channel of a model's root, so the step leaves it out and says so.
+BOOST_AUTO_TEST_CASE(TheChannelOfTheModelsRoot_IsLeftOut_AsThe03GamePlayedIt)
+{
+	const std::string key = R"("position":[{"value":[0,0,0],"time":0.0},{"value":[4,0,0],"time":30.0}],"rotation":[],"scale":[])";
+	const auto clip_of = [&key](std::string_view name, bool with_hand) {
+		return std::format(R"({{"__type":"animation_clip_desc","__version":1,"name":"{}","duration":30.0,"ticks_per_second":30.0,
+			"channels":{{"Model":{{{}}}{}}}}})", name, key, with_hand ? std::format(R"(,"Hand":{{{}}})", key) : std::string{});
+	};
+	std::string prefab = prefab_json(clip_of("Run", true) + "," + clip_of("Spin", false));
+	prefab.insert(1, std::format(R"("__id":"{}",)", desc::format_node_id(desc::derive_node_id("Model"))));
+	write_text(at(k_prefab), prefab);
+	const pmg::migration_report report = migrate();
+
+	BOOST_TEST(any_note(report, "the model's root 'Model' did not move in 0.3 and is left out"));
+	BOOST_TEST(any_note(report, "clip 'Spin': not migrated, it will not play: it moves only the model's root"));
+	const auto timeline = load<scn::timeline_desc>(res::tag::make("models/robot.Run.anim.desc"));
+	BOOST_REQUIRE(timeline);
+	BOOST_REQUIRE(timeline->tracks.size() == 1u);
+	BOOST_TEST((timeline->tracks[0].target == std::vector<std::string>{ "00000000000000a1", "00000000000000a2" }));
+}
+
 BOOST_AUTO_TEST_CASE(ARollback_PutsTheClipBack_AndDeletesItsFile)
 {
 	write_text(at(k_prefab), prefab_json(clip_json("Run")));

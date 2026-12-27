@@ -50,6 +50,8 @@ namespace
 		std::string name;
 		std::string file_text;
 		std::vector<std::string> skipped_nodes;
+		// The channel of the model's root, which 0.3 never played.
+		std::string left_root;
 		std::string problem;
 	};
 
@@ -118,7 +120,7 @@ namespace
 
 	inline_clip convert(std::string pointer, std::string_view name, const json::value& clip, const json::object* node, std::string_view owner_file)
 	{
-		inline_clip out{ std::move(pointer), std::string(name), {}, {}, {} };
+		inline_clip out{ std::move(pointer), std::string(name), {}, {}, {}, {} };
 		if (!clip.is_object()) {
 			out.problem = "it refers to a clip file, which is not converted";
 			return out;
@@ -139,10 +141,16 @@ namespace
 		}
 		if (has_no_ids_yet(*node)) return out;
 		node_targets targets;
-		// The root of a model has no name in its file, but its id is made of it (the model import).
+		// 0.3 found the node of a channel by name. The root of a model has no name in its file (only its id is made of the
+		// model's), so its channel never played there and is left out (#2107); a named node's own channel did.
 		if (const json::value* channels = clip.as_object().if_contains("channels"); channels && channels->is_object()) {
+			const std::string_view own = text_in(*node, "name");
 			for (const auto& channel : channels->as_object()) {
-				if (desc::parse_node_id(text_in(*node, "__id")) == desc::derive_node_id(channel.key())) targets.emplace(std::string(channel.key()), std::vector<std::string>{});
+				if (!own.empty() && channel.key() == own) {
+					targets.emplace(std::string(own), std::vector<std::string>{});
+				} else if (desc::parse_node_id(text_in(*node, "__id")) == desc::derive_node_id(channel.key())) {
+					out.left_root = channel.key();
+				}
 			}
 		}
 		collect_targets(*node, {}, targets, 0);
@@ -154,9 +162,11 @@ namespace
 		if (!out.problem.empty()) return out;
 		const json::value* channels = clip.as_object().if_contains("channels");
 		if (channels && channels->is_object() && !channels->as_object().empty() && out.skipped_nodes.size() == channels->as_object().size()) {
-			out.problem = "none of the nodes it moves is in this file";
+			out.problem = out.left_root.empty() || out.skipped_nodes.size() > 1 ? "none of the nodes it moves is in this file"
+				: "it moves only the model's root, which did not move in 0.3; import the model again to get this animation";
 			return out;
 		}
+		std::erase(out.skipped_nodes, out.left_root);
 		out.file_text.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
 		return out;
 	}
@@ -353,6 +363,10 @@ namespace
 			}
 			root.at_pointer(clip.pointer) = json::object{ { "name", clip.name }, { "timeline", std::move(*reference) } };
 			context.warn(std::format("{}: now in {}", where(path, clip), files.last_note));
+			if (!clip.left_root.empty()) {
+				context.warn(std::format("{}: the model's root '{}' did not move in 0.3 and is left out; import the model again to get its animation",
+					where(path, clip), journal_path_text(clip.left_root)));
+			}
 			if (!clip.skipped_nodes.empty()) {
 				context.warn(std::format("{}: {} node(s) it moves are not in this file and were left out, the first is '{}'", where(path, clip),
 					clip.skipped_nodes.size(), journal_path_text(clip.skipped_nodes.front())));
