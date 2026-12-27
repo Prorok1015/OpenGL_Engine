@@ -415,6 +415,16 @@ namespace scn {
 			}
 		}
 
+		// The leaves of the fields a merge into a whole component sets: its "__type" and the like are not fields, nothing applies them.
+		std::vector<std::pair<tokens_t, const boost::json::value*>> field_leaves(const boost::json::object& merge)
+		{
+			std::vector<std::pair<tokens_t, const boost::json::value*>> leaves;
+			tokens_t at;
+			merge_leaves(merge, at, leaves);
+			std::erase_if(leaves, [](const auto& leaf) { return leaf.first.front().starts_with("__"); });
+			return leaves;
+		}
+
 		void put_at(boost::json::object& root, const tokens_t& tokens, boost::json::value value)
 		{
 			boost::json::object* holder = &root;
@@ -432,10 +442,7 @@ namespace scn {
 			if (!schema || schema->fields.empty()) return true;
 			if (!record.path.empty()) return override_names_a_field(*schema, record.path);
 			if (!record.value.is_object()) return true;
-			std::vector<std::pair<tokens_t, const boost::json::value*>> leaves;
-			tokens_t at;
-			merge_leaves(record.value.as_object(), at, leaves);
-			return std::ranges::all_of(leaves, [&](const auto& leaf) { return override_names_a_field(*schema, pointer_of(leaf.first)); });
+			return std::ranges::all_of(field_leaves(record.value.as_object()), [&](const auto& leaf) { return override_names_a_field(*schema, pointer_of(leaf.first)); });
 		}
 	}
 
@@ -473,9 +480,15 @@ namespace scn {
 				record.type_version = current;
 				return {};
 			}
-			std::vector<std::pair<tokens_t, const boost::json::value*>> leaves;
-			tokens_t at;
-			merge_leaves(record.value.as_object(), at, leaves);
+			const auto leaves = field_leaves(record.value.as_object());
+			boost::json::object header;
+			for (const auto& member : record.value.as_object()) {
+				if (member.key().starts_with("__") && member.key() != "__version") header.insert_or_assign(member.key(), member.value());
+			}
+			boost::json::object fields;
+			for (const auto& member : record.value.as_object()) {
+				if (!member.key().starts_with("__")) fields.insert_or_assign(member.key(), member.value());
+			}
 			boost::json::object merged;
 			for (const auto& [leaf, value] : leaves) {
 				located where = locate(descs, type, record.type_version, leaf, *value, named);
@@ -486,9 +499,10 @@ namespace scn {
 			if (merged.empty() && !leaves.empty()) {
 				return { record_migration::dropped, named + ": the steps removed every field it sets" };
 			}
-			const bool changed = merged != record.value.as_object();
+			const bool changed = merged != fields;
 			if (changed) {
-				record.value = std::move(merged);
+				for (const auto& member : merged) header.insert_or_assign(member.key(), member.value());
+				record.value = std::move(header);
 				ds::keep_in_default_resource(record.value);
 			}
 			record.type_version = current;

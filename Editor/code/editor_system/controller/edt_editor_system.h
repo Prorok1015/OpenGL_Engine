@@ -1,4 +1,5 @@
 #pragma once
+#include "../settings/edt_project_settings.h"
 #include "edt_timeline_settings.h"
 #include "edt_world_problems.h"
 #include "edt_desc_problems.h"
@@ -276,6 +277,7 @@ namespace edt {
 		std::optional<std::string> migration_blocker() const;
 		// What refuses a write into the project: a migration that runs, else one that stopped half way and is not rolled back.
 		std::optional<std::string> project_write_blocker();
+		project_settings::ports project_settings_ports(ds::app_data_storage& data);
 		// A level or a dropped asset is loading: Play does not start and a module reload waits (#600).
 		std::optional<std::string> load_in_progress() const;
 

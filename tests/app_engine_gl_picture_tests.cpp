@@ -586,7 +586,8 @@ BOOST_AUTO_TEST_CASE(ATransparentSurfaceByABrightLamp_KeepsTheColourOfItsLight, 
 	reg.emplace<scn::point_light>(lamp, scn::point_light{ .color = { 1.f, 0.f, 0.f, 1.f }, .intensity = 100.f });
 
 	draw();
-	check_point(glm::vec2{ k_bottom_left }, { 255, 0, 0 });
+	// The target holds no more than 1: a full red, half see-through.
+	check_point(glm::vec2{ k_bottom_left }, { 128, 0, 0 });
 }
 
 // #2038: a face the light grazes (N.L 0.15) has no stripes and a card above it still shades it, with the texels of a short and

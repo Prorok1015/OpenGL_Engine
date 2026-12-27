@@ -1,0 +1,36 @@
+#pragma once
+#include "../settings/edt_project_settings.h"
+#include "edt_schema_inspector.h"
+#include <snk/editor/edt_panel_base.h>
+
+#include <functional>
+#include <string>
+
+namespace edt
+{
+	namespace picker { class catalog; }
+
+	// "Project Settings" (View menu, closed by default, #2110): settings of the project's manifest; today only Lighting.
+	// Only draws `project_settings::model`, which does the checks and the writes.
+	class project_settings_panel : public panel_base
+	{
+	public:
+		using catalog_getter = std::function<const picker::catalog*()>;
+
+		project_settings_panel(project_settings::ports ports, catalog_getter catalog);
+
+	protected:
+		void on_render() override;
+
+	private:
+		void draw_lighting();
+		void draw_custom_pipeline();
+
+		project_settings::model m_model;
+		catalog_getter m_catalog;
+		schema_ui::map_edit_state m_picker;
+		std::string m_message;
+		double m_read_at = 0.0;
+		bool m_custom_wanted = false;
+	};
+}

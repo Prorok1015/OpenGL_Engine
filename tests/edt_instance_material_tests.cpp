@@ -127,6 +127,26 @@ BOOST_AUTO_TEST_CASE(AnInstanceWithoutARecord_OpensAValueOverThePrefabsMaterial)
 	BOOST_TEST(records() == 0u);
 }
 
+// #2021: the mesh is on the root of a model that stands inside the prefab, with and without a record of the level on it.
+BOOST_AUTO_TEST_CASE(TheMaterialOfTheRootOfANestedInstance_OpensWithAndWithoutARecord)
+{
+	put("part.prefab.desc", R"({ "__type": "prefab_desc", "__version": 5, "components": {
+		"mesh": { "__type": "mesh_node_desc", "vx_end": 3, "ind_end": 3, "material": "res://instance_material_tests/a.mat.desc" } } })");
+	put("holder.prefab.desc", R"({ "__type": "prefab_desc", "__version": 5, "children": [ { "__id": "00000000000000e1", "name": "part",
+		"components": { "inst": { "__type": "prefab_desc", "__parent": "memory://t/part.prefab.desc" } } } ] })");
+	instance().components["inst"].parent_desc = require_loaded<desc::desc_base>(tag_of("holder.prefab.desc"));
+
+	const edt::instance_material_value of_prefab = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE_MESSAGE(of_prefab.error.empty(), of_prefab.error);
+	BOOST_TEST(of_prefab.value.value.at("__parent").as_string() == BASE_MATERIAL);
+
+	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material", json::value(canonical("transparent")),
+		descs->current_version("mesh_node_desc"));
+	const edt::instance_material_value of_record = edt::instance_material_of(scene, services, site());
+	BOOST_REQUIRE_MESSAGE(of_record.error.empty(), of_record.error);
+	BOOST_TEST(of_record.value.value.at("queue").as_string() == "transparent");
+}
+
 BOOST_AUTO_TEST_CASE(ARecord_IsTheValueTheWindowOpens)
 {
 	edt::override_edit::set_whole_value(instance(), std::span<const std::uint64_t>(&MESH_ID, 1), "mesh", "/material", json::value(canonical("transparent")),
