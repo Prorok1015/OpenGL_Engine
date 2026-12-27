@@ -54,6 +54,7 @@
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_particles.h>
+#include <snk/scene/scn_particle_quads.h>
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/scn_text_key.h>
 #include <snk/scene/scn_time.h>
@@ -474,38 +475,39 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         }
     }
 
-    // Every emitter with live particles as one transparent draw of quads that face the camera, their places in the world.
-    // Before the packet's sort.
+    // The engine's materials of the particles: a round dot, or the emitter's texture.
+    struct particle_material_ids
+    {
+        rnd::material_instance_id dot;
+        rnd::material_instance_id textured;
+    };
+
+    // Every emitter with live particles that the camera sees as one draw of quads that face it. An additive one goes to the
+    // queue of its own, but for a view sorted by the hierarchy, which has one list. Before the packet's sort.
     void add_particles(const entt::registry& reg, rnd::render_packet_t& packet, rnd::frame_stream& stream,
-        rnd::material_instance_id material, const rnd::material_instance_cache& instances, const hierarchy_places* places)
+        const particle_material_ids& materials, const rnd::material_instance_cache& instances, rnd::texture_manager& textures,
+        const hierarchy_places* places)
     {
         const glm::mat4& view = packet.camera.view_matrix;
         // Unit vectors: a camera under a scaled node does not change how large a particle is.
         const glm::vec3 right = glm::normalize(glm::vec3{ view[0][0], view[1][0], view[2][0] });
         const glm::vec3 up = glm::normalize(glm::vec3{ view[0][1], view[1][1], view[2][1] });
+        const ds::frustum seen = ds::frustum_from(packet.camera.projection_matrix * view);
         std::pmr::vector<rnd::stream_quad> quads(ds::frame_allocator());
-        for (const auto [entity, emitter, runtime, node] :
-            reg.view<const scn::particle_emitter, const scn::particle_runtime, const scn::world_transform>(entt::exclude<scn::hidden_component>).each()) {
-            const auto living = runtime.emitter.living();
-            if (living.empty()) continue;
-            const auto* own_layers = reg.try_get<scn::spatial_layers>(entity);
-            const auto layers = rnd::visible_layers((own_layers ? *own_layers : scn::spatial_layers{}).mask.raw(), packet.camera.cull_mask);
-            if (!layers) continue;
+        const auto draw_one = [&](entt::entity entity, const scn::particle_emitter& emitter,
+            std::span<const scn::particles::particle> living, const glm::mat4& node, std::uint32_t mask) {
+            if (living.empty()) return;
+            const bool textured = emitter.texture.is_valid();
+            const rnd::material_instance_id material = textured ? materials.textured : materials.dot;
+            if (!material.is_valid()) return;
+            const auto layers = rnd::visible_layers(mask, packet.camera.cull_mask);
+            if (!layers) return;
 
             const scn::particles::emitter_params params = scn::params_of(emitter);
-            const glm::mat4 place = emitter.follow_node ? scn::particles::unscaled(node.world) : glm::mat4{ 1.f };
+            const glm::mat4 place = emitter.follow_node ? scn::particles::unscaled(node) : glm::mat4{ 1.f };
+            if (ds::test_frustum(seen, scn::particles::bounds_of(params, living, place)) == ds::frustum_test::outside) return;
             quads.clear();
-            quads.reserve(living.size());
-            for (const scn::particles::particle& each : living) {
-                const glm::vec3 centre{ place * glm::vec4{ each.position, 1.f } };
-                const float half = scn::particles::size_of(params, each) * 0.5f;
-                const glm::vec4 color = glm::clamp(scn::particles::color_of(params, each), 0.f, 1.f);
-                const std::uint32_t packed = glm::packUnorm4x8(glm::vec4{ glm::vec3{ color } * color.a, color.a });
-                const glm::vec3 x = right * half;
-                const glm::vec3 y = up * half;
-                quads.push_back({ rnd::stream_vertex{ centre - x - y, { 0.f, 0.f }, packed }, rnd::stream_vertex{ centre + x - y, { 1.f, 0.f }, packed },
-                    rnd::stream_vertex{ centre + x + y, { 1.f, 1.f }, packed }, rnd::stream_vertex{ centre - x + y, { 0.f, 1.f }, packed } });
-            }
+            scn::particles::build_quads(params, living, place, right, up, quads);
             const rnd::stream_range range = stream.append_quads(quads);
 
             rnd::draw_call_t draw;
@@ -514,11 +516,48 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
             draw.indices_count = range.indices_count;
             draw.material = material;
             draw.variant = instances.get(material).base;
-            const float view_depth = -(view * node.world[3]).z;
+            const float view_depth = -(view * node[3]).z;
             draw.sort_key = rnd::make_sort_key(rnd::draw_pass::transparent, draw.variant.value, draw.material.index, view_depth);
             if (places) draw.hierarchy_order = places->order(entity, rnd::hierarchy_place::image);
             draw.layers = *layers;
-            packet.transparent_draws.push_back(draw);
+            if (textured) {
+                rnd::per_draw_params own;
+                own.texture = textures.require(emitter.texture);
+                textures.use(own.texture);
+                draw.per_draw.index = static_cast<uint32_t>(packet.per_draw.size());
+                packet.per_draw.push_back(own);
+            }
+            const bool added = emitter.blend == scn::particles::blend_mode::additive && !places;
+            (added ? packet.additive_draws : packet.transparent_draws).push_back(draw);
+        };
+        for (const auto [entity, emitter, runtime, node] :
+            reg.view<const scn::particle_emitter, const scn::particle_runtime, const scn::world_transform>(entt::exclude<scn::hidden_component>).each()) {
+            const auto* own_layers = reg.try_get<scn::spatial_layers>(entity);
+            draw_one(entity, emitter, runtime.emitter.living(), node.world,
+                (own_layers ? *own_layers : scn::spatial_layers{}).mask.raw());
+        }
+        if (const auto* orphans = reg.ctx().find<scn::particle_orphans>()) {
+            for (const scn::particle_orphan& each : orphans->list) draw_one(entt::null, each.look, each.emitter.living(), each.node, each.layers);
+        }
+    }
+
+    // Whether the camera's pipeline has a pass of the queue additive; true while it is not built yet.
+    bool draws_additive(const rnd::frame_context& context, const res::tag& pipeline)
+    {
+        const rnd::compiled_pipeline* built = context.built_pipeline ? context.built_pipeline(pipeline) : nullptr;
+        return !built || std::ranges::any_of(built->passes, [](const rnd::compiled_pipeline_pass& each) {
+            return each.enabled && each.pass.filter && each.pass.filter->queue == rnd::pass_filter_queue::additive;
+        });
+    }
+
+    // One row a world, at the first emitter that a limit cut short.
+    void report_particle_limits(const entt::registry& reg, const scn::world_context& world, std::vector<scn::detail::view_row>& rows)
+    {
+        for (const auto [entity, runtime] : reg.view<const scn::particle_runtime>().each()) {
+            if (runtime.emitter.refused() == 0) continue;
+            rows.push_back({ &world, std::format("{}: max_particles or particles/max_alive keeps particles from being born",
+                scn::detail::node_path_text(reg, entity)) });
+            return;
         }
     }
 
@@ -742,12 +781,14 @@ struct scn::render_data_extractor::engine_files
         , straight(resources, resources.engine_file("materials/ui_image.material.desc"))
         , premultiplied(resources, resources.engine_file("materials/ui_image_premultiplied.material.desc"))
         , particle(resources, resources.engine_file("materials/particle.material.desc"))
+        , particle_textured(resources, resources.engine_file("materials/particle_textured.material.desc"))
     {}
 
     res::tag mesh;
     rnd::engine_material straight;
     rnd::engine_material premultiplied;
     rnd::engine_material particle;
+    rnd::engine_material particle_textured;
 };
 
 scn::render_data_extractor::render_data_extractor(context_manager& contexts, rnd::text_services* text, res::resource_system* resources, ds::task_system* tasks)
@@ -781,12 +822,13 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         if (const auto desc = m_engine_files->premultiplied.get()) ids[1] = context.materials->acquire(desc, false, false);
         return ids;
     };
-    const auto particle_material_of_frame = [&] {
-        rnd::material_instance_id id;
-        if (!m_resources || !context.textures) return id;
+    const auto particle_materials_of_frame = [&] {
+        particle_material_ids ids;
+        if (!m_resources || !context.textures) return ids;
         if (!m_engine_files) m_engine_files = std::make_unique<engine_files>(*m_resources);
-        if (const auto desc = m_engine_files->particle.get()) id = context.materials->acquire(desc, false, false);
-        return id;
+        if (const auto desc = m_engine_files->particle.get()) ids.dot = context.materials->acquire(desc, false, false);
+        if (const auto desc = m_engine_files->particle_textured.get()) ids.textured = context.materials->acquire(desc, false, false);
+        return ids;
     };
 
     std::pmr::vector<detail::texture_view> texture_views(ds::frame_allocator());
@@ -838,8 +880,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
         const std::size_t images = reg.view<scn::ui_image>().size();
         const ui_material_ids ui_materials = images != 0 ? ui_materials_of_frame() : ui_material_ids{};
-        const std::size_t emitters = reg.view<scn::particle_runtime>().size();
-        const rnd::material_instance_id particle_material = emitters != 0 ? particle_material_of_frame() : rnd::material_instance_id{};
+        const auto* orphans = reg.ctx().find<scn::particle_orphans>();
+        const std::size_t emitters = reg.view<scn::particle_runtime>().size() + (orphans ? orphans->list.size() : 0);
+        report_particle_limits(reg, w, view_rows);
+        const particle_material_ids particle_materials = emitters != 0 ? particle_materials_of_frame() : particle_material_ids{};
 
         // Collect per-world lights
         rnd::scene_lights_t world_lights;
@@ -928,7 +972,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             const std::size_t text_draws = texts ? texts->draws() : 0;
             packet.opaque_draws.reserve(mesh_count + text_draws);
             packet.transparent_draws.reserve(mesh_count + images + text_draws + emitters);
-            packet.per_draw.reserve(images + text_draws + shown_textures.size());
+            packet.additive_draws.reserve(emitters);
+            packet.per_draw.reserve(images + text_draws + shown_textures.size() + emitters);
             // Every skeleton is copied at most once per packet, so the palettes together bound the copy.
             std::size_t bone_estimate = 0;
             std::size_t skeleton_estimate = 0;
@@ -1158,13 +1203,20 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     *context.materials, *context.textures, places ? &*places : nullptr);
             }
 
-            if (particle_material.is_valid() && context.data.has_value<rnd::frame_stream>()) {
+            if (emitters != 0 && context.textures && context.data.has_value<rnd::frame_stream>()) {
                 PROFILE_SCOPE("Extract.Particles");
-                add_particles(reg, packet, context.data.require<rnd::frame_stream>(), particle_material, *context.materials,
-                    places ? &*places : nullptr);
+                add_particles(reg, packet, context.data.require<rnd::frame_stream>(), particle_materials, *context.materials,
+                    *context.textures, places ? &*places : nullptr);
+                if (!packet.additive_draws.empty() && !draws_additive(context, packet.camera.pipeline)) {
+                    std::string row = std::format("{} has no pass of the queue additive: additive particles are not drawn",
+                        packet.camera.pipeline.view().empty() ? std::string_view{ "the default pipeline" } : packet.camera.pipeline.view());
+                    if (std::ranges::none_of(view_rows, [&](const detail::view_row& each) { return each.world == &w && each.text == row; })) {
+                        view_rows.push_back({ &w, std::move(row) });
+                    }
+                }
             }
             // A view drawn on request keeps its picture: not one without the particles whose material is on its way.
-            if (emitters != 0 && m_engine_files) waits = waits || m_engine_files->particle.is_loading();
+            if (emitters != 0 && m_engine_files) waits = waits || m_engine_files->particle.is_loading() || m_engine_files->particle_textured.is_loading();
 
             if (texts) {
                 PROFILE_SCOPE("Extract.TextDraws");

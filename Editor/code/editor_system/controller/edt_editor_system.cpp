@@ -58,6 +58,7 @@
 #include "edt_console_panel.h"
 #include "edt_panels_component.h"
 #include "edt_shape_parameters_component.h"
+#include "edt_particle_preview_component.h"
 #include "edt_timeline_preview_component.h"
 #include "edt_problems_component.h"
 #include "edt_project_links.h"
@@ -692,6 +693,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		[this] { return m_prefab->shown_prefab(); } });
 	m_timeline_preview = std::make_unique<timeline_preview_component>(timeline_preview_component::ports{
 		*m_context, m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
+	m_particle_preview = std::make_unique<particle_preview_component>(particle_preview_component::ports{
+		m_context->selection(), m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
+	m_panels->hierarchy()->set_on_add_effect([this](const res::tag& tag) { m_asset_open->add_to_scene(tag); });
 
 	// The asset browser's "Import Image..." (#1193): the native file picker, then a window over the importer.
 	if (image_importer* images = m_import->image_import()) {
@@ -1527,6 +1531,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context) m_problems->follow_localization();
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
 		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
+		if (m_particle_preview) m_particle_preview->tick();
 		if (!m_context || !data.has_value<gs::input_actions>()) return;
 		const auto& actions = data.require<gs::input_actions>();
 		m_problems->follow_input_actions(actions);

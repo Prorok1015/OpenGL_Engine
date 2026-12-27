@@ -3,6 +3,7 @@
 #include <snk/editor/edt_panel_registry.h>
 #include <snk/editor/edt_panel_base.h>
 #include "edt_scene_hierarchy_panel.h"
+#include "edt_ui_probe.h"
 #include <snk/scene/level/scn_world_desc.h>
 #include "edt_editor_layer.h"
 #include "edt_ui_metrics.h"
@@ -12,6 +13,8 @@
 #include <snk/gui/gui_theme.h>
 #include <imgui.h>
 #include <cstdint>
+#include <map>
+#include <sstream>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -347,6 +350,60 @@ BOOST_AUTO_TEST_CASE(UiMetrics_EmIgnoresTheCurrentWindow_DpiPxTreatsAnUnsetScale
 	ImGui::End();
 	ImGui::EndFrame();
 	ImGui::DestroyContext(context);
+}
+
+// #2040: the items of "+ New Entity > Effects" hand the engine's prefab on by its own protocol.
+BOOST_AUTO_TEST_CASE(TheEffectsMenu_AddsTheEnginesPrefab_ClickedThrough)
+{
+	ImGuiContext* context = ImGui::CreateContext();
+	ImGuiIO& io = ImGui::GetIO();
+	io.IniFilename = nullptr;
+	io.DisplaySize = ImVec2(800.f, 600.f);
+	unsigned char* pixels = nullptr;
+	int width = 0, height = 0;
+	io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+
+	std::map<std::string, ImVec2> places;
+	std::vector<res::tag> added;
+	{
+		scn::world_desc desc;
+		edt::scene_hierarchy_panel panel;
+		panel.set_world_desc(&desc);
+		panel.set_on_add_effect([&added](const res::tag& tag) { added.push_back(tag); });
+		panel.set_ui_probe(std::make_shared<edt::ui_probe>([&places](const std::string& line) {
+			const std::size_t name = line.find('\''), end = line.rfind('\''), center = line.find(" center ");
+			if (center == std::string::npos) return;
+			ImVec2 at{};
+			std::istringstream(line.substr(center + 8)) >> at.x >> at.y;
+			places[line.substr(name + 1, end - name - 1)] = at;
+		}));
+		const auto frames = [&] {
+			for (int i = 0; i < 3; ++i) {
+				ImGui::NewFrame();
+				ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+				ImGui::SetNextWindowSize(ImVec2(300.f, 500.f));
+				panel.render();
+				ImGui::EndFrame();
+			}
+		};
+		const auto click = [&](const std::string& item) {
+			BOOST_REQUIRE_MESSAGE(places.contains(item), "no item " << item << " was drawn");
+			io.AddMousePosEvent(places[item].x, places[item].y);
+			frames();
+			io.AddMouseButtonEvent(0, true);
+			frames();
+			io.AddMouseButtonEvent(0, false);
+			frames();
+		};
+		frames();
+		click("+ New Entity");
+		click("Effects");
+		click("Sparks");
+	}
+	ImGui::DestroyContext(context);
+
+	BOOST_REQUIRE_EQUAL(added.size(), 1u);
+	BOOST_TEST(added.front().view() == "engine://particles/sparks.prefab.desc");
 }
 
 BOOST_AUTO_TEST_CASE(Rename_FollowsItsNodeAndEndsWhenTheNodeGoes)

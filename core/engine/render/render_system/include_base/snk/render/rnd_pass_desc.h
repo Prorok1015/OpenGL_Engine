@@ -37,8 +37,10 @@ namespace rnd
 		sky,
 		// The casters of the packet's shadow, drawn with the light's matrices; nothing while no light casts.
 		shadow,
+		// What adds its light to the picture (sparks): no order among themselves, after the transparent ones are composed.
+		additive,
 	};
-	BOOST_DESCRIBE_ENUM(pass_filter_queue, opaque, transparent, all, sky, shadow)
+	BOOST_DESCRIBE_ENUM(pass_filter_queue, opaque, transparent, all, sky, shadow, additive)
 
 	enum class pass_sort_mode : std::uint8_t
 	{
