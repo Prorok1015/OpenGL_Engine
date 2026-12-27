@@ -326,6 +326,7 @@ public:
 		checkpoint(m_options);
 
 		json::object prefab_root = build_node(m_scene->mRootNode, m_scene->mRootNode->mName.C_Str());
+		if (root_is_animated()) prefab_root = under_a_still_root(std::move(prefab_root));
 		checkpoint(m_options);
 
 		if (!clips.empty()) {
@@ -902,6 +903,7 @@ private:
 		// A channel names its node, the first of that name: the track's target from the model's root (its player) down.
 		std::vector<std::string> target = parent_target;
 		if (!node_key.empty()) target.push_back(node_id);
+		else if (root_is_animated()) target.push_back(animated_root_id());
 		m_node_targets.emplace(node_name, target);
 		// The root of the file has no name of its own; every other node is named by its (unique among siblings) key.
 		if (!node_key.empty())
@@ -988,6 +990,27 @@ private:
 		if (!children.empty())
 			jsnode["children"] = children;
 		return jsnode;
+	}
+
+	// A clip that animates the root of the file would move the node that places the model in a level (#2107), so what
+	// the file's root is becomes a node below the prefab's root. The ids of its descendants are still made of the same
+	// names, so a model imported again keeps them.
+	bool root_is_animated() const { return m_animated.contains(m_scene->mRootNode->mName.C_Str()); }
+
+	std::string animated_root_id() const
+	{
+		return desc::format_node_id(desc::derive_node_id(std::string(m_scene->mRootNode->mName.C_Str()) + "/#animated"));
+	}
+
+	json::object under_a_still_root(json::object animated) const
+	{
+		json::object root;
+		root["__id"] = animated.at("__id");
+		animated["__id"] = animated_root_id();
+		const std::string_view name = m_scene->mRootNode->mName.C_Str();
+		animated["name"] = name.empty() ? std::string_view{ "root" } : name;
+		root["children"] = json::array{ std::move(animated) };
+		return root;
 	}
 
 	// Triangles as the desc and its binary file (EPIC-79), the binary file first; lines, points and a model without

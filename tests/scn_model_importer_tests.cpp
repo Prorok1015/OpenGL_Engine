@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include <snk/desc/desc_node_id.h>
 #include <snk/model_import/mdl_import.h>
 #include <snk/model_import/mdl_model_adapter.h>
 #include <snk/model_codec/scn_glm_json_convert.h>
@@ -363,12 +364,15 @@ BOOST_AUTO_TEST_CASE(Gltf_NodeTransformsAndHierarchyAreImported)
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	BOOST_REQUIRE(prefab);
 	auto out = serialized(*prefab);
-	BOOST_TEST((json::value_to<glm::vec3>(out.at("transform").at("position")) == glm::vec3{ 1, 2, 3 }));
-	auto scale = json::value_to<glm::vec3>(out.at("transform").at("scale"));
+	// The animated root of the file is below the prefab's root, which stays still (#2107).
+	BOOST_TEST(!out.contains("transform"));
+	const json::object& animated = child_named(out, "Parent").as_object();
+	BOOST_TEST((json::value_to<glm::vec3>(animated.at("transform").at("position")) == glm::vec3{ 1, 2, 3 }));
+	auto scale = json::value_to<glm::vec3>(animated.at("transform").at("scale"));
 	BOOST_TEST(scale.y == 2.0f, boost::test_tools::tolerance(1e-4f));
-	BOOST_TEST(has_child(out, "Child"));
-	BOOST_TEST(has_child(out, "Tilted"));
-	const auto& child = child_named(out, "Child");
+	BOOST_TEST(has_child(animated, "Child"));
+	BOOST_TEST(has_child(animated, "Tilted"));
+	const auto& child = child_named(animated, "Child");
 	BOOST_TEST((json::value_to<glm::vec3>(child.at("transform").at("position")) == glm::vec3{ 0, 5, 0 }));
 	BOOST_TEST(child_named(child, "mesh_TriMesh").at("components").at("mesh_node_desc").at("material").at("name").as_string() == "Red");
 }
@@ -377,7 +381,7 @@ BOOST_AUTO_TEST_CASE(Gltf_MaterialColorBecomesAlbedoUniform)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	auto out = serialized(*prefab);
-	const auto& mat = child_named(child_named(out, "Child"), "mesh_TriMesh").at("components").at("mesh_node_desc").at("material");
+	const auto& mat = child_named(child_named(child_named(out, "Parent"), "Child"), "mesh_TriMesh").at("components").at("mesh_node_desc").at("material");
 	BOOST_TEST((json::value_to<glm::vec4>(mat.at("uniforms").at("albedo")) == glm::vec4{ 1, 0, 0, 1 }));
 }
 
@@ -385,12 +389,12 @@ BOOST_AUTO_TEST_CASE(Gltf_AnimationMarksAnimatedNodes)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	auto out = serialized(*prefab);
-	const auto& comps = out.at("components").as_object();
-	BOOST_TEST(comps.contains("animated_node_desc"));   // root "Parent" is the animated node
+	BOOST_TEST(!out.at("components").as_object().contains("animated_node_desc"));
+	BOOST_TEST(child_named(out, "Parent").at("components").as_object().contains("animated_node_desc"));
 }
 
 // EPIC-83 US-83-C (#1474): the clip is also a .anim.desc beside the prefab that loads without a problem, its track on the
-// animated node by node id (the root "Parent" here: the player's own node, an empty target), its time in seconds.
+// animated node by node id (the root "Parent" here, a node below the player's own), its time in seconds.
 BOOST_AUTO_TEST_CASE(Gltf_AnimationIsAlsoATimelineBesideThePrefab)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
@@ -412,9 +416,10 @@ BOOST_AUTO_TEST_CASE(Gltf_AnimationIsAlsoATimelineBesideThePrefab)
 		BOOST_REQUIRE(found != timeline->tracks.end());
 		return *found;
 	};
+	const std::uint64_t animated = prefab->get_root().children.front().node_id;
 	for (const scn::timeline_track& any : timeline->tracks) {
 		BOOST_TEST(any.component == "transform");
-		BOOST_TEST(any.target.empty());
+		BOOST_TEST((any.target == std::vector<std::string>{ desc::format_node_id(animated) }));
 	}
 	const scn::timeline_track& rotation = track_at("/rotation");
 	BOOST_REQUIRE_EQUAL(rotation.values.size(), 4u);
@@ -432,7 +437,7 @@ BOOST_AUTO_TEST_CASE(Gltf_CombinedRotationRoundTripsThroughPrefabTransform)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	const scn::prefab_desc::prefab_node* tilted = nullptr;
-	for (auto& c : prefab->get_root().children) if (c.name == "Tilted") tilted = &c;
+	for (auto& c : prefab->get_root().children.front().children) if (c.name == "Tilted") tilted = &c;
 	BOOST_REQUIRE(tilted);
 	glm::quat q(0.8923991f, 0.2391176f, 0.3696438f, -0.0990458f);
 	glm::mat3 expected = glm::mat3_cast(q);
@@ -446,7 +451,7 @@ BOOST_AUTO_TEST_CASE(Gltf_NinetyDegreeYawRoundTripsThroughPrefabTransform)
 {
 	auto prefab = import("tri.gltf", GLTF_TRIANGLE);
 	glm::mat3 expected = glm::mat3_cast(glm::quat(0.7071068f, 0.0f, 0.7071068f, 0.0f)); // w x y z
-	glm::mat3 m(prefab->get_root().get_local_transform());
+	glm::mat3 m(prefab->get_root().children.front().get_local_transform());
 	glm::mat3 rot(m[0] / 2.0f, m[1] / 2.0f, m[2] / 2.0f); // remove uniform scale 2
 	float diff = 0;
 	for (int c = 0; c < 3; ++c) diff += glm::length(rot[c] - expected[c]);
