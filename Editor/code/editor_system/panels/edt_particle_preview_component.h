@@ -1,6 +1,7 @@
 #pragma once
 #include <entt/fwd.hpp>
 #include <functional>
+#include <memory>
 
 namespace gui
 {
@@ -9,7 +10,8 @@ namespace gui
 
 namespace edt
 {
-	class editor_context;
+	class selection_service;
+	class ui_probe;
 	struct editor_services;
 	class inspector_panel;
 	class scene_document;
@@ -21,12 +23,14 @@ namespace edt
 	public:
 		struct ports
 		{
-			editor_context& context;
+			selection_service& selection;
 			editor_services& services;
 			scene_document& state;
 			inspector_panel& inspector;
 			// The Inspector shows a node of the prefab editor, not the level's selection.
 			std::function<bool()> inspector_on_prefab = {};
+			// Reports the buttons (headless tests and smoke); null: nothing.
+			std::shared_ptr<ui_probe> probe = {};
 		};
 
 		explicit particle_preview_component(ports from);

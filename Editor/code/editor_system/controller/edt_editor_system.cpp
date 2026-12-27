@@ -692,7 +692,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_timeline_preview = std::make_unique<timeline_preview_component>(timeline_preview_component::ports{
 		*m_context, m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
 	m_particle_preview = std::make_unique<particle_preview_component>(particle_preview_component::ports{
-		*m_context, m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
+		m_context->selection(), m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
 	m_panels->hierarchy()->set_on_add_effect([this](const res::tag& tag) { m_asset_open->add_to_scene(tag); });
 
 	// The asset browser's "Import Image..." (#1193): the native file picker, then a window over the importer.

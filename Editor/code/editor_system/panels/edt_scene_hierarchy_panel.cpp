@@ -597,6 +597,7 @@ namespace edt
 		ImGui::BeginDisabled(!m_world_desc || edits_locked);
 		if (ImGui::Button("+ New Entity"))
 			ImGui::OpenPopup("##new_entity_type");
+		probe_last_item(m_ui_probe.get(), "hierarchy_menu", "+ New Entity");
 		ImGui::EndDisabled();
 
 		if (ImGui::BeginPopup("##new_entity_type")) {
@@ -612,7 +613,10 @@ namespace edt
 					if (m_on_create_node) m_on_create_node(std::string(t.type));
 				}
 			}
-			if (ImGui::BeginMenu("Effects", static_cast<bool>(m_on_add_effect))) {
+			const bool effects_open = ImGui::BeginMenu("Effects", static_cast<bool>(m_on_add_effect));
+			// An open menu has drawn its own window by now: the last item is still the row.
+			if (!effects_open) probe_last_item(m_ui_probe.get(), "hierarchy_menu", "Effects");
+			if (effects_open) {
 				struct { const char* label; std::string_view file; } effects[] = {
 					{ "Sparks",   "engine://particles/sparks.prefab.desc"   },
 					{ "Smoke",    "engine://particles/smoke.prefab.desc"    },
@@ -620,6 +624,7 @@ namespace edt
 				};
 				for (const auto& effect : effects) {
 					if (ImGui::MenuItem(effect.label)) m_on_add_effect(res::tag{ effect.file });
+					probe_last_item(m_ui_probe.get(), "hierarchy_menu", effect.label);
 				}
 				ImGui::EndMenu();
 			}
