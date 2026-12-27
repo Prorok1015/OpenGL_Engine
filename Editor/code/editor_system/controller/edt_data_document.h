@@ -112,6 +112,9 @@ namespace edt
 		bool can_save() const override { return m_open && m_read_only.empty(); }
 		// Why nothing of the document can be changed or saved (an engine pipeline or pass, #1751); empty: it can.
 		const std::string& read_only_reason() const { return m_read_only; }
+		// The prefab whose import wrote this clip (#1995); invalid: the file is the person's own. Not a read-only reason:
+		// the data window and desc.write still write it, the timeline and its commands refuse.
+		const res::tag& imported_from() const { return m_imported_from; }
 		save_result save() override;
 		// What a save writes for `own` (#1186): checked (validate_desc_tree), stamped, with the references a file keeps, over a
 		// file that holds `on_disk` (empty: none). Nothing is written and the document does not change; `error` names the
@@ -292,6 +295,9 @@ namespace edt
 		void apply(const res::tag& file, loaded&& state);
 		void watch_files();
 		void sync_watches(const std::vector<res::tag>& wanted);
+		// Asks whose import wrote the file again; true: the answer changed.
+		bool refresh_import();
+		res::tag import_record() const;
 		void unwatch_files();
 		void on_changed(const res::tag& tag);
 		void announce() const;
@@ -337,6 +343,7 @@ namespace edt
 		const state_problems* m_rollback_problems = nullptr;
 		bool m_open = false;
 		std::string m_read_only;
+		res::tag m_imported_from;
 		disk_state m_disk{ disk_serial::per_version };
 		std::string m_chain_problem;
 		std::vector<res::tag> m_parents;

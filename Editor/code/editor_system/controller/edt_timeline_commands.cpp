@@ -1,4 +1,5 @@
 #include "edt_timeline_commands.h"
+#include "edt_imported_clip.h"
 #include "edt_data_document.h"
 #include "edt_timeline_edit.h"
 #include "core/edt_agent_job_result.h"
@@ -173,6 +174,7 @@ namespace
 
 			json::object out;
 			out["generation"] = generation_of(*document);
+			if (document->imported_from().is_valid()) out["imported_from"] = shown(call, std::string{ document->imported_from().view() });
 			out["duration"] = desc::float_json_number(clip.duration);
 			out["wrap"] = desc::enum_item_name(clip.wrap);
 			out["track_count"] = clip.tracks.size();
@@ -296,6 +298,9 @@ namespace
 				return refused(cmd::codes::busy, "a person is typing into an event of this clip: try again when they are done");
 			}
 			if (!document->read_only_reason().empty()) return refused(cmd::codes::failed, shown(call, document->read_only_reason()));
+			if (document->imported_from().is_valid()) {
+				return refused(cmd::codes::failed, shown(call, edt::imported_clip_reason(document->imported_from())));
+			}
 
 			te::result result{ "the clip cannot be edited", {} };
 			// What a person had pending stays a record of its own.
@@ -357,9 +362,7 @@ namespace
 				return fits ? std::string{} : "transform has /position and /scale (vec3) and /rotation (quat)";
 			}
 			if (address.component == scn::material_pseudo_component) {
-				const auto param = scn::material_param_of(address.path);
-				return param && param->type == type ? std::string{} : "material has /uniforms/albedo and /uniforms/emissive (color), "
-					"/uniforms/shininess and /uniforms/alpha_cutoff (float)";
+				return scn::material_track_problem(address.path, type);
 			}
 			const auto contexts = m_ports.services.ctx_manager.lock();
 			const scn::component_catalog* catalog = contexts && contexts->game_layer() ? &contexts->game_layer()->catalog() : nullptr;

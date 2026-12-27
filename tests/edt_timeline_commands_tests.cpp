@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "test_import_record.hpp"
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
@@ -214,6 +215,20 @@ BOOST_AUTO_TEST_CASE(AGesturePlayAParentOrAForeignSource_RefuseAndChangeNothing)
 	BOOST_TEST(run("timeline.event.set", other).code == cmd::codes::invalid_args);
 	BOOST_TEST(run("timeline.key.set", { { "track", 1e300 }, { "time", 0.5 }, { "value", json::array{ 1, 1, 1 } },
 		{ "generation", generation_of(run("timeline.read", {})) } }).code == cmd::codes::invalid_args);
+}
+
+BOOST_AUTO_TEST_CASE(AnImportedClip_IsReadAndSaysSo_AndRefusesAnEdit)
+{
+	test_util::write_import_record(res_root, "robot.prefab.desc", { { "clip.anim.desc", std::string(64, 'b') } });
+	const cmd::result read = run("timeline.read", {});
+	BOOST_REQUIRE_MESSAGE(read.ok, read.error);
+	BOOST_TEST(std::string(read.value.as_object().at("imported_from").as_string()) == "res://robot.prefab.desc");
+
+	const std::string before = text();
+	const cmd::result refused = run("timeline.clip.set", { { "duration", 2.0 } });
+	BOOST_TEST(!refused.ok);
+	BOOST_TEST(refused.error.find("Make your own copy") != std::string::npos, refused.error);
+	BOOST_TEST(text() == before);
 }
 
 BOOST_AUTO_TEST_CASE(Read_GivesKeysOnlyForTheTracksNamed)
