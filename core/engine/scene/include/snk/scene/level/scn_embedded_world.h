@@ -1,4 +1,5 @@
 #pragma once
+#include <snk/desc/desc_describe.h>
 #include <snk/desc/desc_hints.hpp>
 #include <snk/desc/desc_schema_desc.h>
 #include <snk/scene/level/scn_world_time_scale.h>
@@ -18,6 +19,13 @@ namespace scn
 
 namespace desc
 {
+	// Without a name the editor and the schema of the agents do not know the values.
+	template<>
+	struct enum_names<scn::world_time_scale>
+	{
+		static constexpr std::string_view name = "world_time_scale";
+	};
+
 	template<>
 	inline constexpr auto field_attrs<scn::embedded_world_desc> = attrs(
 		f("content").filter("desc").write_if_valid().tooltip("The world_desc or prefab the embedded world is built from"),

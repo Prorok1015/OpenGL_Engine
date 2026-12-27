@@ -79,6 +79,8 @@ namespace edt
 			std::function<std::optional<std::size_t>(const res::tag&)> asset_users{};
 			// The window of a .wav or .ogg (#1976). Unset: a double click on one does nothing.
 			std::function<void(const res::tag&)> open_sound_file{};
+			// A level: it replaces the open one, with the question about unsaved changes. Unset: a double click on one shows a message.
+			std::function<void(const res::tag&)> open_level{};
 		};
 
 		explicit asset_open_component(ports from);
@@ -95,6 +97,8 @@ namespace edt
 		// The kinds of the asset registry first, then any `.desc` as a data document. `quiet`: a problem or a link, not a double
 		// click: a file that is no data document is a log line, no window. False when nothing opens the file.
 		bool open(const res::tag& tag, bool quiet);
+		// A double click in the asset browser: open(), and a level takes the place of the open one.
+		void open_from_browser(const res::tag& tag);
 		// `editor.open` of an agent: a document that does not become the active one, with no window of the person's
 		// coming to the front (decide_agent_open).
 		open_outcome open_for_agent(const res::tag& tag);
