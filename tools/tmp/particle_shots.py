@@ -43,75 +43,105 @@ def read(path):
         return handle.read()
 
 
-def shoot(editor, effect, light, out):
+def prepare(effect, light, out):
     name = f"{effect}_{'light' if light else 'dark'}"
     project = os.path.join(out, "projects", name)
     shutil.copytree(os.path.join(ROOT, "Editor", "data", "templates", "projects", "empty"), project,
-                    ignore=shutil.ignore_patterns("code"))
+                    ignore=shutil.ignore_patterns("code"), dirs_exist_ok=True)
     with open(os.path.join(project, "res", "levels", "main.desc"), "w", encoding="utf-8") as handle:
         json.dump(level(effect, light), handle, indent=4)
-    log = os.path.join(out, name + ".log")
-    command = [editor, "--mcp-stdio", "--non-interactive", "--config", os.path.join(ROOT, "Editor", "config", "editor.cfg"),
-               "--project", project, "--allow-engine-version-mismatch", "--trust-project",
-               "--set", "app/fixed_frame_dt", f"{FRAME_DT:.7f}", "app/freeze_after_frames", "1", "editor/show_game_view", "true",
-               "editor/ui_probe", "true", "editor/user_data_path", os.path.join(out, "user", name)]
-    session = EditorSession(command, log, request_timeout=120, overall_timeout=900)
-    ids = iter(range(1, 100000))
+    return name, project
 
-    def tool(tool_name, args=None):
-        is_error, structured, text = call_tool(session, next(ids), tool_name, args)
+
+class editor_run:
+    def __init__(self, editor, config, project, out, name, extra):
+        self.log = os.path.join(out, name + ".log")
+        command = [editor, "--mcp-stdio", "--non-interactive", "--config", config, "--project", project,
+                   "--allow-engine-version-mismatch", "--trust-project", "--set", "editor/show_game_view", "true",
+                   "editor/ui_probe", "true", "editor/user_data_path", os.path.join(out, "user", name), *extra]
+        self.session = EditorSession(command, self.log, request_timeout=180, overall_timeout=900)
+        self.ids = iter(range(1, 100000))
+        self.session.request(next(self.ids), "initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
+                                                            "clientInfo": {"name": "particle_shots", "version": "1"}})
+        self.session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+
+    def wait_log(self, pattern, seconds=300):
+        deadline = time.monotonic() + seconds
+        while True:
+            found = re.findall(pattern, read(self.log))
+            if found:
+                return found[-1]
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"no line matching {pattern} in {self.log}")
+            time.sleep(0.5)
+
+    def tool(self, tool_name, args=None):
+        is_error, structured, text = call_tool(self.session, next(self.ids), tool_name, args)
         if is_error:
             raise RuntimeError(f"{tool_name}: {text}")
         return structured
 
-    def window(path):
-        time.sleep(3.0)
-        subprocess.run(["import", "-window", "root", path], check=True, timeout=60)
-
-    try:
-        session.request(next(ids), "initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
-                                                  "clientInfo": {"name": "particle_shots", "version": "1"}})
-        session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        deadline = time.monotonic() + 300
-        while "deterministic scene settled" not in read(log):
-            if time.monotonic() > deadline:
-                raise RuntimeError("the level did not settle")
-            time.sleep(0.5)
-        time.sleep(5.0)
-        found = re.findall(r"item hierarchy 'fx' center (\d+) (\d+)", read(log))
-        if not found:
-            raise RuntimeError("no hierarchy item 'fx' in the log")
-        x, y = found[-1]
-        subprocess.run(["xdotool", "mousemove", x, y, "click", "1"], check=True, timeout=30)
-        time.sleep(2.0)
-        shown = 0
-        for index, frames in enumerate(MOMENTS[effect]):
-            tool("app_advance", {"frames": frames - shown})
-            shown = frames
-            window(os.path.join(out, f"{name}_edit{index + 1}_frame{frames}.png"))
-        tool("play_start")
-        tool("app_advance", {"frames": MOMENTS[effect][1]})
-        time.sleep(3.0)
-        result = session.request(next(ids), "tools/call", {"name": "viewport_capture", "arguments": {"viewport": "game"}})
+    def game(self, path):
+        result = self.session.request(next(self.ids), "tools/call",
+                                      {"name": "viewport_capture", "arguments": {"viewport": "game"}})
         for block in result.get("content") or []:
             if block.get("type") == "image":
-                with open(os.path.join(out, f"{name}_game.png"), "wb") as picture:
+                with open(path, "wb") as picture:
                     picture.write(base64.b64decode(block["data"]))
-        tool("play_stop")
+
+    def close(self):
+        self.session.kill()
+        self.session.close_files()
+
+
+def window(path):
+    time.sleep(3.0)
+    subprocess.run(["import", "-window", "root", path], check=True, timeout=60)
+
+
+def shoot_play(editor, config, effect, light, out):
+    name, project = prepare(effect, light, out)
+    run = editor_run(editor, config, project, out, name + "_play",
+                     ["app/fixed_frame_dt", f"{FRAME_DT:.7f}", "app/freeze_after_frames", "1"])
+    try:
+        run.wait_log("deterministic scene settled")
+        run.tool("play_start")
+        shown = 0
+        for index, frames in enumerate(MOMENTS[effect]):
+            run.tool("app_advance", {"frames": frames - shown})
+            shown = frames
+            time.sleep(3.0)
+            run.game(os.path.join(out, f"{name}_game{index + 1}_frame{frames}.png"))
+        window(os.path.join(out, f"{name}_play_window.png"))
+        run.tool("play_stop")
     finally:
-        session.kill()
-        session.close_files()
+        run.close()
+
+
+def shoot_edit(editor, config, effect, light, out):
+    name, project = prepare(effect, light, out)
+    run = editor_run(editor, config, project, out, name + "_edit", [])
+    try:
+        x, y = run.wait_log(r"item hierarchy 'fx' center (\d+) (\d+)")
+        time.sleep(5.0)
+        subprocess.run(["xdotool", "mousemove", x, y, "click", "1"], check=True, timeout=30)
+        window(os.path.join(out, f"{name}_edit_window.png"))
+    finally:
+        run.close()
 
 
 def main():
     editor, out = sys.argv[1], os.path.abspath(sys.argv[2])
+    config = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else os.path.join(ROOT, "Editor", "config", "editor.cfg")
+    os.makedirs(out, exist_ok=True)
     failed = []
     for effect in MOMENTS:
         for light in (False, True):
-            try:
-                shoot(editor, effect, light, out)
-            except Exception as error:  # every other picture is still wanted
-                failed.append(f"{effect} {'light' if light else 'dark'}: {error}")
+            for shoot in (shoot_play, shoot_edit):
+                try:
+                    shoot(editor, config, effect, light, out)
+                except Exception as error:  # every other picture is still wanted
+                    failed.append(f"{effect} {'light' if light else 'dark'} {shoot.__name__}: {error}")
     shutil.rmtree(os.path.join(out, "projects"), ignore_errors=True)
     shutil.rmtree(os.path.join(out, "user"), ignore_errors=True)
     print("\n".join(failed))
