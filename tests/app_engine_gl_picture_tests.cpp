@@ -562,6 +562,10 @@ BOOST_AUTO_TEST_CASE(TheTransparentMaterial_FacingTheLight_IsDrawnHalfOverWhatIs
 {
 	add_quad({ -0.5f, -0.5f, -2.5f }, res::tag::make("materials/unlit.mat.desc"));
 	face_the_camera(add_quad(k_bottom_left, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
+	// Only the transparent path reads the material's alpha so: a lit opaque material a little under 1 stays drawn.
+	scn::material_desc solid = material({ "LIGHTS_ENABLED" });
+	solid.set_uniform("albedo", boost::json::array{ 0.75f, 0.75f, 0.75f, 0.9f });
+	face_the_camera(add_quad(k_bottom_right, std::move(solid)), 1.f, 1.f);
 	auto& reg = world->state();
 
 	draw();
@@ -573,6 +577,7 @@ BOOST_AUTO_TEST_CASE(TheTransparentMaterial_FacingTheLight_IsDrawnHalfOverWhatIs
 	draw();
 	// Half of 0.75 * 0.75 over half of 0.75.
 	BOOST_TEST_CONTEXT("facing the light") { check_point(glm::vec2{ k_bottom_left }, { 167, 167, 167 }); }
+	BOOST_TEST_CONTEXT("opaque of alpha 0.9") { check_point(glm::vec2{ k_bottom_right }, { 143, 143, 143 }); }
 }
 
 // #2039: the engine's unlit material keeps its colour under a light that leaves the lit one the ambient part alone.
