@@ -581,7 +581,11 @@ platform::process_result platform::run_process(const fs::path& program, const st
 			options.working_dir.empty() ? nullptr : options.working_dir.c_str(), &startup.StartupInfo, &process);
 	};
 	if (start() == FALSE) {
-		process_result failed = system_failure(confinement != nullptr ? app_container_setup::start_refused : "cannot start", program);
+		const DWORD code = GetLastError();
+		const bool short_of_resources = code == ERROR_NOT_ENOUGH_MEMORY || code == ERROR_OUTOFMEMORY || code == ERROR_NO_SYSTEM_RESOURCES
+			|| code == ERROR_COMMITMENT_LIMIT;
+		process_result failed = system_failure(confinement == nullptr ? "cannot start"
+			: short_of_resources ? app_container_setup::start_short_of_resources : app_container_setup::start_refused, program);
 		failed.confinement_failed = confinement != nullptr;
 		return failed;
 	}

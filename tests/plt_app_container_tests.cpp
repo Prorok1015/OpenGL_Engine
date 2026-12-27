@@ -123,13 +123,14 @@ BOOST_AUTO_TEST_CASE(AProfileAnotherHolderIsMaking_IsBusy_AndIsThereOnceItLetsGo
 	BOOST_TEST(!refused->ok());
 	BOOST_TEST(refused->sid() == nullptr);
 	BOOST_TEST(platform::app_container_setup::busy(*refused));
+	BOOST_CHECK(platform::app_container_setup::turn(*refused) == platform::lock_outcome::held);
 	BOOST_TEST(refused->error().find("another process") != std::string::npos, refused->error());
 
 	other.reset();
 	const auto made = platform::app_container_setup::ensure(profile.name, std::chrono::milliseconds(50));
 	BOOST_REQUIRE_MESSAGE(made->ok(), made->error());
 	BOOST_TEST(!platform::app_container_setup::busy(*made));
-	BOOST_TEST(platform::app_container_setup::guarded(*made));
+	BOOST_CHECK(platform::app_container_setup::turn(*made) == platform::lock_outcome::acquired);
 }
 
 BOOST_AUTO_TEST_CASE(ALockFileThatCannotBeOpened_KeepsNobodyFromTheProfile_ButIsSaid)
@@ -141,7 +142,7 @@ BOOST_AUTO_TEST_CASE(ALockFileThatCannotBeOpened_KeepsNobodyFromTheProfile_ButIs
 	const auto found = platform::app_container_setup::ensure(profile.name, std::chrono::milliseconds(50));
 	CloseHandle(unshared);
 	BOOST_REQUIRE_MESSAGE(found->ok(), found->error());
-	BOOST_TEST(!platform::app_container_setup::guarded(*found));
+	BOOST_CHECK(platform::app_container_setup::turn(*found) == platform::lock_outcome::failed);
 	BOOST_TEST(folder_of(found->sid()).has_value());
 }
 

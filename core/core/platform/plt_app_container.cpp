@@ -34,9 +34,9 @@ bool platform::app_container_setup::busy(const app_container& container)
 	return container.m_state->busy;
 }
 
-bool platform::app_container_setup::guarded(const app_container& container)
+platform::lock_outcome platform::app_container_setup::turn(const app_container& container)
 {
-	return container.m_state->guarded;
+	return container.m_state->turn;
 }
 
 #ifdef _WIN32
@@ -134,17 +134,17 @@ std::shared_ptr<const platform::app_container> platform::app_container_setup::en
 		return done();
 	}
 	const lock_attempt turn = wait_for_lock(held->name, wait, stop);
+	held->turn = turn.outcome;
 	if (turn.outcome == lock_outcome::held) {
 		held->busy = true;
 		held->error = std::format("cannot use the AppContainer profile '{}': {}, try again", name_text(held->name), why_no_lock(turn, wait));
 		return done();
 	}
-	held->guarded = turn.lock.has_value();
 	if (!turn.lock) egLOG_WARN("platform", "the AppContainer profile '{}': {}", name_text(held->name), why_no_lock(turn, wait));
 	const HRESULT made = make_with_retries(held->name, held->sid, stop);
 	if (SUCCEEDED(made)) return done();
 	// Without the lock another process may still be the reason.
-	held->busy = !turn.lock;
+	held->busy = !turn.lock || stop.stop_requested();
 	held->error = std::format("cannot make the AppContainer profile '{}': {}{}", name_text(held->name), hresult_text(made),
 		turn.lock ? std::string{} : "; " + why_no_lock(turn, wait));
 	return done();

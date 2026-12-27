@@ -940,7 +940,7 @@ edt::decode_outcome edt::process_decoder::run(const decode_request& request, con
 	if (outcome.sandbox_refused) {
 		// Outside `required` the child refuses only when a sandbox the system has failed to set up: a defect, so the person
 		// is told how to go on without it.
-		if (mode != sandbox_mode::required) outcome.error += "; the sandbox can be turned off in the setting import/decoder_sandbox";
+		if (mode != sandbox_mode::required && !outcome.try_again) outcome.error += "; the sandbox can be turned off in the setting import/decoder_sandbox";
 		egLOG_WARN("edt/decoder", "{}", outcome.error);
 		throw std::runtime_error(outcome.error);
 	}
@@ -1045,16 +1045,19 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 		return std::nullopt;
 	};
 	// This system can have the container, another process stands in the way: never without it then, whatever the mode.
-	const auto refused_now = [](const std::string& reason) {
+	const auto refused_now = [](const std::string& reason, bool try_again) {
 		decode_outcome refused;
 		refused.sandbox_refused = true;
+		refused.try_again = try_again;
 		refused.error = "the model decoder cannot run in its sandbox now: " + reason;
 		return refused;
 	};
 	// Takes the container for the next start; the outcome is set when there is to be none.
 	const auto take_container = [&](std::shared_ptr<const platform::app_container> container) -> std::optional<decode_outcome> {
 		if (!container) return stopped_short();
-		if (platform::app_container_setup::busy(*container)) return refused_now(container->error());
+		if (platform::app_container_setup::busy(*container)) {
+			return refused_now(container->error(), platform::app_container_setup::turn(*container) == platform::lock_outcome::held);
+		}
 		config.container = std::move(container);
 		if (!config.container->ok()) why = config.container->error();
 		return std::nullopt;
@@ -1081,8 +1084,12 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 		const std::lock_guard lock(m_container_mutex);
 		m_repaired_in_vain = clock::now();
 	}
-	if (config.container->ok() && suspect_profile && !platform::app_container_setup::guarded(*config.container)) {
-		return refused_now(why + "; the lock that keeps other processes from its AppContainer could not be taken");
+	if (config.container->ok() && suspect_profile
+		&& platform::app_container_setup::turn(*config.container) != platform::lock_outcome::acquired) {
+		return refused_now(why + "; the lock that keeps other processes from its AppContainer could not be taken", false);
+	}
+	if (why.starts_with(std::string(decode_could_not_run) + std::string(platform::app_container_setup::start_short_of_resources))) {
+		return refused_now(why, true);
 	}
 
 	if (config.sandbox == sandbox_mode::required) {
@@ -1107,9 +1114,11 @@ std::shared_ptr<const platform::app_container> edt::process_decoder::container(c
 {
 	const auto is_asked_for = [&] { return m_container && m_container->name() == config.container_name; };
 	std::unique_lock lock(m_container_mutex);
-	if (m_container_making) {
+	while (m_container_making) {
+		const std::uint64_t answers = m_container_answers;
 		if (!m_container_made.wait_until(lock, stop, deadline, [this] { return !m_container_making; })) return nullptr;
-		if (is_asked_for()) return m_container;
+		// A maker that was stopped leaves no answer: the next one that waits makes it.
+		if (m_container_answers != answers && is_asked_for()) return m_container;
 	}
 	if (!again && is_asked_for()) {
 		const bool refused_lately = !platform::app_container_setup::busy(*m_container)
@@ -1122,7 +1131,10 @@ std::shared_ptr<const platform::app_container> edt::process_decoder::container(c
 	const auto finish = [&] {
 		lock.lock();
 		m_container_making = false;
-		if (made) {
+		// The failure of one that was stopped or out of time says nothing to an import that has the time.
+		const bool cut_short = stop.stop_requested() || std::chrono::steady_clock::now() >= deadline;
+		if (made && (made->ok() || !cut_short)) {
+			++m_container_answers;
 			m_container = made;
 			m_container_since = std::chrono::steady_clock::now();
 		}
