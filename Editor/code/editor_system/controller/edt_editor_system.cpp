@@ -1,4 +1,5 @@
 #include "edt_editor_system.h"
+#include "../settings/edt_project_settings_commands.h"
 #include "edt_timeline_commands.h"
 #include "edt_timeline_edit.h"
 #include "edt_instance_material.h"
@@ -547,6 +548,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.default_configuration = *cfg_build_configuration,
 		.manual_build_running = [this] { return m_build && m_build->builder().is_manual_build_running(); },
 		.stop_live_build = [this] { stop_live_build(); },
+		.project_settings = project_settings_ports(data),
 		.play_active = [this] { return m_play && m_play->active(); },
 		.agent = &m_agent_camera,
 		.memory = data.has_value<ds::frame_metrics>() ? &data.require<ds::frame_metrics>().memory() : nullptr });
@@ -852,6 +854,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 				m_context->documents().for_each([&](document& open) { unsaved = unsaved || (open.is_dirty() && open.source() == file); });
 				return unsaved;
 			} })) {
+		m_registrations.push_back(std::move(item));
+	}
+	for (auto& item : register_project_settings_commands(m_context->actions(), project_settings_ports(data))) {
 		m_registrations.push_back(std::move(item));
 	}
 	// #1993: timeline.* over the open .anim.desc documents.
@@ -1774,6 +1779,29 @@ std::vector<std::string> edt::editor_system::unloaded_runtime_modules(ds::app_da
 		out.push_back(ref.name);
 	}
 	return out;
+}
+
+edt::project_settings::ports edt::editor_system::project_settings_ports(ds::app_data_storage& data)
+{
+	return {
+		.project_root = [&data]() -> std::optional<std::filesystem::path> {
+			if (!data.has_value<prj::project_context>()) return std::nullopt;
+			return data.require<prj::project_context>().root;
+		},
+		.exists = [this](const std::string& tag) { return m_res.exists(res::tag{ tag }); },
+		.apply = [this, &data](const std::string& tag) {
+			if (data.has_value<prj::project_context>()) data.require<prj::project_context>().default_pipeline = tag;
+			m_rnd.set_default_pipeline(tag.empty() ? res::tag{} : res::tag{ tag });
+		},
+		.drawn = [&data] {
+			return data.has_value<prj::project_context>() ? data.require<prj::project_context>().default_pipeline : std::string{};
+		},
+		.forced = [] {
+			const cfg::variable_base* launch = cfg::find_variable("render/default_pipeline");
+			return launch && !launch->text().empty();
+		},
+		.write_blocker = [this] { return project_write_blocker(); },
+	};
 }
 
 std::optional<std::string> edt::editor_system::project_write_blocker()

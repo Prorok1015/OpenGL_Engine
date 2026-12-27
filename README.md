@@ -422,7 +422,8 @@ The main branch is `main`; pull requests target `main`.
 
 CI (`.github/workflows/build.yml`) runs 6 fast jobs on every PR: Coverage (Linux GCC Debug), Linux Clang Debug,
 Windows MSVC Debug, Linux ASan+UBSan, Linux GCC no Assimp, Editor visual smoke (Linux). A non-draft PR that touches
-headers, CMake files or workflows also runs Windows MSVC Shared+PCH and Linux GCC Shared.
+headers, CMake files or workflows also runs Linux GCC Shared; one that touches CMake files or workflows, and every push
+to main, Windows MSVC Shared+PCH.
 `.github/workflows/nightly.yml` runs on a schedule (23:37 UTC).
 
 - Agent documentation index: [docs/agent/README.toon](docs/agent/README.toon)

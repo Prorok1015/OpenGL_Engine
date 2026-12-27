@@ -98,11 +98,14 @@ std::string animation(std::string_view name, int node = 0, int times = k_two_sec
 		name, times, node);
 }
 
-std::string node_id_of(const json::object& prefab, std::string_view name)
+std::string node_id_of(const json::object& node, std::string_view name)
 {
-	for (const json::value& child : prefab.at("children").as_array()) {
-		const json::object& node = child.as_object();
-		if (const json::value* own = node.if_contains("name"); own && own->as_string() == name) return std::string(node.at("__id").as_string());
+	const json::value* children = node.if_contains("children");
+	if (!children) return {};
+	for (const json::value& child : children->as_array()) {
+		const json::object& below = child.as_object();
+		if (const json::value* own = below.if_contains("name"); own && own->as_string() == name) return std::string(below.at("__id").as_string());
+		if (std::string found = node_id_of(below, name); !found.empty()) return found;
 	}
 	return {};
 }
@@ -127,8 +130,13 @@ BOOST_AUTO_TEST_CASE(EveryImportWritesTheTimeline_OnTheNodesOfThePrefab)
 	const std::string tag = timelines(sink)[0];
 	BOOST_TEST(tag == "memory://clips/m.Move.anim.desc");
 	BOOST_TEST((std::find(first.tags.begin(), first.tags.end(), res::tag{ tag }) != first.tags.end()));
+	// The animated root of the file is below the prefab's root, the player's node (#2107).
+	const std::string animated_root = node_id_of(first.prefab, "Parent");
+	BOOST_REQUIRE(!animated_root.empty());
 	const json::value before = json::parse(sink.files.at(tag));
-	BOOST_TEST(before.as_object().at("tracks").as_array().at(0).as_object().at("target").as_array().empty());
+	const json::array& root_target = before.as_object().at("tracks").as_array().at(0).as_object().at("target").as_array();
+	BOOST_REQUIRE_EQUAL(root_target.size(), 1u);
+	BOOST_TEST(root_target[0].as_string() == animated_root);
 
 	const mdl::import_result second = import(with_animations(animation("Move", 2)), sink);
 	BOOST_REQUIRE_MESSAGE(second.error.empty(), second.error);
@@ -206,8 +214,9 @@ BOOST_AUTO_TEST_CASE(ClipsOfOneName_AreClipsOfTheirOwn_EachWithItsTracksAndItsLe
 			BOOST_TEST((track.at("target").as_array() == target), json::serialize(track));
 		}
 	};
-	check("memory://clips/m.Move.anim.desc", 2.0, json::array{});
-	check("memory://clips/m.Move_2.anim.desc", 1.0, json::array{ json::string(tilted) });
+	const std::string animated_root = node_id_of(out.prefab, "Parent");
+	check("memory://clips/m.Move.anim.desc", 2.0, json::array{ json::string(animated_root) });
+	check("memory://clips/m.Move_2.anim.desc", 1.0, json::array{ json::string(animated_root), json::string(tilted) });
 	BOOST_REQUIRE_EQUAL(out.renamed_clips.size(), 1u);
 	BOOST_TEST(out.renamed_clips[0].from == "Move");
 	BOOST_TEST(out.renamed_clips[0].to == "Move_2");

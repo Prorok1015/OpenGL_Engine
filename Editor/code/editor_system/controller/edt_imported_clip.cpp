@@ -1,4 +1,7 @@
 #include "edt_imported_clip.h"
+#include <snk/command/cmd_registry.h>
+#include <snk/desc/desc_node_id.h>
+#include <boost/json/array.hpp>
 #include "../import/edt_model_import_meta.h"
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/fs_paths.h>
@@ -45,6 +48,21 @@ res::tag edt::imported_with(const fs::path& top, const res::tag& clip)
 std::string edt::imported_clip_reason(const res::tag& prefab)
 {
 	return std::format("This clip was imported with {}: a re-import overwrites it. Make your own copy to edit it.", prefab.view());
+}
+
+edt::clip_copy edt::make_own_clip(res::resource_system& resources, const desc::desc_system& descs, const desc_file_layout& files,
+	cmd::command_registry& commands, const res::tag& clip, boost::json::object content,
+	const std::optional<timeline_node_preview::target>& player)
+{
+	clip_copy out = copy_imported_clip(resources, descs, files, clip, std::move(content));
+	if (!out.error.empty() || !player) return out;
+	boost::json::array path;
+	for (const std::uint64_t node : player->path) path.emplace_back(desc::format_node_id(node));
+	const cmd::result switched = commands.invoke("timeline.player.set_clip",
+		boost::json::object{ { "ref", boost::json::object{ { "context", player->world }, { "path", std::move(path) } } },
+			{ "clip", out.file.view() } }, cmd::origin::ui());
+	if (!switched.ok) out.switch_error = switched.error;
+	return out;
 }
 
 edt::clip_copy edt::copy_imported_clip(res::resource_system& resources, const desc::desc_system& descs,

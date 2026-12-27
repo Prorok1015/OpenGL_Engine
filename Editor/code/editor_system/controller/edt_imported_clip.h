@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_desc_file_commands.h"
+#include "edt_timeline_node_preview.h"
 #include <boost/json/object.hpp>
 #include <string>
 #include <string_view>
@@ -7,6 +8,10 @@
 namespace res
 {
 	class resource_system;
+}
+namespace cmd
+{
+	class command_registry;
 }
 namespace desc
 {
@@ -29,10 +34,17 @@ namespace edt
 		res::tag file{};
 		// Why there is no copy; empty when there is one.
 		std::string error{};
+		// make_own_clip only: the copy is there, the player still plays the original.
+		std::string switch_error{};
 	};
 
 	// Writes `content` without its "__guid" as `<name>~copy.anim.desc` (`~copy_2`, ...) beside `clip`, in the project's
 	// top layer: the first name no layer has. Never over a file.
 	clip_copy copy_imported_clip(res::resource_system& resources, const desc::desc_system& descs,
 		const desc_file_layout& files, const res::tag& clip, boost::json::object content);
+
+	// copy_imported_clip, then `player` switched to the copy: the switch is one step of the level's undo.
+	clip_copy make_own_clip(res::resource_system& resources, const desc::desc_system& descs, const desc_file_layout& files,
+		cmd::command_registry& commands, const res::tag& clip, boost::json::object content,
+		const std::optional<timeline_node_preview::target>& player);
 }

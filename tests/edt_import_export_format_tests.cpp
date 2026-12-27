@@ -7,6 +7,12 @@
 #include "edt_async_import_task.h"
 #include "edt_model_import_meta.h"
 #include "edt_model_importer.h"
+#include <snk/scene/scn_transform_system.h>
+#include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_component_catalog.h>
+#include <snk/scene/level/scn_prefab_spawn.h>
+#include <snk/scene/level/scn_context_set.h>
+#include <snk/ecs/ecs_system.h>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_job_service.h>
@@ -442,6 +448,103 @@ BOOST_AUTO_TEST_CASE(AReimport_LeavesTheCopyOfAnImportedClipAsItIs)
 	import_and_export(written, source_sha256);
 	BOOST_TEST(std::filesystem::exists(folder_on_disk() / "walker.Move_copy.anim.desc"));
 	untouched();
+	engine::render::unregister_render_descs(*descs);
+}
+
+// #2107: the clip of a model whose root node is animated moves the model inside its instance, never the instance.
+BOOST_AUTO_TEST_CASE(AnInstanceOfAModelWithAnAnimatedRoot_KeepsItsPlacementWhileItPlays)
+{
+	engine::render::register_render_descs(*descs);
+	model = dir / "walker.gltf";
+	std::ofstream(model, std::ios::binary) << k_animated_triangle;
+	std::vector<res::tag> written;
+	import_and_export(written);
+	const res::tag prefab{ "res://" + folder + "/walker.prefab.desc" };
+	BOOST_REQUIRE(std::filesystem::exists(folder_on_disk() / "walker.prefab.desc"));
+
+	scn::component_catalog catalog;
+	scn::register_engine_components(catalog);
+	ecs::system_factory sf;
+	scn::init_transform_system(sf);
+	scn::init_timeline_system(sf);
+	scn::context_set level("level", nullptr);
+	const auto desc = load<scn::level_desc>(put("placed.desc", R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+		{"__type":"world_desc","__version":6,"name":"w",
+		"systems":["scn::timeline","scn::timeline_trs","scn::depth_system","scn::transform_system"]}]})"));
+	level.load_from_desc(*desc, sf, *assembler);
+	entt::registry& world = level.get("w").state();
+	scn::attach_timeline_services(world, { &catalog, rs.get(), descs.get(), nullptr });
+
+	eng::transform3d placed;
+	placed.set_pos({ 5.0f, 0.0f, 0.0f });
+	const entt::entity root = scn::spawn_prefab(world, prefab, placed);
+	BOOST_REQUIRE((root != entt::null));
+	for (int frame = 0; frame < 4; ++frame) {
+		pump();
+		level.update(std::chrono::duration<float>(0.25f));
+	}
+	BOOST_REQUIRE(world.all_of<scn::timeline_player>(root));
+	BOOST_REQUIRE(world.get<scn::timeline_player>(root).time > 0.0);
+
+	const glm::vec3 position{ world.get<scn::local_transform>(root).local[3] };
+	BOOST_TEST(position.x == 5.0f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(position.y == 0.0f, boost::test_tools::tolerance(1e-5f));
+	// The node below moves instead.
+	const std::vector<entt::entity>& below = world.get<scn::children_component>(root).children;
+	BOOST_REQUIRE(below.size() == 1u);
+	BOOST_TEST(glm::length(glm::vec3{ world.get<scn::local_transform>(below.front()).local[3] }) > 0.1f);
+	engine::render::unregister_render_descs(*descs);
+}
+
+// #2107: a model whose root becomes animated gets a node below the prefab's root; a re-import says so before it writes.
+BOOST_AUTO_TEST_CASE(AReimportThatMovesTheAnimatedRootBelow_SaysSo)
+{
+	engine::render::register_render_descs(*descs);
+	std::string still = k_animated_triangle;
+	const std::string_view root_channel = R"("target":{"node":0,)";
+	still.replace(still.find(root_channel), root_channel.size(), R"("target":{"node":2,)");
+	model = dir / "walker.gltf";
+	std::ofstream(model, std::ios::binary) << still;
+	std::vector<res::tag> written;
+	import_and_export(written);
+
+	edt::asset_exporter exporter(*rs, descs.get());
+	const auto note_of = [&](std::string_view text) {
+		std::ofstream(model, std::ios::binary) << text;
+		const edt::import_intermediate imported = import_model();
+		BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
+		edt::import_result result;
+		result.root_tag = imported.prefab_tag;
+		result.all_tags = imported.all_tags;
+		result.source_path = imported.source_path;
+		const auto remap = exporter.build_remap(result, "walker", folder);
+		return exporter.scan_reimport(remap, std::filesystem::path{ "res" }, folder, std::nullopt).note;
+	};
+	BOOST_TEST(note_of(still).empty());
+	BOOST_TEST(note_of(k_animated_triangle).find("puts the movement of the model's root in a node 'Parent'") != std::string::npos);
+
+	// And back: the model on disk has the node, the new one does not.
+	std::ofstream(model, std::ios::binary) << k_animated_triangle;
+	written.clear();
+	import_and_export(written);
+	BOOST_TEST(note_of(still).find("no longer puts") != std::string::npos);
+
+	// A tree deeper than Boost.JSON reads by default, as a skeleton is.
+	const auto with_bones = [](std::string_view text) {
+		json::object gltf = json::parse(text).as_object();
+		json::array& nodes = gltf.at("nodes").as_array();
+		std::size_t last = 1;
+		for (int bone = 0; bone < 24; ++bone) {
+			nodes[last].as_object()["children"] = json::array{ nodes.size() };
+			last = nodes.size();
+			nodes.push_back(json::object{ { "name", "Bone" + std::to_string(bone) } });
+		}
+		return json::serialize(gltf);
+	};
+	std::ofstream(model, std::ios::binary) << with_bones(still);
+	written.clear();
+	import_and_export(written);
+	BOOST_TEST(note_of(with_bones(k_animated_triangle)).find("puts the movement") != std::string::npos);
 	engine::render::unregister_render_descs(*descs);
 }
 

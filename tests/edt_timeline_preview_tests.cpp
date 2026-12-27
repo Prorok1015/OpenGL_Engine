@@ -1,6 +1,9 @@
 #include <boost/test/unit_test.hpp>
+#include "test_import_record.hpp"
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
+#include "edt_imported_clip.h"
+#include "edt_clip_choice.h"
 #include "edt_level_controller.h"
 #include "gizmo/edt_transform_gizmo.hpp"
 #include "edt_timeline_window_panel.h"
@@ -26,6 +29,7 @@
 #include <snk/ecs/ecs_event.hpp>
 #include <snk/resource/res_mount_table.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
+#include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_level_desc.h>
@@ -295,6 +299,82 @@ struct preview_fixture : test_util::scene_env
 }
 
 BOOST_FIXTURE_TEST_SUITE(EdtTimelinePreview, preview_fixture)
+
+// The list of a model's clips beside the Preview toggle (#2017): a choice is the editor's own and reaches the live
+// player through timeline.preview.
+BOOST_AUTO_TEST_CASE(AModelsClipList_PlaysTheChosenClip_AndChangesNothingOfTheLevel)
+{
+	open_level();
+	const std::string before = saved();
+	const auto load = [this](std::string_view file) { return rs->require_sync<scn::timeline_desc>(res::tag::make(file)); };
+	world().emplace<scn::animation_collection_component>(entity(0xa3), scn::animation_collection_component{
+		{ { "Idle", load("flip.anim.desc") }, { "Broken", {} }, { "Walk", load("marked.anim.desc") } } });
+
+	const std::vector<edt::model_clip> clips = edt::model_clips(world(), entity(0xa3));
+	BOOST_REQUIRE(clips.size() == 3u);
+	BOOST_TEST(clips[0].name == "Idle");
+	BOOST_TEST(clips[1].name == "Broken");
+	BOOST_TEST(!clips[1].file.is_valid());
+	BOOST_TEST(clips[2].name == "Walk");
+	BOOST_TEST(edt::model_clips(world(), entity(0xa2)).empty());
+
+	const std::vector<std::uint64_t> path{ 0xa3 };
+	const res::tag own = world().get<scn::timeline_player>(entity(0xa3)).clip;
+	edt::clip_choice choice;
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == nullptr);
+	BOOST_TEST(edt::listed_clip(clips, nullptr, {}, own) == &clips[0]);
+	choice.choose("w0", path, "Broken", own);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == nullptr);
+	choice.choose("w0", path, "Walk", own);
+	BOOST_REQUIRE(choice.chosen("w0", path, clips, own) == &clips[2]);
+	BOOST_TEST(choice.chosen("w0", std::vector<std::uint64_t>{ 0xa2 }, clips, own) == nullptr);
+	BOOST_TEST(edt::listed_clip(clips, &clips[2], {}, own) == &clips[2]);
+
+	const auto toggle = [&](bool on, const res::tag& file) {
+		return commands.invoke("timeline.preview", edt::timeline_preview_args("w0", path, on, file), cmd::origin::ui());
+	};
+	const auto playing = [&] { return world().get<scn::timeline_player>(entity(0xa3)).clip; };
+	const cmd::result on = toggle(true, choice.chosen("w0", path, clips, own)->file);
+	BOOST_REQUIRE_MESSAGE(on.ok, on.error);
+	BOOST_TEST(playing().view() == "res://marked.anim.desc");
+	BOOST_REQUIRE(toggle(true, clips[0].file).ok);
+	BOOST_TEST(playing().view() == "res://flip.anim.desc");
+	BOOST_TEST(edt::listed_clip(clips, &clips[2], playing(), own) == &clips[0]);
+	BOOST_REQUIRE(toggle(true, clips[2].file).ok);
+	BOOST_REQUIRE(toggle(false, clips[2].file).ok);
+	BOOST_TEST(playing() == own);
+	BOOST_TEST(!state.is_dirty());
+	BOOST_TEST(save_again() == before);
+}
+
+BOOST_AUTO_TEST_CASE(AModelsClipChoice_NamesANamelessClip_AndIsForgottenWithItsLevelOrItsClip)
+{
+	const std::vector<edt::model_clip> clips{ { "", res::tag{ "res://a.anim.desc" } }, { "Walk", res::tag{ "res://b.anim.desc" } } };
+	BOOST_TEST(edt::clip_label(clips[0]) == "(no name)");
+	BOOST_TEST(edt::clip_label(clips[1]) == "Walk");
+
+	const std::vector<std::uint64_t> path{ 0xa3 };
+	const res::tag own{ "res://a.anim.desc" };
+	edt::clip_choice choice;
+	choice.level_is("res://a.desc");
+	choice.choose("w0", path, "", own);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == &clips[0]);
+	choice.choose("w0", path, "Walk", own);
+	choice.level_is("res://a.desc");
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == &clips[1]);
+	choice.level_is("res://b.desc");
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == nullptr);
+
+	choice.choose("w0", path, "Walk", own);
+	BOOST_TEST(choice.chosen("w0", path, {}, own) == nullptr);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == &clips[1]);
+	BOOST_TEST(choice.chosen("w0", path, std::span{ clips }.first(1), own) == nullptr);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == nullptr);
+
+	choice.choose("w0", path, "Walk", own);
+	BOOST_TEST(choice.chosen("w0", path, clips, res::tag{ "res://a~copy.anim.desc" }) == nullptr);
+	BOOST_TEST(choice.chosen("w0", path, clips, own) == nullptr);
+}
 
 BOOST_AUTO_TEST_CASE(ALevelOpens_WithItsPlayerSpawned_AndThePreviewOff)
 {
@@ -1555,6 +1635,99 @@ BOOST_AUTO_TEST_CASE(TheInspectorsAnimateItem_AddsTheTrack_UnlessTheClipIsReadOn
 			BOOST_TEST(json::serialize(document.own()).find("scn.directional_light") != std::string::npos);
 		}
 	}
+}
+
+// An imported clip takes no track, from the window's "+ Track" or the Inspector's "Animate" (#1995).
+BOOST_AUTO_TEST_CASE(AnImportedClip_RefusesAddTrackAndAnimate_WithTheReason)
+{
+	use_game_layer();
+	open_level();
+	test_util::write_import_record(content, "robot.prefab.desc", { { "flip.anim.desc", std::string(64, 'b') } });
+	edt::desc_file_layout layout;
+	layout.top_layer = [this] { return content; };
+	layout.layers = [this] { return std::vector<fs::path>{ content }; };
+	layout.open_level_files = [] { return std::vector<std::string>{}; };
+	edt::data_document document(services, layout);
+	BOOST_REQUIRE(document.open(res::tag::make("flip.anim.desc")).opened);
+	BOOST_REQUIRE(document.imported_from().is_valid());
+	const std::string opened = json::serialize(document.own());
+	edt::timeline_node_preview live(services, {});
+	edt::timeline_window_panel panel(document, services, edt::document_id{ 7 });
+	const res::tag flip = res::tag::make("flip.anim.desc");
+	panel.set_preview_port({ &live, [] { return std::optional{ k_on_card }; }, {},
+		[&](const scn::timeline_desc& clip) { return edt::timeline_offer_of(services, live, 7, flip, k_on_card, clip); } });
+	const auto nodes = edt::timeline_targets(services, "w0", { k_card }, scn::timeline_desc{});
+	BOOST_REQUIRE(nodes.size() == 1u);
+	const auto scale = std::ranges::find_if(nodes[0].fields, [](const edt::timeline_target_field& held) {
+		return held.component == "transform" && held.path == "/scale";
+	});
+	BOOST_REQUIRE(scale != nodes[0].fields.end());
+
+	BOOST_TEST(!panel.add_track(nodes[0], *scale));
+	BOOST_TEST(panel.refusal() == edt::imported_clip_reason(document.imported_from()));
+
+	frames_of_imgui imgui;
+	bool added = false;
+	ImVec2 item;
+	const auto draw = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			ImGui::NewFrame();
+			ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+			ImGui::Begin("menu");
+			added |= panel.draw_animate_item(k_on_card.path, "transform", "/scale");
+			item = ImVec2((ImGui::GetItemRectMin().x + ImGui::GetItemRectMax().x) * 0.5f,
+				(ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+			ImGui::End();
+			ImGui::EndFrame();
+		}
+	};
+	draw(3);
+	ImGui::GetIO().AddMousePosEvent(item.x, item.y);
+	draw(3);
+	ImGui::GetIO().AddMouseButtonEvent(0, true);
+	draw(2);
+	ImGui::GetIO().AddMouseButtonEvent(0, false);
+	draw(3);
+	BOOST_TEST(!added);
+	BOOST_TEST(json::serialize(document.own()) == opened);
+}
+
+// "Make my own copy" after its question: the copy, the player switched to it, one undo back; a taken name is left as
+// it is.
+BOOST_AUTO_TEST_CASE(MakeOwnClip_CopiesAndSwitchesThePlayer_AsOneUndoStep_AndOverwritesNothing)
+{
+	open_level();
+	edt::desc_file_layout layout;
+	layout.top_layer = [this] { return content; };
+	layout.layers = [this] { return std::vector<fs::path>{ content }; };
+	layout.open_level_files = [] { return std::vector<std::string>{}; };
+	const res::tag flip = res::tag::make("flip.anim.desc");
+	const json::object clip_content = json::parse(read_file(content / "flip.anim.desc")).as_object();
+	const auto clip_of_card = [&] { return std::string{ world().get<scn::timeline_player>(entity(k_card)).clip.view() }; };
+	const auto make = [&] {
+		return edt::make_own_clip(*rs, *descs, layout, commands, flip, clip_content, k_on_card);
+	};
+
+	const edt::clip_copy first = make();
+	BOOST_REQUIRE_MESSAGE(first.error.empty() && first.switch_error.empty(), first.error << first.switch_error);
+	BOOST_TEST(first.file.view() == "res://flip~copy.anim.desc");
+	BOOST_TEST(clip_of_card() == first.file.view());
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST(clip_of_card() == "res://flip.anim.desc");
+	BOOST_TEST(!state.is_dirty());
+
+	std::ofstream(content / "flip~copy.anim.desc", std::ios::binary) << "kept";
+	const edt::clip_copy second = make();
+	BOOST_REQUIRE_MESSAGE(second.error.empty(), second.error);
+	BOOST_TEST(second.file.view() == "res://flip~copy_2.anim.desc");
+	BOOST_TEST(read_file(content / "flip~copy.anim.desc") == "kept");
+	BOOST_REQUIRE(state.undo());
+
+	layout.write_blocker = [] { return std::optional<std::string>{ "the project is read only" }; };
+	const edt::clip_copy refused = make();
+	BOOST_TEST(refused.error == "the project is read only");
+	BOOST_TEST(clip_of_card() == "res://flip.anim.desc");
+	BOOST_TEST(!state.is_dirty());
 }
 
 // A costly version is published less often during a drag (#1994); what the key was let go at arrives all the same.
