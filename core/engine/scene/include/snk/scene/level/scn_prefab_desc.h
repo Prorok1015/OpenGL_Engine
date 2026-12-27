@@ -82,8 +82,7 @@ namespace scn {
 	struct prefab_instance {
 		res::tag source_prefab;
 		scn::prefab_desc::prefab_node local_overrides;
-		// The file whose content the instance node is (empty when unknown, e.g. a plain prefab root); hot reload opens it (#993), or the
-		// outermost one with records for the node, which it holds with its own (#2021).
+		// The file whose content the instance node is (empty when unknown, e.g. a plain prefab root); hot reload opens it (#993).
 		res::tag content_of;
 	};
 
@@ -228,4 +227,4 @@ namespace scn {
 	// One for the process: scene_init sets the open project's limits (the defaults without a project). Returns the
 	// limits it replaced. Not thread-safe: set while nothing spawns.
 	SNK_API spawn_limits set_spawn_limits(const spawn_limits& limits);
-}
+}

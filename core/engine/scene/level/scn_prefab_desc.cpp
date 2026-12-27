@@ -651,6 +651,9 @@ namespace {
 		std::span<const res::tag> open;
 		// How many of the first ones are the file the spawn starts from (a world, a prefab spawned as such).
 		std::size_t roots = 0;
+		// The instances the node at hand stands in, counted along the tree: `open` leaves out those an outer file's node is not
+		// content of, so its size alone does not end every tree (#2021).
+		std::size_t instances_on_path = 0;
 		std::size_t nodes = 0;
 		bool over_budget = false;
 	};
@@ -683,14 +686,24 @@ namespace {
 	class open_scope
 	{
 	public:
-		open_scope(spawn_walk& walk, std::span<const res::tag> open) : m_walk(walk), m_previous(walk.open) { walk.open = open; }
-		~open_scope() { m_walk.open = m_previous; }
+		open_scope(spawn_walk& walk, std::span<const res::tag> open, std::size_t instances = 0)
+			: m_walk(walk), m_previous(walk.open), m_instances(instances)
+		{
+			walk.open = open;
+			walk.instances_on_path += instances;
+		}
+		~open_scope()
+		{
+			m_walk.open = m_previous;
+			m_walk.instances_on_path -= m_instances;
+		}
 		open_scope(const open_scope&) = delete;
 		open_scope& operator=(const open_scope&) = delete;
 
 	private:
 		spawn_walk& m_walk;
 		std::span<const res::tag> m_previous;
+		std::size_t m_instances;
 	};
 
 	bool is_open(std::span<const res::tag> tags, const res::tag& tag)
@@ -957,7 +970,6 @@ namespace {
 				if (t_obj.contains("scale"))    dst.scale = parsed.scale;
 			}
 		}
-		bool refers_to_a_file = false;
 		for (auto& [key, comp] : parsed.components) {
 			if (changes_the_instance(instance, dst, key)) {
 				// One that names a parent is spelled out whole: it does replace the prefab's.
@@ -969,14 +981,11 @@ namespace {
 			}
 			auto it = dst.components.find(key);
 			if (it == dst.components.end()) {
-				refers_to_a_file = refers_to_a_file || comp.parent_desc.is_valid();
 				dst.components.emplace(key, std::move(comp));
 			} else if (!comp.overrides.empty()) {
 				it->second.edits.push_back({ "", json::value(json::object(comp.overrides, json::storage_ptr{})) });
 			}
 		}
-		// The prefab a record puts on a node of an inner file is content of the record's file: the inner ones are not open for it.
-		if (refers_to_a_file && !instance && find_prefab_ref(assembler, dst)) added.marks.push_back({ added.at, added.depth, std::nullopt });
 		for (scn::override_record& record : parsed.overrides) added.hand_down(dst, std::move(record));
 		if (auto* children = src.if_contains("children"); children && children->is_array()) {
 			for (const auto& child : children->as_array()) {
@@ -1162,12 +1171,6 @@ namespace {
 		return true;
 	}
 
-	res::tag parent_of(const prefab_node& node, const std::string& component)
-	{
-		const auto held = node.components.find(component);
-		return held != node.components.end() && held->second.parent_desc.is_valid() ? held->second.parent_desc.get_tag() : res::tag{};
-	}
-
 	void report_component_gone(const scn::ecs_assembler& assembler, const prefab_node& node, const scn::override_record& record,
 		std::size_t index, stale_sink& sink)
 	{
@@ -1192,7 +1195,8 @@ namespace {
 	// instance of another prefab, or changes what that prefab gives the instance itself, is handed down to that
 	// instance, which resolves it once it is expanded.
 	// `depths`: how many of the `opened` files the file of each record is inside, itself the last of them (#952). A node a
-	// record adds is inside as many; `marks` follows what the records do to the tree.
+	// record adds is inside as many; `marks` follows what the records do to the tree. A node that was there stays as deep as it
+	// is, also with a prefab a record puts on it: its old content would else open the inner files again without end (#2021).
 	// With a `sink`, a record whose node or component is gone is reported there instead of logged.
 	void apply_records(const scn::ecs_assembler& assembler, const std::vector<res::tag>& opened, prefab_node& root,
 		const std::vector<scn::override_record>& records, const std::vector<std::size_t>& depths, std::vector<scope_mark>& marks,
@@ -1281,18 +1285,11 @@ namespace {
 				}
 				break;
 
-			case scn::override_op::set: {
-				const res::tag before = parent_of(*node, record.component);
-				if (!apply_set_record(desc_system, owner, *node, record, index, sink)) {
-					if (sink) report_component_gone(assembler, *node, record, index, *sink);
-				} else if (node != &root && parent_of(*node, record.component) != before) {
-					// As in merge_into_node: a prefab the record puts here is content of the record's file.
-					if (const auto ref = find_prefab_ref(assembler, *node); ref && ref->key == record.component) {
-						marks.push_back({ added.at, added.depth, std::nullopt });
-					}
+			case scn::override_op::set:
+				if (!apply_set_record(desc_system, owner, *node, record, index, sink) && sink) {
+					report_component_gone(assembler, *node, record, index, *sink);
 				}
 				break;
-			}
 			}
 		}
 	}
@@ -1305,8 +1302,10 @@ namespace {
 	// nested too deep, is ignored: the node is built without it and without the component that made it.
 	// Only the root of a prefab is inside it here: what `node` attaches below itself, and what its records add, is
 	// content of the file `node` is from, so `made.marks` says for each such node of `out` how much it is inside.
+	// `on_path`: spawn_walk::instances_on_path.
 	bool materialize(const scn::ecs_assembler& assembler, const prefab_node& node, prefab_node& out, res::tag& source,
-		std::span<const res::tag> open, std::size_t roots, expansion& made, marks_view own, stale_sink* sink = nullptr)
+		std::span<const res::tag> open, std::size_t roots, expansion& made, marks_view own, stale_sink* sink = nullptr,
+		std::size_t on_path = 0)
 	{
 		// Taken before this call opens anything: `node` is content of a file that is inside this much.
 		const std::size_t depth = open.size() + made.chain.size();
@@ -1322,6 +1321,11 @@ namespace {
 					"reference ignored: {}",
 					g_spawn_limits.nesting_depth, path_text(open, made.chain, tag));
 				ignored = ref->key;
+			} else if (on_path + made.chain.size() >= prj::prefab_spawn_limits::k_max_instances_on_path) {
+				log_once(true, std::format("more than {} prefab instances stand one inside another, the prefabs add each other through "
+					"their records, reference ignored: {}",
+					prj::prefab_spawn_limits::k_max_instances_on_path, path_text(open, made.chain, tag)));
+				ignored = ref->key;
 			}
 			if (ignored) ref.reset();
 		}
@@ -1330,7 +1334,7 @@ namespace {
 		if (ref) {
 			source = ref->prefab->get_tag();
 			made.chain.push_back(ref->prefab->get_tag());
-			if (!materialize(assembler, ref->prefab->get_root(), out, source, open, roots, made, {})) {
+			if (!materialize(assembler, ref->prefab->get_root(), out, source, open, roots, made, {}, nullptr, on_path)) {
 				out = ref->prefab->get_root();
 			}
 			source = ref->prefab->get_tag();
@@ -1835,7 +1839,7 @@ void reconcile_node(const scn::ecs_assembler& assembler, entt::registry& reg, en
 	// What the content is inside: the prefabs `node` is inside and, after them, the ones it stands for.
 	std::vector<res::tag> opened_here;
 	std::span<const res::tag> inside = walk.open;
-	if (materialize(assembler, node, expanded, source, walk.open, walk.roots, made, own)) {
+	if (materialize(assembler, node, expanded, source, walk.open, walk.roots, made, own, nullptr, walk.instances_on_path)) {
 		std::ranges::sort(made.marks, {}, &scope_mark::path);
 		marks = marks_view{ made.marks, 0 };
 		if (!made.chain.empty()) {
@@ -1852,20 +1856,15 @@ void reconcile_node(const scn::ecs_assembler& assembler, entt::registry& reg, en
 			if (!kept_by_game && (!node.has_transform || !reg.all_of<scn::local_transform>(live))) {
 				reg.emplace_or_replace<scn::local_transform>(live, placement);
 			}
-			// `node` is content of the last file open on entry, not of the prefabs it opens itself. With records handed down to it
-			// a reload opens the outermost file that wrote one instead: it may instantiate the files between (#2021).
-			res::tag content_of = walk.open.empty() ? res::tag{} : walk.open.back();
-			const std::vector<std::size_t> depths = own.record_depths(node.overrides.size(), walk.open.size());
-			if (const auto outermost = std::ranges::min_element(depths); outermost != depths.end() && *outermost > 0) {
-				content_of = walk.open[*outermost - 1];
-			}
+			// `node` is content of the last file open on entry, not of the prefabs it opens itself.
+			const res::tag content_of = walk.open.empty() ? res::tag{} : walk.open.back();
 			reg.emplace_or_replace<scn::prefab_instance>(live, scn::prefab_instance{ source, kept_copy(node), content_of });
 			emit_event<scn::transform_updated>(reg, live);
 		}
 		content = &expanded;
 	}
 	// Open for the components of this node; each child says below how much of it it is inside.
-	const open_scope opened(walk, inside);
+	const open_scope opened(walk, inside, made.chain.size());
 
 	for (const auto& [comp_name, cnode] : content->components) {
 		if (cnode.type_name == "prefab_desc") continue;
@@ -2341,6 +2340,81 @@ void scn::regenerate_node_ids(scn::prefab_desc::prefab_node& node) {
 	remap_overrides(node, remap);
 }
 
+namespace {
+
+	// Whether `record` of an instance is handed down to the node at `path` (ids) below it, or through it.
+	bool reaches(const scn::override_record& record, std::span<const std::uint64_t> path)
+	{
+		const std::size_t common = std::min(record.target.size(), path.size());
+		if (!std::equal(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(common), record.target.begin())) return false;
+		if (record.target.size() >= path.size()) return true;
+		if (record.op != scn::override_op::add_node) return false;
+		const json::value* at = &record.value;
+		for (std::size_t depth = common; at && depth < path.size(); ++depth) {
+			if (!at->is_object() || added_id(at->as_object()) != path[depth]) return false;
+			if (depth + 1 == path.size()) return true;
+			const json::value* children = at->as_object().if_contains("children");
+			if (!children || !children->is_array()) return false;
+			const auto next = std::ranges::find_if(children->as_array(), [id = path[depth + 1]] (const json::value& child) {
+				return child.is_object() && added_id(child.as_object()) == id;
+			});
+			at = next == children->as_array().end() ? nullptr : &*next;
+		}
+		return false;
+	}
+
+	// Whether it matters which file `record` is from: only for a prefab it puts into the tree.
+	bool may_bring_a_prefab(const scn::override_record& record)
+	{
+		if (record.op == scn::override_op::add_node) return true;
+		if (record.op != scn::override_op::set || !record.path.empty()) return false;
+		return record.value.is_string() || res::reference_from_json(record.value)
+			|| (record.value.is_object() && record.value.as_object().contains("__parent"));
+	}
+
+	// Whether a file other than `file` has records that bring a prefab to the node at `path` below the live `instance`: the
+	// instance's own ones or those on the root of a prefab it stands for.
+	bool another_file_changes(const scn::ecs_assembler& assembler, const scn::prefab_instance& instance,
+		std::span<const std::uint64_t> path, const res::tag& file)
+	{
+		const auto any = [&] (const prefab_node& node, const res::tag& written_in) {
+			return written_in != file && std::ranges::any_of(node.overrides, [path] (const auto& record) {
+				return may_bring_a_prefab(record) && reaches(record, path);
+			});
+		};
+		if (any(instance.local_overrides, instance.content_of)) return true;
+		std::vector<res::tag> opened;
+		std::optional<prefab_ref> ref = find_prefab_ref(assembler, instance.local_overrides);
+		while (ref && !is_open(opened, ref->prefab->get_tag()) && opened.size() < g_spawn_limits.nesting_depth) {
+			opened.push_back(ref->prefab->get_tag());
+			if (any(ref->prefab->get_root(), opened.back())) return true;
+			ref = find_prefab_ref(assembler, ref->prefab->get_root());
+		}
+		return false;
+	}
+
+	// Where a reload of `live` starts. Its prefab_instance holds the records handed down to it beside its own ones, but not which
+	// file each is from; the nearest instance above whose records are all of one file hands them down again (#2021). Only where it
+	// matters: what stands beside `live` is rebuilt too then, and loses what the game changed there.
+	entt::entity reload_start(const scn::ecs_assembler& assembler, const entt::registry& reg, entt::entity live)
+	{
+		entt::entity start = live;
+		std::vector<std::uint64_t> path;
+		for (entt::entity at = live;;) {
+			const auto* id = reg.try_get<scn::node_id_component>(at);
+			const auto* parent = reg.try_get<scn::parent_component>(at);
+			if (!id || id->path.empty() || !parent || !reg.valid(parent->parent)) return start;
+			path.insert(path.begin(), id->path.back());
+			at = parent->parent;
+			const auto* instance = reg.try_get<scn::prefab_instance>(at);
+			if (instance && another_file_changes(assembler, *instance, path, reg.get<scn::prefab_instance>(start).content_of)) {
+				start = at;
+				path.clear();
+			}
+		}
+	}
+}
+
 void scn::trigger_hot_reload(scn::ecs_assembler& assembler, entt::registry& reg, res::res_handle<desc::desc_base> changed_prefab) {
 	// Any desc (level, stat, component descs...) can be signalled here; only prefab-derived ones are prefabs.
 	auto desc = std::dynamic_pointer_cast<const scn::prefab_desc>(changed_prefab.get());
@@ -2362,11 +2436,16 @@ void scn::trigger_hot_reload(scn::ecs_assembler& assembler, entt::registry& reg,
 		const walk_scope scope;
 		spawn_walk& walk = scope.walk();
 
-		for (auto root_entity : roots_to_reload) {
+		for (const auto changed_entity : roots_to_reload) {
 			// The reload of an instance above it may have destroyed this one, or refused the reference that made it one.
-			if (!reg.valid(root_entity)) continue;
-			const auto* instance = reg.try_get<scn::prefab_instance>(root_entity);
+			if (!reg.valid(changed_entity)) continue;
+			const auto* instance = reg.try_get<scn::prefab_instance>(changed_entity);
 			if (!instance || instance->source_prefab != desc->get_tag()) continue;
+			const entt::entity root_entity = reload_start(assembler, reg, changed_entity);
+			if (root_entity != changed_entity) {
+				if (std::ranges::find(rebuilt, root_entity) != rebuilt.end()) continue;
+				instance = reg.try_get<scn::prefab_instance>(root_entity);
+			}
 			// Out of budget: a tree not started keeps all its live children, as the rest of a tree cut short does.
 			if (walk.over_budget) break; // the cut inside a tree already reported it, with this outcome
 			if (walk.nodes >= g_spawn_limits.nodes_per_spawn) {
