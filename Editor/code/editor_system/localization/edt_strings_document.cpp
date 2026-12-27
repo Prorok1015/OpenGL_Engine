@@ -380,7 +380,7 @@ edt::save_result edt::strings_document::write()
 		m_conflicted = true;
 		changed();
 		return save_result::failure(unread.empty()
-			? std::format("the manifest no longer names {}: reload or keep your edits", file.file.string()) : unread);
+			? std::format("the manifest no longer names {}: press Reload or Keep my edits", file.file.string()) : unread);
 	}
 
 	for (strings_exchange::changed_table& file : plan.files) {
@@ -399,7 +399,7 @@ edt::save_result edt::strings_document::write()
 		if (current != file.previous) {
 			m_conflicted = true;
 			changed();
-			return save_result::failure(std::format("{} changed on disk: reload it or keep your edits", file.file.string()));
+			return save_result::failure(std::format("{} changed on disk: press Reload or Keep my edits", file.file.string()));
 		}
 		file.previous = std::move(current);
 	}
