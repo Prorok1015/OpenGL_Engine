@@ -1731,18 +1731,18 @@ namespace
 		{
 			const fs::path built = SNK_MODEL_DECODER_PATH;
 			const std::string stem = std::format("snk_test_{}_decoder", GetCurrentProcessId());
-			make_folder_no_container_reads(build);
-			config.decoder = build / (stem + ".exe");
+			config.decoder = dir.path() / (stem + ".exe");
 			fs::copy_file(built, config.decoder);
 			fs::path deps = built;
-			fs::copy_file(deps.replace_extension(".deps"), build / (stem + ".deps"));
+			fs::copy_file(deps.replace_extension(".deps"), dir.path() / (stem + ".deps"));
 			std::ifstream names(deps);
 			for (std::string line; std::getline(names, line);) {
 				if (!line.empty() && line.back() == '\r') line.pop_back();
-				if (!line.empty()) fs::copy_file(built.parent_path() / line, build / line, fs::copy_options::skip_existing);
+				if (!line.empty()) fs::copy_file(built.parent_path() / line, dir.path() / line, fs::copy_options::skip_existing);
 			}
 			config.container_name = std::format(L"snk.test.decoder.{}", GetCurrentProcessId());
 			config.sandbox = edt::sandbox_mode::best_effort;
+			config.start_in_place = false;
 			forget();
 		}
 		~own_container() { forget(); }
@@ -1785,19 +1785,7 @@ namespace
 			BOOST_REQUIRE_EQUAL(broken, 1u);
 		}
 
-		// Everyone is not every AppContainer. Where the build folder can be read by them (the CI machines) no copy would be made.
-		static void make_folder_no_container_reads(const fs::path& folder)
-		{
-			SECURITY_ATTRIBUTES attributes{ sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE };
-			BOOST_REQUIRE(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;WD)", SDDL_REVISION_1,
-				&attributes.lpSecurityDescriptor, nullptr));
-			const BOOL made = CreateDirectoryW(folder.c_str(), &attributes);
-			LocalFree(attributes.lpSecurityDescriptor);
-			BOOST_REQUIRE(made);
-		}
-
 		test_util::temp_dir dir{ "own_decoder" };
-		fs::path build = dir.path() / "build";
 		edt::decode_runner_config config = decoder_config();
 	};
 
