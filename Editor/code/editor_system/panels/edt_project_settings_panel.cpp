@@ -9,10 +9,9 @@ namespace
 {
 	constexpr double k_follow_seconds = 1.0;
 	constexpr std::uint32_t k_pipeline_field = 1;
-	constexpr const char* k_classic_note = "Light is added up in screen colours. The project looks as it did in earlier versions.";
-	constexpr const char* k_linear_note = "Light and transparency add up as they do in life, and bright places keep their colour. "
-		"The scene will look different: the lights may need to be tuned again.";
-	constexpr const char* k_custom_note = "A .pipeline.desc of the project says how a frame is drawn.";
+	constexpr const char* k_classic_note = "Light is computed as in earlier versions; the project looks the same.";
+	constexpr const char* k_linear_note = "Light and transparency add up correctly and bright places stop washing out. "
+		"The scene will look different, so lights may need retuning.";
 }
 
 edt::project_settings_panel::project_settings_panel(project_settings::ports ports, catalog_getter catalog)
@@ -54,7 +53,7 @@ void edt::project_settings_panel::draw_lighting()
 
 	ImGui::SeparatorText("Lighting");
 	ImGui::BeginDisabled(state.forced);
-	if (ImGui::RadioButton("Classic", shown == lighting::classic)) {
+	if (ImGui::RadioButton("As before", shown == lighting::classic)) {
 		m_custom_wanted = false;
 		m_message = m_model.choose(lighting::classic);
 	}
@@ -62,14 +61,16 @@ void edt::project_settings_panel::draw_lighting()
 		m_custom_wanted = false;
 		m_message = m_model.choose(lighting::linear);
 	}
-	if (ImGui::RadioButton("Custom pipeline", shown == lighting::custom)) {
+	if (ImGui::RadioButton("Own pipeline", shown == lighting::custom)) {
 		m_custom_wanted = state.choice != lighting::custom;
 	}
 	ImGui::EndDisabled();
 
 	ImGui::Spacing();
 	ImGui::PushTextWrapPos();
-	ImGui::TextUnformatted(shown == lighting::classic ? k_classic_note : shown == lighting::linear ? k_linear_note : k_custom_note);
+	if (shown != lighting::custom) {
+		ImGui::TextUnformatted(shown == lighting::linear ? k_linear_note : k_classic_note);
+	}
 	ImGui::PopTextWrapPos();
 	if (state.forced) {
 		ImGui::TextColored(colors().warning, "Set by the launch parameter render/default_pipeline.");
@@ -94,7 +95,11 @@ void edt::project_settings_panel::draw_custom_pipeline()
 {
 	const project_settings::state& state = m_model.view();
 	const bool has_path = state.choice == project_settings::lighting::custom;
-	ImGui::TextUnformatted(has_path ? state.pipeline.c_str() : "No pipeline chosen yet.");
+	if (has_path) {
+		ImGui::TextWrapped("The project draws with its own pipeline: %s.", state.pipeline.c_str());
+	} else {
+		ImGui::TextUnformatted("No pipeline chosen yet.");
+	}
 	if (has_path && state.missing) {
 		ImGui::TextColored(colors().warning, "This pipeline was not found; the engine's pipeline draws.");
 	}
