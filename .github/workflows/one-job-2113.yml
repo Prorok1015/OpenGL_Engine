@@ -64,7 +64,7 @@ jobs:
           python - <<'PY'
           p = 'core/core/platform/plt_app_container.cpp'
           t = open(p, newline='').read()
-          for a, b in (('wait_for_lock(held->name, wait);', 'lock_attempt{}; static_cast<void>(&wait_for_lock);'), ('k_attempts = 5', 'k_attempts = 1')):
+          for a, b in (('wait_for_lock(held->name, wait, stop);', 'lock_attempt{}; static_cast<void>(&wait_for_lock);'), ('k_attempts = 5', 'k_attempts = 1')):
               assert t.count(a) == 1
               t = t.replace(a, b)
           open(p, 'w', newline='').write(t)
