@@ -1,5 +1,6 @@
 #include <snk/scene/scn_spatial.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/scene/scn_particle_system.h>
 #include <snk/scene/scn_material_params_override.h>
 #include "scn_level_switch_slot.h"
 #include "scn_embedded_worlds.h"
@@ -107,10 +108,15 @@ void scn::context_set::update(std::chrono::duration<float> dt)
 		context->begin_frame(dt);
 	}
 
+	std::size_t alive_particles = 0;
+	for (const auto& [id, context] : m_contexts) alive_particles += living_particles(context->state());
+	std::size_t particles_to_birth = particle_budget(alive_particles);
+
 	// A context runs all its phases back to back, contexts in id order. The set channel
 	// exchanges only above, so this order cannot change what a system reads.
 	for (const auto& [id, context] : m_contexts) {
 		update_context(id, *context, mode);
+		advance_particles(context->state(), particles_to_birth);
 	}
 	if (m_metrics && m_metrics->watched()) {
 		for (const auto& [id, context] : m_contexts) {

@@ -51,6 +51,7 @@ namespace
 				{"__id":"00000000000000a7","name":"Bone","components":{"bone":{"__type":"bone_desc"}}},
 				{"__id":"00000000000000a8","name":"Animator","components":{"clips":{"__type":"animation_collection_desc"}}},
 				{"__id":"00000000000000a9","name":"Animated","components":{"node":{"__type":"animated_node_desc"}}},
+				{"__id":"00000000000000ad","name":"Smoke","components":{"smoke":{"__type":"particle_emitter_desc"}}},
 				{"__id":"00000000000000ac","name":"Player","components":{"player":{"__type":"timeline_player_desc"}}},
 				{"__id":"00000000000000aa","name":"Anchor","components":{"anchor":{"__type":"anchor_desc"}},
 					"children":[{"__id":"00000000000000ab","name":"Child","components":{"object":{"__type":"object_desc"}}}]}

@@ -235,74 +235,83 @@ std::size_t edt::json_change::held_values() const
 bool edt::json_change::apply(json::object& value, bool forward) const
 {
 	json::value root(std::move(value));
-	bool ok = true;
-	for (const step& step : m_steps) {
-		json::value* at = walk(root, step.path);
-		if (!at) {
-			ok = false;
-			break;
-		}
-		if (const value_step* replaced = std::get_if<value_step>(&step.change)) {
-			*at = forward ? replaced->after : replaced->before;
-		} else if (const splice_step* splice = std::get_if<splice_step>(&step.change)) {
-			json::array* items = at->if_array();
-			const json::array& out = forward ? splice->before : splice->after;
-			const json::array& in = forward ? splice->after : splice->before;
-			if (!items || splice->start + out.size() > items->size()) {
-				ok = false;
-				break;
-			}
-			const auto first = items->begin() + static_cast<std::ptrdiff_t>(splice->start);
-			items->erase(first, first + static_cast<std::ptrdiff_t>(out.size()));
-			items->insert(items->begin() + static_cast<std::ptrdiff_t>(splice->start), in.begin(), in.end());
-		} else {
-			const keys_step& keys = std::get<keys_step>(step.change);
-			json::object* object = at->if_object();
-			if (!object) {
-				ok = false;
-				break;
-			}
-			*object = with_keys(*object, forward ? keys.before : keys.after, forward ? keys.after : keys.before, keys.members, forward);
-		}
-	}
+	const bool ok = std::ranges::all_of(m_steps, [&](const step& step) { return apply_step(root, step, forward); });
 	value = std::move(root.get_object());
 	return ok;
 }
 
+bool edt::json_change::apply_step(json::value& root, const step& step, bool forward)
+{
+	json::value* at = walk(root, step.path);
+	if (!at) return false;
+	if (const value_step* replaced = std::get_if<value_step>(&step.change)) {
+		*at = forward ? replaced->after : replaced->before;
+	} else if (const splice_step* splice = std::get_if<splice_step>(&step.change)) {
+		json::array* items = at->if_array();
+		const json::array& out = forward ? splice->before : splice->after;
+		const json::array& in = forward ? splice->after : splice->before;
+		if (!items || splice->start + out.size() > items->size()) return false;
+		const auto first = items->begin() + static_cast<std::ptrdiff_t>(splice->start);
+		items->erase(first, first + static_cast<std::ptrdiff_t>(out.size()));
+		items->insert(items->begin() + static_cast<std::ptrdiff_t>(splice->start), in.begin(), in.end());
+	} else {
+		const keys_step& keys = std::get<keys_step>(step.change);
+		json::object* object = at->if_object();
+		if (!object) return false;
+		*object = with_keys(*object, forward ? keys.before : keys.after, forward ? keys.after : keys.before, keys.members, forward);
+	}
+	return true;
+}
+
+std::vector<bool> edt::json_change::apply_held(json::object& value, bool forward, const std::vector<bool>* only) const
+{
+	std::vector<bool> applied(m_steps.size(), false);
+	json::value root(std::move(value));
+	for (std::size_t i = 0; i < m_steps.size(); ++i) {
+		if (only && (i >= only->size() || !(*only)[i])) continue;
+		applied[i] = step_holds(root.get_object(), m_steps[i], forward) && apply_step(root, m_steps[i], forward);
+	}
+	value = std::move(root.get_object());
+	return applied;
+}
+
 bool edt::json_change::holds(const json::object& value, bool forward) const
 {
-	// What apply(value, !forward) leaves: the state before the edit when forward, after it when not.
-	for (const step& step : m_steps) {
-		// Only an object's keys change at the root itself.
-		const json::value* at = nullptr;
-		if (!step.path.empty()) {
-			const std::string* first = std::get_if<std::string>(&step.path.front());
-			at = first ? value.if_contains(*first) : nullptr;
-			auto length = step.lengths.begin();
-			for (std::size_t i = 1; at && i < step.path.size(); ++i) {
-				if (const json::array* items = at->if_array(); items && (length == step.lengths.end() || items->size() != *length++)) return false;
-				at = walk(*at, std::span(step.path).subspan(i, 1));
-			}
-			if (!at) return false;
+	return std::ranges::all_of(m_steps, [&](const step& step) { return step_holds(value, step, forward); });
+}
+
+// What apply(value, !forward) leaves: the state before the edit when forward, after it when not.
+bool edt::json_change::step_holds(const json::object& value, const step& step, bool forward)
+{
+	// Only an object's keys change at the root itself.
+	const json::value* at = nullptr;
+	if (!step.path.empty()) {
+		const std::string* first = std::get_if<std::string>(&step.path.front());
+		at = first ? value.if_contains(*first) : nullptr;
+		auto length = step.lengths.begin();
+		for (std::size_t i = 1; at && i < step.path.size(); ++i) {
+			if (const json::array* items = at->if_array(); items && (length == step.lengths.end() || items->size() != *length++)) return false;
+			at = walk(*at, std::span(step.path).subspan(i, 1));
 		}
-		if (const value_step* replaced = std::get_if<value_step>(&step.change)) {
-			if (!same(*at, forward ? replaced->before : replaced->after)) return false;
-		} else if (const splice_step* splice = std::get_if<splice_step>(&step.change)) {
-			const json::array* items = at->if_array();
-			const json::array& held = forward ? splice->before : splice->after;
-			if (!items || items->size() != (forward ? splice->size_before : splice->size_after)) return false;
-			for (std::size_t i = 0; i < held.size(); ++i) {
-				if (!same((*items)[splice->start + i], held[i])) return false;
-			}
-		} else {
-			const keys_step& keys = std::get<keys_step>(step.change);
-			const json::object* object = at ? at->if_object() : &value;
-			if (!object) return false;
-			for (const member& member : keys.members) {
-				const std::optional<json::value>& held = forward ? member.before : member.after;
-				const json::value* now = object->if_contains(member.key);
-				if (held ? !now || !same(*now, *held) : now != nullptr) return false;
-			}
+		if (!at) return false;
+	}
+	if (const value_step* replaced = std::get_if<value_step>(&step.change)) {
+		if (!same(*at, forward ? replaced->before : replaced->after)) return false;
+	} else if (const splice_step* splice = std::get_if<splice_step>(&step.change)) {
+		const json::array* items = at->if_array();
+		const json::array& held = forward ? splice->before : splice->after;
+		if (!items || items->size() != (forward ? splice->size_before : splice->size_after)) return false;
+		for (std::size_t i = 0; i < held.size(); ++i) {
+			if (!same((*items)[splice->start + i], held[i])) return false;
+		}
+	} else {
+		const keys_step& keys = std::get<keys_step>(step.change);
+		const json::object* object = at ? at->if_object() : &value;
+		if (!object) return false;
+		for (const member& member : keys.members) {
+			const std::optional<json::value>& held = forward ? member.before : member.after;
+			const json::value* now = object->if_contains(member.key);
+			if (held ? !now || !same(*now, *held) : now != nullptr) return false;
 		}
 	}
 	return true;

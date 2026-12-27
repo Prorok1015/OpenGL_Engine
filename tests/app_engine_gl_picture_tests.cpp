@@ -6,6 +6,7 @@
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
+#include <snk/scene/scn_particles.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_text.h>
@@ -648,6 +649,27 @@ BOOST_AUTO_TEST_CASE(ACardLyingOnATable_ShadesIt, * tt::disabled())
 	BOOST_TEST_CONTEXT("the lit table") { check_point({ 0.6f, 0.f }, { 95, 95, 95 }); }
 	// 4 mm past the edge of the card, x of the picture being 5 cm a unit: between the ambient 64 and the lit 95.
 	BOOST_TEST(pixel_at({ 0.08f, 0.f })[0] <= 80);
+}
+
+// #2040: a particle is a round dot of its colour that faces the camera, as large as its size says.
+BOOST_AUTO_TEST_CASE(AParticle_IsARoundDotOfItsColour, * tt::disabled())
+{
+	auto& reg = world->state();
+	const entt::entity node = reg.create();
+	auto& transform = reg.emplace<scn::world_transform>(node);
+	transform.world[3] = glm::vec4{ k_bottom_left, 1.f };
+	auto& emitter = reg.emplace<scn::particle_emitter>(node);
+	emitter.rate = 0.f;
+	emitter.burst = 1;
+	emitter.speed = { 0.f, 0.f };
+	emitter.lifetime = { 100.f, 100.f };
+	emitter.size = { 0.8f, 0.8f };
+	emitter.color_start = emitter.color_end = glm::vec4{ 1.f, 0.f, 0.f, 1.f };
+
+	draw();
+	BOOST_TEST_CONTEXT("the middle") { check_point(glm::vec2{ k_bottom_left }, { 255, 0, 0 }); }
+	// The corner of the quad is outside the dot: what is behind stays.
+	BOOST_TEST(pixel_at(glm::vec2{ k_bottom_left } + glm::vec2{ 0.36f, 0.36f })[0] < 128);
 }
 
 // #2039, #2071: the engine's transparent material lets half of what is behind it through, and the light a face turns to

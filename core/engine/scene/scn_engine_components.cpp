@@ -15,6 +15,7 @@
 #include <snk/scene/scn_text_effects.h>
 #include <snk/audio/aud_audio_source.h>
 #include <snk/scene/scn_text_key.h>
+#include <snk/scene/scn_particles.h>
 
 // The engine's runtime components in the base catalog (HOT_RELOAD_PLAY.md section 4.3). Each schema is described next
 // to its registration, from outside the component: no member, base or virtual function is added to it. The render and
@@ -62,6 +63,9 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(text_effects, (), (outline_width, outline_color, glow_radius, glow_color, shadow_offset, shadow_softness,
 		shadow_color))
 	BOOST_DESCRIBE_STRUCT(text_key, (), (key, args))
+	BOOST_DESCRIBE_STRUCT(particle_emitter, (), (playing, rate, burst, duration, loop, max_particles, shape, extent, cone_angle,
+		speed, lifetime, gravity, drag, size, color_start, color_end, death_burst, death_speed, death_lifetime, death_size,
+		death_color_start, death_color_end, seed, prewarm, follow_node, elapsed, burst_fired))
 }
 
 void scn::register_engine_components(component_catalog& catalog)
@@ -97,6 +101,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<ui_style>(catalog, "scn.ui_style");
 	add_engine_component<aud::audio_source>(catalog, "aud.source");
 	add_engine_component<text_key>(catalog, "scn.text_key");
+	add_engine_component<particle_emitter>(catalog, "scn.particle_emitter");
 	add_engine_component<point_light>(catalog, "scn.point_light");
 	add_engine_component<spot_light>(catalog, "scn.spot_light");
 
@@ -104,6 +109,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_derived<depth_level>(catalog, "scn.depth_level");
 	add_engine_derived<screen_anchor_result>(catalog, "scn.screen_anchor_result");
 	add_engine_derived<bone_matrices_component>(catalog, "scn.bone_matrices");
+	add_engine_derived<particle_runtime>(catalog, "scn.particle_runtime");
 	add_engine_derived<ui_rect>(catalog, "scn.ui_rect");
 	add_engine_derived<ui_clip_rect>(catalog, "scn.ui_clip_rect");
 	add_engine_derived<ui_state>(catalog, "scn.ui_state");
