@@ -13,8 +13,10 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/render/shader/rnd_shader_object_params.h>
 #include <snk/resource/res_system.h>
+#include <snk/scene/level/scn_view_problems.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_debug_draw.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_spatial.h>
@@ -1140,6 +1142,46 @@ BOOST_AUTO_TEST_CASE(TwoCamerasOfOneWorld_ExtractTheLayersOfTheirOwnMasks)
 	fx.capture_frame();
 	// Two cameras in each of the warm-up frames and the recorded one.
 	BOOST_TEST(packets == 6u);
+}
+
+// #2043: the packet of a camera holds the point and spot lights that reach what it sees, and Problems tells of those past
+// the limit of the shaders.
+BOOST_AUTO_TEST_CASE(ACamerasPacket_HoldsTheLightsItSees_AndAWorldWithTooManySaysSo)
+{
+	pipeline_call_fixture fx;
+	auto& world = fx.add_world("lamps");
+	auto& reg = world.state();
+	fx.add_camera(world, 0, k_vp);
+	const auto put = [&](auto light, float z) {
+		const entt::entity e = reg.create();
+		reg.emplace<scn::world_transform>(e, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 0.f, 0.f, z }) });
+		reg.emplace<decltype(light)>(e, light);
+		return e;
+	};
+	put(scn::point_light{ .range = 1.f }, -5.f);
+	const entt::entity torch = put(scn::spot_light{ .range = 2.f }, -5.f);
+	put(scn::point_light{ .range = 1.f }, 50.f);
+
+	std::vector<float> ranges;
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [&](rnd::frame_context&, rnd::render_packet_t& packet) {
+		ranges.clear();
+		for (const auto& light : packet.lights.points) ranges.push_back(light.range);
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+	BOOST_REQUIRE_EQUAL(fx.run_frames(1), 1);
+	BOOST_TEST((ranges == std::vector<float>{ 1.f, 2.f }));
+	reg.emplace<scn::hidden_component>(torch);
+	BOOST_REQUIRE_EQUAL(fx.run_frames(1), 1);
+	BOOST_TEST((ranges == std::vector<float>{ 1.f }));
+
+	for (int i = 0; i < rnd::lights_params::MAX_LIGHT_COUNT; ++i) put(scn::point_light{ .range = 1.f }, -5.f);
+	BOOST_REQUIRE_EQUAL(fx.run_frames(1), 1);
+	BOOST_TEST(ranges.size() == static_cast<std::size_t>(rnd::lights_params::MAX_LIGHT_COUNT));
+	const auto* problems = reg.ctx().find<scn::view_problems>();
+	BOOST_REQUIRE(problems);
+	BOOST_REQUIRE_EQUAL(problems->rows.size(), 1u);
+	BOOST_TEST(problems->rows[0].find("sees 13 point and spot lights") != std::string::npos, problems->rows[0]);
 }
 
 // #1676: an edit of the shader's parameters reaches the object's own value through the material cache and the timeline

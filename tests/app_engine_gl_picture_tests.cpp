@@ -27,6 +27,7 @@
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_component.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
@@ -496,6 +497,39 @@ BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt
 	BOOST_TEST_CONTEXT("the face to the light") { check_point({ 0.f, 0.f }, { 191, 191, 191 }); }
 	read_picture(back);
 	BOOST_TEST_CONTEXT("the face away from it") { check_point({ 0.f, 0.f }, { 64, 64, 64 }); }
+}
+
+// #2043: in a world without a directional light. The lamp hangs one unit before the first quad: 0.75 of albedo, less the
+// little its range takes; the second is sqrt(3) away and turned from it.
+BOOST_AUTO_TEST_CASE(APointLight_FadesWithTheDistance_AndASpotLightsItsConeAlone, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 0.75f, 0.75f, 0.75f, 1.f });
+	face_the_camera(add_quad(k_bottom_left, white), 1.f, 1.f);
+	face_the_camera(add_quad(k_top_right, white), 1.f, 1.f);
+	const entt::entity lamp = reg.create();
+	const glm::mat4 before{ glm::translate(glm::mat4{ 1.f }, k_bottom_left + glm::vec3{ 0.f, 0.f, 1.f }) };
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ before });
+	reg.emplace<scn::point_light>(lamp, scn::point_light{ .range = 4.f });
+
+	draw();
+	BOOST_TEST_CONTEXT("before the lamp") { check_point(glm::vec2{ k_bottom_left }, { 190, 190, 190 }); }
+	BOOST_TEST_CONTEXT("further from it") { check_point(glm::vec2{ k_top_right }, { 34, 34, 34 }); }
+
+	reg.remove<scn::point_light>(lamp);
+	reg.emplace<scn::spot_light>(lamp, scn::spot_light{ .color = { 1.f, 0.f, 0.f, 1.f }, .range = 4.f });
+	draw();
+	BOOST_TEST_CONTEXT("in the cone") { check_point(glm::vec2{ k_bottom_left }, { 190, 0, 0 }); }
+	BOOST_TEST_CONTEXT("out of the cone") { check_point(glm::vec2{ k_top_right }, { 0, 0, 0 }); }
+
+	// With no light in view a lit thing is black over what is behind it, not gone.
+	scn::material_desc green = material({});
+	green.set_uniform("albedo", json::array{ 0.f, 1.f, 0.f, 1.f });
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -1.f }, green);
+	reg.get<scn::world_transform>(lamp).world[3].z = 100.f;
+	draw();
+	BOOST_TEST_CONTEXT("the lamp out of view") { check_point(glm::vec2{ k_bottom_left }, { 0, 0, 0 }); }
 }
 
 // #2038: a face the light grazes (N.L 0.15) has no stripes and a card above it still shades it, with the texels of a short and

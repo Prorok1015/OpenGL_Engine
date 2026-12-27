@@ -17,6 +17,7 @@
 #include <snk/scene/level/scn_world_display.h>
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_debug_draw.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/scn_text_effects.h>
@@ -399,6 +400,8 @@ BOOST_AUTO_TEST_CASE(AComponentThatShows_AsksWhenItIsMade_Changed_AndRemoved)
 	check("material_desc_component", scn::material_desc_component{});
 	check("material_params_override", scn::material_params_override{});
 	check("directional_light", scn::directional_light{});
+	check("point_light", scn::point_light{});
+	check("spot_light", scn::spot_light{});
 	BOOST_TEST(count().empty());
 
 	const entt::entity shown = reg.view<scn::mesh_component>().front();

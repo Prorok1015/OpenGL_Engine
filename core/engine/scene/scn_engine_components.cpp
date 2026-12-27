@@ -11,6 +11,7 @@
 #include <snk/scene/ui/scn_ui_state.h>
 #include <snk/scene/ui/scn_ui_style.h>
 #include <snk/scene/scn_text.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_text_effects.h>
 #include <snk/audio/aud_audio_source.h>
 #include <snk/scene/scn_text_key.h>
@@ -39,6 +40,8 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(world_root_component, (), ())
 	BOOST_DESCRIBE_STRUCT(spawned_root_component, (), ())
 	BOOST_DESCRIBE_STRUCT(directional_light, (), (direction, diffuse, ambient, specular, cast_shadows, shadow_distance))
+	BOOST_DESCRIBE_STRUCT(point_light, (), (color, intensity, range))
+	BOOST_DESCRIBE_STRUCT(spot_light, (), (color, intensity, range, inner_angle, outer_angle))
 	BOOST_DESCRIBE_STRUCT(mouse_controller_component, (), (movement_speed, rotating_speed, distance, rotation, position,
 		last_mouse_pos, is_moving, is_rotating, input_enabled))
 	BOOST_DESCRIBE_STRUCT(screen_anchor_component, (), (target, offset))
@@ -94,6 +97,8 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<ui_style>(catalog, "scn.ui_style");
 	add_engine_component<aud::audio_source>(catalog, "aud.source");
 	add_engine_component<text_key>(catalog, "scn.text_key");
+	add_engine_component<point_light>(catalog, "scn.point_light");
+	add_engine_component<spot_light>(catalog, "scn.spot_light");
 
 	add_engine_derived<world_transform>(catalog, "scn.world_transform");
 	add_engine_derived<depth_level>(catalog, "scn.depth_level");

@@ -1,6 +1,7 @@
 #include "edt_scene_hierarchy_panel.h"
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_directional_light_desc.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_mesh_node_desc.h>
 #include <snk/scene/scn_skybox_desc.h>
 #include <snk/scene/scn_bone_desc.h>
@@ -349,7 +350,9 @@ namespace edt
 	const char* scene_hierarchy_panel::get_type_prefix(const scn::prefab_desc::prefab_node& node) const
 	{
 		if (node.components.count(std::string(scn::camera_desc::__type)))             return k_camera_mark.get();
-		if (node.components.count(std::string(scn::directional_light_desc::__type)))  return k_light_mark.get();
+		for (const std::string_view light : { scn::directional_light_desc::__type, scn::point_light_desc::__type, scn::spot_light_desc::__type }) {
+			if (node.components.count(std::string(light))) return k_light_mark.get();
+		}
 		if (node.components.count(std::string(scn::mesh_node_desc::__type)))          return k_mesh_mark.get();
 		if (node.components.count(std::string(scn::skybox_desc::__type)))             return k_skybox_mark.get();
 		if (get_referenced_prefab(node))                                              return k_prefab_mark.get();
@@ -604,6 +607,8 @@ namespace edt
 				{ "Empty",             "Empty"                            },
 				{ "Camera",            scn::camera_desc::__type           },
 				{ "Directional Light", scn::directional_light_desc::__type},
+				{ "Point Light",       scn::point_light_desc::__type      },
+				{ "Spot Light",        scn::spot_light_desc::__type       },
 				{ "Skybox",            scn::skybox_desc::__type           },
 				{ "Prefab",            scn::prefab_desc::__type           },
 			};
