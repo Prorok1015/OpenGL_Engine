@@ -619,7 +619,7 @@ namespace edt
 					{ "Firework", "engine://particles/firework.prefab.desc" },
 				};
 				for (const auto& effect : effects) {
-					if (ImGui::MenuItem(effect.label)) m_on_add_effect(res::tag::make(effect.file));
+					if (ImGui::MenuItem(effect.label)) m_on_add_effect(res::tag{ effect.file });
 				}
 				ImGui::EndMenu();
 			}
