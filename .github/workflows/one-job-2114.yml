@@ -1,0 +1,47 @@
+name: One job 2114
+on:
+  push:
+    branches: [ci/2114-one-job]
+concurrency:
+  group: one-job-2114
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      PRESET: ci-windows-msvc-debug
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: "14.44"
+      - uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-windows-msvc-debug
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.FC_DIR }}
+          key: fc-ci-windows-msvc-debug-${{ hashFiles('cmake/ThirdParty.cmake') }}
+      - uses: ./.github/actions/boost-tarball
+      - run: cmake --preset $PRESET "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+      - run: cmake --build build/$PRESET --target unit_tests --parallel
+      - name: The decoder tests, three times
+        working-directory: build/${{ env.PRESET }}
+        run: |
+          for i in 1 2 3; do ./unit_tests.exe '--run_test=EdtDecoderCopyTests,PltAppContainerTests,EdtDecodeRunnerTests,EdtProcessDecoderTests' --log_level=test_suite || exit 1; done
+      - name: Two test processes at once with one folder of copies
+        working-directory: build/${{ env.PRESET }}
+        run: |
+          pids=()
+          for p in 1 2; do ./unit_tests.exe '--run_test=EdtProcessDecoderTests/OnWindows*,EdtProcessDecoderTests/ACopyOfTheDecoder*' --log_level=test_suite > "p$p.log" 2>&1 & pids+=($!); done
+          bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
+          cat p1.log p2.log; exit $bad
