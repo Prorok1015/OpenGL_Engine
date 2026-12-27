@@ -495,7 +495,7 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         const ds::frustum seen = ds::frustum_from(packet.camera.projection_matrix * view);
         std::pmr::vector<rnd::stream_quad> quads(ds::frame_allocator());
         const auto draw_one = [&](entt::entity entity, const scn::particle_emitter& emitter,
-            std::span<const scn::particles::particle> living, const glm::mat4& node, std::uint64_t mask) {
+            std::span<const scn::particles::particle> living, const glm::mat4& node, std::uint32_t mask) {
             if (living.empty()) return;
             const bool textured = emitter.texture.is_valid();
             const rnd::material_instance_id material = textured ? materials.textured : materials.dot;

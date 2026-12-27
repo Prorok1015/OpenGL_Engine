@@ -123,7 +123,7 @@ namespace scn
 		particle_emitter started_with;
 		particle_emitter last;
 		glm::mat4 node{ 1.f };
-		std::uint64_t layers = ~0ull;
+		std::uint32_t layers = ~std::uint32_t{ 0 };
 	};
 
 	// The particles of an emitter whose node is gone, living out in the world's space. In the world's ctx, never saved.
@@ -132,7 +132,7 @@ namespace scn
 		particles::emitter emitter;
 		particle_emitter look;
 		glm::mat4 node{ 1.f };
-		std::uint64_t layers = ~0ull;
+		std::uint32_t layers = ~std::uint32_t{ 0 };
 	};
 	struct particle_orphans
 	{
