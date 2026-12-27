@@ -21,6 +21,20 @@ namespace
 {
 	constexpr std::array<std::string_view, loc::k_plural_forms> k_form_names{ "one", "few", "many", "other" };
 	constexpr std::size_t k_other = static_cast<std::size_t>(loc::plural_form::other);
+
+	// Whole: the file written from these is the one place a person reads them in full.
+	std::string described(const edt::edited_string& edit)
+	{
+		std::string entry = std::format("{} in {}:", text_escape::escaped_text(edit.key, edt::k_max_strings_autosave), edit.file.string());
+		if (!edit.now) entry += "\n(removed)";
+		else if (!edit.now->plural) entry += "\n" + edit.now->forms[k_other].value_or(std::string{});
+		else {
+			for (std::size_t form = 0; form < loc::k_plural_forms; ++form) {
+				if (edit.now->forms[form]) entry += std::format("\n[{}] {}", k_form_names[form], *edit.now->forms[form]);
+			}
+		}
+		return entry;
+	}
 }
 
 edt::strings_document::strings_document(ports from)
@@ -38,9 +52,11 @@ std::string edt::strings_document::reload()
 {
 	strings_exchange::project_tables project;
 	std::vector<res::tag> read_only;
-	if (std::string why = load_project_tables(m_ports.resources, m_ports.descs, m_ports.layout(), project, read_only); !why.empty()) {
+	std::string manifest = manifest_text();
+	if (std::string why = read_project(project, read_only); !why.empty()) {
 		return why;
 	}
+	m_manifest_read = std::move(manifest);
 	unwatch();
 	m_typed.reset();
 	m_left_out.clear();
@@ -53,6 +69,27 @@ std::string edt::strings_document::reload()
 	m_reload_error.clear();
 	changed();
 	return {};
+}
+
+std::string edt::strings_document::manifest_text() const
+{
+	const desc_file_read read = read_desc_file(m_ports.resources, m_ports.descs, m_ports.layout(), m_manifest);
+	return std::string(reinterpret_cast<const char*>(read.bytes.data()), read.bytes.size());
+}
+
+std::string edt::strings_document::read_project(strings_exchange::project_tables& project, std::vector<res::tag>& read_only)
+{
+	// The watcher tells of a change made outside some time after it.
+	if (manifest_text() != m_manifest_read) m_ports.resources.signal_changed(m_manifest);
+	return load_project_tables(m_ports.resources, m_ports.descs, m_ports.layout(), project, read_only);
+}
+
+void edt::strings_document::leave_out(const edited_string& edit)
+{
+	const bool kept = std::ranges::any_of(m_left_out, [&](const edited_string& each) {
+		return each.file == edit.file && each.key == edit.key && each.was == edit.was && each.now == edit.now;
+	});
+	if (!kept) m_left_out.push_back(edit);
 }
 
 void edt::strings_document::watch()
@@ -170,20 +207,8 @@ edt::strings_document::restored edt::strings_document::restore(std::span<const s
 	flush();
 	const std::vector<edited_string> refused = m_model.restore(read.edits, "recovered edits");
 	for (const edited_string& edit : refused) {
-		// Whole: the file written from these is the one place a person reads them in full.
-		std::string entry = std::format("{} in {}:", text_escape::escaped_text(edit.key, k_max_strings_autosave), edit.file.string());
-		if (!edit.now) entry += "\n(removed)";
-		else if (!edit.now->plural) entry += "\n" + edit.now->forms[k_other].value_or(std::string{});
-		else {
-			for (std::size_t form = 0; form < loc::k_plural_forms; ++form) {
-				if (edit.now->forms[form]) entry += std::format("\n[{}] {}", k_form_names[form], *edit.now->forms[form]);
-			}
-		}
-		out.left_out.push_back(std::move(entry));
-		const bool kept = std::ranges::any_of(m_left_out, [&](const edited_string& each) {
-			return each.file == edit.file && each.key == edit.key && each.was == edit.was && each.now == edit.now;
-		});
-		if (!kept) m_left_out.push_back(edit);
+		out.left_out.push_back(described(edit));
+		leave_out(edit);
 	}
 	if (!refused.empty() && !m_model.dirty()) {
 		out.error = "nothing of it goes into the tables as they are now";
@@ -262,14 +287,14 @@ void edt::strings_document::changed()
 	if (m_events) m_events->document_changed.emit(id(), m_generation);
 }
 
-edt::strings_document::merged edt::strings_document::keep_edits(std::optional<bool> mine_wins)
+edt::strings_document::merged edt::strings_document::keep_edits(const std::optional<answer>& answered,
+	const left_out_writer& write_left_out)
 {
 	if (std::string why = flush(); !why.empty()) return { std::move(why) };
 	strings_exchange::project_tables project;
 	std::vector<res::tag> read_only;
-	if (std::string why = load_project_tables(m_ports.resources, m_ports.descs, m_ports.layout(), project, read_only); !why.empty()) {
-		return { std::move(why) };
-	}
+	std::string manifest = manifest_text();
+	if (std::string why = read_project(project, read_only); !why.empty()) return { std::move(why) };
 	// A table gone from disk (another branch checked out) is taken as last read: a save makes it again.
 	for (strings_exchange::table_file& table : project.tables) {
 		const std::string* known = m_model.file_text(table.file);
@@ -283,26 +308,38 @@ edt::strings_document::merged edt::strings_document::keep_edits(std::optional<bo
 
 	merged out;
 	std::vector<edited_string> take;
+	std::vector<edited_string> lost;
+	std::vector<clash> clashes;
 	for (edited_string edit : m_model.unsaved()) {
-		if (!fresh.can_take(edit.file, edit.key)) {
-			return { std::format("the edit of '{}' cannot go into {} as it is now: fix the file and try again",
-				strings_exchange::shown(edit.key), edit.file.string()) };
+		if (!fresh.can_take(edit.file, edit.key) || fresh.language_of(edit.file) != m_model.language_of(edit.file)) {
+			lost.push_back(std::move(edit));
+			continue;
 		}
 		const std::optional<loc::string_entry> disk = fresh.entry_in(edit.file, edit.key);
 		if (disk != edit.was && disk != edit.now) {
-			out.clashes.push_back(std::format("{} in {}", strings_exchange::shown(edit.key), edit.file.string()));
-			if (!mine_wins.value_or(false)) continue;
+			clashes.push_back({ edit.file, edit.key, edit.now, disk });
+			if (!answered || !answered->mine_wins) continue;
 			edit.was = disk;
 		}
 		take.push_back(std::move(edit));
 	}
-	if (!out.clashes.empty() && !mine_wins) return out;
-	out.clashes.clear();
+	if (!clashes.empty() && (!answered || answered->asked != clashes)) {
+		out.clashes = std::move(clashes);
+		return out;
+	}
+	if (!lost.empty()) {
+		std::vector<std::string> texts;
+		for (const edited_string& edit : lost) texts.push_back(described(edit));
+		out.left_out_file = write_left_out(texts);
+		if (out.left_out_file.empty()) return { "the edits no table takes now could not be written beside the project: nothing is changed" };
+	}
 	if (!fresh.restore(take, "kept edits").empty()) return { "the edits could not be put on the tables as they are now" };
 
 	unwatch();
 	m_model = std::move(fresh);
 	watch();
+	for (const edited_string& edit : lost) leave_out(edit);
+	m_manifest_read = std::move(manifest);
 	m_disk_changed = false;
 	m_manifest_changed = false;
 	m_manifest_stale = false;
@@ -331,6 +368,20 @@ edt::save_result edt::strings_document::write()
 	strings_model::save_plan plan = m_model.changes();
 	if (!plan.error.empty()) return save_result::failure(plan.error);
 	if (plan.files.empty()) return save_result::ok();
+
+	strings_exchange::project_tables project;
+	std::vector<res::tag> read_only;
+	const std::string unread = read_project(project, read_only);
+	for (const strings_exchange::changed_table& file : plan.files) {
+		const bool named = unread.empty() && std::ranges::any_of(project.tables, [&](const strings_exchange::table_file& table) {
+			return table.file == file.file && table.language == m_model.language_of(file.file);
+		});
+		if (named) continue;
+		m_conflicted = true;
+		changed();
+		return save_result::failure(unread.empty()
+			? std::format("the manifest no longer names {}: reload or keep your edits", file.file.string()) : unread);
+	}
 
 	for (strings_exchange::changed_table& file : plan.files) {
 		if (m_ports.edited_elsewhere && m_ports.edited_elsewhere(file.file)) {

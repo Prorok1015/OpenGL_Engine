@@ -236,6 +236,12 @@ std::optional<loc::string_entry> edt::strings_model::entry_in(const res::tag& fi
 	return std::nullopt;
 }
 
+std::string edt::strings_model::language_of(const res::tag& file) const
+{
+	const auto found = std::ranges::find(m_project.tables, file, &strings_exchange::table_file::file);
+	return found != m_project.tables.end() ? found->language : std::string{};
+}
+
 std::vector<edt::edited_string> edt::strings_model::restore(const std::vector<edited_string>& edits, const std::string& label)
 {
 	std::vector<edited_string> refused;

@@ -85,6 +85,8 @@ namespace
 		res::tag elsewhere;
 	};
 
+	const edt::strings_document::left_out_writer no_file = [](const std::vector<std::string>&) { return std::string{}; };
+
 	// The window of a document, driven by a mouse and a keyboard at the places its cells report.
 	struct panel_driver
 	{
@@ -247,11 +249,11 @@ BOOST_FIXTURE_TEST_CASE(ASaveWritesTheChangedTable_AndNotOverAChangeOnDisk, docu
 	BOOST_CHECK(document.conflicted());
 	BOOST_CHECK(read_text(russian).find("Старт") != std::string::npos);
 
-	const edt::strings_document::merged asked = document.keep_edits();
+	const edt::strings_document::merged asked = document.keep_edits(std::nullopt, no_file);
 	BOOST_CHECK(asked.error.empty());
 	BOOST_CHECK_EQUAL(asked.clashes.size(), 1u);
 	BOOST_CHECK(document.conflicted());
-	BOOST_CHECK(document.keep_edits(true).error.empty());
+	BOOST_CHECK(document.keep_edits(edt::strings_document::answer{ true, asked.clashes }, no_file).error.empty());
 	BOOST_CHECK(!document.conflicted());
 	BOOST_REQUIRE(document.save().saved);
 	BOOST_CHECK(read_text(russian).find("Старт") == std::string::npos);
@@ -265,7 +267,7 @@ BOOST_FIXTURE_TEST_CASE(KeepingTheEditsLeavesWhatChangedOnDiskInOtherKeys, docum
 
 	BOOST_REQUIRE(document.set("ru", "play", k_other, "Играть").empty());
 	write_text(russian, table("ru", R"({"pulled": "Чужая"})"));
-	const edt::strings_document::merged done = document.keep_edits();
+	const edt::strings_document::merged done = document.keep_edits(std::nullopt, no_file);
 	BOOST_CHECK(done.error.empty());
 	BOOST_CHECK(done.clashes.empty());
 	BOOST_CHECK(document.is_dirty());
@@ -282,7 +284,7 @@ BOOST_FIXTURE_TEST_CASE(ATableGoneFromDiskIsMadeAgainBySave, document_fixture)
 
 	BOOST_REQUIRE(document.set("ru", "play", k_other, "Играть").empty());
 	std::filesystem::remove(russian);
-	BOOST_CHECK(document.keep_edits().error.empty());
+	BOOST_CHECK(document.keep_edits(std::nullopt, no_file).error.empty());
 	const edt::save_result saved = document.save();
 	BOOST_CHECK_MESSAGE(saved.saved, saved.error);
 	BOOST_CHECK(read_text(russian).find("Играть") != std::string::npos);
@@ -588,6 +590,85 @@ BOOST_AUTO_TEST_CASE(TheQuestionToConnectATable_GoesWithTheCodeItWasAskedAbout)
 	driver.frames(1);
 	BOOST_CHECK(!driver.cells.contains("language/connect"));
 	BOOST_CHECK_EQUAL(calls, 1);
+}
+
+BOOST_FIXTURE_TEST_CASE(TheFilesStringIsTakenWhereItWasAskedAbout_AndANewClashIsAskedAgain, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	const std::filesystem::path russian = res_root / "locale" / "ui.ru.strings.desc";
+	BOOST_REQUIRE(document.set("ru", "play", k_other, "Играть").empty());
+	write_text(russian, table("ru", R"({"play": "Старт"})"));
+	const edt::strings_document::merged asked = document.keep_edits(std::nullopt, no_file);
+	BOOST_REQUIRE_EQUAL(asked.clashes.size(), 1u);
+
+	write_text(russian, table("ru", R"({"play": "Пуск"})"));
+	const edt::strings_document::merged again = document.keep_edits(edt::strings_document::answer{ false, asked.clashes }, no_file);
+	BOOST_REQUIRE_EQUAL(again.clashes.size(), 1u);
+	BOOST_CHECK(document.is_dirty());
+
+	BOOST_CHECK(document.keep_edits(edt::strings_document::answer{ false, again.clashes }, no_file).clashes.empty());
+	BOOST_CHECK(!document.is_dirty());
+	BOOST_CHECK(document.model().value("ru", "play", k_other) == "Пуск");
+}
+
+BOOST_FIXTURE_TEST_CASE(ASaveOfATableTheManifestNoLongerNamesWritesNothing, document_fixture)
+{
+	const std::filesystem::path manifest = res_root / "locale" / "localization.desc";
+	const std::filesystem::path russian = res_root / "locale" / "ui.ru.strings.desc";
+	const std::filesystem::path renamed = res_root / "locale" / "ru.strings.desc";
+	const std::string renamed_manifest = R"({"__type": "localization_desc", "base": "en", "languages": [
+		{"code": "en", "name": "English", "tables": ["res://locale/ui.en.strings.desc"]},
+		{"code": "ru", "name": "Russian", "tables": ["res://locale/ru.strings.desc"]}]})";
+	const std::string removed_manifest = R"({"__type": "localization_desc", "base": "en", "languages": [
+		{"code": "en", "name": "English", "tables": ["res://locale/ui.en.strings.desc"]}]})";
+
+	for (const std::string& outside : { renamed_manifest, removed_manifest }) {
+		edt::strings_document document(ports());
+		write_text(russian, table("ru", "{}"));
+		write_text(manifest, R"({"__type": "localization_desc", "base": "en", "languages": [
+			{"code": "en", "name": "English", "tables": ["res://locale/ui.en.strings.desc"]},
+			{"code": "ru", "name": "Russian", "tables": ["res://locale/ui.ru.strings.desc"]}]})");
+		rs->signal_changed(res::tag{ "res://locale/localization.desc" });
+		BOOST_REQUIRE(document.reload().empty());
+		BOOST_REQUIRE(document.set("ru", "play", k_other, "Играть").empty());
+
+		std::filesystem::rename(russian, renamed);
+		write_text(manifest, outside);
+		BOOST_CHECK(!document.save().saved);
+		BOOST_CHECK(document.conflicted());
+		BOOST_CHECK(!std::filesystem::exists(russian));
+		BOOST_CHECK(document.is_dirty());
+
+		std::vector<std::string> kept;
+		const edt::strings_document::merged done = document.keep_edits(std::nullopt, [&kept](const std::vector<std::string>& texts) {
+			kept = texts;
+			return std::string{ "elsewhere.txt" };
+		});
+		BOOST_CHECK_EQUAL(done.error, "");
+		BOOST_CHECK_EQUAL(done.left_out_file, "elsewhere.txt");
+		BOOST_REQUIRE_EQUAL(kept.size(), 1u);
+		BOOST_CHECK(kept.front().find("Играть") != std::string::npos);
+		BOOST_CHECK(!document.conflicted());
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(AnEditWithNowhereToGoKeepsTheOthers_OrNothingIsChanged, document_fixture)
+{
+	edt::strings_document document(ports());
+	BOOST_REQUIRE(document.reload().empty());
+	BOOST_REQUIRE(document.set("en", "play", k_other, "Go").empty());
+	BOOST_REQUIRE(document.set("ru", "play", k_other, "Играть").empty());
+	write_text(res_root / "locale" / "ui.ru.strings.desc", "<<<<<<< HEAD");
+
+	BOOST_CHECK(!document.keep_edits(std::nullopt, no_file).error.empty());
+	BOOST_CHECK(document.model().value("ru", "play", k_other) == "Играть");
+
+	const edt::strings_document::merged done =
+		document.keep_edits(std::nullopt, [](const std::vector<std::string>&) { return std::string{ "elsewhere.txt" }; });
+	BOOST_CHECK_EQUAL(done.error, "");
+	BOOST_CHECK(document.model().value("en", "play", k_other) == "Go");
+	BOOST_CHECK(document.is_dirty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

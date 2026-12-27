@@ -1,4 +1,5 @@
 #pragma once
+#include "edt_strings_document.h"
 #include <snk/editor/edt_document.h>
 #include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_registration.h>
@@ -24,7 +25,6 @@ namespace edt
 	struct desc_file_layout;
 	struct strings_setup_ports;
 	struct strings_setup_result;
-	class strings_document;
 	class strings_panel;
 
 	// The string table window, whole (EPIC-76 US-76-H): its window, what opens it, its document with the close question and
@@ -90,7 +90,8 @@ namespace edt
 		strings_setup_result create(const std::string& code, const std::string& name, bool connect);
 		strings_setup_result add(const std::string& code, const std::string& name, bool connect);
 		void reload();
-		void keep_edits(std::optional<bool> mine_wins);
+		// `answered` null: the person was not asked yet.
+		void keep_edits(const strings_document::answer* answered);
 		void report(const std::string& why) const;
 
 		ports m_ports;

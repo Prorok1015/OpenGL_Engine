@@ -1,5 +1,4 @@
 #include "edt_strings_component.h"
-#include "edt_strings_document.h"
 #include "edt_strings_exchange_commands.h"
 #include "edt_strings_panel.h"
 #include "edt_strings_setup.h"
@@ -22,6 +21,17 @@
 namespace
 {
 	constexpr std::size_t k_shown_left_out = 15;
+	constexpr std::size_t k_shown_clashes = 8;
+
+	std::string shown_entry(const std::optional<loc::string_entry>& entry)
+	{
+		if (!entry) return "(no string)";
+		std::string text;
+		for (const auto& form : entry->forms) {
+			if (form) text += (text.empty() ? "" : " | ") + *form;
+		}
+		return edt::strings_exchange::shown(text);
+	}
 
 	// For a screenshot of the window, as editor/show_game_view.
 	// "true", or "add" for the form of a new language too.
@@ -35,7 +45,7 @@ edt::strings_component::strings_component(ports from)
 		.document = [this] { return document(); },
 		.open = [this] { return open(); },
 		.save = [this] { save_dirty(); },
-		.keep_edits = [this] { keep_edits(std::nullopt); },
+		.keep_edits = [this] { keep_edits(nullptr); },
 		.reload = [this] { reload(); },
 		.close = [this] { request_close(); },
 		.show_manifest = [this] {
@@ -119,7 +129,7 @@ std::string edt::strings_component::write_left_out(const std::vector<std::string
 {
 	const std::filesystem::path root = m_ports.project_root ? m_ports.project_root() : std::filesystem::path{};
 	if (root.empty()) return {};
-	std::string text = "Texts of an autosave that were not restored: their keys had changed.\n";
+	std::string text = "Texts that did not go back into the string tables: these had changed.\n";
 	for (const std::string& entry : left_out) text += "\n" + entry + "\n";
 	// Named by what it says: a record asked about at every start finds its file again.
 	const std::string hash = cmn::sha256_hex(std::as_bytes(std::span(text))).substr(0, 12);
@@ -206,19 +216,28 @@ void edt::strings_component::reload()
 		});
 }
 
-void edt::strings_component::keep_edits(std::optional<bool> mine_wins)
+void edt::strings_component::keep_edits(const strings_document::answer* answered)
 {
 	strings_document* open_document = document();
 	if (!open_document) return;
-	const strings_document::merged done = open_document->keep_edits(mine_wins);
+	const strings_document::merged done = open_document->keep_edits(
+		answered ? std::optional{ *answered } : std::nullopt,
+		[this](const std::vector<std::string>& texts) { return write_left_out(texts); });
 	if (!done.error.empty()) report(done.error);
+	if (!done.left_out_file.empty()) report("Some edits had no table to go into. Their texts are in " + done.left_out_file);
 	if (done.clashes.empty()) return;
 	std::string question = "These strings were changed both here and on disk:";
-	for (std::size_t i = 0; i < done.clashes.size() && i < k_shown_left_out; ++i) question += "\n" + done.clashes[i];
-	if (done.clashes.size() > k_shown_left_out) question += std::format("\n... and {} more", done.clashes.size() - k_shown_left_out);
+	for (std::size_t i = 0; i < done.clashes.size() && i < k_shown_clashes; ++i) {
+		const strings_document::clash& each = done.clashes[i];
+		question += std::format("\n\n{} in {}\n  mine: {}\n  file: {}", strings_exchange::shown(each.key), each.file.string(),
+			shown_entry(each.mine), shown_entry(each.disk));
+	}
+	if (done.clashes.size() > k_shown_clashes) question += std::format("\n\n... and {} more", done.clashes.size() - k_shown_clashes);
 	m_ports.context.dialogs().choose("Keep my edits", question, { "Use mine", "Use the file's", "Cancel" },
-		[this, alive = std::weak_ptr<int>(m_alive)](std::optional<std::size_t> choice) {
-			if (alive.lock() && choice && *choice < 2) keep_edits(*choice == 0);
+		[this, alive = std::weak_ptr<int>(m_alive), asked = done.clashes](std::optional<std::size_t> choice) {
+			if (!alive.lock() || !choice || *choice > 1) return;
+			const strings_document::answer chosen{ *choice == 0, asked };
+			keep_edits(&chosen);
 		});
 }
 

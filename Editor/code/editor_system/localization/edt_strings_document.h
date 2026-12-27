@@ -51,16 +51,34 @@ namespace edt
 		// Moves when a string may read otherwise; typing in a cell moves the generation alone.
 		std::uint64_t revision() const { return m_revision; }
 		std::string add_key(const std::string& key, const std::string& base_text, bool plural, const res::tag& table);
+		// A key changed both here and on disk.
+		struct clash
+		{
+			res::tag file;
+			std::string key;
+			std::optional<loc::string_entry> mine;
+			std::optional<loc::string_entry> disk;
+			bool operator==(const clash&) const = default;
+		};
+		// Which side the person chose, and for which clashes: the choice holds for those alone.
+		struct answer
+		{
+			bool mine_wins = false;
+			std::vector<clash> asked;
+		};
 		struct merged
 		{
 			// Not empty: nothing was taken in.
 			std::string error;
-			// The keys changed both here and on disk, when no side was named: nothing was taken in.
-			std::vector<std::string> clashes = {};
+			// Not empty: nothing was taken in, the person has to choose.
+			std::vector<clash> clashes = {};
+			// Where the edits no table takes now were written.
+			std::string left_out_file = {};
 		};
-		// Reads the tables again and puts the unsaved edits on top of them, key by key; nothing is written.
-		// `mine_wins` says whose string a key changed on both sides keeps.
-		merged keep_edits(std::optional<bool> mine_wins = std::nullopt);
+		// Writes the texts in full outside the tables and says where; empty when it cannot.
+		using left_out_writer = std::function<std::string(const std::vector<std::string>&)>;
+		// Reads the tables again and puts the unsaved edits on top of them, key by key; no table is written.
+		merged keep_edits(const std::optional<answer>& answered, const left_out_writer& write_left_out);
 		// A table changed on disk while there are unsaved edits: the person reloads or keeps the edits.
 		bool conflicted() const { return m_conflicted; }
 		// Empty, or why the last reading of the tables on its own failed; what is shown is from before.
@@ -111,6 +129,10 @@ namespace edt
 		bool typed_differs() const;
 		save_result write();
 		bool remove_table(const res::tag& file);
+		// The project as the files have it now, not as the resource cache last saw the manifest.
+		std::string read_project(strings_exchange::project_tables& project, std::vector<res::tag>& read_only);
+		std::string manifest_text() const;
+		void leave_out(const edited_string& edit);
 		void changed();
 		void read_again();
 		void watch();
@@ -123,6 +145,7 @@ namespace edt
 		// Edits of a restored autosave that did not go in: still part of this document's autosave.
 		std::vector<edited_string> m_left_out;
 		res::tag m_manifest;
+		std::string m_manifest_read;
 		std::string m_title = "Strings";
 		std::vector<res::tag> m_watched;
 		editor_events* m_events = nullptr;

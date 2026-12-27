@@ -244,6 +244,27 @@ BOOST_AUTO_TEST_CASE(RestoringStringsTheTableChangedUnder_NamesTheFileWithTheTex
 	strings.drop_dirty();
 }
 
+BOOST_AUTO_TEST_CASE(ClosingAndExitingUnderAStringsConflict_KeepTheWindowAndTheEdits)
+{
+	put_strings();
+	edt::strings_component strings({ .context = *context, .descs = storage.require<desc::desc_system>(),
+		.resources = storage.require<res::resource_system>(), .layout = layout(),
+		.edited_elsewhere = [](const res::tag&) { return false; }, .show_manifest = [](const res::tag&) {},
+		.project_root = [this] { return dir.path(); } });
+	BOOST_REQUIRE_EQUAL(strings.open(), "");
+	auto& table = static_cast<edt::strings_document&>(*context->documents().find(strings.shown_id()));
+	BOOST_REQUIRE_EQUAL(table.set("en", "play", static_cast<std::size_t>(loc::plural_form::other), "Mine"), "");
+	put("locale/ui.en.strings.desc", R"({"__type":"string_table_desc","language":"en","strings":{"play":"Theirs"}})");
+
+	strings.request_close();
+	answer_unsaved("save");
+	BOOST_TEST(strings.dirty());
+	BOOST_TEST((strings.shown_id() != edt::document_id{}));
+	BOOST_TEST(!strings.save_dirty());
+	BOOST_TEST(read_text("locale/ui.en.strings.desc").find("Theirs") != std::string::npos);
+	strings.drop_dirty();
+}
+
 BOOST_AUTO_TEST_CASE(Open_OfAFileThatIsOpen_FocusesItAndMakesNoSecondDocument)
 {
 	edt::document& first = open_config();

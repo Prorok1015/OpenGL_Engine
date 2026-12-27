@@ -73,6 +73,8 @@ namespace edt
 		// Whether `file` is a table an edit of `key` can be put into.
 		bool can_take(const res::tag& file, const std::string& key) const;
 		std::optional<loc::string_entry> entry_in(const res::tag& file, const std::string& key) const;
+		// The language the manifest named `file` for; empty for a file that is not a table here.
+		std::string language_of(const res::tag& file) const;
 
 		bool undo();
 		bool redo();
