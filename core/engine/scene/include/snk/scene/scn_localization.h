@@ -83,6 +83,13 @@ namespace loc
 		// recording) shows the setting. Meanwhile set_language changes what is shown and leaves the player's settings.
 		void override_language(std::string_view code);
 		void end_override();
+		// The editor's preview: a language of the project or k_pseudo_language, shown instead of the setting and under
+		// override_language(); "" is none. set_language suspends it until resume_preview(), so that the choice of a game
+		// in Play is seen.
+		void set_preview(std::string_view code);
+		const std::string& preview() const;
+		bool preview_suspended() const;
+		void resume_preview();
 		// Nothing is waiting to be read: what was set is shown.
 		bool settled() const;
 		// The project has a manifest, and its first tables are still loading.

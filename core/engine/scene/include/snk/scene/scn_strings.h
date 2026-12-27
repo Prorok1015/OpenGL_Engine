@@ -68,6 +68,14 @@ namespace loc
 	// The names of the `{name}`s of `pattern`, each once, in order of the alphabet: what format_into replaces.
 	SNK_API std::vector<std::string> placeholders_of(std::string_view pattern);
 
+	// The pseudo-locale of the editor's preview, made from the base strings; never a language a game can choose.
+	// format() of a table under this code takes the plural rule and the numbers of the base.
+	inline constexpr std::string_view k_pseudo_language = "qps";
+
+	// `pattern` with accented letters, in brackets and made 35 % longer: what a translation may do to a layout. The
+	// placeholders, doubled braces and newlines stay.
+	SNK_API std::string pseudo_localize(std::string_view pattern);
+
 	// The tables of the languages of a game, looked up with the fallback: the language, its primary language, the base.
 	class SNK_API string_catalog
 	{

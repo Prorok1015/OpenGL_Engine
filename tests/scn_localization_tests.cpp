@@ -64,6 +64,15 @@ BOOST_AUTO_TEST_CASE(NamesAreReplaced_BracesAreDoubled_AnUnknownNameStays)
 	BOOST_CHECK(!loc::format_into(out, "{who}", arguments, "en"));
 }
 
+BOOST_AUTO_TEST_CASE(ThePseudoLocaleAccentsAndLengthensWhatIsSeen_NotThePlaceholders)
+{
+	BOOST_CHECK_EQUAL(loc::pseudo_localize("Hello {name}!\n{{x}}"), "[Ĥéļļö {name}!\n{{x}}~~~~]");
+	BOOST_CHECK_EQUAL(loc::pseudo_localize("{a_very_long_argument_name}ab"), "[{a_very_long_argument_name}åƀ~]");
+	BOOST_CHECK_EQUAL(loc::pseudo_localize("Да"), "[Дӓ~]");
+	BOOST_CHECK_EQUAL(loc::pseudo_localize("€ 5"), "[€ 5~~]");
+	BOOST_CHECK_EQUAL(loc::pseudo_localize(""), "[]");
+}
+
 BOOST_AUTO_TEST_CASE(NumbersTakeTheSeparatorsOfTheLanguage)
 {
 	const std::vector<loc::argument> arguments{ { "n", std::int64_t{ -1234567 } }, { "r", 1234.5 } };
