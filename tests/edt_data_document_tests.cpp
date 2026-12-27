@@ -122,7 +122,6 @@ struct document_fixture : test_util::scene_env
 		descs->register_schema(desc::parse_type_schema(json::parse(k_plain_schema).as_object()));
 		descs->register_schema(desc::parse_type_schema(json::parse(k_linked_schema).as_object()));
 		descs->register_schema(desc::parse_type_schema(json::parse(k_tagged_schema).as_object()));
-		descs->register_schema(desc::parse_type_schema(json::parse(k_pair_schema).as_object()));
 		services.base_descs = descs.get();
 		services.base_resources = rs.get();
 	}
@@ -139,6 +138,9 @@ struct document_fixture : test_util::scene_env
 	}
 
 	edt::data_document make() { return edt::data_document(services, layout()); }
+
+	// Not in the constructor: the tests of the document creator list every type registered there.
+	void register_pair() { descs->register_schema(desc::parse_type_schema(json::parse(k_pair_schema).as_object())); }
 
 	res::tag write(const fs::path& root, std::string_view name, std::string_view content) const
 	{
@@ -2911,6 +2913,7 @@ namespace {
 // reaches it and stops at the one the person changed (#2016).
 BOOST_AUTO_TEST_CASE(Rollback_AfterAPersonChangedOneOfTwoRewrittenReferences_TakesTheOtherOut)
 {
+	register_pair();
 	rs->set_asset_index(two_textures());
 	const res::tag file = put("pair.desc", R"({"__type":"test.pair","speed":2.0})");
 	edt::data_document document = make();
@@ -2937,6 +2940,7 @@ BOOST_AUTO_TEST_CASE(Rollback_AfterAPersonChangedOneOfTwoRewrittenReferences_Tak
 // changed, or stops at a real conflict, and never touches what the person wrote last.
 BOOST_AUTO_TEST_CASE(Rollback_OfRandomEditsWithSaves_NeverChangesWhatTheOtherAuthorWrote)
 {
+	register_pair();
 	rs->set_asset_index(two_textures());
 	std::mt19937 rng{ 2016 };
 	const auto below = [&rng](int n) { return std::uniform_int_distribution<int>(0, n - 1)(rng); };
