@@ -652,6 +652,7 @@ BOOST_AUTO_TEST_CASE(AFileThatBreaksOffInTheMarkOfAChange_ReadsAndReplaysWithout
 	BOOST_REQUIRE(mark != std::string::npos);
 	const auto recording = read(text.substr(0, mark + 4));
 	BOOST_TEST(marked_strings(*recording).empty());
+	forget_language();
 
 	host second;
 	two_languages replayed(second);
