@@ -186,10 +186,11 @@ BOOST_AUTO_TEST_CASE(AnAdditiveEmitter_HasItsOwnQueue_AndIsLeftOutOfView)
 	const mesh_ref mesh = first_drawn_mesh();
 	BOOST_REQUIRE(mesh.reg);
 	const entt::entity node = mesh.reg->create();
-	mesh.reg->emplace<scn::world_transform>(node);
+	mesh.reg->emplace<scn::world_transform>(node).world[3] = mesh.reg->get<scn::world_transform>(mesh.ent).world[3];
 	auto& emitter = mesh.reg->emplace<scn::particle_emitter>(node);
 	emitter.burst = 5;
 	emitter.rate = 0.f;
+	emitter.speed = { 0.f, 0.f };
 	emitter.lifetime = { 100.f, 100.f };
 	emitter.follow_node = true;
 	emitter.blend = scn::particles::blend_mode::additive;
@@ -201,12 +202,12 @@ BOOST_AUTO_TEST_CASE(AnAdditiveEmitter_HasItsOwnQueue_AndIsLeftOutOfView)
 		}
 		return draws;
 	};
-	BOOST_REQUIRE(run_frames(3) == 3);
-	BOOST_TEST(additive() == 1u);
+	BOOST_REQUIRE(run_frames(2) == 2);
+	in_a_frame([&] { BOOST_TEST(additive() == 1u); });
 
 	mesh.reg->get<scn::world_transform>(node).world[3][0] += 1.0e6f;
-	BOOST_REQUIRE(run_frames(3) == 3);
-	BOOST_TEST(additive() == 0u);
+	BOOST_REQUIRE(run_frames(2) == 2);
+	in_a_frame([&] { BOOST_TEST(additive() == 0u); });
 }
 
 // #2040: a camera under a scaled node draws a particle as large as its size says.
