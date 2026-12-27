@@ -325,9 +325,10 @@ jobs:
         with:
           key: cc-${{ matrix.preset }}
 
-      # Boost 1.84 is downloaded by FetchContent (cmake/ThirdParty.cmake); cache its
-      # base dir so the tarball is not re-downloaded/re-extracted on every run.
+      # The unpacked Boost 1.84 of FetchContent (cmake/ThirdParty.cmake). Windows only: on Linux unpacking the tarball below
+      # takes as long as restoring this (#2066).
       - name: Cache FetchContent (Boost)
+        if: runner.os == 'Windows'
         uses: actions/cache@v4
         with:
           path: ${{ env.FC_DIR }}
@@ -784,12 +785,6 @@ jobs:
           # The smoke job reads the same cache: it builds a part of this preset's targets.
           key: cc-ci-linux-gcc-debug
 
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
-
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
@@ -1141,12 +1136,6 @@ jobs:
         with:
           key: cc-ci-linux-no-assimp
 
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
-
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
@@ -1214,12 +1203,6 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           key: cc-${{ matrix.preset }}
-
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
 
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
@@ -1354,12 +1337,6 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           key: cc-ci-linux-coverage
-
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-coverage-${{ hashFiles('cmake/ThirdParty.cmake') }}
 
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
@@ -1558,12 +1535,6 @@ jobs:
         uses: ./.github/actions/compiler-cache
         with:
           key: cc-ci-linux-gcc-debug
-
-      - name: Cache FetchContent (Boost)
-        uses: actions/cache@v4
-        with:
-          path: ${{ env.FC_DIR }}
-          key: fc-ubuntu-latest-Debug-g++-${{ hashFiles('cmake/ThirdParty.cmake') }}
 
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
