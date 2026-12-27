@@ -1042,7 +1042,7 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 			if (!copy) return std::nullopt;
 		}
 		decode_outcome confined = run_copy(*copy);
-		if (failed_where_it_is(confined) && !suspect_profile) {
+		if (failed_where_it_is(confined) && (!suspect_profile || !copy->is_there())) {
 			why = why_of(confined);
 			copy = renew_copy(config, wait, *copy, why, copy_trouble);
 			if (!copy) return std::nullopt;
