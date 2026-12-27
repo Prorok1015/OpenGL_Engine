@@ -13,6 +13,7 @@
 #include <snk/scene/scn_timeline_player_desc.h>
 #include <boost/json.hpp>
 #include <algorithm>
+#include <chrono>
 #include <format>
 #include <map>
 #include <memory>
@@ -409,6 +410,7 @@ edt::reimport_impact::report edt::reimport_impact::find_losses(const scn::ecs_as
 {
 	report out;
 	res::resource_system& current = assembler.get_resource_system();
+	const auto started = std::chrono::steady_clock::now();
 
 	// A layer of its own: it loads every desc again, with the planned prefab pinned over the model's.
 	res::resource_system planned_resources(current);
@@ -447,6 +449,8 @@ edt::reimport_impact::report edt::reimport_impact::find_losses(const scn::ecs_as
 		const file_losses losses = losses_of(now, next, file, files, rewritten, out.complete);
 		if (losses.edits + losses.references > 0) out.files.push_back(losses);
 	}
+	egLOG_INFO("Editor/Import", "checked {} files for lost edits in {} ms", asked.referrers.size(),
+		std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count());
 	return out;
 }
 
