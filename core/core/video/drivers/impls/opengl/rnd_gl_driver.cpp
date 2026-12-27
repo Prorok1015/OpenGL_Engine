@@ -922,7 +922,11 @@ void rnd::driver::gl::driver::set_bind_group(std::uint32_t set, bind_group_handl
 			texture* bound_texture = texture_of(entry->texture);
 			ASSERT_MSG(bound_texture, "set_bind_group: the texture at slot {} is null or destroyed", decl.slot);
 			if (bound_texture) {
-				bound_texture->bind(*binding);
+				if (entry->decode_srgb) {
+					bound_texture->bind_srgb(*binding);
+				} else {
+					bound_texture->bind(*binding);
+				}
 			}
 			continue;
 		}
