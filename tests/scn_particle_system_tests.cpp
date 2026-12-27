@@ -3,6 +3,7 @@
 #include <snk/scene/scn_particle_system.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_time.h>
+#include <snk/ecs/ecs_event.hpp>
 
 #include <entt/entt.hpp>
 
@@ -116,6 +117,75 @@ BOOST_AUTO_TEST_CASE(InEdit_OnlyAPreviewedEmitterPlays)
 	world.advance();
 
 	BOOST_TEST(world.alive(shown) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AnEmitterWhoseNodeAwaitsItsTransform_StartsTheFrameAfter)
+{
+	particle_world world;
+	const entt::entity e = world.add(still(3));
+	auto& pending = world.reg.ctx().emplace<ecs::event<scn::transform_updated>>();
+	pending.emit(e);
+
+	world.advance();
+	BOOST_TEST(world.alive(e) == 0u);
+
+	pending.clear();
+	world.reg.get<scn::world_transform>(e).world[3].y = 5.f;
+	world.advance();
+
+	BOOST_REQUIRE_EQUAL(world.alive(e), 3u);
+	BOOST_TEST(world.reg.get<scn::particle_runtime>(e).emitter.living()[0].position.y == 5.f);
+}
+
+BOOST_AUTO_TEST_CASE(AOneShotThatFired_DoesNotFireAgainInARestoredWorld)
+{
+	particle_world world;
+	const entt::entity e = world.add(still(3));
+	world.advance();
+	BOOST_REQUIRE(world.reg.get<scn::particle_emitter>(e).burst_fired);
+
+	// A restore brings the component back and no runtime.
+	world.reg.remove<scn::particle_runtime>(e);
+	world.advance();
+
+	BOOST_TEST(world.alive(e) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ParticlesThatFollowATurnedAndScaledNode_FallDownInTheWorld_AtTheirOwnSpeed)
+{
+	particle_world world;
+	scn::particle_emitter emitter = still(1);
+	emitter.follow_node = true;
+	emitter.gravity = { 0.f, -10.f, 0.f };
+	emitter.speed = { 1.f, 1.f };
+	emitter.shape = scn::particles::emitter_shape::cone;
+	emitter.cone_angle = 0.f;
+	const entt::entity e = world.add(emitter);
+	// A quarter turn about z and twice the size: the node's up is the world's -x.
+	glm::mat4& node = world.reg.get<scn::world_transform>(e).world;
+	node[0] = { 0.f, 2.f, 0.f, 0.f };
+	node[1] = { -2.f, 0.f, 0.f, 0.f };
+	node[2] = { 0.f, 0.f, 2.f, 0.f };
+
+	world.advance();
+	world.advance();
+
+	const scn::particles::particle& one = world.reg.get<scn::particle_runtime>(e).emitter.living()[0];
+	const glm::vec3 velocity = glm::vec3{ scn::particles::unscaled(node) * glm::vec4{ one.velocity, 0.f } };
+	BOOST_TEST(velocity.y < -0.5f);
+	BOOST_TEST(velocity.x == -1.f, boost::test_tools::tolerance(1.0e-3f));
+}
+
+BOOST_AUTO_TEST_CASE(AHiddenEmitter_HoldsNoParticles)
+{
+	particle_world world;
+	const entt::entity e = world.add(still(3));
+	world.advance();
+
+	world.reg.emplace<scn::hidden_component>(e);
+	world.advance();
+
+	BOOST_TEST(world.alive(e) == 0u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -479,8 +479,9 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         rnd::material_instance_id material, const rnd::material_instance_cache& instances, const hierarchy_places* places)
     {
         const glm::mat4& view = packet.camera.view_matrix;
-        const glm::vec3 right{ view[0][0], view[1][0], view[2][0] };
-        const glm::vec3 up{ view[0][1], view[1][1], view[2][1] };
+        // Unit vectors: a camera under a scaled node does not change how large a particle is.
+        const glm::vec3 right = glm::normalize(glm::vec3{ view[0][0], view[1][0], view[2][0] });
+        const glm::vec3 up = glm::normalize(glm::vec3{ view[0][1], view[1][1], view[2][1] });
         std::pmr::vector<rnd::stream_quad> quads(ds::frame_allocator());
         for (const auto [entity, emitter, runtime, node] :
             reg.view<const scn::particle_emitter, const scn::particle_runtime, const scn::world_transform>(entt::exclude<scn::hidden_component>).each()) {
@@ -491,10 +492,11 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
             if (!layers) continue;
 
             const scn::particles::emitter_params params = scn::params_of(emitter);
+            const glm::mat4 place = emitter.follow_node ? scn::particles::unscaled(node.world) : glm::mat4{ 1.f };
             quads.clear();
             quads.reserve(living.size());
             for (const scn::particles::particle& each : living) {
-                const glm::vec3 centre = emitter.follow_node ? glm::vec3{ node.world * glm::vec4{ each.position, 1.f } } : each.position;
+                const glm::vec3 centre{ place * glm::vec4{ each.position, 1.f } };
                 const float half = scn::particles::size_of(params, each) * 0.5f;
                 const glm::vec4 color = glm::clamp(scn::particles::color_of(params, each), 0.f, 1.f);
                 const std::uint32_t packed = glm::packUnorm4x8(glm::vec4{ glm::vec3{ color } * color.a, color.a });
@@ -1129,6 +1131,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 add_particles(reg, packet, context.data.require<rnd::frame_stream>(), particle_material, *context.materials,
                     places ? &*places : nullptr);
             }
+            // A view drawn on request keeps its picture: not one without the particles whose material is on its way.
+            if (emitters != 0 && m_engine_files) waits = waits || m_engine_files->particle.is_loading();
 
             if (texts) {
                 PROFILE_SCOPE("Extract.TextDraws");

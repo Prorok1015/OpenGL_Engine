@@ -16,6 +16,8 @@ namespace scn::particles
 	// A longer frame is simulated in several steps, so a stall does not change where the particles fly.
 	inline constexpr float k_longest_step = 1.0f / 30.0f;
 	inline constexpr float k_longest_prewarm = 30.0f;
+	// The most particle steps a prewarm may take: a heavy emitter is prewarmed less rather than stalls its first frame.
+	inline constexpr std::size_t k_prewarm_work = 2'000'000;
 
 	// PCG32 (pcg-random.org): the same numbers on every compiler, which the distributions of <random> do not give.
 	class pcg32
@@ -105,6 +107,10 @@ namespace scn::particles
 		std::uint32_t child = 0;
 	};
 
+	// The rotation of `place` without its scale.
+	SNK_API glm::mat3 turn_of(const glm::mat4& place);
+	// `place` without its scale: where the particles that follow a node live.
+	SNK_API glm::mat4 unscaled(const glm::mat4& place);
 	SNK_API float size_of(const emitter_params& params, const particle& each);
 	SNK_API glm::vec4 color_of(const emitter_params& params, const particle& each);
 
@@ -113,6 +119,13 @@ namespace scn::particles
 	public:
 		// Back to the start, with nothing alive.
 		void restart();
+		// Frees the living ones; the emission goes on from where it was.
+		void drop_living() noexcept { m_particles.clear(); }
+		// Takes up an emission where another emitter left it: a world restored from a snapshot does not replay it.
+		void resume(float time, bool burst_fired) noexcept;
+		bool started() const noexcept { return m_prewarmed; }
+		float time() const noexcept { return m_time; }
+		bool burst_fired() const noexcept { return !m_burst_due; }
 
 		// Deaths give their place back to `budget`, births take from it: how many more may be born among all emitters.
 		// `place` takes the emitter's space to the one the particles live in: the node's world matrix for particles of the
@@ -124,10 +137,14 @@ namespace scn::particles
 		bool finished(const emitter_params& params) const noexcept;
 		// Births refused by a limit since restart().
 		std::size_t refused() const noexcept { return m_refused; }
+		// Times a birth was tried since restart(): what the limits keep small.
+		std::size_t tries() const noexcept { return m_tries; }
 
 	private:
 		void step(const emitter_params& params, float seconds, const glm::mat4& place, std::size_t& budget, bool emitting);
-		void spawn(const emitter_params& params, const glm::mat4& place, std::size_t& budget);
+		bool spawn(const emitter_params& params, const glm::mat4& place, std::size_t& budget);
+		// Births that a limit is known to refuse, counted without being tried.
+		void skip(std::uint32_t births) noexcept;
 		void spawn_children(const emitter_params& params, const glm::vec3& where, std::size_t& budget);
 		bool take(std::size_t& budget);
 
@@ -138,6 +155,7 @@ namespace scn::particles
 		std::uint32_t m_serial = 0;
 		std::uint32_t m_limit = 0;
 		std::size_t m_refused = 0;
+		std::size_t m_tries = 0;
 		// The tan of the cone, taken once per angle.
 		float m_cone_angle = 0.f;
 		float m_cone_spread = 0.f;

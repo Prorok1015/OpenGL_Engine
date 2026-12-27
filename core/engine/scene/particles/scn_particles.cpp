@@ -3,6 +3,7 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_time.h>
+#include <snk/ecs/ecs_event.hpp>
 #include <snk/config/cfg_variables.h>
 
 #include <entt/entt.hpp>
@@ -11,6 +12,22 @@
 
 namespace
 {
+	// Whether the node or one above it moved after the transforms of this frame were computed.
+	bool awaits_transform(const entt::registry& world, entt::entity node)
+	{
+		const auto* pending = world.ctx().find<ecs::event<scn::transform_updated>>();
+		if (!pending) return false;
+		for (int depth = 0; world.valid(node) && depth < 256; ++depth) {
+			for (const entt::entity moved : *pending) {
+				if (moved == node) return true;
+			}
+			const auto* parent = world.try_get<scn::parent_component>(node);
+			if (!parent) break;
+			node = parent->parent;
+		}
+		return false;
+	}
+
 	CFG_VAR_DEF_INT(cfg_max_alive, "particles/max_alive", static_cast<int>(scn::particles::k_default_max_alive));
 }
 
@@ -88,7 +105,7 @@ void scn::advance_particles(entt::registry& world, std::size_t& budget)
 	const auto gone = world.view<particle_runtime>(entt::exclude<particle_emitter>);
 	world.remove<particle_runtime>(gone.begin(), gone.end());
 
-	const auto emitters = world.view<const particle_emitter, const world_transform>();
+	const auto emitters = world.view<particle_emitter, const world_transform>();
 	if (emitters.begin() == emitters.end()) return;
 
 	const auto* time = world.ctx().find<delta_time>();
@@ -99,14 +116,41 @@ void scn::advance_particles(entt::registry& world, std::size_t& budget)
 	for (const auto [entity, emitter, transform] : emitters.each()) {
 		particle_runtime& runtime = world.get_or_emplace<particle_runtime>(entity);
 		const std::size_t before = runtime.emitter.living().size();
-		if (editing && !runtime.preview) {
-			runtime.emitter.restart();
+		const bool at_rest = editing && !runtime.preview;
+		if (at_rest || world.all_of<hidden_component>(entity)) {
+			if (at_rest) {
+				runtime.emitter.restart();
+				emitter.elapsed = 0.f;
+				emitter.burst_fired = false;
+			}
+			runtime.emitter.drop_living();
 			budget += before;
 			moved = moved || before != 0;
 			continue;
 		}
-		runtime.emitter.advance(params_of(emitter), seconds, emitter.follow_node ? glm::mat4{ 1.f } : transform.world, budget,
-			emitter.playing);
+		// A burst and a prewarm would stay where the node was before it got its place.
+		if (!runtime.emitter.started() && !runtime.waited && awaits_transform(world, entity)) {
+			runtime.waited = true;
+			continue;
+		}
+		if (!runtime.emitter.started() && (emitter.elapsed > 0.f || emitter.burst_fired)) {
+			runtime.emitter.resume(emitter.elapsed, emitter.burst_fired);
+		}
+
+		particles::emitter_params params = params_of(emitter);
+		glm::mat4 place = transform.world;
+		if (emitter.follow_node) {
+			// The particles live in the node's space without its scale, which their shape takes and their speed does not.
+			const glm::mat3 turn = particles::turn_of(transform.world);
+			params.gravity = glm::transpose(turn) * params.gravity;
+			place = glm::mat4{ 1.f };
+			for (int axis = 0; axis < 3; ++axis) place[axis][axis] = glm::length(glm::vec3{ transform.world[axis] });
+		}
+		runtime.emitter.advance(params, seconds, place, budget, emitter.playing);
+		if (!editing) {
+			emitter.elapsed = runtime.emitter.time();
+			emitter.burst_fired = runtime.emitter.burst_fired();
+		}
 		const std::size_t after = runtime.emitter.living().size();
 		moved = moved || after != before || (seconds > 0.f && after != 0);
 	}
