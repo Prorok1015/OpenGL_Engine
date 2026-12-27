@@ -1,4 +1,5 @@
 #include "edt_editor_system.h"
+#include "../settings/edt_project_settings_commands.h"
 #include "edt_timeline_commands.h"
 #include "edt_timeline_edit.h"
 #include "edt_instance_material.h"
@@ -57,6 +58,7 @@
 #include "edt_console_panel.h"
 #include "edt_panels_component.h"
 #include "edt_shape_parameters_component.h"
+#include "edt_particle_preview_component.h"
 #include "edt_timeline_preview_component.h"
 #include "edt_problems_component.h"
 #include "edt_project_links.h"
@@ -547,6 +549,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.default_configuration = *cfg_build_configuration,
 		.manual_build_running = [this] { return m_build && m_build->builder().is_manual_build_running(); },
 		.stop_live_build = [this] { stop_live_build(); },
+		.project_settings = project_settings_ports(data),
 		.play_active = [this] { return m_play && m_play->active(); },
 		.agent = &m_agent_camera,
 		.memory = data.has_value<ds::frame_metrics>() ? &data.require<ds::frame_metrics>().memory() : nullptr });
@@ -685,11 +688,15 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	});
 	m_asset_open->texture_viewers().set_input_router(m_input_router);
 	m_asset_open->data_documents().set_shown_shader_source([this] { return m_shader_editor ? m_shader_editor->shown_id() : document_id{}; });
+	m_asset_open->data_documents().set_shown_strings([this] { return m_strings ? m_strings->shown_id() : document_id{}; });
 	m_shape_parameters = std::make_unique<shape_parameters_component>(shape_parameters_component::ports{
 		*m_context, m_services, m_state, m_res, *m_panels->inspector(), [this] { return m_asset_open->desc_layout(); },
 		[this] { return m_prefab->shown_prefab(); } });
 	m_timeline_preview = std::make_unique<timeline_preview_component>(timeline_preview_component::ports{
 		*m_context, m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
+	m_particle_preview = std::make_unique<particle_preview_component>(particle_preview_component::ports{
+		m_context->selection(), m_services, m_state, *m_panels->inspector(), [this] { return m_prefab && m_prefab->owns_inspector(); } });
+	m_panels->hierarchy()->set_on_add_effect([this](const res::tag& tag) { m_asset_open->add_to_scene(tag); });
 
 	// The asset browser's "Import Image..." (#1193): the native file picker, then a window over the importer.
 	if (image_importer* images = m_import->image_import()) {
@@ -787,6 +794,12 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.show_shader_source = [this](document_id id) { m_shader_editor->show(id); },
 		.save_focused_shader = [this] { return m_shader_editor->save_active(); },
 		.request_close_shader_source = [this](document_id id) { m_shader_editor->request_close(id); },
+		.strings_dirty = [this] { return m_strings && m_strings->dirty(); },
+		.save_strings = [this] { return !m_strings || m_strings->save_dirty(); },
+		.discard_strings = [this] { if (m_strings) m_strings->drop_dirty(); },
+		.show_strings = [this] { if (m_strings) m_strings->show(); },
+		.save_focused_strings = [this] { return m_strings && m_strings->save_active(); },
+		.request_close_strings = [this] { if (m_strings) m_strings->request_close(); },
 		.level_disk = m_level_disk.get() });
 	m_file_menu->install(m_registrations);
 	m_panels->asset_browser()->set_model_reimport([this](const res::tag& prefab) {
@@ -850,8 +863,11 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			.has_unsaved = [this](const res::tag& file) {
 				bool unsaved = false;
 				m_context->documents().for_each([&](document& open) { unsaved = unsaved || (open.is_dirty() && open.source() == file); });
-				return unsaved;
+				return unsaved || (m_strings && m_strings->has_unsaved(file));
 			} })) {
+		m_registrations.push_back(std::move(item));
+	}
+	for (auto& item : register_project_settings_commands(m_context->actions(), project_settings_ports(data))) {
 		m_registrations.push_back(std::move(item));
 	}
 	// #1993: timeline.* over the open .anim.desc documents.
@@ -881,6 +897,21 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			m_registrations.push_back(std::move(command));
 		}
 	}
+	m_strings = std::make_unique<strings_component>(strings_component::ports{ .context = *m_context, .descs = desc_system, .resources = m_res,
+		.layout = [this] { return m_asset_open->desc_layout(); },
+		.edited_elsewhere = [this](const res::tag& file) {
+			bool unsaved = false;
+			m_context->documents().for_each([&](document& open) { unsaved = unsaved || (open.is_dirty() && open.source() == file); });
+			return unsaved;
+		},
+		.show_manifest = [this](const res::tag& manifest) {
+			m_asset_open->data_documents().open(manifest, false, data_window_kind::generic);
+		},
+		.project_root = [&data] {
+			return data.has_value<prj::project_context>() ? data.require<prj::project_context>().root : std::filesystem::path{};
+		},
+		.creator = [this]() -> const document_creator* { return m_asset_open->document_names().get(); } });
+	m_strings->install(m_registrations);
 	// #746: parametric shapes (shape.create, shape.rebuild) as .poly.desc + .geom.desc files of res/.
 	mesh::shape_command_deps shape_deps{ m_res, desc_system, m_asset_open->desc_layout(), m_context->actions().commands(), &m_context->events() };
 	shape_deps.scene_blocker = [this]() -> std::string { return m_state.edits_locked() ? "the scene is playing: stop play first" : std::string{}; };
@@ -1002,8 +1033,8 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		asset_ports.manifest_data = &data.require<prj::project_context>().data;
 		asset_ports.is_open_with_unsaved_changes = [this](const res::tag& tag) {
 			const res::tag& editor_copy = m_state.editor_tag;
-			return edt::is_open_with_unsaved_changes(m_context->documents().find_by_source(tag), m_context->documents().scene(),
-				editor_copy.is_valid() && editor_copy.relative() == tag.relative());
+			return (m_strings && m_strings->has_unsaved(tag)) || edt::is_open_with_unsaved_changes(
+				m_context->documents(), tag, editor_copy.is_valid() && editor_copy.relative() == tag.relative());
 		};
 		m_asset_component = std::make_unique<asset_component>(std::move(asset_ports));
 		m_asset_component->install(m_registrations);
@@ -1240,8 +1271,8 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 	ports.res_roots = [this] { return m_res.mount_roots(res::tag::default_protocol()); };
 	ports.own_session = [this] { return m_autosave ? m_autosave->session() : std::string{}; };
 	ports.ensure_own_session = [this] { return m_autosave && m_autosave->ensure_session(); };
-	ports.adopt = [this](document_id id, std::uint64_t generation) {
-		if (m_autosave) m_autosave->adopt(id, generation);
+	ports.adopt = [this](document_id id, std::uint64_t generation, const std::string& file) {
+		if (m_autosave) m_autosave->adopt(id, generation, file);
 	};
 	ports.settled = [this] { return !m_migration || m_migration->start_level_settled(); };
 	ports.register_frame = [this](std::string_view id, std::function<bool()> poll) { editor_layer->register_implicit(id, std::move(poll)); };
@@ -1284,6 +1315,16 @@ void edt::editor_system::install_autosave_recovery(bool headless)
 	};
 	openers.open_shader = [this](const res::tag& tag) { return m_shader_editor && m_shader_editor->open(tag, 0, true); };
 	install_restore_ports(ports, m_state, m_level_ctrl, m_context->documents(), m_services, std::move(openers), m_recovery_alive);
+	ports.restore_strings = [this](const autosave_recovery::restore_request& request,
+		std::function<void(autosave_recovery::restore_outcome)> done) {
+		if (!m_strings) return done({ "the string table window is not there", {}, 0 });
+		strings_component::restore_result restored = m_strings->restore(*request.bytes);
+		autosave_recovery::restore_outcome outcome{ std::move(restored.error), restored.document, restored.generation };
+		if (outcome.error.empty()) {
+			outcome.content = std::make_shared<const std::vector<std::byte>>(std::move(restored.content));
+		}
+		done(std::move(outcome));
+	};
 	m_recovery = std::make_unique<autosave_recovery>(std::move(ports));
 	m_recovery->install();
 }
@@ -1467,6 +1508,9 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			const auto& languages = data.require<loc::localization>().languages();
 			return std::ranges::find(languages, code, &loc::language_info::code) != languages.end();
 		},
+		.strings = [&data]() -> loc::localization* {
+			return data.has_value<loc::localization>() ? &data.require<loc::localization>() : nullptr;
+		},
 		.unfinished = [this](const scn::context_set& play) {
 			const auto contexts = m_services.ctx_manager.lock();
 			return contexts && m_tasks ? gs::unfinished_work(*contexts, play, m_res, *m_tasks) : std::size_t{ 0 };
@@ -1508,6 +1552,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			m_asset_open->data_documents().follow_focus();
 			m_asset_open->data_documents().follow_parents();
 			m_asset_open->data_documents().tick();
+			if (m_strings) m_strings->tick();
 		}
 		m_audio->tick();
 		if (m_context) m_problems->follow_shaders();
@@ -1522,6 +1567,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context) m_problems->follow_localization();
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
 		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
+		if (m_particle_preview) m_particle_preview->tick();
 		if (!m_context || !data.has_value<gs::input_actions>()) return;
 		const auto& actions = data.require<gs::input_actions>();
 		m_problems->follow_input_actions(actions);
@@ -1774,6 +1820,29 @@ std::vector<std::string> edt::editor_system::unloaded_runtime_modules(ds::app_da
 		out.push_back(ref.name);
 	}
 	return out;
+}
+
+edt::project_settings::ports edt::editor_system::project_settings_ports(ds::app_data_storage& data)
+{
+	return {
+		.project_root = [&data]() -> std::optional<std::filesystem::path> {
+			if (!data.has_value<prj::project_context>()) return std::nullopt;
+			return data.require<prj::project_context>().root;
+		},
+		.exists = [this](const std::string& tag) { return m_res.exists(res::tag{ tag }); },
+		.apply = [this, &data](const std::string& tag) {
+			if (data.has_value<prj::project_context>()) data.require<prj::project_context>().default_pipeline = tag;
+			m_rnd.set_default_pipeline(tag.empty() ? res::tag{} : res::tag{ tag });
+		},
+		.drawn = [&data] {
+			return data.has_value<prj::project_context>() ? data.require<prj::project_context>().default_pipeline : std::string{};
+		},
+		.forced = [] {
+			const cfg::variable_base* launch = cfg::find_variable("render/default_pipeline");
+			return launch && !launch->text().empty();
+		},
+		.write_blocker = [this] { return project_write_blocker(); },
+	};
 }
 
 std::optional<std::string> edt::editor_system::project_write_blocker()

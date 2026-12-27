@@ -1,4 +1,5 @@
 #pragma once
+#include "../settings/edt_project_settings.h"
 #include "edt_timeline_settings.h"
 #include "edt_world_problems.h"
 #include "edt_desc_problems.h"
@@ -22,6 +23,7 @@
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include "edt_agent_camera.h"
 #include "edt_preview_language.h"
+#include "../localization/edt_strings_component.h"
 #include "edt_editor_camera.h"
 #include "edt_scene_document.h"
 #include <snk/editor/edt_editor_services.h>
@@ -101,6 +103,7 @@ namespace edt {
 	class modeller_component;
 	class shader_editor_component;
 	class shape_parameters_component;
+	class particle_preview_component;
 	class timeline_preview_component;
 	class play_session;
 	class editor_mode_controller;
@@ -270,10 +273,12 @@ namespace edt {
 		std::unique_ptr<shape_parameters_component> m_shape_parameters;
 		// The Inspector's "Preview" toggle of a timeline player (#1539); hangs on the Inspector as the shape section does.
 		std::unique_ptr<timeline_preview_component> m_timeline_preview;
+		std::unique_ptr<particle_preview_component> m_particle_preview;
 
 		std::optional<std::string> migration_blocker() const;
 		// What refuses a write into the project: a migration that runs, else one that stopped half way and is not rolled back.
 		std::optional<std::string> project_write_blocker();
+		project_settings::ports project_settings_ports(ds::app_data_storage& data);
 		// A level or a dropped asset is loading: Play does not start and a module reload waits (#600).
 		std::optional<std::string> load_in_progress() const;
 
@@ -341,6 +346,7 @@ namespace edt {
 		connection m_play_stopped;
 		// Panels and menus in the editor_context registries; removed first, before the panels they point at.
 		std::string show_search_offer(const search_offers::offer& offer);
+		std::unique_ptr<strings_component> m_strings;
 		// Before m_registrations: its command holds it.
 		std::unique_ptr<preview_language> m_preview_language;
 		std::vector<registration> m_registrations;

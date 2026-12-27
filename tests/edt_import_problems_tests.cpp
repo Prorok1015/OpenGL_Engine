@@ -1,3 +1,4 @@
+#include <snk/desc/desc_node_id.h>
 #include <boost/test/unit_test.hpp>
 #include "edt_import_problems.h"
 #include <boost/json.hpp>
@@ -42,6 +43,18 @@ BOOST_AUTO_TEST_CASE(AClipKeptInThePrefab_IsNamed_OneWithAFileIsNot_AndTheRestAr
 }
 
 // #1986: code calls a clip by its name, so a new name is told.
+BOOST_AUTO_TEST_CASE(AnAnimatedRootThatKeepsItsPose_IsNamed)
+{
+	const std::string id = desc::format_node_id(desc::derive_node_id("Rig/#animated"));
+	edt::import_intermediate imported;
+	imported.prefab_json = boost::json::parse(R"({"children":[{"__id":")" + id + R"(","name":"Rig","transform":{"scale":[1,2,1]}}]})").as_object();
+	const std::vector<edt::problem> rows = edt::import_problems(imported, "m.glb");
+	BOOST_REQUIRE(rows.size() == 1u);
+	BOOST_TEST(rows[0].message.find("the animated root 'Rig'") != std::string::npos);
+	imported.prefab_json["transform"] = boost::json::object{};
+	BOOST_TEST(edt::import_problems(imported, "m.glb").empty());
+}
+
 BOOST_AUTO_TEST_CASE(ARenamedClip_IsNamedWithBothNames_AndTheRestAreCounted)
 {
 	edt::import_intermediate imported;

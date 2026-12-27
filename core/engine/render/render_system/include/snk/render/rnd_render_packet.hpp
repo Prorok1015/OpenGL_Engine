@@ -470,6 +470,13 @@ namespace rnd {
 		{
 			return object_base + static_cast<uint32_t>(opaque_draws.size() + transparent_draws.size() + draw);
 		}
+
+		// Appended (#2040): the draws of pass_filter_queue::additive; their objects follow the shadow ones.
+		std::pmr::vector<draw_call_t> additive_draws{ds::frame_allocator()};
+		uint32_t additive_object(std::size_t draw) const
+		{
+			return object_base + static_cast<uint32_t>(opaque_draws.size() + transparent_draws.size() + shadow_draws.size() + draw);
+		}
 	};
 
 	// Whether the packet is a layer of the window's picture, wherever the host has it drawn.

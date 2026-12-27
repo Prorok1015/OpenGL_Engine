@@ -19,6 +19,8 @@ namespace rnd::driver::gl
 		// Interface methods
 		virtual void bind(uint32_t position) override;
 		virtual void unbind(uint32_t position) override;
+		// As bind, for a shader that gets sRGB colours linear (binding_res::decode_srgb).
+		void bind_srgb(uint32_t position);
 		virtual void generate_mipmaps() override;
 		virtual void set_filtering(texture_header::FILTERING min, texture_header::FILTERING mag) override;
 		virtual void set_wrapping(texture_header::WRAPPING wrap_s, 
@@ -49,9 +51,12 @@ namespace rnd::driver::gl
 		// Helper methods for texture creation and setup
 		void create_texture();
 		void set_storage();
+		void create_srgb_view();
 
 		std::shared_ptr<framebuffer_registry> m_framebuffers;
 		GLuint id = 0;
+		// The storage of `id` in an sRGB format, 0 until the first bind_srgb. A view has a sampling state of its own.
+		GLuint m_srgb_view = 0;
 		GLenum target = GL_TEXTURE_2D; // OpenGL texture target type
 	};
 }

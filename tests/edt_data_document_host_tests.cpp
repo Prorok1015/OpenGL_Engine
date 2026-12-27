@@ -14,6 +14,10 @@
 #include "edt_save_all.h"
 #include "edt_data_document_view.h"
 #include "edt_scene_document.h"
+#include "assets/edt_asset_ops.h"
+#include "localization/edt_strings_autosave.h"
+#include "localization/edt_strings_component.h"
+#include "localization/edt_strings_document.h"
 #include <snk/desc/desc_schema.h>
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_asset_kind_registry.h>
@@ -116,6 +120,25 @@ struct host_fixture : test_util::null_engine_fixture
 		return res::tag{ "res://" + std::string(name) };
 	}
 
+	std::function<edt::desc_file_layout()> layout()
+	{
+		return [this] {
+			edt::desc_file_layout made;
+			made.top_layer = [this] { return res_root; };
+			made.layers = [this] { return std::vector<fs::path>{ res_root }; };
+			made.open_level_files = [] { return std::vector<std::string>{}; };
+			return made;
+		};
+	}
+
+	res::tag put_strings()
+	{
+		fs::create_directories(res_root / "locale");
+		put("locale/ui.en.strings.desc", R"({"__type":"string_table_desc","language":"en","strings":{"play":"Play"}})");
+		return put("locale/localization.desc", R"({"__type":"localization_desc","base":"en","languages":[
+			{"code":"en","name":"English","tables":["res://locale/ui.en.strings.desc"]}]})");
+	}
+
 	edt::document& open_config(std::string_view name = "config.desc")
 	{
 		const res::tag tag = put(name, R"({"__type":"test.config","speed":2.0})");
@@ -170,6 +193,77 @@ struct host_fixture : test_util::null_engine_fixture
 }
 
 BOOST_FIXTURE_TEST_SUITE(EdtDataDocumentHostTests, host_fixture)
+
+BOOST_AUTO_TEST_CASE(Open_OfTheManifestTheStringsWindowNames_OpensItAsItsOwnDocument)
+{
+	const res::tag manifest = put_strings();
+	auto strings = std::make_unique<edt::strings_document>(edt::strings_document::ports{
+		.resources = storage.require<res::resource_system>(), .descs = storage.require<desc::desc_system>(), .layout = layout() });
+	BOOST_REQUIRE_EQUAL(strings->reload(), "");
+	edt::document& window = context->documents().adopt(std::move(strings));
+
+	BOOST_TEST(host->open(manifest, false, edt::data_window_kind::generic));
+
+	edt::document* opened = context->documents().find_by_source(manifest);
+	BOOST_REQUIRE(opened != nullptr);
+	BOOST_TEST(opened != &window);
+	BOOST_TEST(host->owns(opened->id()));
+	BOOST_TEST(!edt::is_open_with_unsaved_changes(context->documents(), manifest, false));
+	BOOST_REQUIRE(static_cast<edt::data_document&>(*opened).edit([](json::value& shown) {
+		shown.as_object()["base"] = "ru";
+		return true;
+	}));
+	BOOST_TEST(edt::is_open_with_unsaved_changes(context->documents(), manifest, false));
+}
+
+BOOST_AUTO_TEST_CASE(RestoringStringsTheTableChangedUnder_NamesTheFileWithTheTextsFirst)
+{
+	put_strings();
+	edt::strings_component strings({ .context = *context, .descs = storage.require<desc::desc_system>(),
+		.resources = storage.require<res::resource_system>(), .layout = layout(),
+		.edited_elsewhere = [](const res::tag&) { return false; }, .show_manifest = [](const res::tag&) {},
+		.project_root = [this] { return dir.path(); } });
+	const auto entry = [](const char* text) {
+		loc::string_entry made;
+		made.forms[static_cast<std::size_t>(loc::plural_form::other)] = text;
+		return made;
+	};
+	const std::vector<std::byte> record = edt::write_strings_autosave(
+		{ { res::tag{ "res://locale/ui.en.strings.desc" }, "play", entry("Was other"), entry("Mine") } });
+
+	const edt::strings_component::restore_result refused = strings.restore(record);
+
+	BOOST_TEST(refused.error.find("see ") == 0u);
+	BOOST_TEST(refused.error.find("strings-not-restored-") != std::string::npos);
+
+	const std::vector<std::byte> fitting = edt::write_strings_autosave(
+		{ { res::tag{ "res://locale/ui.en.strings.desc" }, "play", entry("Play"), entry("Mine") } });
+	const edt::strings_component::restore_result restored = strings.restore(fitting);
+	BOOST_TEST(restored.error == "");
+	BOOST_TEST(strings.has_unsaved(res::tag{ "res://locale/ui.en.strings.desc" }));
+	strings.drop_dirty();
+}
+
+BOOST_AUTO_TEST_CASE(ClosingAndExitingUnderAStringsConflict_KeepTheWindowAndTheEdits)
+{
+	put_strings();
+	edt::strings_component strings({ .context = *context, .descs = storage.require<desc::desc_system>(),
+		.resources = storage.require<res::resource_system>(), .layout = layout(),
+		.edited_elsewhere = [](const res::tag&) { return false; }, .show_manifest = [](const res::tag&) {},
+		.project_root = [this] { return dir.path(); } });
+	BOOST_REQUIRE_EQUAL(strings.open(), "");
+	auto& table = static_cast<edt::strings_document&>(*context->documents().find(strings.shown_id()));
+	BOOST_REQUIRE_EQUAL(table.set("en", "play", static_cast<std::size_t>(loc::plural_form::other), "Mine"), "");
+	put("locale/ui.en.strings.desc", R"({"__type":"string_table_desc","language":"en","strings":{"play":"Theirs"}})");
+
+	strings.request_close();
+	answer_unsaved("save");
+	BOOST_TEST(strings.dirty());
+	BOOST_TEST((strings.shown_id() != edt::document_id{}));
+	BOOST_TEST(!strings.save_dirty());
+	BOOST_TEST(read_text("locale/ui.en.strings.desc").find("Theirs") != std::string::npos);
+	strings.drop_dirty();
+}
 
 BOOST_AUTO_TEST_CASE(Open_OfAFileThatIsOpen_FocusesItAndMakesNoSecondDocument)
 {

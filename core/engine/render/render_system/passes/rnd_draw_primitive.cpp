@@ -98,8 +98,6 @@ namespace
 				m_sort = desc.filter->sort.value_or(m_sort);
 				if (desc.filter->layers) m_layers = rnd::layer_mask_of(*desc.filter->layers).value_or(m_layers);
 			}
-			m_from_material = !m_override
-				&& (!desc.shader || desc.shader->source.value_or(rnd::pass_shader_source::material) == rnd::pass_shader_source::material);
 			m_skip_empty = desc.when_empty.value_or(rnd::pass_when_empty::run) == rnd::pass_when_empty::skip;
 			m_reads_shadow = desc.inputs && !desc.inputs->empty();
 			if (desc.state) {
@@ -118,11 +116,11 @@ namespace
 			PROFILE_GPU_SCOPE("Pass.Draw");
 			const rnd::render_packet_t& packet = view.packet();
 			rnd::render_context& context = view.renderer();
-			// The view's lights go to set 0 for a material's own shaders, also when the pass is left out; the sky reads none.
+			// Also when the pass is left out. Those that write no colour read them too: the alpha they test is the lit one.
 			const bool casts = m_queue == rnd::pass_filter_queue::shadow;
 			// Without a light that casts the pass does not run at all; with one it clears its map also when nothing casts.
 			if (casts && !packet.shadow) return;
-			if (m_from_material && m_queue != rnd::pass_filter_queue::sky && !casts) {
+			if (m_queue != rnd::pass_filter_queue::sky) {
 				context.write_lights(packet.lights.to_gpu_params());
 			}
 			if (m_queue == rnd::pass_filter_queue::sky) {
@@ -182,8 +180,15 @@ namespace
 			return wanted ? std::span<const rnd::draw_call_t>(packet.opaque_draws) : std::span<const rnd::draw_call_t>{};
 		}
 
+		// Where the object of the i-th draw of transparent_draws() lies.
+		std::uint32_t transparent_object(const rnd::render_packet_t& packet, std::size_t i) const
+		{
+			return m_queue == rnd::pass_filter_queue::additive ? packet.additive_object(i) : packet.transparent_object(i);
+		}
+
 		std::span<const rnd::draw_call_t> transparent_draws(const rnd::render_packet_t& packet) const
 		{
+			if (m_queue == rnd::pass_filter_queue::additive) return packet.additive_draws;
 			const bool wanted = m_queue == rnd::pass_filter_queue::transparent || m_queue == rnd::pass_filter_queue::all;
 			return wanted ? std::span<const rnd::draw_call_t>(packet.transparent_draws) : std::span<const rnd::draw_call_t>{};
 		}
@@ -265,7 +270,7 @@ namespace
 				return;
 			}
 			for (std::size_t i = 0; i < opaque.size(); ++i) draw(opaque[i], opaque_object(packet, i), true);
-			for (std::size_t i = 0; i < transparent.size(); ++i) draw(transparent[i], packet.transparent_object(i), false);
+			for (std::size_t i = 0; i < transparent.size(); ++i) draw(transparent[i], transparent_object(packet, i), false);
 		}
 
 		std::uint32_t order_of(const rnd::draw_call_t& draw) const
@@ -298,7 +303,7 @@ namespace
 				draws.push_back({ order_of(opaque[i]), opaque_object(packet, i), &opaque[i], true });
 			}
 			for (std::size_t i = 0; i < transparent.size(); ++i) {
-				draws.push_back({ order_of(transparent[i]), packet.transparent_object(i), &transparent[i], false });
+				draws.push_back({ order_of(transparent[i]), transparent_object(packet, i), &transparent[i], false });
 			}
 			std::ranges::sort(draws, [](const queued& a, const queued& b) {
 				return a.order != b.order ? a.order < b.order : a.object < b.object;
@@ -340,7 +345,6 @@ namespace
 		}
 
 		rnd::pass_filter_queue m_queue = rnd::pass_filter_queue::opaque;
-		bool m_from_material = true;
 		bool m_skip_empty = false;
 		bool m_reads_shadow = false;
 		rnd::pass_sort_mode m_sort = rnd::pass_sort_mode::state;

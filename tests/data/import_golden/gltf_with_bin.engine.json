@@ -7,7 +7,9 @@
 			"wrap": "loop",
 			"tracks": [
 				{
-					"target": [],
+					"target": [
+						"3ba2a75f817ec112"
+					],
 					"component": "transform",
 					"path": "/position",
 					"type": "vec3",
@@ -16,17 +18,19 @@
 						2E0
 					],
 					"values": [
-						0E0,
-						0E0,
-						0E0,
-						1E1,
-						0E0,
-						0E0
+						1.4999998807907104E0,
+						-9.9999988079071045E-1,
+						-4.9999970197677612E-1,
+						1.4999994039535522E0,
+						-9.9999988079071045E-1,
+						4.499999523162842E0
 					],
 					"interp": "linear"
 				},
 				{
-					"target": [],
+					"target": [
+						"3ba2a75f817ec112"
+					],
 					"component": "transform",
 					"path": "/rotation",
 					"type": "quat",
@@ -34,15 +38,17 @@
 						0E0
 					],
 					"values": [
-						7.071068286895752E-1,
+						1E0,
 						0E0,
-						7.071068286895752E-1,
+						-8.940696716308594E-8,
 						0E0
 					],
 					"interp": "slerp"
 				},
 				{
-					"target": [],
+					"target": [
+						"3ba2a75f817ec112"
+					],
 					"component": "transform",
 					"path": "/scale",
 					"type": "vec3",
@@ -50,9 +56,9 @@
 						0E0
 					],
 					"values": [
-						2E0,
-						2E0,
-						2E0
+						9.9999988079071045E-1,
+						9.9999988079071045E-1,
+						9.9999988079071045E-1
 					],
 					"interp": "linear"
 				}
@@ -82,10 +88,6 @@
 				]
 			},
 			"components": {
-				"animated_node_desc": {
-					"__type": "animated_node_desc",
-					"__version": 1
-				},
 				"animation_collection_desc": {
 					"__type": "animation_collection_desc",
 					"__version": 2,
@@ -99,56 +101,68 @@
 			},
 			"children": [
 				{
-					"__id": "dfc80d0b6c56ee34",
-					"name": "Child",
-					"transform": {
-						"position": [
-							0E0,
-							5E0,
-							0E0
-						]
+					"__id": "3ba2a75f817ec112",
+					"name": "Parent",
+					"components": {
+						"animated_node_desc": {
+							"__type": "animated_node_desc",
+							"__version": 1
+						}
 					},
 					"children": [
 						{
-							"__id": "d7c0e685f8027127",
-							"name": "mesh_TriMesh",
-							"components": {
-								"mesh_node_desc": {
-									"__type": "mesh_node_desc",
-									"__version": 1,
-									"geometry": "memory://models/gltf_with_bin/tri.geom.desc",
-									"vx_begin": 0,
-									"vx_end": 3,
-									"ind_begin": 0,
-									"ind_end": 3,
-									"material": {
-										"__type": "material_desc",
-										"__version": 3,
-										"__parent": "res://base_material.desc",
-										"name": "Red",
-										"uniforms": {
-											"albedo": [
-												1E0,
-												0E0,
-												0E0,
-												1E0
-											],
-											"emissive": [
-												0E0,
-												0E0,
-												0E0,
-												1E0
-											],
-											"shininess": 0E0
-										},
-										"defines": [
-											"LIGHTS_ENABLED"
-										],
-										"queue": "mix",
-										"shader": "res://shaders/mix_opaque_trans_scene.shader.desc"
+							"__id": "dfc80d0b6c56ee34",
+							"name": "Child",
+							"transform": {
+								"position": [
+									0E0,
+									5E0,
+									0E0
+								]
+							},
+							"children": [
+								{
+									"__id": "d7c0e685f8027127",
+									"name": "mesh_TriMesh",
+									"components": {
+										"mesh_node_desc": {
+											"__type": "mesh_node_desc",
+											"__version": 1,
+											"geometry": "memory://models/gltf_with_bin/tri.geom.desc",
+											"vx_begin": 0,
+											"vx_end": 3,
+											"ind_begin": 0,
+											"ind_end": 3,
+											"material": {
+												"__type": "material_desc",
+												"__version": 3,
+												"__parent": "res://base_material.desc",
+												"name": "Red",
+												"uniforms": {
+													"albedo": [
+														1E0,
+														0E0,
+														0E0,
+														1E0
+													],
+													"emissive": [
+														0E0,
+														0E0,
+														0E0,
+														1E0
+													],
+													"shininess": 0E0
+												},
+												"defines": [
+													"LIGHTS_ENABLED"
+												],
+												"queue": "mix",
+												"shader": "res://shaders/mix_opaque_trans_scene.shader.desc"
+											}
+										}
 									}
 								}
-							}
+							]
 						}
 					]
 				}

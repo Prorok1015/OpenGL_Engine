@@ -45,17 +45,16 @@ namespace rnd
 			glm::vec4 specular;
 		};
 
+		// A point or a spot light. The cone is clamp(cos * cone_scale + cone_offset, 0, 1) squared, of the angle to `direction`:
+		// 1 all around for a point light.
 		struct point_light
 		{
-			glm::vec4 position;
-			glm::vec4 ambient;
-			glm::vec4 diffuse;
-			glm::vec4 specular;
-
-			float constant;
-			float linear;
-			float quadratic;
-			float pad0 = 0; // std140 array stride of PointLight is 80
+			glm::vec3 position;
+			float range;
+			glm::vec3 color;
+			float cone_offset;
+			glm::vec3 direction;
+			float cone_scale;
 		};
 
 		directional_light directional_lights[MAX_LIGHT_COUNT];
@@ -67,21 +66,20 @@ namespace rnd
 
 	// matches std140 layout of block GlobalLights in core/res/shaders/snk_common.glsl
 	static_assert(sizeof(lights_params::directional_light) == 64);
-	static_assert(sizeof(lights_params::point_light) == 80);
+	static_assert(sizeof(lights_params::point_light) == 48);
 	static_assert(offsetof(lights_params::directional_light, direction) == 0);
 	static_assert(offsetof(lights_params::directional_light, diffuse) == 16);
 	static_assert(offsetof(lights_params::directional_light, ambient) == 32);
 	static_assert(offsetof(lights_params::directional_light, specular) == 48);
 	static_assert(offsetof(lights_params::point_light, position) == 0);
-	static_assert(offsetof(lights_params::point_light, ambient) == 16);
-	static_assert(offsetof(lights_params::point_light, diffuse) == 32);
-	static_assert(offsetof(lights_params::point_light, specular) == 48);
-	static_assert(offsetof(lights_params::point_light, constant) == 64);
-	static_assert(offsetof(lights_params::point_light, linear) == 68);
-	static_assert(offsetof(lights_params::point_light, quadratic) == 72);
+	static_assert(offsetof(lights_params::point_light, range) == 12);
+	static_assert(offsetof(lights_params::point_light, color) == 16);
+	static_assert(offsetof(lights_params::point_light, cone_offset) == 28);
+	static_assert(offsetof(lights_params::point_light, direction) == 32);
+	static_assert(offsetof(lights_params::point_light, cone_scale) == 44);
 	static_assert(offsetof(lights_params, directional_lights) == 0);
 	static_assert(offsetof(lights_params, point_lights) == 768);
-	static_assert(offsetof(lights_params, dir_light_count) == 1728);
-	static_assert(offsetof(lights_params, point_light_count) == 1732);
-	static_assert(sizeof(lights_params) == 1744);
+	static_assert(offsetof(lights_params, dir_light_count) == 1344);
+	static_assert(offsetof(lights_params, point_light_count) == 1348);
+	static_assert(sizeof(lights_params) == 1360);
 }

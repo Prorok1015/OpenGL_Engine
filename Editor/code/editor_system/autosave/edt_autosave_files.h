@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -16,15 +17,19 @@ namespace edt
 	inline constexpr std::string_view k_autosave_meta_suffix = ".autosave.json";
 	inline constexpr std::string_view k_autosave_session_file = "session.json";
 	inline constexpr std::string_view k_autosave_lock_file = "session.lock";
+	// session.json, and a meta whose payload lies under the record's own name (what 0.3.0 and earlier write).
 	inline constexpr int k_autosave_format = 2;
+	// A meta that names its payload: written beside the old one and committed by replacing the meta.
+	inline constexpr int k_autosave_meta_format = 3;
 	// The kinds of document autosave writes (document::kind()); a folder of the session holds the records of one kind.
 	inline constexpr std::string_view k_autosave_kind_scene = "scene";
 	inline constexpr std::string_view k_autosave_kind_prefab = "prefab";
 	inline constexpr std::string_view k_autosave_kind_data = "data";
 	inline constexpr std::string_view k_autosave_kind_mesh = "mesh";
 	inline constexpr std::string_view k_autosave_kind_shader_source = "shader_source";
-	inline constexpr std::array<std::string_view, 5> k_autosave_kinds{ k_autosave_kind_scene, k_autosave_kind_prefab,
-		k_autosave_kind_data, k_autosave_kind_mesh, k_autosave_kind_shader_source };
+	inline constexpr std::string_view k_autosave_kind_strings = "strings";
+	inline constexpr std::array<std::string_view, 6> k_autosave_kinds{ k_autosave_kind_scene, k_autosave_kind_prefab,
+		k_autosave_kind_data, k_autosave_kind_mesh, k_autosave_kind_shader_source, k_autosave_kind_strings };
 	bool is_autosave_kind(std::string_view kind);
 	// A session folder's name: exactly 32 lowercase hex digits.
 	bool is_autosave_session_name(std::string_view name);
@@ -66,10 +71,16 @@ namespace edt
 		// The payload file this meta was written with: a payload that differs is not this meta's.
 		std::uint64_t payload_size = 0;
 		std::string payload_sha256;
+		// Format 3: the payload's file name, "<record's name>.<16 hex>".
+		std::string payload = {};
 
 		bool operator==(const autosave_meta&) const = default;
 	};
 	std::string autosave_meta_text(const autosave_meta& meta);
+	// `name` is `leaf` itself or `leaf` with the 16 hex digits of a payload of format 3.
+	bool is_autosave_payload_of(std::string_view leaf, std::string_view name);
+	// The payload of the record `file` whose meta is `meta`, relative to the cache folder.
+	std::string autosave_payload_of(std::string_view file, const autosave_meta& meta);
 	// nullopt for a text that is not a meta of a known format.
 	std::optional<autosave_meta> parse_autosave_meta(std::string_view text);
 	// A random id of this editor run (128 bits, 32 lowercase hex), made once: the first session id autosave tries.
@@ -97,13 +108,22 @@ namespace edt
 	// The current UTC time as autosave_meta::saved_at writes it.
 	std::string autosave_time_now();
 
-	// Writes `data` as `file` and then `meta` beside it, below `cache_root`: each into a temp file next to its target and
-	// renamed over it, every folder opened without following a link (platform::beneath). Empty on success, else why not.
-	// Any thread.
+	// Where a test stops a write, as a crash would: nothing after the point runs.
+	enum class autosave_write_point { before_payload, before_meta, before_cleanup };
+	// Writes the record `file` below `cache_root`: the payload into a new file beside the old one, then `meta` naming it
+	// over the old meta, which is the commit, then the old payload goes. A crash leaves the old pair or the new one.
+	// Payloads of this record that no meta names are removed first, unless the meta cannot be read. Empty on success,
+	// else why not. Any thread; one write or removal of a record at a time. A text the hook returns refuses that step.
 	std::string write_autosave_files(const std::filesystem::path& cache_root, std::string_view file, std::span<const std::byte> data,
-		std::string_view meta);
-	// Removes the meta and then the file; nothing there is success. Empty on success, else why not; never throws. Any thread.
+		autosave_meta meta, const std::function<std::string(autosave_write_point)>& hook = {});
+	// Removes the meta and then every payload of the record; nothing there is success. Empty on success, else why not;
+	// never throws. Any thread.
 	std::string remove_autosave_files(const std::filesystem::path& cache_root, std::string_view file);
+	// The same, but nullopt and nothing done while another thread holds the record: the main thread does not wait.
+	std::optional<std::string> try_remove_autosave_files(const std::filesystem::path& cache_root, std::string_view file);
+	// The removal to run on another thread after whoever holds the record. It does nothing once a write of the record
+	// that started after this call has committed.
+	std::function<std::string()> deferred_autosave_removal(const std::filesystem::path& cache_root, std::string_view file);
 	// Writes one small file (session.json) the same way. Empty on success, else why not; never throws. Any thread.
 	std::string write_autosave_file(const std::filesystem::path& cache_root, std::string_view file, std::string_view text);
 	// Removes one file below the cache folder; nothing there is success. Empty on success, else why not; never throws.

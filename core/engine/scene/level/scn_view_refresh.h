@@ -38,9 +38,11 @@ namespace scn::detail
 		// Whether the camera keeps its last picture this frame.
 		bool is_idle(const world_context& world, entt::entity camera) const;
 		// The packet of the camera is built: what it draws with is watched from now on. Nothing for a camera of every frame.
-		// `has_text`: its world has texts.
+		// `has_text`: its world has texts. `lights_left_out`: it sees more lights than light it.
 		void remember(const world_context& world, entt::entity camera, const rnd::render_packet_t& packet, bool has_text,
-			rnd::frame_context& context);
+			bool lights_left_out, rnd::frame_context& context);
+		// Whether the picture an idle camera keeps was drawn with lights left out.
+		bool keeps_lights_left_out(const world_context& world, entt::entity camera) const;
 
 	private:
 		// All a view takes from its own camera but the tags, which are compared where they are: a copy may take from the heap.
@@ -109,6 +111,7 @@ namespace scn::detail
 			std::uint64_t shader_files = 0;
 			std::uint64_t font_changes = 0;
 			bool has_text = false;
+			bool lights_left_out = false;
 			// It was drawn with debug lines: once more after they are gone.
 			bool had_debug_draw = false;
 			std::vector<used_material> materials;

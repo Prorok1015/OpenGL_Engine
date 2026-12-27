@@ -1,4 +1,5 @@
 #include "edt_asset_ops.h"
+#include "../core/edt_source_key.h"
 #include "edt_asset_database.h"
 #include "edt_reference_rewrite.h"
 #include <snk/common/fs_paths.h>
@@ -1149,6 +1150,13 @@ bool edt::is_open_with_unsaved_changes(const document* open, const document& sce
 bool edt::is_open_with_unsaved_changes(document_manager& documents, const res::tag& tag, bool is_editor_copy)
 {
 	if (is_open_with_unsaved_changes(documents.find_by_source(tag), documents.scene(), is_editor_copy)) return true;
+	// More than one document may have the file as its source, and find_by_source gives one of them.
+	bool dirty = false;
+	const std::string wanted = source_key(tag);
+	documents.for_each([&](document& open) {
+		dirty = dirty || (open.is_dirty() && open.source().is_valid() && source_key(open.source()) == wanted);
+	});
+	if (dirty) return true;
 	return !unsaved_edits_holder(documents, tag).empty();
 }
 

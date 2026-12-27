@@ -1,4 +1,5 @@
 #pragma once
+#include "../settings/edt_project_settings.h"
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/common/eng_memory_report.h>
@@ -25,6 +26,7 @@ namespace edt
 	class thumbnail_service;
 	class blackboard_panel;
 	class build_settings_panel;
+	class project_settings_panel;
 	class console_panel;
 	class editor_context;
 	class game_view_panel;
@@ -89,6 +91,7 @@ namespace edt
 			std::function<bool()> manual_build_running;
 			// A live build is stopped instead of waiting: its configure would clear the --fresh mark a define removal writes.
 			std::function<void()> stop_live_build;
+			project_settings::ports project_settings;
 			std::function<bool()> play_active;
 			// The agent's camera (#1513): offered in the viewport's camera list and as the capture view "agent". Not owned; null: neither.
 			agent_camera* agent = nullptr;
@@ -146,6 +149,7 @@ namespace edt
 		std::shared_ptr<input_actions_panel> m_input_actions;
 		std::shared_ptr<game_settings_panel> m_game_settings;
 		std::shared_ptr<build_settings_panel> m_build_settings;
+		std::shared_ptr<project_settings_panel> m_project_settings;
 		std::shared_ptr<git_panel> m_git;
 		std::shared_ptr<world_systems_panel> m_world_systems;
 		std::shared_ptr<metrics_panel> m_metrics;

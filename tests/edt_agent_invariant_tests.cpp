@@ -638,6 +638,41 @@ BOOST_FIXTURE_TEST_CASE(OpeningTheAgentsWindow_WritesNoPolicyFile, agent_editor_
 	expect_agent_files_absent();
 }
 
+// #2110: the one agent command that writes the project's manifest changes its default_pipeline and nothing else.
+BOOST_FIXTURE_TEST_CASE(ProjectLightingSet_ChangesOnlyTheManifestsDefaultPipeline, agent_editor_fixture)
+{
+	const std::string manifest = "{\n  \"format_version\": 1,\n  \"name\": \"Game\",\n  \"engine_version\": \"0.4.0\"\n}\n";
+	project.write("project.snkproj", manifest);
+	storage.construct<prj::project_context>().root = project.path();
+	person_allows(false);
+
+	const cfg::config_view config;
+	const std::optional<std::string> sandbox = config.value("import/decoder_sandbox");
+	const std::optional<std::string> pipeline = config.value("render/default_pipeline");
+	snapshot before = take_snapshot();
+
+	for (const char* path : { "engine://pipelines/ui.pipeline.desc", "pipelines/ui.pipeline.desc", "/etc/passwd",
+			"res://../project.snkproj" }) {
+		BOOST_TEST_CONTEXT(path) {
+			BOOST_TEST(!invoke_as_agent("project.lighting.set", { { "lighting", "custom" }, { "pipeline", path } }).ok);
+		}
+	}
+	BOOST_TEST(changes_between(before, take_snapshot()) == std::string{});
+
+	const cmd::result set = invoke_as_agent("project.lighting.set",
+		{ { "lighting", "custom" }, { "pipeline", "res://pipelines/ui.pipeline.desc" } });
+	BOOST_REQUIRE_MESSAGE(set.ok, set.error);
+
+	const std::string expected = manifest.substr(0, manifest.size() - 3)
+		+ ",\n  \"default_pipeline\": \"res://pipelines/ui.pipeline.desc\"\n}\n";
+	snapshot after = take_snapshot();
+	BOOST_TEST(after.files["project/project.snkproj"] == expected);
+	before.files["project/project.snkproj"] = expected;
+	BOOST_TEST(changes_between(before, after) == std::string{});
+	BOOST_TEST((config.value("import/decoder_sandbox") == sandbox));
+	BOOST_TEST((config.value("render/default_pipeline") == pipeline));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 namespace {

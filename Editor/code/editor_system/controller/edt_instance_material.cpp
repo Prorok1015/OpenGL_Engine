@@ -92,11 +92,19 @@ namespace {
 		return out;
 	}
 
-	// What the instance's records make of the mesh node's material, as a rebuild reads it: the instance expanded once.
+	// What the instance's records make of the mesh node's material, as a rebuild reads it: every instance on the way to the node expanded.
 	const boost::json::value* composed_material(const prefab_node& expanded, const edt::instance_material_site& site, const scn::ecs_assembler& assembler,
 		boost::json::object& composed, std::string& error)
 	{
-		const prefab_node* node = walk(&expanded, site.target);
+		std::vector<std::unique_ptr<prefab_node>> opened;
+		const prefab_node* node = &expanded;
+		for (const std::uint64_t id : site.target) {
+			node = walk(node, std::span(&id, 1));
+			if (!node) break;
+			auto nested = std::make_unique<prefab_node>();
+			res::tag source;
+			if (scn::expand_instance(assembler, *node, *nested, source)) node = opened.emplace_back(std::move(nested)).get();
+		}
 		const auto component = node ? node->components.find(site.component) : decltype(node->components.end()){};
 		if (!node || component == node->components.end()) {
 			error = "the mesh node is not in the prefab of the instance";

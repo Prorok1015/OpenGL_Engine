@@ -153,6 +153,7 @@ namespace rnd::driver::gl
 		if (header.type == TEXTURE_TYPE::RENDERBUFFER) {
 			glDeleteRenderbuffers(1, &id);
 		} else {
+			glDeleteTextures(1, &m_srgb_view);
 			glDeleteTextures(1, &id);
 		}
 		CHECK_GL_ERROR();
@@ -164,6 +165,47 @@ namespace rnd::driver::gl
 			glBindTextureUnit(position, id);
 			CHECK_GL_ERROR();
 		}
+	}
+
+	void texture::bind_srgb(uint32_t position)
+	{
+		if (header.type == TEXTURE_TYPE::RENDERBUFFER || !can_decode_srgb(header.data.format)) {
+			bind(position);
+			return;
+		}
+		if (m_srgb_view == 0) {
+			create_srgb_view();
+		}
+		glBindTextureUnit(position, m_srgb_view);
+		CHECK_GL_ERROR();
+	}
+
+	void texture::create_srgb_view()
+	{
+		const auto& extent = header.data.extent;
+		GLuint layers = 1;
+		switch (header.type)
+		{
+			case TEXTURE_TYPE::TEXTURE_CUBE_MAP:
+				layers = 6;
+				break;
+			case TEXTURE_TYPE::TEXTURE_2D_ARRAY:
+			case TEXTURE_TYPE::TEXTURE_CUBE_ARRAY:
+				layers = extent.layers * extent.faces;
+				break;
+			default:
+				break;
+		}
+		// A view takes a name that no glCreateTextures gave a target.
+		glGenTextures(1, &m_srgb_view);
+		glTextureView(m_srgb_view, target, id, header.data.format == texture_header::TYPE::RGB8 ? GL_SRGB8 : GL_SRGB8_ALPHA8,
+			0, header.data.mip_levels, 0, layers);
+		for (const GLenum parameter : { GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R }) {
+			GLint value = 0;
+			glGetTextureParameteriv(id, parameter, &value);
+			glTextureParameteri(m_srgb_view, parameter, value);
+		}
+		CHECK_GL_ERROR();
 	}
 
 	void texture::unbind(uint32_t position) 
@@ -282,8 +324,11 @@ namespace rnd::driver::gl
 	{
 		if (header.type == TEXTURE_TYPE::RENDERBUFFER) return;
 
-		glTextureParameteri(id, GL_TEXTURE_MIN_FILTER, to_gl_filter(min));
-		glTextureParameteri(id, GL_TEXTURE_MAG_FILTER, to_gl_filter(mag));
+		for (const GLuint name : { id, m_srgb_view }) {
+			if (name == 0) continue;
+			glTextureParameteri(name, GL_TEXTURE_MIN_FILTER, to_gl_filter(min));
+			glTextureParameteri(name, GL_TEXTURE_MAG_FILTER, to_gl_filter(mag));
+		}
 		CHECK_GL_ERROR();
 	}
 
@@ -293,12 +338,15 @@ namespace rnd::driver::gl
 	{
 		if (header.type == TEXTURE_TYPE::RENDERBUFFER) return;
 
-		glTextureParameteri(id, GL_TEXTURE_WRAP_S, to_gl_wrap(wrap_s));
-		glTextureParameteri(id, GL_TEXTURE_WRAP_T, to_gl_wrap(wrap_t));
-		if (header.type == TEXTURE_TYPE::TEXTURE_3D ||
-			header.type == TEXTURE_TYPE::TEXTURE_CUBE_MAP ||
-			header.type == TEXTURE_TYPE::TEXTURE_CUBE_ARRAY) {
-			glTextureParameteri(id, GL_TEXTURE_WRAP_R, to_gl_wrap(wrap_r));
+		for (const GLuint name : { id, m_srgb_view }) {
+			if (name == 0) continue;
+			glTextureParameteri(name, GL_TEXTURE_WRAP_S, to_gl_wrap(wrap_s));
+			glTextureParameteri(name, GL_TEXTURE_WRAP_T, to_gl_wrap(wrap_t));
+			if (header.type == TEXTURE_TYPE::TEXTURE_3D ||
+				header.type == TEXTURE_TYPE::TEXTURE_CUBE_MAP ||
+				header.type == TEXTURE_TYPE::TEXTURE_CUBE_ARRAY) {
+				glTextureParameteri(name, GL_TEXTURE_WRAP_R, to_gl_wrap(wrap_r));
+			}
 		}
 		CHECK_GL_ERROR();
 	}

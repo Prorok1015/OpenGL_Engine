@@ -7,7 +7,17 @@
     "defines" : [],
     "transparent" : true,
     "name" : "Particle",
+    "samplers" : [
+        {
+            "slot" : 0,
+            "name" : "image",
+            "label" : "Image"
+        }
+    ],
     "passes" : {
+        "additive" : {
+            "defines" : ["ADDITIVE_PASS"]
+        },
         "ui" : {
             "defines" : ["UI_PASS"]
         }

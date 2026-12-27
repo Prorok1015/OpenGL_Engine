@@ -1,6 +1,7 @@
 #include "edt_scene_hierarchy_panel.h"
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_directional_light_desc.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_mesh_node_desc.h>
 #include <snk/scene/scn_skybox_desc.h>
 #include <snk/scene/scn_bone_desc.h>
@@ -349,7 +350,9 @@ namespace edt
 	const char* scene_hierarchy_panel::get_type_prefix(const scn::prefab_desc::prefab_node& node) const
 	{
 		if (node.components.count(std::string(scn::camera_desc::__type)))             return k_camera_mark.get();
-		if (node.components.count(std::string(scn::directional_light_desc::__type)))  return k_light_mark.get();
+		for (const std::string_view light : { scn::directional_light_desc::__type, scn::point_light_desc::__type, scn::spot_light_desc::__type }) {
+			if (node.components.count(std::string(light))) return k_light_mark.get();
+		}
 		if (node.components.count(std::string(scn::mesh_node_desc::__type)))          return k_mesh_mark.get();
 		if (node.components.count(std::string(scn::skybox_desc::__type)))             return k_skybox_mark.get();
 		if (get_referenced_prefab(node))                                              return k_prefab_mark.get();
@@ -597,6 +600,7 @@ namespace edt
 		ImGui::BeginDisabled(!m_world_desc || edits_locked);
 		if (ImGui::Button("+ New Entity"))
 			ImGui::OpenPopup("##new_entity_type");
+		probe_last_item(m_ui_probe.get(), "hierarchy_menu", "+ New Entity");
 		ImGui::EndDisabled();
 
 		if (ImGui::BeginPopup("##new_entity_type")) {
@@ -604,6 +608,8 @@ namespace edt
 				{ "Empty",             "Empty"                            },
 				{ "Camera",            scn::camera_desc::__type           },
 				{ "Directional Light", scn::directional_light_desc::__type},
+				{ "Point Light",       scn::point_light_desc::__type      },
+				{ "Spot Light",        scn::spot_light_desc::__type       },
 				{ "Skybox",            scn::skybox_desc::__type           },
 				{ "Prefab",            scn::prefab_desc::__type           },
 			};
@@ -611,6 +617,21 @@ namespace edt
 				if (ImGui::MenuItem(t.label)) {
 					if (m_on_create_node) m_on_create_node(std::string(t.type));
 				}
+			}
+			const bool effects_open = ImGui::BeginMenu("Effects", static_cast<bool>(m_on_add_effect));
+			// An open menu has drawn its own window by now: the last item is still the row.
+			if (!effects_open) probe_last_item(m_ui_probe.get(), "hierarchy_menu", "Effects");
+			if (effects_open) {
+				struct { const char* label; std::string_view file; } effects[] = {
+					{ "Sparks",   "engine://particles/sparks.prefab.desc"   },
+					{ "Smoke",    "engine://particles/smoke.prefab.desc"    },
+					{ "Firework", "engine://particles/firework.prefab.desc" },
+				};
+				for (const auto& effect : effects) {
+					if (ImGui::MenuItem(effect.label)) m_on_add_effect(res::tag{ effect.file });
+					probe_last_item(m_ui_probe.get(), "hierarchy_menu", effect.label);
+				}
+				ImGui::EndMenu();
 			}
 			ImGui::Separator();
 			m_shape_menu.draw_menu({}, [this](const shape_request& request) { m_pending_shape = request; });

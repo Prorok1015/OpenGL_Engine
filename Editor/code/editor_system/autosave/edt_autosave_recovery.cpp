@@ -44,6 +44,9 @@ namespace
 		if (kind == edt::k_autosave_kind_shader_source) {
 			return edt::is_shader_source(source) ? std::string{} : std::string{ "its source is not a shader source file" };
 		}
+		if (kind == edt::k_autosave_kind_strings) {
+			return source == "locale/localization.desc" ? std::string{} : std::string{ "its source is not the manifest of the string tables" };
+		}
 		const bool desc = source.ends_with(k_desc_suffix);
 		const bool special = source.ends_with(k_prefab_suffix) || source.ends_with(k_poly_suffix) || source.ends_with(k_geometry_suffix);
 		if (kind == edt::k_autosave_kind_scene) {
@@ -292,7 +295,10 @@ namespace
 				// A payload without its meta, a temp file of a write cut short: nothing checked them, so the folder is not empty.
 				for (const pb::listed_entry& entry : entries.entries) {
 					const std::string name = name_of(entry.name);
-					if (!name.ends_with(edt::k_autosave_meta_suffix) && !accounted.contains(name)) ++session.unread;
+					const bool of_a_record = std::ranges::any_of(accounted, [&name](const std::string& leaf) {
+						return edt::is_autosave_payload_of(leaf, name);
+					});
+					if (!name.ends_with(edt::k_autosave_meta_suffix) && !of_a_record) ++session.unread;
 				}
 			}
 		}
@@ -324,7 +330,7 @@ namespace
 			const std::optional<edt::autosave_meta> meta = edt::parse_autosave_meta(
 				std::string_view(reinterpret_cast<const char*>(meta_bytes.data()), meta_bytes.size()));
 			if (!meta) {
-				reject("not a meta of format 2");
+				reject("not a meta of a known format");
 				return;
 			}
 			if (meta->session != session.id) {
@@ -346,9 +352,10 @@ namespace
 				reject("it names no source");
 				return;
 			}
-			const std::string payload_leaf = meta_name.substr(0, meta_name.size() - edt::k_autosave_meta_suffix.size());
+			const std::string record_leaf = meta_name.substr(0, meta_name.size() - edt::k_autosave_meta_suffix.size());
+			const std::string payload_leaf = meta->payload.empty() ? record_leaf : meta->payload;
 			const std::string expected = edt::autosave_file_of(session.id, kind, source.value_or(res::tag{}));
-			if (edt::autosave_leaf_of(expected) != payload_leaf) {
+			if (edt::autosave_leaf_of(expected) != record_leaf || !edt::is_autosave_payload_of(record_leaf, payload_leaf)) {
 				reject("its file name is not the one of its source");
 				return;
 			}
@@ -383,7 +390,7 @@ namespace
 				return;
 			}
 			edt::recovery_record record;
-			record.file = kind_folder + "/" + payload_leaf;
+			record.file = kind_folder + "/" + record_leaf;
 			record.meta = *meta;
 			record.bytes = std::move(payload);
 			record.not_restorable = kind_mismatch(kind, meta->source);
@@ -525,6 +532,7 @@ std::string_view edt::recovery_kind_label(std::string_view kind)
 	if (kind == k_autosave_kind_prefab) return "Prefab";
 	if (kind == k_autosave_kind_mesh) return "Mesh";
 	if (kind == k_autosave_kind_shader_source) return "Shader";
+	if (kind == k_autosave_kind_strings) return "Strings";
 	return "Data";
 }
 
@@ -558,8 +566,10 @@ std::string edt::recovery_question_text(const std::vector<const recovery_session
 			std::string text = std::format("  {} {}, autosaved {}", recovery_kind_label(record.meta.kind),
 				record.meta.source.empty() ? std::string{ "(untitled level)" } : recovery_shown_text(record.meta.source),
 				recovery_shown_text(record.meta.saved_at));
-			if (record.source_changed) text += " - file changed on disk since the autosave";
-			if (record.source_not_checked) text += " - not checked whether the file changed on disk";
+			// A record of the string tables is checked key by key when it is restored, whatever the manifest's file says.
+			const bool by_key = record.meta.kind == k_autosave_kind_strings;
+			if (record.source_changed && !by_key) text += " - file changed on disk since the autosave";
+			if (record.source_not_checked && !by_key) text += " - not checked whether the file changed on disk";
 			if (!record.not_restorable.empty()) text += " - " + record.not_restorable;
 			line(text);
 		}
@@ -813,7 +823,7 @@ void edt::autosave_recovery::remove_listed(recovery_session& session)
 	for (const recovery_rejected& rejected : session.rejected) {
 		static_cast<void>(remove_autosave_file(m_root, rejected.file));
 		if (rejected.file.ends_with(k_autosave_meta_suffix)) {
-			static_cast<void>(remove_autosave_file(m_root, rejected.file.substr(0, rejected.file.size() - k_autosave_meta_suffix.size())));
+			static_cast<void>(remove_autosave_files(m_root, rejected.file.substr(0, rejected.file.size() - k_autosave_meta_suffix.size())));
 		}
 	}
 }
@@ -884,6 +894,7 @@ edt::autosave_recovery::restore_port edt::autosave_recovery::port_of(std::string
 	if (kind == k_autosave_kind_mesh) return m_ports.restore_mesh;
 	if (kind == k_autosave_kind_data) return m_ports.restore_data;
 	if (kind == k_autosave_kind_shader_source) return m_ports.restore_shader_source;
+	if (kind == k_autosave_kind_strings) return m_ports.restore_strings;
 	return {};
 }
 
@@ -939,7 +950,7 @@ void edt::autosave_recovery::finish_record(std::size_t session, std::size_t reco
 		return;
 	}
 	egLOG_INFO("editor/autosave", "the autosave of {} was restored (unsaved)", shown);
-	const pending_move move{ session, record, outcome.document, outcome.generation };
+	pending_move move{ session, record, outcome.document, outcome.generation };
 	if (!m_ports.own_session || (m_ports.ensure_own_session && !m_ports.ensure_own_session())) {
 		moved(move, "this run has no autosave folder");
 		return;
@@ -951,13 +962,15 @@ void edt::autosave_recovery::finish_record(std::size_t session, std::size_t reco
 	meta.generation = outcome.generation;
 	const res::tag source = meta.source.empty() ? res::tag{} : autosave_source_tag(meta.source).value_or(res::tag{});
 	const std::string own_file = autosave_file_of(own_session, meta.kind, source);
+	move.file = own_file;
 	const fs::path root = m_root;
 	const std::string dead_file = found.file;
-	const std::shared_ptr<const std::vector<std::byte>> bytes = found.bytes;
-	const std::string meta_text = autosave_meta_text(meta);
-	auto relocate = [root, own_file, dead_file, bytes, meta_text]() -> std::string {
+	const std::shared_ptr<const std::vector<std::byte>> bytes = outcome.content ? outcome.content : found.bytes;
+	meta.payload_size = bytes->size();
+	meta.payload_sha256 = cmn::sha256_hex(*bytes);
+	auto relocate = [root, own_file, dead_file, bytes, meta]() -> std::string {
 		try {
-			if (std::string error = write_autosave_files(root, own_file, *bytes, meta_text); !error.empty()) return error;
+			if (std::string error = write_autosave_files(root, own_file, *bytes, meta); !error.empty()) return error;
 			return remove_autosave_files(root, dead_file);
 		} catch (const std::exception& error) {
 			return error.what();
@@ -987,7 +1000,7 @@ void edt::autosave_recovery::moved(const pending_move& move, const std::string& 
 	recovery_record& found = m_scan->sessions[move.session].records[move.record];
 	if (error.empty()) {
 		found.restored = true;
-		if (m_ports.adopt && move.document != document_id{}) m_ports.adopt(move.document, move.generation);
+		if (m_ports.adopt && move.document != document_id{}) m_ports.adopt(move.document, move.generation, move.file);
 	} else {
 		egLOG_WARN("editor/autosave", "the restored autosave cache://{} stays where it is: {}", recovery_shown_text(found.file),
 			recovery_shown_text(error));

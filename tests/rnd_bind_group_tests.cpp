@@ -827,12 +827,15 @@ BOOST_AUTO_TEST_CASE(BindGroupTexturesReachTheWrappedDriverTranslated)
 	BOOST_REQUIRE((texture.handle() != inner_handle_of(texture.handle())));
 
 	const auto layout = drv->create_bind_group_layout(layout_of({ { binding_type::texture, 0 } }));
-	const auto group = drv->create_bind_group(group_of(layout, { texture_entry(0, texture.handle()) }));
+	binding_res colours = texture_entry(0, texture.handle());
+	colours.decode_srgb = true;
+	const auto group = drv->create_bind_group(group_of(layout, { colours }));
 	const bind_group_desc* seen = inner().group_info(group);
 	BOOST_REQUIRE(seen);
 	BOOST_REQUIRE(seen->entries.size() == 1u);
 	BOOST_TEST((seen->entries[0].texture == inner_handle_of(texture.handle())));
 	BOOST_TEST((seen->entries[0].texture != texture.handle()));
+	BOOST_TEST(seen->entries[0].decode_srgb);
 	BOOST_TEST(state().total() == 0u);
 }
 

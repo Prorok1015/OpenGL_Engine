@@ -618,6 +618,8 @@ edt::document* edt::document_manager::find_by_source(const res::tag& source)
 	document* found = nullptr;
 	for_each([&](document& candidate) {
 		if (found || !candidate.source().is_valid() || edt::source_key(candidate.source()) != wanted) return;
+		// The strings window names the manifest as its source but holds the tables, not the text of that file.
+		if (candidate.kind() == "strings") return;
 		// An instance's source() is its parent's tag: that file is not the instance's.
 		const link_record* link = find_record(links_view(this), candidate.id());
 		if (link && link->kind == link_kind::instance) return;

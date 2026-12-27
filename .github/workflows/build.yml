@@ -26,9 +26,10 @@ on:
 #     the source gates), Linux Clang Debug, Windows MSVC Debug, Linux ASan+UBSan, Linux GCC no Assimp, Editor visual
 #     smoke. Marking a draft ready does not run them again on a head SHA where they all passed. A PR of docs/** and
 #     *.md only runs none of them: Plan and CI summary alone.
-#   a PR that is not a draft and touches a header, CMake or workflows, every push and by hand - also Windows MSVC
-#     Shared+PCH (#557) and Linux GCC Shared (the project template's game module, #434): the engine as a shared library.
-#     A draft and a PR that touches none of them no longer build Linux GCC Shared.
+#   a PR that is not a draft and touches a header, CMake or workflows, every push and by hand - also Linux GCC Shared
+#     (the project template's game module, #434): the engine as a shared library.
+#   the same without the headers - also Windows MSVC Shared+PCH (#557). In ten days it found no error of a PR that Windows
+#     MSVC Debug had not (#2066); one that only a PCH build shows is red on main, and the PR's author fixes it first.
 #   CI summary - the last job: red when the plan or any job the plan asked for did not pass. Plan and CI summary are
 #     the required checks that guard against a run where everything was skipped.
 #   nightly.yml, on main once a night and by hand - Linux TSan, the SDK packages (Linux, with and without assimp),
@@ -56,12 +57,15 @@ jobs:
   #   base - the base the run checks: the first parent of the merge commit GitHub built for the PR. Not
   #          pull_request.base.sha, which GitHub refreshes only on a push to the PR. Both can lag behind the branch:
   #          GitHub does not rebuild the merge commit on ready_for_review.
-  #   abi  - Windows MSVC Shared+PCH and Linux GCC Shared, the builds of the engine as a shared library. On a PR that is
+  #   abi  - Linux GCC Shared, the engine as a shared library. On a PR that is
   #          not a draft (as the PR is when Plan runs, not as the event saw it: #1268) and
   #          touches any header (.h, .hpp, .inl: SNK_API headers live outside include/ too), CMake
   #          (CMakeLists.txt, *.cmake, *.cmake.in, cmake/**, CMakePresets.json), a workflow (.github/**) or the project template
   #          and its two-editors check (which only this build runs); always on a
   #          push and by hand. A PR whose file list is cut off at GitHub's 3000 files counts as touching them.
+  #   build_matrix - the jobs of `build`: the two of `fast`, and Windows MSVC Shared+PCH where `abi` is asked for by CMake,
+  #          a preset or a workflow, on a push, by hand, or because the file list is cut off (#2066).
+  # tools/ci/check_build_plan.py runs the script below on a table of changes: what changed, and which jobs that asks for.
   # The changed files are read here, not through `paths:` on the trigger, so the workflow always starts and a required
   # check never waits for a run that does not come. The slow jobs (TSan, the packages, the benchmark) are nightly.yml.
   plan:
@@ -85,9 +89,11 @@ jobs:
               'Coverage (Linux GCC Debug)', 'Editor visual smoke (Linux)'];
             const ABI_PATHS = [/\.(h|hpp|inl)$/, /(^|\/)CMakeLists\.txt$/, /\.cmake(\.in)?$/, /^cmake\//, /^CMakePresets\.json$/,
               /^\.github\//, /^Editor\/data\/templates\//, /^tools\/ci\/check_two_editors\.py$/];
+            const PCH_PATHS = [/(^|\/)CMakeLists\.txt$/, /\.cmake(\.in)?$/, /^cmake\//, /^CMakePresets\.json$/, /^\.github\//];
             const LIST_FILES_LIMIT = 3000;
             let fast = true;
             let abi = true;
+            let pch = true;
             const DOCS_PATHS = [/^docs\//, /\.md$/];
             if (context.eventName === 'pull_request') {
               const pr = context.payload.pull_request;
@@ -107,9 +113,11 @@ jobs:
               } catch (error) {
                 core.warning(`could not read the PR (${error.message}): built as not a draft`);
               }
-              abi = !draft && (cut_off || touched.some(path => ABI_PATHS.some(re => re.test(path))));
+              const touches = paths => !draft && (cut_off || touched.some(path => paths.some(re => re.test(path))));
+              abi = touches(ABI_PATHS);
+              pch = touches(PCH_PATHS);
               core.info(`${files.length} files changed; docs only: ${docs_only}; `
-                + `draft: payload ${pr.draft}, now ${draft}; shared-engine builds: ${abi}`);
+                + `draft: payload ${pr.draft}, now ${draft}; Linux GCC Shared: ${abi}, Windows MSVC Shared+PCH: ${pch}`);
               if (docs_only) {
                 fast = false;
               } else if (context.payload.action === 'ready_for_review') {
@@ -137,7 +145,7 @@ jobs:
               matrix.push({ name: 'Windows MSVC Debug', os: 'windows-2025', preset: 'ci-windows-msvc-debug' });
               matrix.push({ name: 'Linux Clang Debug', os: 'ubuntu-latest', preset: 'ci-linux-clang-debug', targets: 'unit_tests game test_static_game_host test_cook_project' });
             }
-            if (abi) {
+            if (pch) {
               matrix.push({ name: 'Windows MSVC Shared+PCH', os: 'windows-2025', preset: 'ci-windows-msvc-pch-debug' });
             }
             core.setOutput('fast', String(fast));
@@ -155,6 +163,8 @@ jobs:
           python3 -m pip install --user --break-system-packages --quiet --require-hashes --only-binary :all: -r tools/ci/check_requirements.txt
           python3 tools/ci/check_old_compiler_caches.py --self-test
           python3 tools/ci/check_old_compiler_caches.py --repo .
+      - name: Check what the plan asks for
+        run: python3 tools/ci/check_build_plan.py
       - name: Check the pinned vtables of the module interfaces
         env:
           EVENT: ${{ github.event_name }}
@@ -293,7 +303,7 @@ jobs:
       # It is also the one static-engine build with the unit tests (#223); a static build has no editor executable, but it
       # has the shipping host `game` (#591), which runs the sandbox's start level headless below.
       # The Windows Release builds moved to the Windows package jobs (#223).
-      # Full adds Windows MSVC Shared+PCH (#557): the only Windows build that compiles through the precompiled header
+      # Windows MSVC Shared+PCH (#557) runs where the plan asks for it: the only Windows build that compiles through the precompiled header
       # (sccache cannot cache /Yu, so it is a cold build), with the shared engine where core/ exports IMGUI_API.
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.build_matrix) }}
@@ -897,13 +907,35 @@ jobs:
             awk -v n="$changed" 'BEGIN { exit !(n + 0 >= 500) }' || { echo "::error::the pictures of $one and $other show the same texts"; exit 1; }
           done
 
+          # #2034: the Strings window over a project with languages, and over one without.
+          no_locale="$RUNNER_TEMP/no_locale"
+          cp -r "$proj" "$no_locale"
+          rm -r "$no_locale/res/locale"
+          for case in "sandbox_strings $proj true" "sandbox_strings_add $proj add" "sandbox_strings_empty $no_locale true" \
+              "sandbox_strings_closed $proj false" "sandbox_strings_empty_closed $no_locale false"; do
+            read -r run shown window <<<"$case"
+            tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
+              -- --project "$shown" --trust-project --set editor/startup_level levels/smoke_level.desc editor/show_strings "$window"
+            if errors "$run"; then exit 1; fi
+          done
+          # A window that did not open leaves the picture of the editor without it.
+          for case in "sandbox_strings sandbox_strings_closed" "sandbox_strings_add sandbox_strings_closed" \
+              "sandbox_strings_empty sandbox_strings_empty_closed"; do
+            read -r shown closed <<<"$case"
+            changed="$(compare -metric AE -fuzz 5% "headless_out/$closed/final.png" "headless_out/$shown/final.png" null: 2>&1 || true)"
+            echo "$shown against the editor without the window: $changed pixels differ"
+            awk -v n="$changed" 'BEGIN { exit !(n + 0 >= 5000) }' || { echo "::error::$shown shows no Strings window"; exit 1; }
+          done
+
       # EPIC-76: the pictures of the level in each language, to be looked at.
       - name: Upload the pictures of the languages
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ui-language-review
-          path: headless_out/sandbox_ui_language_*/final.png
+          path: |
+            headless_out/sandbox_ui_language_*/final.png
+            headless_out/sandbox_strings*/final.png
           if-no-files-found: ignore
 
       # #567: the project and its module of the step before.

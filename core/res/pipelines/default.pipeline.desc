@@ -127,6 +127,28 @@
         {
             "__type" : "pass_desc",
             "__version" : 1,
+            "name" : "additive_screen",
+            "__parent" : "engine://passes/additive_screen.pass.desc",
+            "when" : {
+                "view" : {
+                    "target_is_texture" : false
+                }
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "additive_texture",
+            "__parent" : "engine://passes/additive_texture.pass.desc",
+            "when" : {
+                "view" : {
+                    "target_is_texture" : true
+                }
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
             "name" : "debug_screen",
             "__parent" : "engine://passes/debug_screen.pass.desc",
             "when" : {

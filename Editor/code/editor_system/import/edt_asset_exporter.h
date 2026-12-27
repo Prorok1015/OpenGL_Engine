@@ -40,6 +40,8 @@ namespace edt {
 		std::unordered_map<res::tag, std::string> seen{};
 		// A file that could not be read: nothing may be overwritten.
 		std::string error{};
+		// What this import does to the prefab's tree that edits of the project do not follow; empty when nothing.
+		std::string note{};
 	};
 
 	// What the earlier import made that this one does not (#1194), and why the list may be incomplete.

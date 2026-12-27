@@ -87,6 +87,7 @@
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/scn_directional_light_desc.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_ecs_assembler.h>
 #include <snk/scene/scn_engine_component_list.h>
 #include <snk/scene/scn_event_subscriptions.h>
@@ -251,7 +252,7 @@ namespace gs
 			// T{}, pin_resource<T> allocates one in the caller; require<T> does not (the engine's factory makes it). The game
 			// key lists theme_desc too: engine_api hands a module the gui headers.
 			rnd::material_desc, rnd::texture_desc, scn::prefab_desc, scn::world_desc, scn::level_desc, scn::object_desc,
-			scn::mesh_node_desc, scn::camera_desc, scn::camera_viewport, scn::directional_light_desc, scn::screen_anchor_desc, scn::skybox_desc, scn::camera_pipeline_desc,
+			scn::mesh_node_desc, scn::camera_desc, scn::camera_viewport, scn::directional_light_desc, scn::point_light_desc, scn::spot_light_desc, scn::screen_anchor_desc, scn::skybox_desc, scn::camera_pipeline_desc,
 			scn::camera_refresh, scn::ortho_rect, scn::world_display_desc, scn::display_output, scn::display_anchors, scn::display_camera_path,
 			scn::display_input_desc, scn::display_input_mode, scn::display_fit_desc, scn::display_fit_mode,
 			scn::input_actions_desc, scn::bone_desc, scn::skinning_desc, scn::skin_weights_desc,
@@ -274,7 +275,7 @@ namespace gs
 			// aud::play takes the parameters by reference and returns the id by value (#1972).
 			aud::audio_source_desc, aud::play_params, aud::voice_id,
 			// #2040: the emitter desc and its shape (the components come with engine_component_types).
-			scn::particle_emitter_desc, scn::particles::emitter_shape,
+			scn::particle_emitter_desc, scn::particles::emitter_shape, scn::particles::blend_mode,
 			// What scn::params_of returns by value and what a module reads of a world's live particles.
 			scn::particles::emitter_params, scn::particles::look, scn::particles::burst_on_death, scn::particles::particle,
 			// #1964: the text key and string table descs, and the elements of their lists and of scn::text_key's arguments.
@@ -304,7 +305,7 @@ namespace gs
 			// element types of its lists are frozen by size. render_system::material_params hands out its state by reference.
 			rnd::object_param_place, rnd::object_params, rnd::object_data, rnd::material_params_state,
 			rnd::render_packet_t, rnd::draw_call_t, rnd::camera_render_data_t, rnd::scene_lights_t,
-			rnd::scene_lights_t::directional_light_t, rnd::skybox_draw_t, rnd::debug_draw_data_t, rnd::debug_line_t, rnd::debug_glyph_t,
+			rnd::scene_lights_t::directional_light_t, rnd::scene_lights_t::point_light_t, rnd::skybox_draw_t, rnd::debug_draw_data_t, rnd::debug_line_t, rnd::debug_glyph_t,
 			rnd::bone_palette_t,
 			// #1623: the elements of the packet's per_draw table and of the frame's vertex stream.
 			rnd::per_draw_params, rnd::stream_vertex,

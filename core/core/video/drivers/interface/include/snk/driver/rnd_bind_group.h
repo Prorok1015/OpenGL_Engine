@@ -155,6 +155,9 @@ namespace rnd::driver
 		std::size_t size = 0;
 		// texture: the texture with the sampling state it carries.
 		texture_handle texture;
+		// texture: its numbers are sRGB colours, and the shader gets them linear (#1371); the alpha stays. Another binding may
+		// read the same texture as it is. Only RGB8 and RGBA8 hold sRGB colours, any other format is read as it is.
+		bool decode_srgb = false;
 
 		friend bool operator==(const binding_res&, const binding_res&) = default;
 	};

@@ -67,6 +67,11 @@ resource_layout shipped_layout()
 
 // What stays in the game resources although its name looks like a test: every entry is a fixture some test or the CI
 // smoke run loads through res://. A new one has to be added here, i.e. justified in review.
+const std::set<std::string> allowed_engine_names = {
+	// The engine's smoke effect (#2040): named for what it shows, not a smoke test.
+	"particles/smoke.prefab.desc",
+};
+
 const std::set<std::string> allowed_fixtures = {
 	"levels/test_level.desc",
 	"levels/smoke_level.desc",
@@ -311,7 +316,7 @@ BOOST_AUTO_TEST_SUITE(ResRepoLayout)
 
 BOOST_AUTO_TEST_CASE(GameResourceRoots_HoldNoStrayTestFiles)
 {
-	const auto in_core = stray_test_files(core_res, {});
+	const auto in_core = stray_test_files(core_res, allowed_engine_names);
 	const auto in_project = stray_test_files(project_res, allowed_fixtures);
 
 	BOOST_TEST(in_core.empty(), "stray test files in core/res:" << joined(in_core));
@@ -322,6 +327,9 @@ BOOST_AUTO_TEST_CASE(EveryAllowedFixture_StillExists)
 {
 	for (const std::string& fixture : allowed_fixtures) {
 		BOOST_TEST(fs::is_regular_file(project_res / fixture), fixture);
+	}
+	for (const std::string& name : allowed_engine_names) {
+		BOOST_TEST(fs::is_regular_file(core_res / name), name);
 	}
 }
 
@@ -407,7 +415,17 @@ BOOST_AUTO_TEST_CASE(EveryResEngineAndEdtPathInShippedDescs_ResolvesToAFile)
 
 BOOST_AUTO_TEST_CASE(EveryResEngineAndEdtPathInEngineAndEditorSources_ResolvesToAFile)
 {
-	const auto problems = dangling_source_references(shipped_layout(), { repo_root / "core", repo_root / "Editor" / "code" }, core_res);
+	auto problems = dangling_source_references(shipped_layout(), { repo_root / "core", repo_root / "Editor" / "code" }, core_res);
+
+	// Named by the sources before the file ships; the sources ask whether it exists.
+	constexpr std::string_view k_not_shipped_yet[] = {
+		"res://pipelines/linear.pipeline.desc", // #2042 PR 3
+	};
+	for (const std::string_view reference : k_not_shipped_yet) {
+		BOOST_TEST(!reference_problem(shipped_layout(), std::string(reference)).empty(),
+			reference << " ships now: take it out of k_not_shipped_yet");
+		std::erase_if(problems, [reference](const std::string& problem) { return problem.find(reference) != std::string::npos; });
+	}
 
 	BOOST_TEST(problems.empty(), "dangling references in sources:" << joined(problems));
 }
