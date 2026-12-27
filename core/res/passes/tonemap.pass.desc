@@ -24,10 +24,6 @@
         },
         "polygon" : "fill"
     },
-    "params" : {
-        "curve" : 1,
-        "exposure" : 1
-    },
     "targets" : {
         "color" : [
             {
@@ -35,6 +31,10 @@
                 "load" : "camera"
             }
         ]
+    },
+    "params" : {
+        "curve" : 1,
+        "exposure" : 1
     },
     "encodes" : true
 }
