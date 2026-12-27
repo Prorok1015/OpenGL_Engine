@@ -1,0 +1,86 @@
+name: Probe 2066 ccache
+on:
+  push:
+    branches: [probe/2066-ccache]
+permissions:
+  contents: read
+env:
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: 5G
+  CCACHE_COMPRESS: 1
+  CCACHE_COMPILERCHECK: content
+  FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+  TARGETS: unit_tests game test_static_game_host test_cook_project
+jobs:
+  cold:
+    name: Empty cache
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri
+      - uses: ./.github/actions/boost-tarball
+      - name: Configure
+        run: ccache --version | head -1; cmake --preset ci-linux-clang-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+      - name: Build with an empty cache
+        run: time cmake --build build/ci-linux-clang-debug --target $TARGETS --parallel
+      - name: Statistics
+        run: |
+          ccache -svv
+          ccache -x
+          du -sm .ccache
+          tar cf ccache.tar .ccache
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ccache
+          path: ccache.tar
+          retention-days: 1
+          compression-level: 0
+      - name: Size at a higher compression level
+        run: |
+          for level in 6 12; do time ccache -X "$level"; ccache -x; du -sm .ccache; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ninja-log
+          path: build/ci-linux-clang-debug/.ninja_log
+          include-hidden-files: true
+          retention-days: 3
+  warm:
+    name: The same build with the cache
+    needs: cold
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri
+      - uses: ./.github/actions/boost-tarball
+      - uses: actions/download-artifact@v4
+        with:
+          name: ccache
+      - run: tar xf ccache.tar && rm ccache.tar && ccache -z
+      - name: Configure
+        run: cmake --preset ci-linux-clang-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+      - name: Build the same commit
+        run: time cmake --build build/ci-linux-clang-debug --target $TARGETS --parallel
+      - run: ccache -svv; ccache -z
+      - name: Change a header that nearly every file includes
+        run: |
+          rm -rf build
+          cat >> core/core/common/include/snk/common/snk_api.h <<'H'
+
+          #ifdef __cplusplus
+          namespace snk_probe { inline constexpr int header_changed = 1; }
+          #endif
+          H
+          tail -4 core/core/common/include/snk/common/snk_api.h
+          cmake --preset ci-linux-clang-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+      - name: Build after the header change
+        run: time cmake --build build/ci-linux-clang-debug --target $TARGETS --parallel
+      - run: ccache -svv; du -sm .ccache
