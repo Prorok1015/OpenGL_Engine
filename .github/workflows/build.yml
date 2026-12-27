@@ -877,6 +877,15 @@ jobs:
           if errors "$run"; then exit 1; fi
           if grep -E '\[warning\] \[loc' "headless_out/$run/editor.log"; then exit 1; fi
 
+      # EPIC-76: the pictures of the level in each language, to be looked at.
+      - name: Upload the pictures of the languages
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-language-review
+          path: headless_out/sandbox_ui_language_*/final.png
+          if-no-files-found: ignore
+
       # #567: the project and its module of the step before.
       - name: Input recorded in one editor, replayed in another
         run: |
