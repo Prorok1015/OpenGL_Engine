@@ -23,15 +23,22 @@ namespace edt
 	// The clips of the model whose root `entity` is, in the model's order; empty for any other node.
 	std::vector<model_clip> model_clips(const entt::registry& reg, entt::entity entity);
 
+	// The clip's name as the list shows it: a model's clip may have none.
+	std::string_view clip_label(const model_clip& clip);
+
 	// The clip the Inspector's Preview toggle plays on each node. The editor's own state: nothing of the level.
 	class clip_choice
 	{
 	public:
+		// Node ids mean nothing in another level: its choices are dropped.
+		void level_is(std::string_view level);
 		void choose(std::string_view world, std::span<const std::uint64_t> path, std::string name);
-		// Null: none chosen, or the model has no playable clip of that name any more.
-		const model_clip* chosen(std::string_view world, std::span<const std::uint64_t> path, std::span<const model_clip> clips) const;
+		// Null: none chosen. A choice the model has no playable clip for is forgotten, so a clip that gets the name later
+		// is not picked up; an empty list is a model not loaded yet and forgets nothing.
+		const model_clip* chosen(std::string_view world, std::span<const std::uint64_t> path, std::span<const model_clip> clips);
 
 	private:
+		std::string m_level;
 		std::map<std::pair<std::string, std::vector<std::uint64_t>>, std::string> m_by_node;
 	};
 

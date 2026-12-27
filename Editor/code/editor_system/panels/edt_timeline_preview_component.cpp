@@ -52,7 +52,8 @@ void edt::timeline_preview_component::draw(bool without_player)
 	const selection& selected = m_ports.context.selection().current();
 	if (selected.empty() || selected.document != m_ports.state.id() || !selected.target.empty()) return;
 
-	const live_player found = find_live_player(m_ports.services, selected.world, selected.path);
+	m_choice.level_is(m_ports.state.editor_tag.view());
+	live_player found = find_live_player(m_ports.services, selected.world, selected.path);
 	const scn::timeline_player* player = found.player;
 	if (!player && !without_player) return;
 	const std::vector<model_clip> clips = player ? model_clips(*found.registry, found.entity) : std::vector<model_clip>{};
@@ -62,6 +63,9 @@ void edt::timeline_preview_component::draw(bool without_player)
 	ImGui::BeginDisabled(locked || !player || (!on && !found.runs_timeline));
 	if (ImGui::Checkbox("Preview", &on)) {
 		invoke_preview(timeline_preview_args(selected.world, selected.path, on, chosen ? chosen->file : res::tag{}));
+		// The command patches the world: the player read before it may be another or gone.
+		found = find_live_player(m_ports.services, selected.world, selected.path);
+		player = found.player;
 	}
 	ImGui::EndDisabled();
 	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
@@ -70,17 +74,17 @@ void edt::timeline_preview_component::draw(bool without_player)
 			: !found.runs_timeline ? "The world does not run scn::timeline: add it to the world's systems"
 			: "Plays the clip in the editor from its start; nothing of it is saved, and an edit of the level ends it");
 	}
-	if (clips.empty()) return;
+	if (clips.empty() || !player) return;
 
 	const model_clip* listed = listed_clip(clips, chosen, player->preview ? player->clip : res::tag{},
 		own_clip_of(*found.registry, found.entity, *player));
 	ImGui::BeginDisabled(locked);
-	if (ImGui::BeginCombo("Clip", listed ? listed->name.c_str() : "")) {
+	if (ImGui::BeginCombo("Clip", listed ? std::string{ clip_label(*listed) }.c_str() : "")) {
 		for (std::size_t i = 0; i < clips.size(); ++i) {
 			const model_clip& clip = clips[i];
 			const bool playable = clip.file.is_valid();
 			ImGui::PushID(static_cast<int>(i));
-			if (ImGui::Selectable(clip.name.c_str(), &clip == listed, playable ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled)) {
+			if (ImGui::Selectable(std::string{ clip_label(clip) }.c_str(), &clip == listed, playable ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled)) {
 				m_choice.choose(selected.world, selected.path, clip.name);
 				if (player->preview) invoke_preview(timeline_preview_args(selected.world, selected.path, true, clip.file));
 			}

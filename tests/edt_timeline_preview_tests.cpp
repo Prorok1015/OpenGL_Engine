@@ -345,6 +345,30 @@ BOOST_AUTO_TEST_CASE(AModelsClipList_PlaysTheChosenClip_AndChangesNothingOfTheLe
 	BOOST_TEST(save_again() == before);
 }
 
+BOOST_AUTO_TEST_CASE(AModelsClipChoice_NamesANamelessClip_AndIsForgottenWithItsLevelOrItsClip)
+{
+	const std::vector<edt::model_clip> clips{ { "", res::tag{ "res://a.anim.desc" } }, { "Walk", res::tag{ "res://b.anim.desc" } } };
+	BOOST_TEST(edt::clip_label(clips[0]) == "(no name)");
+	BOOST_TEST(edt::clip_label(clips[1]) == "Walk");
+
+	const std::vector<std::uint64_t> path{ 0xa3 };
+	edt::clip_choice choice;
+	choice.level_is("res://a.desc");
+	choice.choose("w0", path, "");
+	BOOST_TEST(choice.chosen("w0", path, clips) == &clips[0]);
+	choice.choose("w0", path, "Walk");
+	choice.level_is("res://a.desc");
+	BOOST_TEST(choice.chosen("w0", path, clips) == &clips[1]);
+	choice.level_is("res://b.desc");
+	BOOST_TEST(choice.chosen("w0", path, clips) == nullptr);
+
+	choice.choose("w0", path, "Walk");
+	BOOST_TEST(choice.chosen("w0", path, {}) == nullptr);
+	BOOST_TEST(choice.chosen("w0", path, clips) == &clips[1]);
+	BOOST_TEST(choice.chosen("w0", path, std::span{ clips }.first(1)) == nullptr);
+	BOOST_TEST(choice.chosen("w0", path, clips) == nullptr);
+}
+
 BOOST_AUTO_TEST_CASE(ALevelOpens_WithItsPlayerSpawned_AndThePreviewOff)
 {
 	open_level();
