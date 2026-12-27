@@ -64,6 +64,7 @@ namespace rnd
 		std::uint64_t file_changes() const { return m_file_changes; }
 		// What the fragment stages of the programs built so far read of an object's own material parameters (#1556).
 		const shader_object_params& object_params() const { return m_object_params; }
+		shader_object_params& object_params() { return m_object_params; }
 
 		// Builds the program of the shader desc `desc` as its stages and defines say, the default variant, without a material and
 		// without touching the cache: no program is kept, no file is watched, problems() and problems_generation() stay as they were.

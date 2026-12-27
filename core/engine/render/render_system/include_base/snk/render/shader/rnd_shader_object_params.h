@@ -1,28 +1,41 @@
 #pragma once
 #include <snk/common/snk_api.h>
 #include <snk/model_codec/res_tag.h>
+#include <snk/render/shader/rnd_material_params.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace rnd
 {
 	class shader_desc;
 	class material_desc;
 
-	// Which of an object's own material parameters (EPIC-83 section 7, #1556) a fragment stage may read: a bit per
-	// material_param_slot (albedo, emissive, shininess, alpha_cutoff). After the includes, comments and line continuations,
-	// a slot counts when its function of phong_model_lib.frag (matDiffuse, matEmissive, matShininess, matAlphaCutoff) is
-	// named anywhere; all four when objParams or paramMask is used (not only declared, as snk_common.glsl does) or a
-	// #define takes parameters or pastes tokens. It catches a shader without the library; a false "reads" is the price.
-	SNK_API std::uint8_t object_params_read(std::string_view fragment_source);
-	// Whether another stage uses the object's block itself: the program then counts as reading all four.
-	SNK_API bool uses_object_params(std::string_view source);
+	// Which of an object's own material parameters (EPIC-83 sections 7 and 17, #1556) the stages of a program may read.
+	struct object_param_reads
+	{
+		bool all = false;
+		// Sorted, each once.
+		std::vector<std::string> names;
+
+		bool operator==(const object_param_reads&) const = default;
+		SNK_API bool reads(std::string_view name) const;
+		SNK_API void add(const object_param_reads& other);
+	};
+
+	// What a stage may read. After the includes, comments and line continuations, a parameter counts when param_<name>() or
+	// own_param_<name>() is named anywhere; all of them when objParams or paramMask is used (not only declared, as
+	// snk_common.glsl does) or a #define takes parameters or pastes tokens. A false "reads" is the price.
+	// `readers`: the engine's own lines in the source (material_readers_glsl), which are no read.
+	SNK_API object_param_reads object_params_read(std::string_view source, std::string_view readers = {});
 
 	// What a program makes of the texture a draw gives (per_draw_params, #1623).
 	namespace per_draw_use
@@ -44,27 +57,43 @@ namespace rnd
 		shader_object_params(const shader_object_params&) = delete;
 		shader_object_params& operator=(const shader_object_params&) = delete;
 
-		void remember(const res::tag& fragment, std::uint8_t mask, std::uint8_t per_draw = 0);
+		void remember(const res::tag& fragment, object_param_reads params, std::uint8_t per_draw = 0);
 		// A stage that cannot be read any more, or a program whose source could not be prepared.
 		void forget(const res::tag& fragment);
 		// What the programs of `shader`'s fragment stages (its own and its backends') read; nullopt until one was built.
-		std::optional<std::uint8_t> of(const shader_desc& shader) const;
+		std::optional<object_param_reads> of(const shader_desc& shader) const;
 		// The per_draw_use bits of the same programs; nullopt until one was built.
 		std::optional<std::uint8_t> per_draw_of(const shader_desc& shader) const;
+		// The MaterialParams block `material` was last compiled with, for its shader `desc`: after a hot reload the shader_desc
+		// a material holds is still the one from before it, and two materials may draw with different versions of one shader.
+		// Written by the material cache on the main thread.
+		void remember_block(const std::shared_ptr<const material_desc>& material, const res::tag& desc, std::shared_ptr<const material_block> block);
+		// Null: the material was not compiled with the shader it names now.
+		std::shared_ptr<const material_block> block_of(const material_desc& material) const;
 		// Grows with every change: a reader that found nothing, or something else, asks again.
 		std::uint64_t generation() const noexcept;
 
 	private:
 		struct reads
 		{
-			std::uint8_t params = 0;
+			object_param_reads params;
 			std::uint8_t per_draw = 0;
 			bool operator==(const reads&) const = default;
 		};
 		std::optional<reads> reads_of(const shader_desc& shader) const;
 
+		struct drawn_block
+		{
+			// The key is its address, which another material may get after it.
+			std::weak_ptr<const material_desc> material;
+			res::tag shader;
+			std::shared_ptr<const material_block> block;
+		};
+
 		mutable std::mutex m_lock;
 		std::unordered_map<res::tag, reads> m_by_fragment;
+		std::unordered_map<const material_desc*, drawn_block> m_blocks;
+		std::size_t m_sweep_at = 64;
 		std::atomic<std::uint64_t> m_generation{ 0 };
 	};
 

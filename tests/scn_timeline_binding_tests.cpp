@@ -18,10 +18,12 @@
 #include <snk/scene/scn_schema_components.h>
 #include <snk/scene/scn_timeline_binding.h>
 #include <snk/scene/scn_timeline_desc.h>
+#include <snk/scene/scn_timeline_fields.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -1363,7 +1365,7 @@ BOOST_AUTO_TEST_CASE(AMaterialTrack_WritesTheObjectsOwnParameter_NotItsMaterial)
 	BOOST_TEST(!reg.get<scn::material_desc_component>(root).mlt_desc.is_valid());
 }
 
-BOOST_AUTO_TEST_CASE(AMaterialTrack_OfAParameterNotInTheFixedList_OrOfAnotherType_IsABindError)
+BOOST_AUTO_TEST_CASE(AMaterialTrack_OfAParameterTheShaderDoesNotDeclare_OrOfAnotherType_IsABindError)
 {
 	reg.emplace<scn::material_desc_component>(root);
 	scn::timeline_track glow = track_of("material", "/uniforms/glow", scn::timeline_value_type::float_, { 0.0f });
@@ -1377,7 +1379,7 @@ BOOST_AUTO_TEST_CASE(AMaterialTrack_OfAParameterNotInTheFixedList_OrOfAnotherTyp
 	const auto errors = scn::bind_errors(*bound);
 	BOOST_REQUIRE_EQUAL(errors.size(), 2u);
 	BOOST_TEST(errors[0].pointer == "/tracks/0/path");
-	BOOST_TEST(errors[0].reason.find("/uniforms/glow") != std::string::npos);
+	BOOST_TEST(errors[0].reason.find("declares no parameter 'glow'") != std::string::npos);
 	BOOST_TEST(errors[1].pointer == "/tracks/1/type");
 	// A color parameter takes vec4 keys too.
 	BOOST_TEST(scn::live_tracks(*bound) == 1u);
@@ -1473,6 +1475,7 @@ BOOST_AUTO_TEST_CASE(APreviewOfASlotTheGameSet_PutsTheGamesValueBack_UnlessItCha
 {
 	reg.emplace<scn::material_desc_component>(root);
 	scn::material_params_override set_before;
+	set_before.block = rnd::shared_phong_block();
 	set_before.mask = 1u << 1;
 	set_before.values[1] = glm::vec4{ 0.25f };
 	reg.emplace<scn::material_params_override>(root, set_before);
@@ -1566,6 +1569,7 @@ BOOST_AUTO_TEST_CASE(APreviewsMaterialParameters_GoOnRestore_WhatTheGameSetStays
 	reg.emplace<scn::material_desc_component>(root);
 	// Set by a game (Play) before the preview: not the preview's to take off.
 	scn::material_params_override set_before;
+	set_before.block = rnd::shared_phong_block();
 	set_before.mask = 1u << 0;
 	set_before.values[0] = glm::vec4{ 0.25f };
 	reg.emplace<scn::material_params_override>(root, set_before);
@@ -1763,7 +1767,7 @@ BOOST_AUTO_TEST_CASE(AMaterialParameter_StartsAtTheDeclaredDefault_OrAtTheFallba
 
 	scn::timeline_track shininess = track_of("material", "/uniforms/shininess", scn::timeline_value_type::float_, { 0.0f });
 	shininess.values = { 50.0f };
-	BOOST_TEST(material_start(reg, catalog, root, shininess, 2).x == 10.0f);
+	BOOST_TEST(material_start(reg, catalog, root, shininess, 0).x == 10.0f);
 
 	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
 	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -1772,11 +1776,9 @@ BOOST_AUTO_TEST_CASE(AMaterialParameter_StartsAtTheDeclaredDefault_OrAtTheFallba
 	BOOST_TEST(glow.y == 0.5f);
 
 	// albedo is not declared: the shader draws its fallback, white, not the material's red.
-	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::color, { 0.0f });
-	albedo.values = { 0.0f, 0.0f, 0.0f, 1.0f };
-	const glm::vec4 white = material_start(reg, catalog, root, albedo, 0);
-	BOOST_TEST(white.y == 1.0f);
-	BOOST_TEST(white.z == 1.0f);
+	const std::array<float, 4> white = scn::timeline_material_now(reg, root, "albedo");
+	BOOST_TEST(white[1] == 1.0f);
+	BOOST_TEST(white[2] == 1.0f);
 }
 
 // A value whose count of numbers does not fit the parameter is not packed: the blend starts at the default instead.
@@ -1823,7 +1825,7 @@ BOOST_AUTO_TEST_CASE(AParameterTheMaterialsShaderDoesNotRead_IsAWarning_UntilItR
 	}
 
 	// Built: it reads the object's albedo only.
-	programs.remember(fragment, 0b0001);
+	programs.remember(fragment, rnd::object_param_reads{ false, { "albedo" } });
 	scn::timeline_bind_context ctx;
 	auto bound = bind_material_track(reg, catalog, root, emissive, ctx);
 	scn::apply_timeline(*bound, ctx, 0.0f);
@@ -1831,11 +1833,11 @@ BOOST_AUTO_TEST_CASE(AParameterTheMaterialsShaderDoesNotRead_IsAWarning_UntilItR
 	BOOST_REQUIRE_EQUAL(errors.size(), 1u);
 	BOOST_TEST(errors[0].warning);
 	BOOST_TEST(errors[0].reason.find("does not read an object's emissive") != std::string::npos);
-	BOOST_TEST(errors[0].reason.find("matEmissive()") != std::string::npos);
+	BOOST_TEST(errors[0].reason.find("param_emissive()") != std::string::npos);
 	BOOST_TEST(scn::live_tracks(*bound) == 1u);
 
 	// The shader was changed to read it and built again: the warning goes.
-	programs.remember(fragment, 0b0011);
+	programs.remember(fragment, rnd::object_param_reads{ false, { "albedo", "emissive" } });
 	scn::apply_timeline(*bound, ctx, 0.0f);
 	BOOST_TEST(scn::bind_errors(*bound).empty());
 }
@@ -1956,7 +1958,7 @@ BOOST_AUTO_TEST_CASE(AParameterTheMaterialDoesNotDrawWith_IsAWarning_AndTheTrack
 	BOOST_TEST(errors[0].warning);
 	BOOST_TEST(errors[0].reason.find("no alpha test") != std::string::npos);
 	BOOST_TEST(scn::live_tracks(*bound) == 1u);
-	BOOST_TEST(reg.get<scn::material_params_override>(root).values[3].x == 0.5f);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).values[2].y == 0.5f);
 
 	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::color, { 0.0f });
 	albedo.values = { 1.0f, 1.0f, 1.0f, 0.5f };
@@ -2011,6 +2013,7 @@ BOOST_AUTO_TEST_CASE(TwoPreviewsOfOneMaterialSlot_PutTheGamesValueBack_Whichever
 			const entt::entity root = reg.create();
 			reg.emplace<scn::material_desc_component>(root);
 			scn::material_params_override set_before;
+			set_before.block = rnd::shared_phong_block();
 			set_before.mask = 1u << 1;
 			set_before.values[1] = glm::vec4{ 0.25f };
 			reg.emplace<scn::material_params_override>(root, set_before);
@@ -2038,6 +2041,259 @@ BOOST_AUTO_TEST_CASE(TwoPreviewsOfOneMaterialSlot_PutTheGamesValueBack_Whichever
 			BOOST_TEST(own.values[1].y == 0.25f);
 		}
 	}
+}
+
+// #1676: a parameter of the shader's own, laid out where its block has it, for one of two objects of one material.
+BOOST_AUTO_TEST_CASE(AParameterTheShaderDeclares_IsWrittenForItsObjectAlone)
+{
+	put("glow.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "albedo", "type": "color" }, { "name": "shift", "type": "vec3" }, { "name": "glow", "type": "float", "default": 0.5 },
+			{ "name": "scale", "type": "vec2" } ] })");
+	put("glow.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/glow.shader.desc", "uniforms": { "glow": 2.0 } })");
+	BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of("glow.shader.desc")).get());
+	const auto material = require_loaded<scn::material_desc>(tag_of("glow.mat.desc"));
+	BOOST_REQUIRE(material.get() && material.get()->shader.get());
+	const entt::entity root = reg.create();
+	const entt::entity other = reg.create();
+	reg.emplace<scn::material_desc_component>(root).mlt_desc = material;
+	reg.emplace<scn::material_desc_component>(other).mlt_desc = material;
+
+	auto timeline = std::make_shared<scn::timeline_desc>();
+	timeline->duration = 1.0f;
+	scn::timeline_track glow = track_of("material", "/uniforms/glow", scn::timeline_value_type::float_, { 0.0f });
+	glow.values = { 4.0f };
+	scn::timeline_track scale = track_of("material", "/uniforms/scale", scn::timeline_value_type::vec2, { 0.0f });
+	scale.values = { 7.0f, 9.0f };
+	timeline->tracks = { glow, scale };
+	scn::timeline_bind_context ctx;
+	ctx.registry = &reg;
+	ctx.root = root;
+	ctx.timeline = timeline;
+	ctx.catalog = &catalog;
+	auto bound = scn::bind_timeline(ctx);
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+	BOOST_TEST(scn::live_tracks(*bound) == 2u);
+
+	// Halfway from the material's 2.
+	scn::apply_timeline(*bound, ctx, 0.0f, 0.5f, true);
+	const auto& own = reg.get<scn::material_params_override>(root);
+	BOOST_REQUIRE(own.block);
+	BOOST_TEST((*own.block == material.get()->shader.get()->material()));
+	BOOST_TEST(own.mask == ((1u << 2) | (1u << 3)));
+	BOOST_TEST(own.values[1].w == 3.0f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(own.values[1].x == 0.0f);
+	BOOST_TEST(own.values[2].y == 4.5f, boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(other));
+	BOOST_TEST(material.get()->uniform_floats("glow")->at(0) == 2.0f);
+}
+
+BOOST_AUTO_TEST_CASE(AParameterPastWhatAnObjectHolds_IsABindErrorThatSaysSo)
+{
+	std::string parameters;
+	for (int i = 0; i < 7; ++i) parameters += "{ \"name\": \"v" + std::to_string(i) + "\", \"type\": \"vec4\" }, ";
+	put("long.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ )" + parameters + R"({ "name": "last", "type": "float" } ] })");
+	put("long.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/long.shader.desc" })");
+	BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of("long.shader.desc")).get());
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("long.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get() && drawn.mlt_desc.get()->shader.get());
+
+	scn::timeline_track last = track_of("material", "/uniforms/last", scn::timeline_value_type::float_, { 0.0f });
+	last.values = { 1.0f };
+	scn::timeline_bind_context ctx;
+	auto bound = bind_material_track(reg, catalog, root, last, ctx);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+	BOOST_TEST(!errors[0].warning);
+	BOOST_TEST(errors[0].reason.find("112 bytes") != std::string::npos);
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(root));
+	BOOST_TEST(scn::timeline_material_params(reg, root).size() == 7u);
+}
+
+// The bytes one shader's parameters lie in are other parameters of the next material's: none is read there.
+BOOST_AUTO_TEST_CASE(AnotherMaterial_MovesTheParameter_OrTakesItsErrorBack)
+{
+	put("first.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "heat", "type": "float" }, { "name": "glow", "type": "float" } ] })");
+	put("second.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "glow", "type": "float" }, { "name": "heat", "type": "float" } ] })");
+	put("without.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "heat", "type": "float" } ] })");
+	std::vector<res::res_handle<scn::material_desc>> materials;
+	for (const std::string name : { "first", "second", "without" }) {
+		put(name + ".mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/)" + name + R"(.shader.desc" })");
+		BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of(name + ".shader.desc")).get());
+		materials.push_back(require_loaded<scn::material_desc>(tag_of(name + ".mat.desc")));
+		BOOST_REQUIRE(materials.back().get() && materials.back().get()->shader.get());
+	}
+	const entt::entity root = reg.create();
+	reg.emplace<scn::material_desc_component>(root).mlt_desc = materials[0];
+	scn::timeline_track glow = track_of("material", "/uniforms/glow", scn::timeline_value_type::float_, { 0.0f });
+	glow.values = { 4.0f };
+	scn::timeline_bind_context ctx;
+	auto bound = bind_material_track(reg, catalog, root, glow, ctx);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	const auto own = [&] { return reg.get<scn::material_params_override>(root); };
+	const auto first_block = own().block;
+	BOOST_TEST(own().mask == (1u << 1));
+	BOOST_TEST(own().values[0].y == 4.0f);
+
+	reg.get<scn::material_desc_component>(root).mlt_desc = materials[1];
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST((*own().block != *first_block));
+	BOOST_TEST(own().mask == (1u << 0));
+	BOOST_TEST(own().values[0].x == 4.0f);
+	BOOST_TEST(own().values[0].y == 0.0f);
+
+	reg.get<scn::material_desc_component>(root).mlt_desc = materials[2];
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	const auto errors = scn::bind_errors(*bound);
+	BOOST_REQUIRE_EQUAL(errors.size(), 1u);
+	BOOST_TEST(!errors[0].warning);
+	BOOST_TEST(errors[0].reason.find("declares no parameter 'glow'") != std::string::npos);
+	BOOST_TEST(errors[0].reason.find("without") != std::string::npos);
+	BOOST_TEST(scn::live_tracks(*bound) == 0u);
+
+	reg.get<scn::material_desc_component>(root).mlt_desc = materials[0];
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST(scn::bind_errors(*bound).empty());
+	BOOST_TEST((*own().block == *first_block));
+	BOOST_TEST(own().values[0].y == 4.0f);
+}
+
+// A hot reload leaves the material its old shader_desc: the block it was compiled with since decides.
+BOOST_AUTO_TEST_CASE(AShaderReloadedWithAnotherBlock_MovesTheParameter)
+{
+	rnd::shader_object_params programs;
+	reg.ctx().insert_or_assign(scn::material_params_layout{ nullptr, &programs });
+	put("live.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "glow", "type": "float" } ] })");
+	put("live.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/live.shader.desc" })");
+	BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of("live.shader.desc")).get());
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("live.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get() && drawn.mlt_desc.get()->shader.get());
+	drawn.dirty = false;
+	scn::timeline_track glow = track_of("material", "/uniforms/glow", scn::timeline_value_type::float_, { 0.0f });
+	glow.values = { 4.0f };
+	scn::timeline_bind_context ctx;
+	auto bound = bind_material_track(reg, catalog, root, glow, ctx);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).values[0].x == 4.0f);
+
+	const auto reloaded = std::make_shared<const rnd::material_block>(
+		rnd::layout_material_block({ { "heat", rnd::param_type::vec4 }, { "glow", rnd::param_type::f32 } }));
+	programs.remember_block(drawn.mlt_desc.get(), drawn.mlt_desc.get()->shader.get_tag(), reloaded);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	const auto& own = reg.get<scn::material_params_override>(root);
+	BOOST_TEST((own.block == reloaded));
+	BOOST_TEST(own.mask == (1u << 1));
+	BOOST_TEST(own.values[0].x == 0.0f);
+	BOOST_TEST(own.values[1].x == 4.0f);
+}
+
+BOOST_AUTO_TEST_CASE(APreviewOfAParameter_AfterAnotherMaterial_LeavesNothingOnRestore)
+{
+	put("shown.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "heat", "type": "float" }, { "name": "emissive", "type": "color" } ] })");
+	put("shown.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/shown.shader.desc" })");
+	BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of("shown.shader.desc")).get());
+	const entt::entity root = reg.create();
+	reg.emplace<scn::material_desc_component>(root);
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 1.0f, 1.0f, 1.0f, 1.0f };
+	scn::timeline_bind_context ctx;
+	auto bound = bind_material_track(reg, catalog, root, emissive, ctx);
+	scn::keep_originals(*bound, true);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST((reg.get<scn::material_params_override>(root).block == rnd::shared_phong_block()));
+
+	reg.get<scn::material_desc_component>(root).mlt_desc = require_loaded<scn::material_desc>(tag_of("shown.mat.desc"));
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST(reg.get<scn::material_params_override>(root).values[1].x == 1.0f);
+	scn::restore_originals(*bound, reg);
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(root));
+}
+
+// #1676: a value written while the material loads stays the object's: the material that comes draws it by name.
+BOOST_AUTO_TEST_CASE(AValueWrittenWhileTheMaterialLoads_IsKeptByName_ForTheMaterialThatComes)
+{
+	put("late.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "heat", "type": "vec4" }, { "name": "glow", "type": "float", "default": 6.0 }, { "name": "emissive", "type": "color" } ] })");
+	put("late.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/late.shader.desc" })");
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	drawn.mlt_desc = rs->require<scn::material_desc>(tag_of("late.mat.desc"));
+	BOOST_REQUIRE(!drawn.mlt_desc.get());
+
+	scn::timeline_track glow = track_of("material", "/uniforms/glow", scn::timeline_value_type::float_, { 0.0f });
+	glow.values = { 4.0f };
+	scn::timeline_track emissive = track_of("material", "/uniforms/emissive", scn::timeline_value_type::color, { 0.0f });
+	emissive.values = { 0.0f, 1.0f, 0.0f, 1.0f };
+	scn::timeline_bind_context glow_ctx;
+	auto glowing = bind_material_track(reg, catalog, root, glow, glow_ctx);
+	BOOST_TEST(scn::bind_errors(*glowing).empty());
+	// A blend has no start yet.
+	scn::apply_timeline(*glowing, glow_ctx, 0.0f, 0.5f, true);
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(root));
+	scn::apply_timeline(*glowing, glow_ctx, 0.0f);
+	scn::timeline_bind_context lit_ctx;
+	auto lit = bind_material_track(reg, catalog, root, emissive, lit_ctx);
+	scn::apply_timeline(*lit, lit_ctx, 0.0f);
+	BOOST_TEST(scn::timeline_material_now(reg, root, "glow")[0] == 4.0f);
+
+	pump();
+	const auto material = reg.get<scn::material_desc_component>(root).mlt_desc.get();
+	BOOST_REQUIRE(material && material->shader.get());
+	const rnd::material_block block = material->shader.get()->material();
+	// What the renderer draws before anything is written again.
+	const auto& own = reg.get<scn::material_params_override>(root);
+	glm::vec4 values[rnd::object_param_vectors]{};
+	BOOST_TEST(rnd::move_object_params(*own.block, own.mask, own.values, block, values) == ((1u << 1) | (1u << 2)));
+	BOOST_TEST(values[1].x == 4.0f);
+	BOOST_TEST(values[2].y == 1.0f);
+
+	// Another track's write takes the object to the material's block and leaves the value.
+	scn::apply_timeline(*lit, lit_ctx, 0.0f);
+	BOOST_TEST((*reg.get<scn::material_params_override>(root).block == block));
+	BOOST_TEST(reg.get<scn::material_params_override>(root).values[1].x == 4.0f);
+}
+
+// The value stays the track's to take off, wherever the material moved it since.
+BOOST_AUTO_TEST_CASE(ARebindWithoutTheTrack_TakesTheValueOff_AfterAMaterialThatLacksIt)
+{
+	put("with.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "glow", "type": "float" } ] })");
+	put("lacks.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/scene.frag",
+		"parameters": [ { "name": "heat", "type": "float" } ] })");
+	std::vector<res::res_handle<scn::material_desc>> materials;
+	for (const std::string name : { "with", "lacks" }) {
+		put(name + ".mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/)" + name + R"(.shader.desc" })");
+		BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of(name + ".shader.desc")).get());
+		materials.push_back(require_loaded<scn::material_desc>(tag_of(name + ".mat.desc")));
+		BOOST_REQUIRE(materials.back().get() && materials.back().get()->shader.get());
+	}
+	const entt::entity root = reg.create();
+	reg.emplace<scn::material_desc_component>(root).mlt_desc = materials[0];
+	scn::timeline_track glow = track_of("material", "/uniforms/glow", scn::timeline_value_type::float_, { 0.0f });
+	glow.values = { 4.0f };
+	scn::timeline_bind_context ctx;
+	auto bound = bind_material_track(reg, catalog, root, glow, ctx);
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	reg.get<scn::material_desc_component>(root).mlt_desc = materials[1];
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST(scn::live_tracks(*bound) == 0u);
+	BOOST_TEST(reg.all_of<scn::material_params_override>(root));
+
+	auto without = std::make_shared<scn::timeline_desc>();
+	without->duration = 1.0f;
+	ctx.timeline = without;
+	scn::apply_timeline(*bound, ctx, 0.0f);
+	BOOST_TEST(!reg.all_of<scn::material_params_override>(root));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -201,7 +201,7 @@ BOOST_AUTO_TEST_CASE(ObjectOffsetsAreAlignedStartOverEveryFrameAndWrapTheFramesI
 			const auto binds = object_binds(log_begin);
 			BOOST_REQUIRE(!binds.empty());
 
-			const std::size_t stride = alignment;	// ObjectData (208 bytes) rounded up to the null backend's 256
+			const std::size_t stride = alignment;	// ObjectData (256 bytes) at the null backend's 256
 			std::set<std::size_t> used;
 			for (const auto* bind : binds) {
 				BOOST_REQUIRE(bind->dynamic_offsets.size() == 1u);
@@ -524,20 +524,23 @@ BOOST_AUTO_TEST_CASE(TheObjectDataBlock_HasTheStd140OffsetsOfItsCppStruct)
 
 BOOST_AUTO_TEST_CASE(AnObjectWithoutItsOwnParameters_ReadsNoneOfThem)
 {
-	// Each parameter is read from objParams only behind its bit of paramMask (#1473): an object that sets none takes the
-	// path it took before.
+	// A parameter is read from objParams only behind its bit of paramMask (#1473): an object that sets none takes the path it
+	// took before. The engine writes those reads (material_readers_glsl); the phong library has none of its own.
 	const std::string phong = code_of(read_file(fs::path{ SNK_CORE_RES_DIR } / "shaders" / "phong_model_lib.frag"));
-	std::size_t from = 0;
+	BOOST_TEST(phong.find("objParams") == std::string::npos);
+	BOOST_TEST(phong.find("paramMask") == std::string::npos);
+	const std::string readers = rnd::material_readers_glsl(rnd::phong_material_block());
 	std::size_t reads = 0;
-	while ((from = phong.find("objParams[", from)) != std::string::npos) {
-		// The read sits in the block of the test before it: no block closes between them.
-		const auto test = phong.rfind("(paramMask & ", from);
-		const auto closed = phong.rfind('}', from);
-		BOOST_TEST((test != std::string::npos && (closed == std::string::npos || closed < test)));
+	for (std::size_t from = readers.find("objParams["); from != std::string::npos; from = readers.find("objParams[", from + 1)) {
+		const std::size_t line = readers.rfind('\n', from) + 1;
+		const std::string before = readers.substr(line, from - line);
+		BOOST_TEST(before.find("() ? ") != std::string::npos, before);
 		++reads;
-		++from;
 	}
-	BOOST_TEST(reads == 5u);
+	BOOST_TEST(reads == 4u);
+	for (const rnd::material_block_member& member : rnd::phong_material_block().members) {
+		BOOST_TEST(phong.find("param_" + member.name + "()") != std::string::npos, member.name);
+	}
 }
 
 BOOST_AUTO_TEST_CASE(SkinningNeverReadsPastTheBufferItIsGiven)

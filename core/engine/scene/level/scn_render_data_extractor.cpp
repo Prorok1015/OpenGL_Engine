@@ -715,8 +715,6 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     ASSERT_MSG(context.materials, "frame_context material instance cache not injected (RHI R6b)");
 
     std::pmr::vector<rnd::render_packet_t> packets(ds::frame_allocator());
-    static_assert(std::extent_v<decltype(scn::material_params_override::values)> == rnd::object_param::count,
-        "an object's material parameters are the slots of rnd::object_data");
 
     // Markers over objects (WORLD_MESSAGING 3): resolved here, after every update of the frame, from the
     // current transforms and cameras, so a marker never lags behind its target.
@@ -1010,12 +1008,25 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     || !m_culler->outside(held->get(), mesh.mesh, m_trans.world);
                 if (!seen && !casts) continue;
 
-                if (const auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0) {
+                if (auto* own = own_params.contains(m_ent) ? &own_params.get<scn::material_params_override>(m_ent) : nullptr; own && own->mask != 0 && own->block) {
                     rnd::object_params params;
-                    params.mask = own->mask;
-                    std::copy(std::begin(own->values), std::end(own->values), std::begin(params.values));
-                    dc.params.index = static_cast<uint32_t>(packet.params.size());
-                    packet.params.push_back(params);
+                    if (own->block->layout == material->params_block->layout) {
+                        params.mask = own->mask;
+                        std::copy(std::begin(own->values), std::end(own->values), std::begin(params.values));
+                    } else {
+                        params.mask = rnd::move_object_params(*own->block, own->mask, own->values, *material->params_block, params.values);
+                        // Once for a value nobody writes any more. One this block lacks stays where it is: the object may get
+                        // back the material that has it.
+                        if (std::popcount(params.mask) == std::popcount(own->mask)) {
+                            own->block = material->params_block;
+                            own->mask = params.mask;
+                            std::copy(std::begin(params.values), std::end(params.values), std::begin(own->values));
+                        }
+                    }
+                    if (params.mask != 0) {
+                        dc.params.index = static_cast<uint32_t>(packet.params.size());
+                        packet.params.push_back(params);
+                    }
                 }
                 if (casts) {
                     rnd::draw_call_t caster = dc;

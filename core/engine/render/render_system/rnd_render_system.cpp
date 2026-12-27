@@ -473,6 +473,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 	, m_pipeline(std::make_unique<pipeline_parts>(d, res_sys, *m_instances, *m_materials, *m_textures))
 {
 	m_pipeline->times.emplace(*drv);
+	m_instances->set_object_params(&m_shaders->object_params());
 	auto& texture_manager = *m_textures;
 	// A loader that gives nothing is asked again every frame: what it could not load is said once.
 	const auto told = std::make_shared<std::unordered_set<std::string>>();

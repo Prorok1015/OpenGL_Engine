@@ -362,9 +362,7 @@ namespace
 				return fits ? std::string{} : "transform has /position and /scale (vec3) and /rotation (quat)";
 			}
 			if (address.component == scn::material_pseudo_component) {
-				const auto param = scn::material_param_of(address.path);
-				return param && param->type == type ? std::string{} : "material has /uniforms/albedo and /uniforms/emissive (color), "
-					"/uniforms/shininess and /uniforms/alpha_cutoff (float)";
+				return scn::material_track_problem(address.path, type);
 			}
 			const auto contexts = m_ports.services.ctx_manager.lock();
 			const scn::component_catalog* catalog = contexts && contexts->game_layer() ? &contexts->game_layer()->catalog() : nullptr;

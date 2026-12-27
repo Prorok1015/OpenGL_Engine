@@ -25,38 +25,42 @@ const float alpha_cutoff = 1.0;
 SNK_TEX(2, 0) uniform sampler2D diffuseTxm;
 #endif
 
-// The material's values, or the object's own where its ObjectData sets them (#1473): the mask is tested before
-// objParams is read, so an object that sets none reads what it read before.
+// The material's values, or the object's own where it sets them (#1473). param_<name>() is written by the engine for
+// each member of the block; a name the block lacks is its constant above.
 vec4 matDiffuse()
 {
-    if ((paramMask & 1u) != 0u) {
-        return objParams[0];
-    }
+#ifdef SNK_PARAM_albedo
+    return param_albedo();
+#else
     return albedo;
+#endif
 }
 
 vec4 matEmissive()
 {
-    if ((paramMask & 2u) != 0u) {
-        return objParams[1];
-    }
+#ifdef SNK_PARAM_emissive
+    return param_emissive();
+#else
     return emissive;
+#endif
 }
 
 float matShininess()
 {
-    if ((paramMask & 4u) != 0u) {
-        return objParams[2].x;
-    }
+#ifdef SNK_PARAM_shininess
+    return param_shininess();
+#else
     return shininess;
+#endif
 }
 
 float matAlphaCutoff()
 {
-    if ((paramMask & 8u) != 0u) {
-        return objParams[3].x;
-    }
+#ifdef SNK_PARAM_alpha_cutoff
+    return param_alpha_cutoff();
+#else
     return alpha_cutoff;
+#endif
 }
 #ifdef USE_SPECULAR_MAP
 SNK_TEX(2, 1) uniform sampler2D specularTxm;
@@ -67,9 +71,11 @@ vec4 getMaterialColor(vec2 uv)
 #ifdef USE_TXM_AS_DIFFUSE
     // A map is the color; an albedo the object sets tints it.
     vec4 color = texture(diffuseTxm, samplerUv(0, uv));
-    if ((paramMask & 1u) != 0u) {
-        color *= objParams[0];
+#ifdef SNK_PARAM_albedo
+    if (own_param_albedo()) {
+        color *= param_albedo();
     }
+#endif
     return color * drawTint();
 #else
     return matDiffuse() * drawTint();

@@ -1287,9 +1287,10 @@ BOOST_AUTO_TEST_CASE(AColourTrackOfAMaterial_StartsFromWhatIsDrawnNow)
 // The main rule of "+ Track": a first key holds what the object shows, so a new track changes nothing on screen.
 BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 {
-	// The shader declares no shininess, and the material's emissive is short of a color: what is drawn is not what it says.
+	// The material's emissive is short of a color, and its albedo a tint of the map: what is drawn is not what it says.
 	std::ofstream(content / "glow.shader.desc", std::ios::binary) << R"({"__type":"shader_desc","vertex":"res://shaders/scene.vert",
-		"fragment":"res://shaders/scene.frag","parameters":[{"name":"emissive","type":"color","default":[0.5,0,0,1]}]})";
+		"fragment":"res://shaders/scene.frag","parameters":[{"name":"emissive","type":"color","default":[0.5,0,0,1]},
+		{"name":"albedo","type":"color","default":[1,1,1,1]},{"name":"heat","type":"float","default":0.25}]})";
 	std::ofstream(content / "textured.desc", std::ios::binary) << R"({"__type":"material_desc","__version":2,"shader":"res://glow.shader.desc",
 		"defines":["USE_TXM_AS_DIFFUSE"],"uniforms":{"albedo":[1,0,0,1],"emissive":[0,1,0],"shininess":8}})";
 	use_game_layer();
@@ -1373,10 +1374,12 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 	}
 	for (const char* name : { "transform/rotation", "mod.glow/turn", "mod.glow/tint", "mod.glow/on", "mod.glow/icon", "test.turning/turn",
 			"scn.text/size", "scn.text/color", "scn.text/align_h", "scn.text/font", "scn.text/box", "scn.text/pixel_snap",
-			"scn.directional_light/diffuse", "material/uniforms/albedo", "material/uniforms/emissive", "material/uniforms/shininess" }) {
+			"scn.directional_light/diffuse", "material/uniforms/albedo", "material/uniforms/emissive", "material/uniforms/heat" }) {
 		BOOST_TEST(offered.contains(name), name);
 	}
 	BOOST_TEST(!offered.contains("test.world_setting/strength"));
+	// The shader does not declare it.
+	BOOST_TEST(!offered.contains("material/uniforms/shininess"));
 
 	const auto snapshot = [&] {
 		std::vector<float> out;
@@ -1385,8 +1388,8 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 		};
 		const glm::mat4& local = world().get<scn::local_transform>(card).local;
 		for (int column = 0; column < 4; ++column) put(local[column]);
-		for (std::uint8_t slot = 0; slot < 4; ++slot) {
-			for (const float value : scn::timeline_material_now(world(), card, slot)) out.push_back(value);
+		for (const char* name : { "emissive", "albedo", "heat" }) {
+			for (const float value : scn::timeline_material_now(world(), card, name)) out.push_back(value);
 		}
 		const auto& lit = world().get<scn::directional_light>(card);
 		put(lit.direction);
@@ -1414,7 +1417,9 @@ BOOST_AUTO_TEST_CASE(TracksOfEveryOfferedField_ChangeNoValue_OfAnyKind)
 	// Everything changes after the values were taken: only a track that writes brings them back.
 	world().replace<scn::local_transform>(card, scn::local_transform{ glm::mat4(1.0f) });
 	scn::material_params_override own;
-	own.mask = 15u;
+	own.block = std::make_shared<const rnd::material_block>(rnd::layout_material_block({ { "emissive", rnd::param_type::vec4 },
+		{ "albedo", rnd::param_type::vec4 }, { "heat", rnd::param_type::f32 } }));
+	own.mask = 7u;
 	for (glm::vec4& value : own.values) value = glm::vec4(0.125f);
 	world().emplace_or_replace<scn::material_params_override>(card, own);
 	world().replace<scn::directional_light>(card, scn::directional_light{});
