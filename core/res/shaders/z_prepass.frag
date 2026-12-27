@@ -25,7 +25,9 @@ void main()
     vec3 norm = getNormalVector();
     vec4 result = calculatePhongModel(norm, getMaterialColor(PS.UV), getMaterialSpecular(PS.UV), PS.FragPos);
 #if defined(ALPHA_SPLIT)
-    if (getMaterialColor(PS.UV).a < 1.0) {
+    // The material's alpha, as in mix_opaque_trans_scene.frag (#2071).
+    result.a = getMaterialColor(PS.UV).a;
+    if (result.a < 1.0) {
         discard;
     }
 #elif defined(ALPHA_TEST)
