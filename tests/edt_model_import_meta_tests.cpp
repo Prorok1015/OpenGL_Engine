@@ -12,6 +12,7 @@
 #include <snk/resource/res_vfs_test_hook.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <boost/json.hpp>
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -641,6 +642,51 @@ BOOST_AUTO_TEST_CASE(AnEditedGeometryBinaryFile_IsChangedInTheReimportCheck)
 	}
 	BOOST_CHECK(seen);
 	BOOST_CHECK_EQUAL(scan.seen.at(res::tag::make("assets/rock/rock.geom.bin")), sha_of("edited by hand"));
+}
+
+// #1986: a re-import makes a file for each clip of a repeated name, where the project may hold a clip somebody made. Any state
+// but `unchanged` has the dialog ask before it writes over the file.
+BOOST_AUTO_TEST_CASE(AClipFileTheEarlierImportDidNotMake_IsNotTakenForItsOwn_AndAnEditedClipIsChanged)
+{
+	const auto with_clip = [this](edt::import_result result, std::string_view leaf, std::string_view text) {
+		const res::tag clip{ res::tag::memory, std::string("rock/") + std::string(leaf) };
+		BOOST_REQUIRE(rs->store_sync(clip, test_util::to_bytes(text)));
+		result.all_tags.insert(result.all_tags.begin(), clip);
+		return result;
+	};
+	constexpr std::string_view k_first = R"({"__type":"timeline_desc","duration":1.0})";
+	constexpr std::string_view k_second = R"({"__type":"timeline_desc","duration":2.0})";
+	const edt::import_result first = with_clip(imported(), "rock.Move.anim.desc", k_first);
+	BOOST_REQUIRE(exporter.export_to_project(first, exporter.build_remap(first, "rock", "assets/rock"), nullptr, nullptr,
+		nullptr, true, {}, res_root));
+	const std::string untouched = read_file(res_root / "assets" / "rock" / "rock.Move.anim.desc");
+	const edt::model_import_record record = edt::read_model_import_record(res_root, prefab_tag());
+	BOOST_REQUIRE(record.ok() && record.made.has_value());
+
+	const edt::import_result again =
+		with_clip(with_clip(imported(), "rock.Move.anim.desc", k_first), "rock.Move_2.anim.desc", k_second);
+	const auto remap = exporter.build_remap(again, "rock", "assets/rock");
+	const auto check_of = [&](std::string_view leaf) {
+		const edt::reimport_scan scan = exporter.scan_reimport(remap, res_root, "assets/rock", record.made);
+		BOOST_REQUIRE(scan.error.empty());
+		const auto found = std::ranges::find_if(scan.files, [leaf](const edt::reimport_file_check& file) {
+			return file.tag.view().ends_with(leaf);
+		});
+		BOOST_REQUIRE(found != scan.files.end());
+		return *found;
+	};
+	BOOST_CHECK(!check_of("/rock.Move_2.anim.desc").exists);
+	BOOST_CHECK((check_of("/rock.Move.anim.desc").state == edt::edit_state::unchanged));
+
+	dir.write("res/assets/rock/rock.Move_2.anim.desc", R"({"__type":"timeline_desc","duration":9.0})");
+	const edt::reimport_file_check own = check_of("/rock.Move_2.anim.desc");
+	BOOST_CHECK(own.exists && !own.same_as_new);
+	BOOST_CHECK((own.state == edt::edit_state::unknown));
+
+	dir.write("res/assets/rock/rock.Move.anim.desc", untouched + "\n");
+	const edt::reimport_file_check edited = check_of("/rock.Move.anim.desc");
+	BOOST_CHECK(!edited.same_as_new);
+	BOOST_CHECK((edited.state == edt::edit_state::changed));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
