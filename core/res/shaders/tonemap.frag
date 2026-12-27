@@ -57,8 +57,10 @@ void main()
     // The scene holds colours times their alpha, the curves are of the colour itself. More light than the alpha allows was added
     // over the picture (sparks in thin smoke): divided by that alpha it would be lost, so it is shown by itself. An opaque
     // pixel has none of it, nor has glass no brighter than white.
-    vec3 added = max(lit.rgb - alpha, vec3(0.0)) * (1.0 - alpha);
-    vec3 own = lit.rgb - added;
+    // Bounded first: of an infinity the split below makes no number at all.
+    vec3 light = min(max(lit.rgb, vec3(0.0)), vec3(65504.0));
+    vec3 added = max(light - alpha, vec3(0.0)) * (1.0 - alpha);
+    vec3 own = light - added;
     vec3 color = alpha > 0.0 ? shown(own / alpha) * alpha : vec3(0.0);
     frag = vec4(color + shown(added), alpha);
 #endif
