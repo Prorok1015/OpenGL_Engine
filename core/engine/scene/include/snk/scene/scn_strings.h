@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 // Strings of a game by key (docs/epics/runtime/EPIC-76.md): plural forms, `{name}` substitutions and the fallback from a
 // language to the base one. No ECS and no resources here; a language is a BCP-47 code ("ru", "pt-BR").
@@ -63,6 +64,9 @@ namespace loc
 		// A plural string without a whole `count`: its `other` form was taken.
 		no_count,
 	};
+
+	// The names of the `{name}`s of `pattern`, each once, in order of the alphabet: what format_into replaces.
+	SNK_API std::vector<std::string> placeholders_of(std::string_view pattern);
 
 	// The tables of the languages of a game, looked up with the fallback: the language, its primary language, the base.
 	class SNK_API string_catalog
