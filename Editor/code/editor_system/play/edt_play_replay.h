@@ -16,6 +16,8 @@
 namespace inp { class input_router; }
 namespace scn { class context_manager; class context_set; }
 
+namespace loc { class localization; }
+
 namespace edt
 {
 	class play_session;
@@ -53,6 +55,8 @@ namespace edt
 			// The replay starts once the language is shown.
 			std::function<bool()> language_settled;
 			std::function<bool(const std::string& code)> has_language;
+			// What a replay holds to the recorded frames; null, or returning null: none.
+			std::function<loc::localization*()> strings = {};
 			std::filesystem::path project_root;
 			// How long a replay waits for the tables of its language before it starts without them.
 			std::chrono::milliseconds language_patience{ 10000 };
@@ -128,6 +132,7 @@ namespace edt
 		std::shared_ptr<gs::input_recorder> m_recorder;
 		std::filesystem::path m_recorded_file;
 		std::uint64_t m_recorded_frames = 0;
+		std::string m_preview_recorded;
 		bool m_problems_allowed = false;
 
 		replay_state m_state;

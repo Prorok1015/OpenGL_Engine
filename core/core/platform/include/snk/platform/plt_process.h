@@ -45,7 +45,8 @@ namespace platform
 	class SNK_API app_container
 	{
 	public:
-		// CreateAppContainerProfile; one that already exists is taken by its name.
+		// CreateAppContainerProfile; one that already exists is taken by its name. Waits its turn while another process makes
+		// the same one (#2113).
 		static std::shared_ptr<const app_container> ensure(std::wstring name);
 
 		~app_container();
@@ -60,6 +61,7 @@ namespace platform
 		void* sid() const;
 
 	private:
+		friend struct app_container_setup;
 		struct state;
 		explicit app_container(std::unique_ptr<state> held);
 		std::unique_ptr<state> m_state;
