@@ -3,6 +3,7 @@
 #include "edt_timeline_clipboard.h"
 #include "edt_desc_file_commands.h"
 #include "edt_pipeline_live.h"
+#include "edt_timeline_node_preview.h"
 #include "edt_window_host.h"
 #include "edt_asset_usages.h"
 #include "edt_document_toolbar_model.h"
@@ -36,7 +37,6 @@ namespace edt
 	class sound_preview;
 	namespace picker { class catalog; }
 	struct editor_services;
-	class timeline_node_preview;
 
 	// Which window a data document opens in (#1196): the one of its type (a material_desc has the material window, a
 	// texture_2d_desc the texture window, #1205), or the
@@ -262,6 +262,9 @@ namespace edt
 		void confirm_save_to_asset(document_id id, const res::tag& asset, const usage_answer& users, bool counted);
 		void run_save_to_asset(document_id id);
 		std::uint64_t serial_of(document_id id) const;
+		// "Make my own copy" of an imported clip: asks, then copies, opens the copy and switches `player` to it.
+		void offer_own_clip(document_id id, const std::optional<timeline_node_preview::target>& node);
+		void make_own_clip(document_id id, const std::optional<timeline_node_preview::target>& player);
 		// Whether `id` has a Save to asset / Save as new... question on screen or queued (a cancelled Save as path
 		// dialog says nothing: it is seen gone here).
 		bool asks(document_id id);

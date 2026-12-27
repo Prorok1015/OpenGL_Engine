@@ -66,6 +66,8 @@ namespace edt
 			std::function<std::optional<std::string>(const std::vector<std::string>& target)> node_name = nullptr;
 		};
 		void set_preview_port(preview_port port) { m_preview = std::move(port); }
+		// "Make my own copy" of an imported clip; answers why there is none, empty when the copy is made.
+		void set_copy_port(std::function<std::string()> make_copy) { m_make_copy = std::move(make_copy); }
 		// Shared by the windows, so keys are pasted from one clip into another.
 		void set_clipboard(std::shared_ptr<timeline_clipboard> clipboard) { m_clipboard = std::move(clipboard); }
 		// A track for `field` of `node` with its first key at the cursor, shown selected. False: refused (refusal()).
@@ -204,6 +206,7 @@ namespace edt
 		timeline_offer m_animate_offer;
 		std::uint64_t m_animate_generation = 0;
 		std::optional<std::size_t> m_reveal_track;
+		std::function<std::string()> m_make_copy;
 		std::uint64_t m_published_generation = 0;
 		double m_published_at = 0.0;
 		// What the last published version took, seconds.
