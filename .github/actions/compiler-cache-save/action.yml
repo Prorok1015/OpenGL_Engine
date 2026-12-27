@@ -7,27 +7,41 @@ description: >
 runs:
   using: composite
   steps:
+    # Trouble with the cache must not turn a healthy build red: it is reported, and the cache is not stored.
     - name: Keep only what this build used
+      id: prune
       shell: bash
       env:
         WILL_SAVE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
       run: |
         if [ "$RUNNER_OS" = "Windows" ]; then dir=.sccache; else dir=.ccache; fi
-        [ -d "$dir" ] || { echo "no $dir"; exit 0; }
-        echo "after the build: $(du -sm "$dir" | cut -f1) MB"
-        [ "$WILL_SAVE" = "true" ] || exit 0
+        size() { du -sm "$dir" | cut -f1; }
         # Both tools refresh the time of an entry on a hit, so an older one belongs to a previous commit only.
-        if [ "$RUNNER_OS" = "Windows" ]; then
-          sccache --stop-server || true
-          /usr/bin/find "$dir" -type f ! -newer "$COMPILER_CACHE_STAMP" -delete
-        else
-          ccache --evict-older-than "$(( $(date +%s) - $(stat -c %Y "$COMPILER_CACHE_STAMP") ))s"
-          ccache --recompress 6
+        prune() {
+          [ -f "$COMPILER_CACHE_STAMP" ] || return 1
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            sccache --stop-server && /usr/bin/find "$dir" -type f ! -newer "$COMPILER_CACHE_STAMP" -delete
+          else
+            started="$(stat -c %Y "$COMPILER_CACHE_STAMP")" &&
+              ccache --evict-older-than "$(( $(date +%s) - started ))s" && ccache --recompress 6
+          fi
+        }
+        if ! before="$(size)"; then
+          echo "::warning title=Compiler cache::no $dir, nothing to store"
+          exit 0
         fi
-        echo "to be saved: $(du -sm "$dir" | cut -f1) MB"
+        echo "after the build: $before MB"
+        [ "$WILL_SAVE" = "true" ] || exit 0
+        if prune && after="$(size)"; then
+          echo "to be stored: $after MB"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning title=Compiler cache::could not be cut to this build, not stored"
+        fi
 
     - name: Save compiler cache
-      if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')
+      if: steps.prune.outputs.ready == 'true'
+      continue-on-error: true
       uses: actions/cache/save@v4
       with:
         path: ${{ github.workspace }}/${{ runner.os == 'Windows' && '.sccache' || '.ccache' }}

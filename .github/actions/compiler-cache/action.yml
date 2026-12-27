@@ -90,5 +90,5 @@ runs:
     - name: Start of this build
       shell: bash
       run: |
-        if command -v ccache >/dev/null; then ccache --zero-stats; fi
-        touch "$COMPILER_CACHE_STAMP"
+        if command -v ccache >/dev/null; then ccache --zero-stats || true; fi
+        touch "$COMPILER_CACHE_STAMP" || true
