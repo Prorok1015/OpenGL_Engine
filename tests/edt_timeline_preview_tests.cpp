@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
+#include "edt_clip_choice.h"
 #include "edt_level_controller.h"
 #include "gizmo/edt_transform_gizmo.hpp"
 #include "edt_timeline_window_panel.h"
@@ -26,6 +27,7 @@
 #include <snk/ecs/ecs_event.hpp>
 #include <snk/resource/res_mount_table.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
+#include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_level_desc.h>
@@ -295,6 +297,53 @@ struct preview_fixture : test_util::scene_env
 }
 
 BOOST_FIXTURE_TEST_SUITE(EdtTimelinePreview, preview_fixture)
+
+// The list of a model's clips beside the Preview toggle (#2017): a choice is the editor's own and reaches the live
+// player through timeline.preview.
+BOOST_AUTO_TEST_CASE(AModelsClipList_PlaysTheChosenClip_AndChangesNothingOfTheLevel)
+{
+	open_level();
+	const std::string before = saved();
+	const auto load = [this](std::string_view file) { return rs->require_sync<scn::timeline_desc>(res::tag::make(file)); };
+	world().emplace<scn::animation_collection_component>(entity(0xa3), scn::animation_collection_component{
+		{ { "Idle", load("flip.anim.desc") }, { "Broken", {} }, { "Walk", load("marked.anim.desc") } } });
+
+	const std::vector<edt::model_clip> clips = edt::model_clips(world(), entity(0xa3));
+	BOOST_REQUIRE(clips.size() == 3u);
+	BOOST_TEST(clips[0].name == "Idle");
+	BOOST_TEST(clips[1].name == "Broken");
+	BOOST_TEST(!clips[1].file.is_valid());
+	BOOST_TEST(clips[2].name == "Walk");
+	BOOST_TEST(edt::model_clips(world(), entity(0xa2)).empty());
+
+	const std::vector<std::uint64_t> path{ 0xa3 };
+	const res::tag own = world().get<scn::timeline_player>(entity(0xa3)).clip;
+	edt::clip_choice choice;
+	BOOST_TEST(choice.chosen("w0", path, clips) == nullptr);
+	BOOST_TEST(edt::listed_clip(clips, nullptr, {}, own) == &clips[0]);
+	choice.choose("w0", path, "Broken");
+	BOOST_TEST(choice.chosen("w0", path, clips) == nullptr);
+	choice.choose("w0", path, "Walk");
+	BOOST_REQUIRE(choice.chosen("w0", path, clips) == &clips[2]);
+	BOOST_TEST(choice.chosen("w0", std::vector<std::uint64_t>{ 0xa2 }, clips) == nullptr);
+	BOOST_TEST(edt::listed_clip(clips, &clips[2], {}, own) == &clips[2]);
+
+	const auto toggle = [&](bool on, const res::tag& file) {
+		return commands.invoke("timeline.preview", edt::timeline_preview_args("w0", path, on, file), cmd::origin::ui());
+	};
+	const auto playing = [&] { return world().get<scn::timeline_player>(entity(0xa3)).clip; };
+	const cmd::result on = toggle(true, choice.chosen("w0", path, clips)->file);
+	BOOST_REQUIRE_MESSAGE(on.ok, on.error);
+	BOOST_TEST(playing().view() == "res://marked.anim.desc");
+	BOOST_REQUIRE(toggle(true, clips[0].file).ok);
+	BOOST_TEST(playing().view() == "res://flip.anim.desc");
+	BOOST_TEST(edt::listed_clip(clips, &clips[2], playing(), own) == &clips[0]);
+	BOOST_REQUIRE(toggle(true, clips[2].file).ok);
+	BOOST_REQUIRE(toggle(false, clips[2].file).ok);
+	BOOST_TEST(playing() == own);
+	BOOST_TEST(!state.is_dirty());
+	BOOST_TEST(save_again() == before);
+}
 
 BOOST_AUTO_TEST_CASE(ALevelOpens_WithItsPlayerSpawned_AndThePreviewOff)
 {
