@@ -31,6 +31,7 @@
 #include <string_view>
 #include <span>
 #include <unordered_set>
+#include <memory>
 #include <vector>
 
 namespace
@@ -170,6 +171,14 @@ namespace
 		return std::format("Edit {} fields", pointers.size());
 	}
 
+	// The rewrites between the state one record left and the one the next was made on. They are independent places, so
+	// each is taken back or put on its own, and redo puts back exactly those undo took.
+	struct history_link
+	{
+		edt::json_change change;
+		std::vector<bool> taken;
+	};
+
 	// What one edit did to `own`: the subtrees it changed (#1988). The patch applies to the history's state, the exact one
 	// the edit was made on, which a save never touches. Between two records that state and the one the next edit was made
 	// on differ when `own` changed without an edit (a save writes it in its canonical form): both records hold that link,
@@ -184,15 +193,19 @@ namespace
 		// undo the history's state is not yet what `previous` left, so it is asked for that.
 		static void join(data_change* previous, data_change& next, const json::object& state, const json::object& made_on)
 		{
-			std::optional<edt::json_change> link = edt::json_change::between(previous ? previous->history_state() : state, made_on);
-			if (link->empty()) link.reset();
+			edt::json_change rewrites = edt::json_change::between(previous ? previous->history_state() : state, made_on);
+			std::shared_ptr<history_link> link;
+			if (!rewrites.empty()) link = std::make_shared<history_link>(history_link{ std::move(rewrites), {} });
 			if (previous) previous->m_link_after = link;
 			next.m_link_before = std::move(link);
 		}
 
 		void undo() override
 		{
-			json::object state = history_state();
+			// Only the undo of the record before this one, after this one, takes rewrites that redo() has to put back.
+			if (m_link_before) m_link_before->taken.clear();
+			json::object state = m_document.history_state();
+			if (m_link_after) m_link_after->taken = m_link_after->change.apply_held(state, false);
 			if (!m_change.apply(state, false)) {
 				throw restore_refused{};
 			}
@@ -202,7 +215,7 @@ namespace
 		void redo() override
 		{
 			json::object state = m_document.history_state();
-			if (m_link_before && m_link_before->holds(state, true)) m_link_before->apply(state, true);
+			if (m_link_before) m_link_before->change.apply_held(state, true, &m_link_before->taken);
 			if (!m_change.apply(state, true)) {
 				throw restore_refused{};
 			}
@@ -247,7 +260,7 @@ namespace
 
 		void unlink(json::object& state) const
 		{
-			if (m_link_after && m_link_after->holds(state, false)) m_link_after->apply(state, false);
+			if (m_link_after) m_link_after->change.apply_held(state, false);
 		}
 
 		// The history's state as this record left it.
@@ -260,8 +273,8 @@ namespace
 
 		edt::data_document& m_document;
 		edt::json_change m_change;
-		std::optional<edt::json_change> m_link_before;
-		std::optional<edt::json_change> m_link_after;
+		std::shared_ptr<history_link> m_link_before;
+		std::shared_ptr<history_link> m_link_after;
 		std::vector<std::string> m_keys;
 	};
 }
