@@ -132,6 +132,7 @@ struct loc::localization::impl {
 	std::string told_language;
 	bool manifest_changed = true;
 	bool held = false;
+	bool emptied_while_held = false;
 	bool show_once = false;
 	bool choose = false;
 	bool loading = false;
@@ -165,7 +166,10 @@ struct loc::localization::impl {
 	void show_nothing()
 	{
 		// A replay holds what is shown: a manifest broken meanwhile must not empty the strings outside the recorded frames.
-		if (held) return;
+		if (held) {
+			emptied_while_held = true;
+			return;
+		}
 		drop_tables();
 		if (language.empty() && languages.empty()) return;
 		languages.clear();
@@ -433,6 +437,7 @@ void loc::localization::hold_strings(bool held)
 {
 	m_impl->held = held;
 	m_impl->show_once = false;
+	if (!held && std::exchange(m_impl->emptied_while_held, false)) m_impl->manifest_changed = true;
 }
 
 bool loc::localization::strings_pending() const

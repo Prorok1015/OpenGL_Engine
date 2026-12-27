@@ -672,6 +672,11 @@ BOOST_AUTO_TEST_CASE(ABrokenManifestWhileAReplayHolds_LeavesTheStringsShown)
 	}
 	BOOST_TEST(held.service.language() == "en");
 	held.service.hold_strings(false);
+	for (int i = 0; i < 5; ++i) {
+		held.service.update();
+		game.pump();
+	}
+	BOOST_TEST(held.service.language() == "");
 }
 
 BOOST_AUTO_TEST_CASE(ARecordingOfVersion1_HoldsNoStrings)

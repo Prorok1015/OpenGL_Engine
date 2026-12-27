@@ -912,15 +912,17 @@ jobs:
           cp -r "$proj" "$no_locale"
           rm -r "$no_locale/res/locale"
           for case in "sandbox_strings $proj true" "sandbox_strings_add $proj add" "sandbox_strings_empty $no_locale true" \
-              "sandbox_strings_closed $proj false"; do
+              "sandbox_strings_closed $proj false" "sandbox_strings_empty_closed $no_locale false"; do
             read -r run shown window <<<"$case"
             tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$run/final.png" \
               -- --project "$shown" --trust-project --set editor/startup_level levels/smoke_level.desc editor/show_strings "$window"
             if errors "$run"; then exit 1; fi
           done
           # A window that did not open leaves the picture of the editor without it.
-          for shown in sandbox_strings sandbox_strings_add sandbox_strings_empty; do
-            changed="$(compare -metric AE -fuzz 5% headless_out/sandbox_strings_closed/final.png "headless_out/$shown/final.png" null: 2>&1 || true)"
+          for case in "sandbox_strings sandbox_strings_closed" "sandbox_strings_add sandbox_strings_closed" \
+              "sandbox_strings_empty sandbox_strings_empty_closed"; do
+            read -r shown closed <<<"$case"
+            changed="$(compare -metric AE -fuzz 5% "headless_out/$closed/final.png" "headless_out/$shown/final.png" null: 2>&1 || true)"
             echo "$shown against the editor without the window: $changed pixels differ"
             awk -v n="$changed" 'BEGIN { exit !(n + 0 >= 5000) }' || { echo "::error::$shown shows no Strings window"; exit 1; }
           done
