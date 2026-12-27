@@ -90,6 +90,8 @@ namespace scn
 	struct particle_runtime
 	{
 		particles::emitter emitter;
+		// Plays in a world in Edit too. The editor's switch: not saved.
+		bool preview = false;
 	};
 
 	class SNK_API particle_emitter_desc : public desc::schema_desc<particle_emitter_desc, desc::schema_kind::component>

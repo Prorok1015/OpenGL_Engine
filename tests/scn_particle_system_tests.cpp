@@ -25,6 +25,12 @@ namespace
 			return e;
 		}
 
+		void advance()
+		{
+			std::size_t budget = scn::particle_budget(scn::living_particles(reg));
+			scn::advance_particles(reg, budget);
+		}
+
 		std::size_t alive(entt::entity e) const { return reg.get<scn::particle_runtime>(e).emitter.living().size(); }
 	};
 
@@ -47,7 +53,7 @@ BOOST_AUTO_TEST_CASE(AnEmitterGetsARuntime_AndItsParticlesAreBornAtTheNode)
 	particle_world world;
 	const entt::entity e = world.add(still(3), { 1.f, 2.f, 3.f });
 
-	scn::advance_particles(world.reg);
+	world.advance();
 
 	BOOST_REQUIRE_EQUAL(world.alive(e), 3u);
 	BOOST_TEST(world.reg.get<scn::particle_runtime>(e).emitter.living()[0].position.y == 2.f);
@@ -60,7 +66,7 @@ BOOST_AUTO_TEST_CASE(ParticlesThatFollowTheNode_LiveInItsSpace)
 	emitter.follow_node = true;
 	const entt::entity e = world.add(emitter, { 1.f, 2.f, 3.f });
 
-	scn::advance_particles(world.reg);
+	world.advance();
 
 	BOOST_REQUIRE_EQUAL(world.alive(e), 1u);
 	BOOST_TEST(world.reg.get<scn::particle_runtime>(e).emitter.living()[0].position.y == 0.f);
@@ -70,10 +76,10 @@ BOOST_AUTO_TEST_CASE(ARemovedEmitter_TakesItsRuntimeAway)
 {
 	particle_world world;
 	const entt::entity e = world.add(still(2));
-	scn::advance_particles(world.reg);
+	world.advance();
 
 	world.reg.remove<scn::particle_emitter>(e);
-	scn::advance_particles(world.reg);
+	world.advance();
 
 	BOOST_TEST(!world.reg.all_of<scn::particle_runtime>(e));
 }
@@ -87,10 +93,29 @@ BOOST_AUTO_TEST_CASE(AWorldHoldsNoMoreThanItsBudget)
 	const entt::entity second = world.add(emitter);
 	const entt::entity third = world.add(emitter);
 
-	scn::advance_particles(world.reg);
-	scn::advance_particles(world.reg);
+	world.advance();
+	world.advance();
 
 	BOOST_TEST(world.alive(first) + world.alive(second) + world.alive(third) == scn::particles::k_default_max_alive);
+}
+
+BOOST_AUTO_TEST_CASE(InEdit_OnlyAPreviewedEmitterPlays)
+{
+	particle_world world;
+	world.reg.ctx().emplace<scn::world_run_mode>(scn::world_run_mode{ ecs::run_mode::edit });
+	const entt::entity still_one = world.add(still(3));
+	const entt::entity shown = world.add(still(3));
+	world.reg.emplace<scn::particle_runtime>(shown).preview = true;
+
+	world.advance();
+
+	BOOST_TEST(world.alive(still_one) == 0u);
+	BOOST_TEST(world.alive(shown) == 3u);
+
+	world.reg.get<scn::particle_runtime>(shown).preview = false;
+	world.advance();
+
+	BOOST_TEST(world.alive(shown) == 0u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

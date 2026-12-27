@@ -3,10 +3,29 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_time.h>
+#include <snk/config/cfg_variables.h>
 
 #include <entt/entt.hpp>
 
 #include <algorithm>
+
+namespace
+{
+	CFG_VAR_DEF_INT(cfg_max_alive, "particles/max_alive", static_cast<int>(scn::particles::k_default_max_alive));
+}
+
+std::size_t scn::living_particles(const entt::registry& world)
+{
+	std::size_t alive = 0;
+	for (const auto [entity, runtime] : world.view<const particle_runtime>().each()) alive += runtime.emitter.living().size();
+	return alive;
+}
+
+std::size_t scn::particle_budget(std::size_t alive)
+{
+	const auto most = static_cast<std::size_t>((std::max)(0, static_cast<int>(cfg_max_alive)));
+	return most - (std::min)(alive, most);
+}
 
 void scn::assemble_particle_emitter(entt::registry& reg, entt::entity e, const particle_emitter_desc& desc, std::string_view)
 {
@@ -64,7 +83,7 @@ scn::particles::emitter_params scn::params_of(const particle_emitter& from)
 	return out;
 }
 
-void scn::advance_particles(entt::registry& world)
+void scn::advance_particles(entt::registry& world, std::size_t& budget)
 {
 	const auto gone = world.view<particle_runtime>(entt::exclude<particle_emitter>);
 	world.remove<particle_runtime>(gone.begin(), gone.end());
@@ -72,16 +91,20 @@ void scn::advance_particles(entt::registry& world)
 	const auto emitters = world.view<const particle_emitter, const world_transform>();
 	if (emitters.begin() == emitters.end()) return;
 
-	std::size_t alive = 0;
-	for (const auto [entity, runtime] : world.view<const particle_runtime>().each()) alive += runtime.emitter.living().size();
-	std::size_t budget = particles::k_default_max_alive - (std::min<std::size_t>)(alive, particles::k_default_max_alive);
-
 	const auto* time = world.ctx().find<delta_time>();
 	const float seconds = time ? time->dt : 0.f;
+	const auto* run = world.ctx().find<world_run_mode>();
+	const bool editing = run && run->mode == ecs::run_mode::edit;
 	bool moved = false;
 	for (const auto [entity, emitter, transform] : emitters.each()) {
 		particle_runtime& runtime = world.get_or_emplace<particle_runtime>(entity);
 		const std::size_t before = runtime.emitter.living().size();
+		if (editing && !runtime.preview) {
+			runtime.emitter.restart();
+			budget += before;
+			moved = moved || before != 0;
+			continue;
+		}
 		runtime.emitter.advance(params_of(emitter), seconds, emitter.follow_node ? glm::mat4{ 1.f } : transform.world, budget,
 			emitter.playing);
 		const std::size_t after = runtime.emitter.living().size();
