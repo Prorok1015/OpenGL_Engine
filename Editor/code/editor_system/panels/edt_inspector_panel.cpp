@@ -12,6 +12,7 @@
 #include <snk/model_codec/res_reference.h>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_directional_light_desc.h>
+#include <snk/scene/scn_local_lights.h>
 #include <snk/scene/scn_mesh_node_desc.h>
 #include <snk/scene/scn_skybox_desc.h>
 #include <snk/scene/scn_bone_desc.h>
@@ -31,7 +32,7 @@ namespace
 	const char* component_icon(std::string_view type)
 	{
 		if (type == scn::camera_desc::__type) return gui::icon::camera;
-		if (type == scn::directional_light_desc::__type) return gui::icon::sun;
+		if (type == scn::directional_light_desc::__type || type == scn::point_light_desc::__type || type == scn::spot_light_desc::__type) return gui::icon::sun;
 		if (type == scn::mesh_node_desc::__type) return gui::icon::model;
 		if (type == scn::skybox_desc::__type) return gui::icon::skybox;
 		if (type == scn::bone_desc::__type) return gui::icon::bone;

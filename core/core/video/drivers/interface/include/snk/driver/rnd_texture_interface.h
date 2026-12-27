@@ -211,6 +211,12 @@ namespace rnd::driver
 		return texture ? texture->handle() : texture_handle{};
 	}
 
+	// Whether binding_res::decode_srgb changes what a shader reads from a texture of `format`.
+	constexpr bool can_decode_srgb(texture_header::TYPE format) noexcept
+	{
+		return format == texture_header::TYPE::RGB8 || format == texture_header::TYPE::RGBA8;
+	}
+
 	// What driver_interface::read_texture can hand out: a 2D texture in a color format. The normalized formats come
 	// back as they are, the float formats clamped to 0..1.
 	inline bool can_read_back(const texture_interface& texture) noexcept
