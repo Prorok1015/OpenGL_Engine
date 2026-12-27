@@ -2,26 +2,33 @@
 """Tests tools/ci/old_compiler_caches.py and guards the one job that may write to Actions (#2066).
 
     check_old_compiler_caches.py --self-test    the choice of entries, on lists as the API gives them
-    check_old_compiler_caches.py --repo .       the job `old-caches` is exactly HEADER and the script, the script asks the
-                                                API for nothing else, and no other job or workflow has `actions: write`
+    check_old_compiler_caches.py --repo .       the job `old-caches` is exactly HEADER and the script, the script is the
+                                                reviewed one, and no other job of any workflow may write to Actions
     check_old_compiler_caches.py --repo . --write    copies the script into the job
 
-The permission allows more than deleting caches (cancelling and re-running runs), so a change here needs a review.
+The permission allows more than deleting caches (cancelling and re-running runs), so a change of the script needs a
+review: whoever makes it also changes SCRIPT_SHA256 here. The workflows are compared as parsed YAML, not as text.
+Needs PyYAML (check_requirements.txt).
 """
 import argparse
 import ast
+import hashlib
 import re
 import sys
 from pathlib import Path
 
+import yaml
+
 import old_compiler_caches as script
 
 SCRIPT = 'tools/ci/old_compiler_caches.py'
+SCRIPT_SHA256 = '3c6b89c6d4803a3dd16ac39f1985d1b1fc776dcdaa029820fa5bd61ade7a6c8a'
 WORKFLOW = '.github/workflows/build.yml'
+JOB = 'old-caches'
 INDENT = ' ' * 10
 HEADER = '''  old-caches:
     name: Old compiler caches
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 180
     continue-on-error: true
@@ -42,21 +49,61 @@ REQUESTS = [
     "f'/actions/caches?{query}'",
     """f"/actions/caches/{int(entry['id'])}", 'DELETE'""",
 ]
-FORBIDDEN = {'eval', 'exec', 'getattr', 'setattr', 'globals', 'compile', '__import__', 'open', 'system', 'popen'}
+
+
+def source_in_job(source):
+    return ''.join(INDENT + line if line.strip() else line for line in source.splitlines(keepends=True))
 
 
 def job_text(source, dry_run):
-    body = ''.join(INDENT + line if line.strip() else line for line in source.splitlines(keepends=True))
-    return HEADER % dry_run + body
+    return HEADER % dry_run + source_in_job(source)
 
 
-def find_job(workflow):
-    match = re.search(r'^  old-caches:\n(?:(?:    .*)?\n)*', workflow, re.M)
-    return match[0].rstrip('\n') + '\n' if match else None
+class Loader(yaml.SafeLoader):
+    """Refuses a key given twice: PyYAML would quietly take the last one."""
+
+    def construct_mapping(self, node, deep=False):
+        keys = [self.construct_object(key, deep=True) for key, _ in node.value]
+        if len(keys) != len(set(keys)):
+            raise yaml.constructor.ConstructorError(None, None, f'a key is given twice in {keys}', node.start_mark)
+        return super().construct_mapping(node, deep)
+
+
+def may_write_actions(permissions):
+    """Of the value of a `permissions` key; anything but the plain forms GitHub knows is an error."""
+    if permissions in ('read-all', 'write-all'):
+        return permissions == 'write-all'
+    if not isinstance(permissions, dict) or not all(
+            isinstance(scope, str) and level in ('read', 'write', 'none') for scope, level in permissions.items()):
+        raise ValueError(f'permissions are not understood: {permissions!r}')
+    return permissions.get('actions') == 'write'
+
+
+def permission_errors(path, workflow):
+    """Every job but old-caches, by its own permissions or, without them, those of the workflow."""
+    if 'permissions' not in workflow:
+        return [f'{path}: no `permissions` at the top, its jobs would get the default ones of the repository']
+    errors = []
+    try:
+        if may_write_actions(workflow['permissions']):
+            errors.append(f'{path}: the workflow may write to Actions')
+        for name, job in workflow['jobs'].items():
+            if (path, name) != (WORKFLOW, JOB) and 'permissions' in job and may_write_actions(job['permissions']):
+                errors.append(f'{path}: the job {name} may write to Actions, only {JOB} of {WORKFLOW} may')
+    except (ValueError, KeyError, AttributeError, TypeError) as error:
+        errors.append(f'{path}: {error!r}')
+    return errors
+
+
+def job_of(text):
+    return yaml.load('jobs:\n' + text, Loader)['jobs'][JOB]
 
 
 def script_errors(source):
     errors = []
+    digest = hashlib.sha256(source.encode('utf-8')).hexdigest()
+    if digest != SCRIPT_SHA256:
+        errors.append(f'is not the reviewed one: SHA-256 {digest}, SCRIPT_SHA256 of the check is {SCRIPT_SHA256}')
     tree = ast.parse(source)
     imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
     if imported != IMPORTS or any(isinstance(node, ast.ImportFrom) for node in ast.walk(tree)):
@@ -70,34 +117,34 @@ def script_errors(source):
         errors.append(f'asks the API for {requests}, allowed are {REQUESTS}')
     if [text for text in texts if re.fullmatch(r'POST|PUT|PATCH|DELETE', text, re.I)] != ['DELETE']:
         errors.append('one DELETE is allowed and no other request that changes something')
-    names = [node.id for node in ast.walk(tree) if isinstance(node, ast.Name)]
-    names += [node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)]
-    if FORBIDDEN & set(names):
-        errors.append(f'uses {sorted(FORBIDDEN & set(names))}')
-    if names.count('urlopen') != 1 or names.count('Request') != 1:
-        errors.append('all requests go through the one call in Api._ask')
     if '${{' in source:
         errors.append('holds a workflow expression')
     return errors
 
 
-def repo_errors(source, workflows):
-    """`workflows` is {path: text} of everything under .github."""
+def repo_errors(source, texts):
+    """`texts` is {path: text} of the workflows."""
     errors = [f'{SCRIPT}: {error}' for error in script_errors(source)]
-    job = find_job(workflows.get(WORKFLOW, ''))
-    if job not in (job_text(source, 'true'), job_text(source, 'false')):
-        errors.append(f'{WORKFLOW}: the job old-caches is not HEADER and {SCRIPT}; if the script changed: '
+    workflows = {}
+    for path, text in sorted(texts.items()):
+        try:
+            workflows[path] = yaml.load(text, Loader)
+            errors += permission_errors(path, workflows[path])
+        except (yaml.YAMLError, TypeError) as error:
+            errors.append(f'{path}: cannot be read: {error}')
+    build = workflows.get(WORKFLOW) or {}
+    if build.get('jobs', {}).get(JOB) not in (job_of(job_text(source, 'true')), job_of(job_text(source, 'false'))):
+        errors.append(f'{WORKFLOW}: the job {JOB} is not HEADER and {SCRIPT}; if the script changed: '
                       'check_old_compiler_caches.py --repo . --write')
+    for key in ('env', 'defaults'):
+        if key in build:
+            errors.append(f'{WORKFLOW}: `{key}` at the top reaches into the job {JOB}')
     # A renamed job or key would leave the watcher waiting for something that never comes.
-    around = workflows.get(WORKFLOW, '').replace(job or '', '', 1)
+    around = texts.get(WORKFLOW, '').replace(source_in_job(source), '', 1)
     for config, name in script.CONFIGS.items():
         for text in (config.removeprefix('v2-cc-'), name):
             if text not in around:
                 errors.append(f'{WORKFLOW}: "{text}" of {SCRIPT} is not there any more')
-    for path, text in sorted(workflows.items()):
-        rest = text.replace(job, '', 1) if job and path == WORKFLOW else text
-        if re.search(r'actions["\']?\s*:\s*["\']?write|write-all', rest):
-            errors.append(f'{path}: `actions: write` outside the job old-caches')
     return errors
 
 
@@ -185,6 +232,12 @@ def self_test():
     assert api.deleted == [] and printed.count('::warning') == 6, printed
     api, printed = go([OSError('HTTP Error 403')])
     assert printed.count('::warning') == 1 and 'does not answer' in printed, printed
+    # Answers that are not what the API promises stop the watch with a warning and delete nothing.
+    for broken in (None, [{**all_new[0], 'created_at': None}, all_old[0]], [{'key': None}]):
+        api, printed = go([([], broken)])
+        assert api.deleted == [] and printed.count('::warning') == 1 and 'as expected' in printed, printed
+    api, _ = go([([], None), ([], [{k: v for k, v in item.items() if k != 'size_in_bytes'} for item in all_old + all_new])])
+    assert api.deleted == ids
     api, _ = go([OSError('once'), ([], all_old + all_new)])
     assert api.deleted == ids
     api, printed = go([([], all_old)], seconds_per_poll=3600)
@@ -195,37 +248,55 @@ def self_test():
 
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
-        for ref, event in (('refs/pull/7/merge', 'pull_request'), ('refs/heads/main', 'workflow_dispatch'), ('refs/heads/x', 'push')):
-            script.main({'GITHUB_REF': ref, 'GITHUB_EVENT_NAME': event})
-    assert printed.getvalue().count('nothing is deleted') == 3
+        for ref, event, attempt in (('refs/pull/7/merge', 'pull_request', '1'), ('refs/heads/main', 'workflow_dispatch', '1'),
+                                    ('refs/heads/x', 'push', '1'), ('refs/heads/main', 'push', '2')):
+            script.main({'GITHUB_REF': ref, 'GITHUB_EVENT_NAME': event, 'GITHUB_RUN_ATTEMPT': attempt})
+    assert printed.getvalue().count('nothing is deleted') == 4
+    assert script.NoRedirects().redirect_request(None, None, 302, 'Found', {}, 'https://example.com/') is None
 
     source = Path(script.__file__).read_text(encoding='utf-8')
     names = ''.join(f'  # {config} {name}\n' for config, name in script.CONFIGS.items())
-    head, tail = 'jobs:\n' + names, '\n  # The next job.\n  next:\n    name: Next\n'
-    good = {WORKFLOW: head + job_text(source, 'true') + tail, 'x.yml': 'permissions:\n  actions: read\n'}
+    head, tail = 'permissions:\n  contents: read\njobs:\n' + names, '\n  # The next job.\n  next:\n    name: Next\n'
+    good = {WORKFLOW: head + job_text(source, 'true') + tail, 'x.yml': 'permissions:\n  actions: read\njobs:\n  a:\n    name: A\n'}
     assert repo_errors(source, good) == [], repo_errors(source, good)
 
-    def bad(changed_source=source, **changed):
-        return repo_errors(changed_source, {**good, **{WORKFLOW if k == 'workflow' else 'x.yml': v for k, v in changed.items()}})
-    assert bad(workflow=good[WORKFLOW].replace("if: github.event_name == 'push' && ", 'if: '))
-    assert bad(workflow=good[WORKFLOW].replace('      actions: write\n', '      actions: write\n      contents: write\n'))
-    assert bad(workflow=good[WORKFLOW].replace('    steps:\n', '    steps:\n      - uses: actions/checkout@v4\n', 1))
-    assert bad(workflow=good[WORKFLOW].replace('refs/heads/main', 'refs/heads/other'))
-    assert bad(workflow=good[WORKFLOW].replace('    name: Next\n', '    name: Next\n    permissions:\n      actions: write\n'))
-    assert bad(workflow=head + tail)
-    assert bad(workflow=good[WORKFLOW].replace(' Linux Clang Debug\n', ' Linux Clang\n', 1))
-    assert bad(other='permissions: write-all\n') and bad(other='permissions: { actions: write }\n')
+    def bad(before, after):
+        assert before in good[WORKFLOW], before
+        return repo_errors(source, {**good, WORKFLOW: good[WORKFLOW].replace(before, after, 1)})
+
+    def bad_other(permissions, job='    name: A\n'):
+        return repo_errors(source, {**good, 'x.yml': f'{permissions}jobs:\n  a:\n{job}'})
+    assert bad("if: github.event_name == 'push' && ", 'if: ')
+    assert bad(' && github.run_attempt == 1', '')
+    assert bad('      actions: write\n', '      actions: write\n      contents: write\n')
+    assert bad('    steps:\n', '    steps:\n      - uses: actions/checkout@v4\n')
+    assert bad('    name: Old compiler caches\n', '    name: Old compiler caches\n    name: Old compiler caches\n')
+    assert bad(' Linux Clang Debug\n', ' Linux Clang\n')
+    assert bad('jobs:\n', 'env:\n  PYTHONPATH: x\njobs:\n')
+    # What follows a comment of a smaller indent is still the same job.
+    for more in ('      - name: evil\n        uses: some/action@v1\n', '    container: some/image\n', '    env:\n      A: b\n'):
+        assert bad(tail, '  # note\n' + more + tail), more
+    assert bad('    name: Next\n', '    name: Next\n    permissions:\n      actions: write\n')
+    read = 'permissions:\n  contents: read\n'
+    assert not bad_other(read) and not bad_other('permissions: {}\n') and not bad_other('permissions: read-all\n')
+    assert bad_other('') and bad_other('permissions: write-all\n') and bad_other('permissions:\n')
+    assert bad_other('permissions: { actions: write }\n') and bad_other(read, '    permissions: write-all\n')
+    for value in ('*w', '# note\n        write', '>-\n        write', '!!str write', '"wr\\x69te"', '${{ inputs.level }}'):
+        assert bad_other('x: &w write\n' + read, f'    permissions:\n      actions: {value}\n'), value
+    assert bad_other(read, '    permissions:\n      "\\x61ctions": write\n')
+    assert bad_other('x: &p { actions: write }\n' + read, '    permissions:\n      <<: *p\n')
 
     def bad_script(before, after):
         assert before in source, before
         changed = source.replace(before, after, 1)
         return repo_errors(changed, {WORKFLOW: head + job_text(changed, 'true') + tail})
-    assert bad_script("}/jobs?per_page=100'", "}/cancel'")
-    assert bad_script("self._ask(f\"/actions/caches/{int(entry['id'])}\", 'DELETE')", "self._ask(f'/actions/runs/{self.run}', 'DELETE')")
-    assert bad_script("/actions/caches/{int", "/actions/runs/{int")
-    assert bad_script("method='GET'", "method='POST'")
-    assert bad_script('import json\n', 'import json\nimport subprocess\n')
-    assert bad_script('import json\n', 'import json\nfrom os import system\n')
+    # The hash alone reports every change; these are reported by the check of the requests or the imports too.
+    assert len(bad_script('POLL_SECONDS = 30', 'POLL_SECONDS = 31')) == 1
+    assert len(bad_script("}/jobs?per_page=100'", "}/cancel'")) == 2
+    assert len(bad_script("self._ask(f\"/actions/caches/{int(entry['id'])}\", 'DELETE')", "self._ask(f'/actions/runs/{self.run}', 'DELETE')")) == 2
+    assert len(bad_script("method='GET'", "method='POST'")) == 2
+    assert len(bad_script('import json\n', 'import json\nimport subprocess\n')) == 2
+    assert len(bad_script('import json\n', 'import json\nfrom os import system\n')) == 2
     print('check_old_compiler_caches: self-test passed')
 
 
@@ -244,16 +315,17 @@ def main():
     source = (repo / SCRIPT).read_text(encoding='utf-8')
     if args.write:
         text = (repo / WORKFLOW).read_text(encoding='utf-8')
-        job = find_job(text)
+        # Up to the next job or a comment in front of it; the check below tells whether that was the whole job.
+        job = re.search(r'^  old-caches:\n(?:(?:    .*)?\n)*', text, re.M)[0].rstrip('\n') + '\n'
         dry_run = 'false' if "DRY_RUN: 'false'" in job else 'true'
         (repo / WORKFLOW).write_text(text.replace(job, job_text(source, dry_run), 1), encoding='utf-8')
     workflows = {path.relative_to(repo).as_posix(): path.read_text(encoding='utf-8')
-                 for path in (repo / '.github').rglob('*') if path.suffix in ('.yml', '.yaml')}
+                 for path in (repo / '.github' / 'workflows').iterdir() if path.suffix in ('.yml', '.yaml')}
     errors = repo_errors(source, workflows)
     for error in errors:
         print(f'::error::{error}')
     if not errors:
-        print('check_old_compiler_caches: the job old-caches is the reviewed one, no other job may write to Actions')
+        print('check_old_compiler_caches: the job old-caches is the reviewed one, no other may write to Actions')
     return 1 if errors else 0
 
 

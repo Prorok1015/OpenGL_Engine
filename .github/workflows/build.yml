@@ -152,6 +152,7 @@ jobs:
       # #2066: no job but old-caches may write to Actions, and that one is the reviewed text; what it deletes is tested.
       - name: Check the job that deletes old compiler caches
         run: |
+          python3 -m pip install --user --break-system-packages --quiet --require-hashes --only-binary :all: -r tools/ci/check_requirements.txt
           python3 tools/ci/check_old_compiler_caches.py --self-test
           python3 tools/ci/check_old_compiler_caches.py --repo .
       - name: Check the pinned vtables of the module interfaces
@@ -1951,7 +1952,7 @@ jobs:
   # alone), so it has no checkout and no action, and its text is checked in Plan. CI summary does not wait for it.
   old-caches:
     name: Old compiler caches
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 180
     continue-on-error: true
@@ -1987,9 +1988,9 @@ jobs:
           }
           LAST_JOB = 'CI summary'
           MAIN = 'refs/heads/main'
-          POLL_SECONDS = 60
+          POLL_SECONDS = 30
           LIMIT_SECONDS = 170 * 60
-          FAILURES_IN_A_ROW = 5
+          FAILURES_IN_A_ROW = 10
 
 
           def config_of(entry):
@@ -2023,6 +2024,30 @@ jobs:
               print(f'::warning title=Old compiler caches::{text}', flush=True)
 
 
+          def poll(api, waiting, jobs, entries, sha, dry_run):
+              """Handles the configurations whose new entry is there, or will not come, and takes them out of `waiting`."""
+              for config in list(waiting):
+                  old = replaced(entries, config, sha)
+                  if old is None:
+                      if over(jobs, config):
+                          print(f'{config}: this run stored none, the previous one stays', flush=True)
+                          waiting.remove(config)
+                      continue
+                  for entry in old:
+                      what = f"{entry['key']} ({(entry.get('size_in_bytes') or 0) / 2**20:.0f} MB, {entry['created_at']})"
+                      if dry_run:
+                          print(f'would delete {what}', flush=True)
+                          continue
+                      try:
+                          api.delete(entry)
+                          print(f'deleted {what}', flush=True)
+                      except Exception as error:
+                          warn(f'could not delete {what}: {error!r}')
+                  if not old:
+                      print(f'{config}: nothing older', flush=True)
+                  waiting.remove(config)
+
+
           def watch(api, sha, dry_run, clock=time.monotonic, sleep=time.sleep):
               started = clock()
               waiting = list(CONFIGS)
@@ -2034,37 +2059,22 @@ jobs:
                   try:
                       # The jobs first: a cache is stored before its job ends, so an ended job without one in the list has none.
                       jobs = api.jobs()
-                      entries = api.caches()
+                      poll(api, waiting, jobs, api.caches(), sha, dry_run)
                       failures = 0
                   except Exception as error:
                       failures += 1
                       if failures == FAILURES_IN_A_ROW:
-                          warn(f'the API does not answer, nothing more is deleted: {error}')
+                          warn(f'the API does not answer as expected, nothing more is deleted: {error!r}')
                           return
-                      sleep(POLL_SECONDS)
-                      continue
-                  for config in list(waiting):
-                      old = replaced(entries, config, sha)
-                      if old is None:
-                          if over(jobs, config):
-                              print(f'{config}: this run stored none, the previous one stays', flush=True)
-                              waiting.remove(config)
-                          continue
-                      waiting.remove(config)
-                      for entry in old:
-                          what = f"{entry['key']} ({entry['size_in_bytes'] / 2**20:.0f} MB, {entry['created_at']})"
-                          if dry_run:
-                              print(f'would delete {what}', flush=True)
-                              continue
-                          try:
-                              api.delete(entry)
-                              print(f'deleted {what}', flush=True)
-                          except Exception as error:
-                              warn(f'could not delete {what}: {error}')
-                      if not old:
-                          print(f'{config}: nothing older', flush=True)
                   if waiting:
                       sleep(POLL_SECONDS)
+
+
+          class NoRedirects(urllib.request.HTTPRedirectHandler):
+              """urllib would send the token on to wherever a redirect points."""
+
+              def redirect_request(self, *_):
+                  return None
 
 
           class Api:
@@ -2072,11 +2082,12 @@ jobs:
                   self.root = f"{env['GITHUB_API_URL']}/repos/{env['GITHUB_REPOSITORY']}"
                   self.run = int(env['GITHUB_RUN_ID'])
                   self.token = env['GH_TOKEN']
+                  self.http = urllib.request.build_opener(NoRedirects)
 
               def _ask(self, path, method='GET'):
                   request = urllib.request.Request(self.root + path, method=method, headers={
                       'Authorization': f'Bearer {self.token}', 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'})
-                  with urllib.request.urlopen(request, timeout=30) as answer:
+                  with self.http.open(request, timeout=30) as answer:
                       return answer.read()
 
               def jobs(self):
@@ -2093,6 +2104,10 @@ jobs:
           def main(env):
               if env['GITHUB_REF'] != MAIN or env['GITHUB_EVENT_NAME'] != 'push':
                   warn('not a push to main, nothing is deleted')
+                  return
+              # A run of an old commit started again stores a cache newer than those of the commits after it.
+              if env['GITHUB_RUN_ATTEMPT'] != '1':
+                  print('not the first attempt of this run, nothing is deleted')
                   return
               watch(Api(env), env['GITHUB_SHA'], env['DRY_RUN'] != 'false')
 
