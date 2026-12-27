@@ -2,6 +2,7 @@
 #include <snk/render/rnd_pass_desc.h>
 #include "pipeline/rnd_pipeline_desc_adapter.h"
 #include <snk/render/rnd_shader_desc.h>
+#include <snk/render/rnd_color_space.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_render_context.h>
 #include <snk/render/rnd_material_instance_cache.h>
@@ -123,7 +124,8 @@ namespace
 			// Without a light that casts the pass does not run at all; with one it clears its map also when nothing casts.
 			if (casts && !packet.shadow) return;
 			if (m_from_material && m_queue != rnd::pass_filter_queue::sky && !casts) {
-				context.write_lights(packet.lights.to_gpu_params());
+				const rnd::lights_params lights = packet.lights.to_gpu_params();
+				context.write_lights(packet.linear_color ? rnd::linear_of(lights) : lights);
 			}
 			if (m_queue == rnd::pass_filter_queue::sky) {
 				if (!packet.skybox_material.has_value()) return;
@@ -333,7 +335,7 @@ namespace
 			if (cubemap && pipelines.bind(material.base)) {
 				rnd::driver::bind_group_desc inputs;
 				inputs.layout = context.layouts().sky;
-				inputs.entries.push_back({ rnd::driver::binding_type::texture, rnd::bindings::sky_slot, {}, 0, 0, cubemap });
+				inputs.entries.push_back({ rnd::driver::binding_type::texture, rnd::bindings::sky_slot, {}, 0, 0, cubemap, packet.linear_color });
 				drv.set_bind_group(rnd::driver::pass_set, drv.create_bind_group(inputs, rnd::driver::lifetime::transient));
 				drv.draw_indices(m_cube, 36);
 			}

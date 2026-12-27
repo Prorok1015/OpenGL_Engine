@@ -259,6 +259,36 @@ BOOST_AUTO_TEST_CASE(TheGroupHoldsTheParamsAndTheTexturesOfTheMaterial)
 	BOOST_TEST(info->entries[4].size == sizeof(rnd::material_uv));
 }
 
+// #2042: one material drawn by a view of each kind has a group for each, and a linear view reads the colours decoded.
+BOOST_AUTO_TEST_CASE(ALinearView_BindsAGroupOfItsOwn_WithTheColoursDecoded)
+{
+	const auto m = material(params_of(12.f, glm::vec4{ 0.5f }));
+	m->linear_params = m->runtime.material_params;
+	m->linear_params[0] = std::byte{ 7 };
+	m->color_slots = 0b011u;
+	const bind_group_handle display = bind(*m);
+	groups.set_linear(true);
+	const bind_group_handle linear = bind(*m);
+	BOOST_TEST((bind(*m) == linear));
+	groups.set_linear(false);
+	BOOST_TEST((bind(*m) == display));
+	BOOST_TEST((linear != display));
+
+	const auto check = [&](bind_group_handle group, const std::vector<std::byte>& params, bool decoded) {
+		const auto* info = driver.group_info(group);
+		BOOST_REQUIRE(info);
+		BOOST_REQUIRE(info->entries.size() == 5u);
+		const auto* bytes = driver.buffer_bytes(info->entries[0].buffer);
+		BOOST_REQUIRE(bytes);
+		BOOST_TEST((*bytes == params));
+		BOOST_TEST(info->entries[1].decode_srgb == decoded);
+		BOOST_TEST(info->entries[2].decode_srgb == decoded);
+		BOOST_TEST(!info->entries[3].decode_srgb);
+	};
+	BOOST_TEST_CONTEXT("display") { check(display, m->runtime.material_params, false); }
+	BOOST_TEST_CONTEXT("linear") { check(linear, m->linear_params, true); }
+}
+
 BOOST_AUTO_TEST_CASE(AMaterialWithoutMapsGetsPlaceholdersForAllThree)
 {
 	const auto* info = driver.group_info(bind(*material(params_of(8.f))));

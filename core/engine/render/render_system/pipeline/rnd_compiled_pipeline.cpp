@@ -535,6 +535,7 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 {
 	compiled_pipeline out;
 	out.source = pipeline.get_tag();
+	out.color = pipeline.color;
 	out.targets = pipeline.targets;
 	std::vector<bool> resolved;
 

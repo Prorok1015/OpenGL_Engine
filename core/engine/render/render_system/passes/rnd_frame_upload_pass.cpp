@@ -1,5 +1,6 @@
 #include "rnd_frame_upload_pass.h"
 #include <snk/render/rnd_bindings.h>
+#include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/common/eng_profiler.h>
 #include <snk/common/mem_allocator.h>
@@ -26,6 +27,9 @@ rnd::object_data object_of(const rnd::render_context &context, const rnd::render
     object.param_mask = params->mask;
     for (std::uint32_t i = 0; i < rnd::object_param_vectors; ++i) {
       object.params[i] = params->values[i];
+    }
+    if (packet.linear_color && params->mask != 0 && dc.material.is_valid()) {
+      rnd::decode_object_colors(*context.material(dc.material).params_block, params->mask, object.params);
     }
   }
   const rnd::per_draw_params *own = packet.per_draw_of(dc);

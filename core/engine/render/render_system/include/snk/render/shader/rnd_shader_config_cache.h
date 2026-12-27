@@ -79,6 +79,10 @@ namespace rnd
 		// The MaterialParams block of its program: an object's own parameters are drawn in its layout (#1676).
 		std::shared_ptr<const material_block> params_block = shared_phong_block();
 		std::uint64_t texture_generation = 0;
+		// For a linear view (#2042): the MaterialParams bytes with their colours decoded, empty when they are the same, and a
+		// bit for each texture slot that holds colours.
+		std::vector<std::byte> linear_params{};
+		std::uint32_t color_slots = 0;
 
 		bool is_current(const void* desc, bool is_skinned, std::uint64_t generation) const noexcept
 		{

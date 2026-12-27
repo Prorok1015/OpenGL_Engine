@@ -713,7 +713,8 @@ void rnd::render_system::render_frame(frame_context& context) const
 	// A pipeline met for the first time is built here, before the frame's first pass.
 	for (rnd::render_packet_t& packet : all_packets) {
 		rnd::sort_overlays_by_z(packet.overlays);
-		(void)m_pipeline->runtime_of(packet.camera.pipeline);
+		const pipeline_runtime* built = m_pipeline->runtime_of(packet.camera.pipeline);
+		packet.linear_color = built && built->pipeline().color == pipeline_color::linear;
 		if (!rnd::clears_depth(packet.camera.clear)) {
 			m_pipeline->targets.keep_depth_of(rnd::targets_backbuffer(packet.camera.color_targets) ? res::tag::null : packet.camera.color_targets[0],
 				packet.camera.viewport);
@@ -736,6 +737,9 @@ void rnd::render_system::render_frame(frame_context& context) const
 		bool added_left = rnd::is_window_view(packet);
 		const auto run_added = [&] {
 			if (!std::exchange(added_left, false)) return;
+			// They draw over the finished picture.
+			const bool linear = m_materials->linear();
+			m_materials->set_linear(false);
 			pass_context.use_group({ &packet, 1 });
 			for (auto& pass : render_passes) {
 				if (!pass->once_per_frame()) {
@@ -744,11 +748,14 @@ void rnd::render_system::render_frame(frame_context& context) const
 				}
 			}
 			pass_context.use_group(group);
+			m_materials->set_linear(linear);
 		};
+		m_materials->set_linear(packet.linear_color);
 		if (pipeline_runtime* built = m_pipeline->runtime_of(packet.camera.pipeline)) {
 			const bool pipeline_drew = built->execute_view(packet, pass_context, *drv, m_pipeline->targets, std::ref(run_added), &*m_pipeline->times);
 			drew = drew || pipeline_drew;
 		}
+		m_materials->set_linear(false);
 		run_added();
 		return drew;
 	};

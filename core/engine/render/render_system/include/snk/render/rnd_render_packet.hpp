@@ -470,6 +470,9 @@ namespace rnd {
 		{
 			return object_base + static_cast<uint32_t>(opaque_draws.size() + transparent_draws.size() + draw);
 		}
+
+		// Appended (#2042): its pipeline computes light in linear colour. Set by the renderer before the frame's first pass.
+		bool linear_color = false;
 	};
 
 	// Whether the packet is a layer of the window's picture, wherever the host has it drawn.

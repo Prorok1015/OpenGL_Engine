@@ -1,5 +1,6 @@
 #include <snk/render/shader/rnd_material_compiler.h>
 #include "rnd_engine_material_compiler.h"
+#include <snk/render/rnd_bindings.h>
 #include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/common/engine_assert.h>
@@ -244,6 +245,19 @@ namespace
 		return rnd::material_params{}.alpha_cutoff;
 	}
 
+	std::uint32_t color_slots_of(const rnd::shader_desc* desc)
+	{
+		std::uint32_t slots = (1u << rnd::bindings::diffuse_slot) | (1u << rnd::bindings::specular_slot);
+		if (desc) {
+			for (const rnd::shader_sampler& sampler : desc->samplers) {
+				if (sampler.usable && sampler.color) {
+					slots = *sampler.color ? slots | (1u << sampler.slot) : slots & ~(1u << sampler.slot);
+				}
+			}
+		}
+		return slots;
+	}
+
 	void add_alpha_test(rnd::shader_config::constant_data& cdata, const rnd::material_desc& mat, const rnd::shader_desc* desc)
 	{
 		if (alpha_cutoff_of(mat, desc) <= 0.0f || defines_name(cdata.defines, rnd::k_alpha_split_define) || defines_name(cdata.defines, rnd::k_alpha_test_define)) {
@@ -282,6 +296,15 @@ std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
 	out->base = variants.intern(cfg.cdata);
 	out->opaque = variants.intern(cfg.cdata, pass_define_opaque);
 	out->runtime = std::move(cfg.rdata);
+	out->color_slots = color_slots_of(shader.desc.get());
+	// Where the colours lie in the bytes of a module's compiler is not known unless its shader declares them.
+	if (!out->params_block->empty() && (!cfg.cdata.material.empty() || compiler.params_kind() == material_params_kind::phong)) {
+		out->linear_params = out->runtime.material_params;
+		decode_block_colors(*out->params_block, out->linear_params);
+		if (out->linear_params == out->runtime.material_params) {
+			out->linear_params.clear();
+		}
+	}
 
 	// A failed shader is final: rebuilding would only log the same error every frame.
 	if (mat->shader.is_valid() && !shader.desc && !shader.failed) {

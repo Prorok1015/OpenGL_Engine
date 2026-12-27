@@ -118,6 +118,8 @@ namespace rnd
 		std::string name;
 		param_type type = param_type::f32;
 		std::uint32_t offset = 0;
+		// Declared as a "color". Not part of material_layout_key: it moves nothing.
+		bool color = false;
 
 		bool operator==(const material_block_member&) const = default;
 	};
@@ -165,6 +167,11 @@ namespace rnd
 
 	// nullopt: the block has no such member, or it lies past object_param_bytes.
 	SNK_API std::optional<object_param_place> object_param_place_of(const material_block& block, std::string_view name) noexcept;
+
+	// Decodes the colours of a block's bytes, or of an object's own values of it that `mask` names, for a linear view
+	// (rnd_color_space.h).
+	SNK_API void decode_block_colors(const material_block& block, std::span<std::byte> bytes);
+	SNK_API void decode_object_colors(const material_block& block, std::uint32_t mask, std::span<glm::vec4, object_param_vectors> values);
 
 	// The phong block (phong_params): what #include "snk_material_params.glsl" gives a program that declares no parameters,
 	// and how the material compiler packs it, until #1507.

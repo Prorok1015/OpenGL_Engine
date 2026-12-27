@@ -53,6 +53,10 @@ namespace rnd
 		// same one share a group. `bound`: what the slot of `sampler0` binds now, the texture or the caller's placeholder.
 		void bind(const compiled_material& material, texture_id sampler0, const texture_binding& bound);
 
+		// Whether the binds that follow are of a linear view (#2042): the colours of the material, its textures' too, are decoded.
+		void set_linear(bool linear) noexcept { m_linear = linear; }
+		bool linear() const noexcept { return m_linear; }
+
 		// Persistent groups made so far; grows only with contents that were not cached.
 		std::size_t groups_created() const { return m_groups_created; }
 		// Distinct contents that have a group now.
@@ -68,6 +72,8 @@ namespace rnd
 			// (texture_id index << 32) | slot generation; 0 for the placeholder of the material.
 			std::array<std::uint64_t, bindings::material_texture_count> textures{};
 			std::array<glm::vec4, bindings::material_texture_count> uv_rects{};
+			// The slots read as sRGB colours.
+			std::uint32_t decoded_slots = 0;
 
 			bool operator==(const content_key&) const = default;
 		};
@@ -110,6 +116,7 @@ namespace rnd
 		std::unordered_map<content_key, entry, content_hash> m_entries;
 		// Reused by every bind: a key of its own would take the heap once per draw.
 		content_key m_key;
+		bool m_linear = false;
 		std::uint64_t m_frame = 0;
 		std::size_t m_groups_created = 0;
 	};

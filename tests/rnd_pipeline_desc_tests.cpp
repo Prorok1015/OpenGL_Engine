@@ -697,6 +697,21 @@ BOOST_AUTO_TEST_CASE(EveryShippedPassAndPipeline_SavesToItsOwnJson)
 	BOOST_TEST(count > 1u);
 }
 
+// #2042: a pipeline that says nothing computes in the colours of the screen and is saved without the field.
+BOOST_AUTO_TEST_CASE(TheColorOfAPipeline_IsReadCompiledAndSaved)
+{
+	constexpr std::string_view pass = R"({"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{"color":[{"name":"view.color","load":"clear"}]}})";
+	const res::tag plain = pipeline("plain.pipeline.desc", pass);
+	BOOST_TEST((compile(plain).color == rnd::pipeline_color::display));
+	BOOST_TEST(!saved_json<rnd::pipeline_desc>(plain).as_object().contains("color"));
+
+	const res::tag linear = put("linear.pipeline.desc", std::format(R"({{"__type":"pipeline_desc","__version":1,"color":"linear","passes":[{}]}})", pass));
+	const rnd::compiled_pipeline compiled = compile(linear);
+	BOOST_TEST(compiled.problems.empty());
+	BOOST_TEST((compiled.color == rnd::pipeline_color::linear));
+	BOOST_TEST(saved_json<rnd::pipeline_desc>(linear).at("color").as_string() == "linear");
+}
+
 BOOST_AUTO_TEST_CASE(FindParentCycle_ReturnsTheChainOrNothing)
 {
 	const res::tag a{ "memory://t/a" };

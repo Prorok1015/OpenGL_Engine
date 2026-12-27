@@ -3,6 +3,7 @@
 #include "rnd_overlay_texture.h"
 #include "rnd_pass_times.h"
 #include "rnd_view_rect.h"
+#include <snk/render/rnd_color_space.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/logger/engine_log_operation.h>
@@ -106,8 +107,10 @@ namespace rnd
 					sized = texture;
 					clears = clears || color.load != pass_load_op::load;
 					const auto load = holds_nothing(color.name, color.load) ? driver::load_op::clear : color_load(color.load, camera);
-					out.colors.push_back({ .texture = texture, .load = load,
-						.clear_color = color.clear_value.value_or(glm::vec4{ 0.f }) });
+					const glm::vec4 clear = color.clear_value.value_or(glm::vec4{ 0.f });
+					// `view.color` is the encoded picture.
+					const bool decodes = m_packet.linear_color && color.name != k_view_color;
+					out.colors.push_back({ .texture = texture, .load = load, .clear_color = decodes ? linear_of(clear) : clear });
 				}
 			}
 			if (targets.depth && targets.depth->name) {

@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <functional>
@@ -1140,6 +1141,91 @@ BOOST_AUTO_TEST_CASE(TwoCamerasOfOneWorld_ExtractTheLayersOfTheirOwnMasks)
 	fx.capture_frame();
 	// Two cameras in each of the warm-up frames and the recorded one.
 	BOOST_TEST(packets == 6u);
+}
+
+// #2042: a view of a linear pipeline reads the colours of materials, objects, lights and clears decoded; the view beside it, of
+// the default pipeline, reads the same ones as they are. `view.color` holds the encoded picture, so its clear stays.
+BOOST_AUTO_TEST_CASE(AViewOfALinearPipeline_ReadsItsColoursDecoded_AndTheViewBesideItDoesNot)
+{
+	pipeline_call_fixture fx;
+	auto& rs = fx.storage.require<res::resource_system>();
+	const res::tag tag = res::tag::make("pipelines/__linear__.pipeline.desc");
+	BOOST_REQUIRE(rs.store(tag, test_util::to_bytes(std::string{ R"({"__type":"pipeline_desc","__version":1,"color":"linear",
+		"targets":{"lit":{"format":"RGBA16F","size":"view"}},"passes":[
+		{"__type":"pass_desc","__version":1,"name":"lit","primitive":"draw","filter":{"queue":"opaque"},"shader":{"source":"material"},
+			"targets":{"color":[{"name":"lit","load":"clear","clear_value":[0.5,0.5,0.5,0.5]}]}},
+		{"__type":"pass_desc","__version":1,"name":"out","primitive":"clear",
+			"targets":{"color":[{"name":"view.color","load":"clear","clear_value":[0.5,0.5,0.5,0.5]}]}}]})" })));
+	const res::tag material{ "memory://fixture_materials/half.desc" };
+	{
+		scn::material_desc half;
+		half.queue = scn::pass_queue::OPAQUE;
+		half.shader = rs.require<rnd::shader_desc>(res::tag::make("shaders/scene.shader.desc"));
+		half.set_uniform("albedo", boost::json::array{ 0.5f, 0.5f, 0.5f, 0.5f });
+		rs.pin_resource(material, std::move(half));
+	}
+	const auto add_view = [&](const char* name, int layer) -> scn::world_context& {
+		auto& world = fx.add_world(name);
+		fx.add_camera(world, layer, k_vp, res::tag{ res::tag::memory, std::string{ "fixture/" } + name });
+		auto& reg = world.state();
+		const entt::entity box = fx.add_mesh(world, "box", k_box_geom, k_box_vertices, k_box_indices, rs.require<scn::material_desc>(material), { 0.f, 0.f, -6.f });
+		auto& own = reg.emplace<scn::material_params_override>(box);
+		own.block = rnd::shared_phong_block();
+		own.mask = 0b10u;
+		own.values[1] = glm::vec4{ 0.5f };
+		reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+			.diffuse = glm::vec4{ 0.5f }, .ambient = glm::vec4{ 0.f }, .specular = glm::vec4{ 0.f } });
+		return world;
+	};
+	add_view("display", 0);
+	auto& linear = add_view("linear", 1);
+	linear.state().emplace<scn::camera_pipeline>(linear.state().view<scn::camera_component>().front()).pipeline = tag;
+	for (int i = 0; i < 12; ++i) {
+		test_util::pump(fx.tasks);
+		BOOST_REQUIRE_EQUAL(fx.run_frames(1), 1);
+	}
+	drv::null::driver& driver = fx.call_recorder().inner();
+	driver.record_bindings(true);
+	const recorded_frame frame = fx.capture_frame();
+
+	const auto is = [](const glm::vec4& found, float expected) {
+		return std::abs(found.x - expected) < 1e-3f && std::abs(found.y - expected) < 1e-3f && std::abs(found.z - expected) < 1e-3f && found.w == 0.5f;
+	};
+	constexpr float decoded = 0.21404f;
+	BOOST_TEST(is(pass_named(frame, "lit").colors.at(0).clear_color, decoded));
+	BOOST_TEST(is(pass_named(frame, "out").colors.at(0).clear_color, 0.5f));
+
+	const auto read = [&](const drv::null::driver::bind_record& bind, std::size_t entry, std::size_t from) {
+		glm::vec4 value{ -1.f };
+		const drv::bind_group_desc* group = driver.group_info(bind.group);
+		BOOST_REQUIRE(group);
+		const drv::binding_res& res = group->entries[entry];
+		const auto* bytes = driver.buffer_bytes(res.buffer, bind.frame_slot);
+		const std::size_t at = res.offset + (bind.dynamic_offsets.empty() ? 0 : bind.dynamic_offsets[0]) + from;
+		BOOST_REQUIRE(bytes);
+		BOOST_REQUIRE(at + sizeof(value) <= bytes->size());
+		std::memcpy(&value, bytes->data() + at, sizeof(value));
+		return value;
+	};
+	const auto& log = driver.bind_log();
+	BOOST_REQUIRE(!log.empty());
+	std::vector<drv::null::driver::bind_record> of_set[drv::max_bind_sets];
+	for (const auto& bind : log) {
+		if (bind.frame == log.back().frame) of_set[bind.set].push_back(bind);
+	}
+	// The linear view is drawn last.
+	for (const std::uint32_t set : { drv::frame_set, drv::material_set, drv::object_set }) BOOST_REQUIRE(!of_set[set].empty());
+	const auto& shown = of_set[drv::material_set].front();
+	const auto& lit = of_set[drv::material_set].back();
+	BOOST_TEST(is(read(shown, 0, 0), 0.5f));
+	BOOST_TEST(is(read(lit, 0, 0), decoded));
+	BOOST_TEST(!driver.group_info(shown.group)->entries[1].decode_srgb);
+	BOOST_TEST(driver.group_info(lit.group)->entries[1].decode_srgb);
+	BOOST_TEST(!driver.group_info(lit.group)->entries[3].decode_srgb);
+	constexpr std::size_t own_emissive = offsetof(rnd::object_data, params) + sizeof(glm::vec4);
+	BOOST_TEST(is(read(of_set[drv::object_set].front(), 0, own_emissive), 0.5f));
+	BOOST_TEST(is(read(of_set[drv::object_set].back(), 0, own_emissive), decoded));
+	BOOST_TEST(is(read(of_set[drv::frame_set].back(), rnd::bindings::lights_slot, offsetof(rnd::lights_params::directional_light, diffuse)), decoded));
 }
 
 // #1676: an edit of the shader's parameters reaches the object's own value through the material cache and the timeline

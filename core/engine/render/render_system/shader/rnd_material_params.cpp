@@ -1,4 +1,5 @@
 #include <snk/render/shader/rnd_material_params.h>
+#include <snk/render/rnd_color_space.h>
 
 #include <algorithm>
 #include <cstring>
@@ -39,6 +40,14 @@ namespace {
 				std::memcpy(at, glm::value_ptr(v), sizeof(value_type));
 			}
 		}, value);
+	}
+
+	void decode_color(std::byte* at)
+	{
+		glm::vec4 color;
+		std::memcpy(&color, at, sizeof(color));
+		color = rnd::linear_of(color);
+		std::memcpy(at, &color, sizeof(color));
 	}
 }
 
@@ -132,12 +141,34 @@ std::optional<rnd::object_param_place> rnd::object_param_place_of(const material
 	return std::nullopt;
 }
 
+void rnd::decode_block_colors(const material_block& block, std::span<std::byte> bytes)
+{
+	for (const material_block_member& member : block.members) {
+		if (member.color && member.type == param_type::vec4 && member.offset + sizeof(glm::vec4) <= bytes.size()) {
+			decode_color(bytes.data() + member.offset);
+		}
+	}
+}
+
+void rnd::decode_object_colors(const material_block& block, std::uint32_t mask, std::span<glm::vec4, object_param_vectors> values)
+{
+	for (const material_block_member& member : block.members) {
+		if (!member.color || member.type != param_type::vec4) {
+			continue;
+		}
+		const std::optional<object_param_place> place = object_param_place_of(block, member.name);
+		if (place && (mask & (1u << place->bit)) != 0) {
+			decode_color(std::as_writable_bytes(values).data() + place->offset);
+		}
+	}
+}
+
 rnd::material_block rnd::phong_material_block()
 {
 	std::vector<material_block_member> members;
 	members.reserve(std::size(phong_params));
 	for (const param_decl& decl : phong_params) {
-		members.push_back({ std::string{ decl.name }, decl.type, 0 });
+		members.push_back({ std::string{ decl.name }, decl.type, 0, decl.type == param_type::vec4 });
 	}
 	return layout_material_block(std::move(members));
 }

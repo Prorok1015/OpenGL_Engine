@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include <snk/render/shader/rnd_material_params.h>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <initializer_list>
@@ -266,6 +267,35 @@ BOOST_AUTO_TEST_CASE(AnObjectsValues_MoveToAnotherBlockByName)
 	glm::vec4 one[object_param_vectors]{};
 	BOOST_TEST(move_object_params(from, 0b0010u, values, to, one) == 0b0001u);
 	BOOST_TEST(one[1].y == 0.0f);
+}
+
+// #2042: a linear view reads what is declared a colour decoded, the alpha as it is, and nothing else changed.
+BOOST_AUTO_TEST_CASE(TheColorsOfABlock_AreDecoded_AndOfAnObjectOnlyThoseItSet)
+{
+	const material_block block = layout_material_block({ { "tone", param_type::vec4, 0, true }, { "axis", param_type::vec4, 0 },
+		{ "glow", param_type::vec4, 0, true } });
+	const glm::vec4 half{ 0.5f, 0.0f, 1.0f, 0.5f };
+	glm::vec4 values[object_param_vectors]{ half, half, half };
+	const auto is_decoded = [](const glm::vec4& value) {
+		return std::abs(value.x - 0.21404f) < 1e-4f && value.y == 0.0f && std::abs(value.z - 1.0f) < 1e-5f && value.w == 0.5f;
+	};
+	decode_object_colors(block, 0b011u, values);
+	BOOST_TEST(is_decoded(values[0]));
+	BOOST_TEST((values[1] == half));
+	BOOST_TEST((values[2] == half));
+
+	std::vector<std::byte> bytes(block.size);
+	for (std::size_t i = 0; i < 3; ++i) std::memcpy(bytes.data() + i * sizeof(half), &half, sizeof(half));
+	decode_block_colors(block, bytes);
+	std::memcpy(values, bytes.data(), bytes.size());
+	BOOST_TEST(is_decoded(values[0]));
+	BOOST_TEST((values[1] == half));
+	BOOST_TEST(is_decoded(values[2]));
+
+	const material_block phong = phong_material_block();
+	BOOST_TEST(phong.members[0].color);
+	BOOST_TEST(phong.members[1].color);
+	BOOST_TEST(!phong.members[2].color);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

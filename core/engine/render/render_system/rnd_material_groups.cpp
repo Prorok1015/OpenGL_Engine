@@ -102,6 +102,7 @@ std::size_t rnd::material_groups::content_hash::operator()(const content_key& ke
 			mix(std::bit_cast<std::uint32_t>(rect[i]));
 		}
 	}
+	mix(key.decoded_slots);
 	return static_cast<std::size_t>(h);
 }
 
@@ -110,7 +111,8 @@ void rnd::material_groups::make_key(const compiled_material& material, const dra
 	// The block is the size the shader declares; a compiler that gives no bytes gets the phong defaults. A block is never
 	// empty and its size a multiple of 16, as std140 and the driver ask.
 	content_key& key = m_key;
-	const auto& bytes = material.runtime.material_params;
+	const auto& bytes = m_linear && !material.linear_params.empty() ? material.linear_params : material.runtime.material_params;
+	key.decoded_slots = m_linear ? material.color_slots : 0u;
 	if (bytes.empty()) {
 		const material_params defaults;
 		const auto default_bytes = std::as_bytes(std::span{ &defaults, 1 });
@@ -169,7 +171,7 @@ rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_materi
 	desc.layout = m_layout;
 	desc.entries.push_back({ driver::binding_type::ubo, bindings::material_params_slot, made.params, 0, key.block.size(), driver::texture_handle{} });
 	for (std::uint32_t slot = 0; slot < bindings::material_texture_count; ++slot) {
-		desc.entries.push_back({ driver::binding_type::texture, slot, {}, 0, 0, textures[slot] });
+		desc.entries.push_back({ driver::binding_type::texture, slot, {}, 0, 0, textures[slot], (key.decoded_slots & (1u << slot)) != 0 });
 	}
 	desc.entries.push_back({ driver::binding_type::ubo, bindings::material_uv_slot, made.uv ? made.uv : m_whole_uv, 0, sizeof(material_uv),
 		driver::texture_handle{} });
