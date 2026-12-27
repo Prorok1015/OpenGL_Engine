@@ -1,0 +1,54 @@
+name: Editor for the #2117 live check (temporary)
+
+# Branch wip/2117-editor only, never merged: a Release editor of the head of #2117 to drive under Xvfb.
+on:
+  push:
+    branches: [wip/2117-editor]
+
+permissions:
+  contents: read
+
+env:
+  FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+
+jobs:
+  editor:
+    name: Release editor
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+
+      - name: Set up compiler cache
+        uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-release
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Configure
+        run: cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+
+      - name: Build
+        run: cmake --build build/ci-linux-gcc-release --target editor --parallel
+
+      - name: Pack the editor
+        run: |
+          cmake --install build/ci-linux-gcc-release --prefix "${RUNNER_TEMP}/editor_prefix" --component editor
+          cmake --install build/ci-linux-gcc-release --prefix "${RUNNER_TEMP}/editor_prefix" --component snake_sdk
+          tar -C "${RUNNER_TEMP}" -czf "${RUNNER_TEMP}/editor_prefix.tar.gz" editor_prefix
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: editor-2117
+          path: ${{ runner.temp }}/editor_prefix.tar.gz
+          retention-days: 3
+          if-no-files-found: error
