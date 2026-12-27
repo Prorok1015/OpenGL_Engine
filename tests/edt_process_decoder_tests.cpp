@@ -1731,14 +1731,15 @@ namespace
 		{
 			const fs::path built = SNK_MODEL_DECODER_PATH;
 			const std::string stem = std::format("snk_test_{}_decoder", GetCurrentProcessId());
-			config.decoder = dir.path() / (stem + ".exe");
+			make_folder_no_container_reads(build);
+			config.decoder = build / (stem + ".exe");
 			fs::copy_file(built, config.decoder);
 			fs::path deps = built;
-			fs::copy_file(deps.replace_extension(".deps"), dir.path() / (stem + ".deps"));
+			fs::copy_file(deps.replace_extension(".deps"), build / (stem + ".deps"));
 			std::ifstream names(deps);
 			for (std::string line; std::getline(names, line);) {
 				if (!line.empty() && line.back() == '\r') line.pop_back();
-				if (!line.empty()) fs::copy_file(built.parent_path() / line, dir.path() / line, fs::copy_options::skip_existing);
+				if (!line.empty()) fs::copy_file(built.parent_path() / line, build / line, fs::copy_options::skip_existing);
 			}
 			config.container_name = std::format(L"snk.test.decoder.{}", GetCurrentProcessId());
 			config.sandbox = edt::sandbox_mode::best_effort;
@@ -1784,6 +1785,7 @@ namespace
 			BOOST_REQUIRE_EQUAL(broken, 1u);
 		}
 
+<<<<<<< HEAD
 		// As an editor from before #2114 does, which knows no locks.
 		void take_the_copies_away() const
 		{
@@ -1803,9 +1805,21 @@ namespace
 		{
 			std::ofstream(decoder.parent_path() / name) << "x";
 			std::ofstream(fs::path(decoder).replace_extension(".deps"), std::ios::app) << "\n" << name << "\n";
+=======
+		// Everyone is not every AppContainer. Where the build folder can be read by them (the CI machines) no copy would be made.
+		static void make_folder_no_container_reads(const fs::path& folder)
+		{
+			SECURITY_ATTRIBUTES attributes{ sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE };
+			BOOST_REQUIRE(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;WD)", SDDL_REVISION_1,
+				&attributes.lpSecurityDescriptor, nullptr));
+			const BOOL made = CreateDirectoryW(folder.c_str(), &attributes);
+			LocalFree(attributes.lpSecurityDescriptor);
+			BOOST_REQUIRE(made);
+>>>>>>> wip/2113-app-container-race
 		}
 
 		test_util::temp_dir dir{ "own_decoder" };
+		fs::path build = dir.path() / "build";
 		edt::decode_runner_config config = decoder_config();
 	};
 
@@ -1917,10 +1931,11 @@ BOOST_AUTO_TEST_CASE(DecodersOfTwoBuilds_KeepTheirCopies_AndBothStayConfined)
 	own_container own;
 	own.config.sandbox = edt::sandbox_mode::required;
 	const triangle_source source;
-	test_util::temp_dir other_build("other_build");
-	fs::copy(own.dir.path(), other_build.path(), fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+	const fs::path other_build = own.dir.path() / "other_build";
+	own_container::make_folder_no_container_reads(other_build);
+	for (const fs::directory_entry& file : fs::directory_iterator(own.build)) fs::copy_file(file.path(), other_build / file.path().filename());
 	auto other_config = own.config;
-	other_config.decoder = other_build.path() / own.config.decoder.filename();
+	other_config.decoder = other_build / own.config.decoder.filename();
 	own_container::add_to_the_build(other_config.decoder, "another_build.txt");
 
 	std::atomic<int> copies{ 0 };
