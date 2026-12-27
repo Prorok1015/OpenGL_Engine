@@ -683,7 +683,7 @@ bool composer::materialize(const node& from, node& out, const std::shared_ptr<co
 		} else if (scope->depth >= m_limits.nesting) {
 			problem = std::format("prefabs are nested deeper than {} there (project setting prefab_limits.nesting_depth)", m_limits.nesting);
 		} else if (on_path >= prefab_spawn_limits::k_max_instances_on_path) {
-			problem = std::format("more than {} instances stand one inside another there: the prefabs add each other through their records",
+			problem = std::format("more than {} prefab instances stand one inside another there",
 				prefab_spawn_limits::k_max_instances_on_path);
 		} else {
 			made_from = tree_of(file);

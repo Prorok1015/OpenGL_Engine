@@ -3,6 +3,7 @@
 #include "test_fixture_project.hpp"
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
+#include <snk/project/prj_manifest.h>
 #include <snk/project_migration/pmg_anim_compose.h>
 #include <snk/project_migration/pmg_apply.h>
 #include <snk/project_migration/pmg_asset_steps.h>
@@ -1265,9 +1266,7 @@ BOOST_AUTO_TEST_SUITE(PmgAnimComposeTests)
 namespace
 {
 	// Every node the composer makes of `file` out of these texts, with why it is not known.
-	// With `most_nodes` a tree that reaches it is cut there, else it is an error.
-	std::map<std::vector<std::uint64_t>, std::string> nodes_of(const std::map<std::string, std::string>& texts, const std::string& file,
-		std::size_t most_nodes = 0)
+	std::map<std::vector<std::uint64_t>, std::string> nodes_of(const std::map<std::string, std::string>& texts, const std::string& file)
 	{
 		std::map<std::string, json::value> parsed;
 		for (const auto& [name, text] : texts) parsed.emplace(name, json::parse(text));
@@ -1281,13 +1280,9 @@ namespace
 			return one;
 		};
 		std::map<std::vector<std::uint64_t>, std::string> out;
-		pmg::anim::composer composer(pmg::anim::reading::after, open, { 16, most_nodes ? most_nodes : 200, {} });
+		pmg::anim::composer composer(pmg::anim::reading::after, open, { 16, 200, {} });
 		const pmg::anim::prefab_file& top = open(json::value(file));
-		try {
-			composer.visit(top, *top.root, {}, [&out](const pmg::anim::node_path& path, const pmg::anim::node& now) { out[path] = now.problem; });
-		} catch (const pmg::anim::too_many_nodes&) {
-			if (!most_nodes) throw;
-		}
+		composer.visit(top, *top.root, {}, [&out](const pmg::anim::node_path& path, const pmg::anim::node& now) { out[path] = now.problem; });
 		return out;
 	}
 }
@@ -1347,13 +1342,30 @@ BOOST_AUTO_TEST_CASE(TheComposer_EndsOnAPrefabThatPutsItselfInThroughRecords)
 	}
 }
 
-BOOST_AUTO_TEST_CASE(TheComposer_CutsPrefabsThatAddEachOtherWithoutEnd)
+// The composer keeps every file a node is in, so it sees the loop before the limit.
+BOOST_AUTO_TEST_CASE(TheComposer_EndsOnPrefabsThatAddEachOther)
 {
 	for (const test_util::endless_prefabs& one : test_util::prefabs_without_end()) {
-		if (one.name == "cut_min") continue; // the engine alone, see ScnPrefabMergeTests/RecordsHandedDown
 		BOOST_TEST_CONTEXT(std::string(one.name)) {
-			const auto nodes = nodes_of(test_util::as_prefab_files(one, "res://"), "res://L.prefab.desc", 20'000);
-			BOOST_TEST(std::ranges::any_of(nodes, [](const auto& entry) { return entry.second.find("stand one inside another") != std::string::npos; }));
+			const auto nodes = nodes_of(test_util::as_prefab_files(one, "res://"), "res://L.prefab.desc");
+			BOOST_TEST(std::ranges::any_of(nodes, [](const auto& entry) { return entry.second.find("is inside itself") != std::string::npos; }));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheComposer_CutsAChainOfInstancesInOneFile_AtTheLimit)
+{
+	constexpr std::size_t limit = prj::prefab_spawn_limits::k_max_instances_on_path;
+	std::string chain;
+	for (std::size_t i = limit + 2; i > 0; --i) {
+		chain = std::format(R"({{"__id":"{:016x}","components":{{"ref":"res://link.prefab.desc"}},"children":[{}]}})", i, chain);
+	}
+	const auto nodes = nodes_of({ { "res://link.prefab.desc", R"({"__type":"prefab_desc","__version":5})" },
+		{ "res://chain.prefab.desc", R"({"__type":"prefab_desc","__version":5,"children":[)" + chain + "]}" } }, "res://chain.prefab.desc");
+	BOOST_TEST(nodes.size() == limit + 3);
+	for (const auto& [path, problem] : nodes) {
+		BOOST_TEST_CONTEXT(path.size() << " instances deep") {
+			BOOST_TEST((problem.find("stand one inside another") != std::string::npos) == (path.size() > limit));
 		}
 	}
 }

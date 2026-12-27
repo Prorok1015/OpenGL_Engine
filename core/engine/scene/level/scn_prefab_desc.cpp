@@ -1322,8 +1322,7 @@ namespace {
 					g_spawn_limits.nesting_depth, path_text(open, made.chain, tag));
 				ignored = ref->key;
 			} else if (on_path + made.chain.size() >= prj::prefab_spawn_limits::k_max_instances_on_path) {
-				log_once(true, std::format("more than {} prefab instances stand one inside another, the prefabs add each other through "
-					"their records, reference ignored: {}",
+				log_once(true, std::format("more than {} prefab instances stand one inside another, reference ignored: {}",
 					prj::prefab_spawn_limits::k_max_instances_on_path, path_text(open, made.chain, tag)));
 				ignored = ref->key;
 			}
@@ -2540,6 +2539,6 @@ void scn::assemble_prefab(const scn::ecs_assembler& assembler, entt::registry& r
 		// The file an outer call starts from (a world, a prefab spawned as such) is not nested in anything.
 		if (scope.outermost()) walk.roots = 1;
 	}
-	const open_scope opened(walk, inside);
+	const open_scope opened(walk, inside, source_prefab.string().empty() ? 0 : 1);
 	reconcile_node(assembler, reg, e, root_node, scn::reconcile_mode::spawn, walk, {});
 }
