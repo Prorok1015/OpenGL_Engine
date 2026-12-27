@@ -557,8 +557,9 @@ BOOST_AUTO_TEST_CASE(ACardLyingOnATable_ShadesIt, * tt::disabled())
 	BOOST_TEST(pixel_at({ 0.08f, 0.f })[0] <= 80);
 }
 
-// #2071: the light a face turns to changes the colour of the transparent material, not how much it lets through.
-BOOST_AUTO_TEST_CASE(TheTransparentMaterial_FacingTheLight_IsDrawnHalfOverWhatIsBehindIt, * tt::disabled())
+// #2039, #2071: the engine's transparent material lets half of what is behind it through, and the light a face turns to
+// changes its colour, not how much it lets through.
+BOOST_AUTO_TEST_CASE(TheTransparentMaterial_IsDrawnHalfOverWhatIsBehindIt, * tt::disabled())
 {
 	add_quad({ -0.5f, -0.5f, -2.5f }, res::tag::make("materials/unlit.mat.desc"));
 	face_the_camera(add_quad(k_bottom_left, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);

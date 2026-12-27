@@ -2,6 +2,7 @@
 #include <snk/scene/scn_animation.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/common/ds/ds_task_system.hpp>
+#include <snk/common/deprecated_use.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/ecs/ecs_bus.hpp>
@@ -795,6 +796,7 @@ namespace
 		}
 	}
 
+	SNK_DEPRECATED_USE_BEGIN
 	void timeline_system(entt::registry& reg, const scn::delta_time& dt, const scn::unscaled_delta_time& unscaled,
 		const scn::world_run_mode& mode, ecs::event_writer<scn::timeline_event>& events,
 		ecs::event_writer<scn::timeline_finished>& finished, ecs::event_writer<scn::animation_finished>& animations)
@@ -830,6 +832,7 @@ namespace
 			}
 		}
 	}
+	SNK_DEPRECATED_USE_END
 
 	void timeline_trs_system(entt::registry& reg, ecs::event<scn::transform_updated>& updated)
 	{
