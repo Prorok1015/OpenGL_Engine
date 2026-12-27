@@ -101,6 +101,7 @@ namespace edt {
 	class modeller_component;
 	class shader_editor_component;
 	class shape_parameters_component;
+	class particle_preview_component;
 	class timeline_preview_component;
 	class play_session;
 	class editor_mode_controller;
@@ -270,6 +271,7 @@ namespace edt {
 		std::unique_ptr<shape_parameters_component> m_shape_parameters;
 		// The Inspector's "Preview" toggle of a timeline player (#1539); hangs on the Inspector as the shape section does.
 		std::unique_ptr<timeline_preview_component> m_timeline_preview;
+		std::unique_ptr<particle_preview_component> m_particle_preview;
 
 		std::optional<std::string> migration_blocker() const;
 		// What refuses a write into the project: a migration that runs, else one that stopped half way and is not rolled back.

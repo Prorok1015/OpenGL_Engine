@@ -2,6 +2,7 @@
 #include <snk/scene/scn_particle_system.h>
 #include <snk/scene/scn_particle_quads.h>
 #include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_spatial.h>
 #include <snk/scene/level/scn_screen_anchor.h>
 #include <snk/common/ds/ds_intersect.hpp>
 #include <snk/scene/scn_camera_pipeline.h>
@@ -64,10 +65,45 @@ namespace
 	CFG_VAR_DEF_INT(cfg_max_alive, "particles/max_alive", static_cast<int>(scn::particles::k_default_max_alive));
 }
 
+namespace
+{
+	void keep_orphan(entt::registry& world, entt::entity node)
+	{
+		auto& runtime = world.get<scn::particle_runtime>(node);
+		if (runtime.last.follow_node || runtime.emitter.living().empty()) return;
+		auto* orphans = world.ctx().find<scn::particle_orphans>();
+		if (!orphans) orphans = &world.ctx().emplace<scn::particle_orphans>();
+		orphans->list.push_back({ std::move(runtime.emitter), std::move(runtime.last), runtime.node, runtime.layers });
+	}
+}
+
+void scn::keep_particles_of_removed_emitters(entt::registry& world)
+{
+	world.on_destroy<particle_runtime>().connect<&keep_orphan>();
+}
+
+bool scn::same_start(const particle_emitter& a, const particle_emitter& b)
+{
+	return a.burst == b.burst && a.prewarm == b.prewarm && a.duration == b.duration && a.loop == b.loop && a.seed == b.seed
+		&& a.shape == b.shape && a.extent == b.extent && a.cone_angle == b.cone_angle;
+}
+
+void scn::restart_particles(entt::registry& world, entt::entity node)
+{
+	if (auto* runtime = world.try_get<particle_runtime>(node)) runtime->emitter.restart();
+	if (auto* emitter = world.try_get<particle_emitter>(node)) {
+		emitter->elapsed = 0.f;
+		emitter->burst_fired = false;
+	}
+}
+
 std::size_t scn::living_particles(const entt::registry& world)
 {
 	std::size_t alive = 0;
 	for (const auto [entity, runtime] : world.view<const particle_runtime>().each()) alive += runtime.emitter.living().size();
+	if (const auto* orphans = world.ctx().find<particle_orphans>()) {
+		for (const particle_orphan& each : orphans->list) alive += each.emitter.living().size();
+	}
 	return alive;
 }
 
@@ -141,7 +177,8 @@ void scn::advance_particles(entt::registry& world, std::size_t& budget)
 	world.remove<particle_runtime>(gone.begin(), gone.end());
 
 	const auto emitters = world.view<particle_emitter, const world_transform>();
-	if (emitters.begin() == emitters.end()) return;
+	auto* orphans = world.ctx().find<particle_orphans>();
+	if (emitters.begin() == emitters.end() && (!orphans || orphans->list.empty())) return;
 
 	const auto* time = world.ctx().find<delta_time>();
 	const float seconds = time ? time->dt : 0.f;
@@ -188,13 +225,30 @@ void scn::advance_particles(entt::registry& world, std::size_t& budget)
 			place = glm::mat4{ 1.f };
 			for (int axis = 0; axis < 3; ++axis) place[axis][axis] = glm::length(glm::vec3{ transform.world[axis] });
 		}
-		if (seconds > 0.f) note(emitter, runtime, transform);
-		runtime.emitter.advance(params, seconds, place, budget, emitter.playing);
+		if (!runtime.emitter.started()) runtime.started_with = emitter;
+		const float passed = runtime.paused && editing ? 0.f : seconds;
+		if (passed > 0.f) note(emitter, runtime, transform);
+		runtime.emitter.advance(params, passed, place, budget, emitter.playing);
+		runtime.last = emitter;
+		runtime.node = transform.world;
+		const auto* layers = world.try_get<spatial_layers>(entity);
+		runtime.layers = (layers ? *layers : spatial_layers{}).mask.raw();
 		if (!editing) {
 			emitter.elapsed = runtime.emitter.time();
 			emitter.burst_fired = runtime.emitter.burst_fired();
 		}
-		if (seconds > 0.f || runtime.emitter.living().size() != before) note(emitter, runtime, transform);
+		if (passed > 0.f || runtime.emitter.living().size() != before) note(emitter, runtime, transform);
+	}
+	// A world in Edit has no removed emitters to see out: nor has one that Play has just left.
+	if (orphans && editing) orphans->list.clear();
+	if (orphans && seconds > 0.f) {
+		for (particle_orphan& each : orphans->list) {
+			const particles::emitter_params params = params_of(each.look);
+			if (tracked) changed.push_back(particles::bounds_of(params, each.emitter.living(), glm::mat4{ 1.f }));
+			each.emitter.advance(params, seconds, glm::mat4{ 1.f }, budget, false);
+			if (tracked) changed.push_back(particles::bounds_of(params, each.emitter.living(), glm::mat4{ 1.f }));
+		}
+		std::erase_if(orphans->list, [](const particle_orphan& each) { return each.emitter.living().empty(); });
 	}
 	if (!changed.empty()) wake_cameras(world, changed);
 }

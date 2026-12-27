@@ -612,6 +612,17 @@ namespace edt
 					if (m_on_create_node) m_on_create_node(std::string(t.type));
 				}
 			}
+			if (ImGui::BeginMenu("Effects", static_cast<bool>(m_on_add_effect))) {
+				struct { const char* label; std::string_view file; } effects[] = {
+					{ "Sparks",   "engine://particles/sparks.prefab.desc"   },
+					{ "Smoke",    "engine://particles/smoke.prefab.desc"    },
+					{ "Firework", "engine://particles/firework.prefab.desc" },
+				};
+				for (const auto& effect : effects) {
+					if (ImGui::MenuItem(effect.label)) m_on_add_effect(res::tag::make(effect.file));
+				}
+				ImGui::EndMenu();
+			}
 			ImGui::Separator();
 			m_shape_menu.draw_menu({}, [this](const shape_request& request) { m_pending_shape = request; });
 			ImGui::EndPopup();

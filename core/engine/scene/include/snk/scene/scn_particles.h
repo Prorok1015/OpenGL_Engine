@@ -9,6 +9,7 @@
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 // A particle emitter on a node (#2040). Its particles are simulated by the engine for every world, without a system in the
 // world's list; what is alive is not saved.
@@ -110,7 +111,32 @@ namespace scn
 		bool preview = false;
 		// The first frame was passed over for a node whose transform was not computed yet.
 		bool waited = false;
+		// Stands still in a world in Edit. The editor's switch, as preview.
+		bool paused = false;
+		// The component as the emission started and as of the last frame, and where the node was then.
+		particle_emitter started_with;
+		particle_emitter last;
+		glm::mat4 node{ 1.f };
+		std::uint64_t layers = ~0ull;
 	};
+
+	// The particles of an emitter whose node is gone, living out in the world's space. In the world's ctx, never saved.
+	struct particle_orphan
+	{
+		particles::emitter emitter;
+		particle_emitter look;
+		glm::mat4 node{ 1.f };
+		std::uint64_t layers = ~0ull;
+	};
+	struct particle_orphans
+	{
+		std::vector<particle_orphan> list;
+	};
+
+	// Whether `b` starts an emission as `a` does: what differs else shows on the living particles at once.
+	SNK_API bool same_start(const particle_emitter& a, const particle_emitter& b);
+	// From the beginning, with nothing alive.
+	SNK_API void restart_particles(entt::registry& world, entt::entity node);
 
 	class SNK_API particle_emitter_desc : public desc::schema_desc<particle_emitter_desc, desc::schema_kind::component>
 	{

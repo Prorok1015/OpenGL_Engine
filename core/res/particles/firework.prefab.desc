@@ -1,0 +1,30 @@
+{
+    "__type" : "prefab_desc",
+    "__version" : 5,
+    "__id" : "cbf29ce484222325",
+    "components" : {
+        "particles" : {
+            "__type" : "particle_emitter_desc",
+            "__version" : 1,
+            "rate" : 0.0,
+            "burst" : 1,
+            "duration" : 2.5,
+            "max_particles" : 600,
+            "shape" : "cone",
+            "cone_angle" : 4.0,
+            "speed" : [6.0, 6.5],
+            "lifetime" : [1.0, 1.0],
+            "gravity" : [0.0, -4.0, 0.0],
+            "size" : [0.12, 0.12],
+            "color_start" : [1.0, 0.8, 0.5, 1.0],
+            "color_end" : [1.0, 0.6, 0.3, 1.0],
+            "death_burst" : 250,
+            "death_speed" : [1.0, 3.0],
+            "death_lifetime" : [0.9, 1.6],
+            "death_size" : [0.09, 0.02],
+            "death_color_start" : [1.0, 0.9, 0.4, 1.0],
+            "death_color_end" : [1.0, 0.2, 0.1, 0.0],
+            "blend" : "additive"
+        }
+    }
+}
