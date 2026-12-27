@@ -11,9 +11,12 @@
 #include <snk/resource/res_asset_meta.h>
 #include <snk/resource/res_desc_binary.h>
 #include <snk/resource/res_pretty_json.h>
+#include <snk/desc/desc_node_id.h>
 #include <boost/json.hpp>
 #include <algorithm>
 #include <cstddef>
+#include <fstream>
+#include <iterator>
 #include <cstring>
 #include <format>
 #include <map>
@@ -536,6 +539,62 @@ edt::edit_state worse(edt::edit_state a, edt::edit_state b)
 
 }
 
+namespace {
+
+// Where the import keeps an animated root of the model (#2107).
+struct animated_root
+{
+	// The node below the prefab's root, with the id the importer makes of its name; empty when there is none.
+	std::string name;
+	// The rest pose is on that node, not on the prefab's root.
+	bool posed_below = false;
+	json::value rest{};
+};
+
+animated_root animated_root_of(const json::value& prefab)
+{
+	const json::object* root = prefab.if_object();
+	const json::value* children = root ? root->if_contains("children") : nullptr;
+	if (!children || !children->is_array() || children->as_array().size() != 1) return {};
+	const json::object* child = children->as_array().front().if_object();
+	const json::value* name = child ? child->if_contains("name") : nullptr;
+	const json::value* id = child ? child->if_contains("__id") : nullptr;
+	if (!name || !name->is_string() || !id || !id->is_string()) return {};
+	const std::string of_name = std::string(name->as_string()) + "/#animated";
+	if (id->as_string() != desc::format_node_id(desc::derive_node_id(of_name))) return {};
+	const bool posed_below = child->contains("transform");
+	const json::value* rest = posed_below ? child->if_contains("transform") : root->if_contains("transform");
+	return { std::string(name->as_string()), posed_below, rest ? *rest : json::value{} };
+}
+
+std::string root_layout_note(const std::filesystem::path& file, const std::vector<std::byte>& planned)
+{
+	// A skeleton is deeper than Boost.JSON reads by default; the loader's own limit (#2107).
+	json::parse_options options;
+	options.max_depth = 128;
+	std::ifstream in(file, std::ios::binary);
+	const std::string before{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	boost::system::error_code ec;
+	const json::value was = json::parse(before, ec, {}, options);
+	const json::value now = ec ? json::value{}
+		: json::parse(std::string_view(reinterpret_cast<const char*>(planned.data()), planned.size()), ec, {}, options);
+	if (ec) {
+		return "The prefab there cannot be compared with the new one: check the overrides of levels on nodes inside the model.";
+	}
+	const animated_root had = animated_root_of(was);
+	const animated_root has = animated_root_of(now);
+	constexpr std::string_view copies = " Your copies of its clips do not follow: check them.";
+	if (had.name.empty() != has.name.empty()) {
+		return std::format("This import {} the movement of the model's root in a node '{}' below the prefab's root. Overrides made in "
+			"levels on nodes inside the model (Problems lists them) will not find those nodes.{}",
+			has.name.empty() ? "no longer puts" : "puts", has.name.empty() ? had.name : has.name, copies);
+	}
+	if (has.name.empty() || (had.posed_below == has.posed_below && had.rest == has.rest)) return {};
+	return std::format("The rest pose of the model's animated root changed.{}", copies);
+}
+
+}
+
 edt::reimport_scan edt::asset_exporter::scan_reimport(const std::unordered_map<res::tag, res::tag>& remap,
 	const std::filesystem::path& top, std::string_view target_folder, const std::optional<made_files>& made,
 	ds::task_context* ctx) const
@@ -589,6 +648,7 @@ edt::reimport_scan edt::asset_exporter::scan_reimport(const std::unordered_map<r
 			// A geometry pair is written by rnd::write_geometry_files: its bytes are not compared here.
 			if (const std::optional<std::vector<std::byte>> planned = planned_bytes(from, remap, why, ids)) {
 				check.same_as_new = sha256_hex(*planned) == sha256;
+				if (to.relative().ends_with(".prefab.desc")) out.note = root_layout_note(top / fs_paths::path_from_utf8(to.relative()), *planned);
 			}
 		}
 		if (!check.exists) check.state = edit_state::unchanged;

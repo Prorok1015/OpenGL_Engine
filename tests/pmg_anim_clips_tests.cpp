@@ -11,6 +11,7 @@
 #include <snk/desc/desc_schema.h>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/model_codec/res_reference.h>
+#include <snk/resource/res_json_body.h>
 #include <snk/resource/res_asset_meta.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include <snk/scene/scn_clip_timeline.h>
@@ -334,6 +335,27 @@ BOOST_AUTO_TEST_CASE(AClipInsideAPrefab_BecomesAFileBesideIt_OnTheAnimatedNodeOf
 	BOOST_TEST(timeline->duration == 1.0f);
 
 	BOOST_TEST(!planned(plan()));
+}
+
+// #2107: 0.3 never played the channel of a model's root, so the step leaves it out and says so.
+BOOST_AUTO_TEST_CASE(TheChannelOfTheModelsRoot_IsLeftOut_AsThe03GamePlayedIt)
+{
+	const std::string key = R"("position":[{"value":[0,0,0],"time":0.0},{"value":[4,0,0],"time":30.0}],"rotation":[],"scale":[])";
+	const auto clip_of = [&key](std::string_view name, bool with_hand) {
+		return std::format(R"({{"__type":"animation_clip_desc","__version":1,"name":"{}","duration":30.0,"ticks_per_second":30.0,
+			"channels":{{"Model":{{{}}}{}}}}})", name, key, with_hand ? std::format(R"(,"Hand":{{{}}})", key) : std::string{});
+	};
+	std::string prefab = prefab_json(clip_of("Run", true) + "," + clip_of("Spin", false));
+	prefab.insert(1, std::format(R"("__id":"{}",)", desc::format_node_id(desc::derive_node_id("Model"))));
+	write_text(at(k_prefab), prefab);
+	const pmg::migration_report report = migrate();
+
+	BOOST_TEST(any_note(report, "the movement of the model's root 'Model' is left out"));
+	BOOST_TEST(any_note(report, "clip 'Spin': not migrated, it will not play: it moves only the model's root"));
+	const auto timeline = load<scn::timeline_desc>(res::tag::make("models/robot.Run.anim.desc"));
+	BOOST_REQUIRE(timeline);
+	BOOST_REQUIRE(timeline->tracks.size() == 1u);
+	BOOST_TEST((timeline->tracks[0].target == std::vector<std::string>{ "00000000000000a1", "00000000000000a2" }));
 }
 
 BOOST_AUTO_TEST_CASE(ARollback_PutsTheClipBack_AndDeletesItsFile)
@@ -733,20 +755,57 @@ BOOST_AUTO_TEST_CASE(ARecordWithATypeOverAController_ChangesOnlyTheFieldsItHas)
 	BOOST_TEST((robots.player(0xc0).wrap == scn::timeline_player_wrap::once));
 }
 
-// The import gives a channel of the model's root an empty target, and the root an id made of its name.
-BOOST_AUTO_TEST_CASE(AClipThatMovesTheRootOfTheModel_StillMovesIt)
+// The root of a model has no name in its file, so 0.3 never moved it (#2107): its clip stays inside, and says why.
+BOOST_AUTO_TEST_CASE(AClipThatMovesOnlyTheRootOfTheModel_StaysInside_AsNothingMovedInTheGame)
 {
-	json::value prefab = json::parse(prefab_json(clip_json("Walk", "RobotRoot")));
+	// A second clip that moves: a step with nothing to move is not planned.
+	json::value prefab = json::parse(prefab_json(clip_json("Walk", "RobotRoot") + "," + clip_json("Run")));
 	prefab.at("components").as_object()["animated_node_desc"] = json::object{ { "__type", "animated_node_desc" }, { "__version", 1 } };
 	prefab.as_object()["__id"] = desc::format_node_id(desc::derive_node_id("RobotRoot"));
 	write_text(at(k_prefab), json::serialize(prefab));
-	write_text(at("res/levels/robots.desc"), world_of("res://models/robot.prefab.desc", { "" }));
+	const pmg::migration_report report = migrate();
+	BOOST_TEST(any_note(report, "clip 'Walk': not migrated, it will not play: it moves only the model's root"));
+	BOOST_TEST(clips_of()[0].as_object().contains("inline"));
+}
+
+// A node with a name of its own was moved by the channel of that name, so it still is.
+BOOST_AUTO_TEST_CASE(AClipThatMovesANamedNodeThatHoldsIt_StillMovesIt)
+{
+	write_text(at(k_prefab), std::format(R"({{"__type":"prefab_desc","__version":5,"children":[
+		{{"__id":"00000000000000b0","name":"RobotRoot","components":{{"animation_collection_desc":{{"__type":"animation_collection_desc",
+			"__version":1,"clips":[{}]}}}}}}]}})", clip_json("Walk", "RobotRoot")));
 	migrate();
-	refers_to(0, "Walk", "res/models/robot.Walk.anim.desc");
-	const played_world robots(*this, "res/levels/robots.desc");
-	BOOST_TEST(robots.plays(0xc0, "res://models/robot.Walk.anim.desc"));
-	BOOST_TEST(robots.x_of({ 0xc0 }) > 0.0f);
-	BOOST_TEST(robots.x_of({ 0xc0, 0xa1, 0xa2 }) == 0.0f);
+	const auto timeline = load<scn::timeline_desc>(res::tag::make("models/robot.Walk.anim.desc"));
+	BOOST_REQUIRE(timeline);
+	BOOST_REQUIRE(timeline->tracks.size() == 1u);
+	BOOST_TEST(timeline->tracks[0].target.empty());
+}
+
+// An import of 0.3 left the file beside the prefab with the root's track on the player: untouched, it is written again.
+BOOST_AUTO_TEST_CASE(TheFileA03ImportLeftWithTheRootsTrack_IsWrittenWithoutIt)
+{
+	const std::string key = R"("position":[{"value":[0,0,0],"time":0.0},{"value":[4,0,0],"time":30.0}],"rotation":[],"scale":[])";
+	const std::string clip = std::format(R"({{"__type":"animation_clip_desc","__version":1,"name":"Run","duration":30.0,"ticks_per_second":30.0,
+		"channels":{{"Model":{{{}}},"Hand":{{{}}}}}}})", key, key);
+	std::string prefab = prefab_json(clip);
+	prefab.insert(1, std::format(R"("__id":"{}",)", desc::format_node_id(desc::derive_node_id("Model"))));
+	write_text(at(k_prefab), prefab);
+	std::string problem;
+	std::vector<std::string> skipped;
+	const std::vector<std::byte> bytes = scn::timeline_file_of_clip(json::parse(clip).as_object(), [](std::string_view name) {
+		return std::optional{ name == "Model" ? std::vector<std::string>{}
+			: std::vector<std::string>{ "00000000000000a1", "00000000000000a2" } };
+	}, res::max_json_bytes, problem, skipped);
+	BOOST_REQUIRE_MESSAGE(problem.empty(), problem);
+	write_text(at(k_run), std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+	record_import("robot.Run.anim.desc");
+	migrate();
+	refers_to(0, "Run", k_run);
+	const auto timeline = load<scn::timeline_desc>(res::tag::make("models/robot.Run.anim.desc"));
+	BOOST_REQUIRE(timeline);
+	BOOST_REQUIRE(timeline->tracks.size() == 1u);
+	BOOST_TEST((timeline->tracks[0].target == std::vector<std::string>{ "00000000000000a1", "00000000000000a2" }));
+	BOOST_TEST(!fs::exists(at(k_second)));
 }
 
 // The tracks of a node that is gone must not move the whole model.

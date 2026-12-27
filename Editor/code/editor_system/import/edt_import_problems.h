@@ -1,6 +1,7 @@
 #pragma once
 #include "edt_async_import_task.h"
 #include <snk/common/text_escape.h>
+#include <snk/desc/desc_node_id.h>
 #include <snk/editor/edt_problem_list.h>
 #include <boost/json.hpp>
 #include <algorithm>
@@ -54,6 +55,21 @@ namespace edt {
 		return out;
 	}
 
+	// The node an animated root was put in that could not rest at the identity (its scale differs by axis, #2107): the
+	// only child of a root without a transform, moved and with one of its own. Empty when there is none.
+	inline std::string_view root_that_keeps_its_pose(const boost::json::object& prefab)
+	{
+		const boost::json::value* children = prefab.if_contains("children");
+		if (prefab.contains("transform") || !children || !children->is_array() || children->as_array().size() != 1) return {};
+		const boost::json::object* child = children->as_array().front().if_object();
+		const boost::json::value* name = child ? child->if_contains("name") : nullptr;
+		if (!name || !name->is_string() || !child->contains("transform")) return {};
+		const boost::json::value* id = child->if_contains("__id");
+		const std::string of_name = std::string(name->as_string()) + "/#animated";
+		return id && id->is_string() && id->as_string() == desc::format_node_id(desc::derive_node_id(of_name))
+			? std::string_view{ name->as_string() } : std::string_view{};
+	}
+
 	// One warning per texture the model names that was not loaded (#1108): its material has no sampler for it; then one per
 	// clip without a file, and one per clip that got another name (#1986). The names come from the model file, so they are shown escaped.
 	inline std::vector<problem> import_problems(const import_intermediate& imported, std::string_view model_name)
@@ -61,6 +77,13 @@ namespace edt {
 		std::vector<problem> out;
 		const std::size_t shown = std::min(imported.missing_textures.size(), k_import_problem_rows);
 		out.reserve(shown + 1);
+		if (const std::string_view root = root_that_keeps_its_pose(imported.prefab_json); !root.empty()) {
+			problem item;
+			item.severity = problem_severity::warning;
+			item.message = std::format("'{}': the animated root '{}' has a scale that is zero or differs by axis: its rest pose stays on the node that "
+				"moves, so an instance already moved in a level applies that pose twice", model_name, text_escape::escaped_text(root, 256));
+			out.push_back(std::move(item));
+		}
 		for (std::size_t i = 0; i < shown; ++i) {
 			problem item;
 			item.severity = problem_severity::warning;
