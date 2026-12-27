@@ -81,6 +81,8 @@ namespace rnd
 		std::uint64_t texture_generation = 0;
 		// For a linear view (#2042): a bit for each texture slot that holds colours.
 		std::uint32_t color_slots = 0;
+		// Those of them the shader names itself with "color": true.
+		std::uint32_t declared_color_slots = 0;
 		// False for the bytes of a module's compiler whose shader declares no parameters: params_block does not say where their
 		// colours lie, and they are read as they are.
 		bool knows_colors = true;

@@ -97,8 +97,9 @@ namespace rnd
 	{
 		// Those of the screen: a pass writes what is shown.
 		display,
-		// Linear ones: the colours of materials, textures, lights and clears are decoded, and a pass of the pipeline has to encode
-		// the picture for `view.color`.
+		// Linear ones: the colours of materials, textures, lights and clears are decoded, those of texts, tints and UI images by
+		// their shaders (viewColor of snk_common.glsl), and a pass of the pipeline has to encode the picture for `view.color`.
+		// Debug lines and overlays are drawn over that picture and keep theirs.
 		linear,
 	};
 	BOOST_DESCRIBE_ENUM(pipeline_color, display, linear)

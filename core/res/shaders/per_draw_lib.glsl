@@ -17,5 +17,5 @@ vec2 samplerUv(int slot, vec2 uv)
 
 vec4 drawTint()
 {
-    return objTint;
+    return vec4(viewColor(objTint.rgb), objTint.a);
 }

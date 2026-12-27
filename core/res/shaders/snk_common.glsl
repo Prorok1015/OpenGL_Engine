@@ -54,6 +54,22 @@ SNK_UBO(0, 1) uniform GlobalLights
 // Set 3: the object being drawn. The draw's element of the ring is picked by a dynamic offset. The block is
 // rnd::object_data (rnd_bindings.h): objParams holds the material parameters the object sets for itself, laid out as
 // the material's own block, a bit of paramMask for each. Read them with param_<name>() of snk_material_params.glsl.
+// A colour of the engine's data in the numbers the view computes in: decoded from sRGB in a linear view, else as it is.
+vec3 viewColor(vec3 color)
+{
+    if (linearView < 0.5) {
+        return color;
+    }
+    color = max(color, vec3(0.0));
+    return mix(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, lessThanEqual(color, vec3(0.04045)));
+}
+
+// The same of a colour that is times its alpha.
+vec4 viewColorPremultiplied(vec4 color)
+{
+    return linearView < 0.5 || color.a <= 0.0 ? color : vec4(viewColor(color.rgb / color.a) * color.a, color.a);
+}
+
 // objUvRect (offset.xy, scale.xy), objTint, objSlice and objSliceUv are rnd::per_draw_params of the draw.
 #if defined(SNK_VERTEX_SHADER) || defined(SNK_FRAGMENT_SHADER)
 SNK_UBO(3, 0) uniform ObjectData

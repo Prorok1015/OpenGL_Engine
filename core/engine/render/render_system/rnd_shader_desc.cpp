@@ -176,7 +176,7 @@ namespace
 		"matAlphaCutoff", "matDiffuse", "matEmissive", "MaterialParams", "MaterialUv", "Matrices", "matShininess", "normalTxm", "ObjectData",
 		"objParams", "objSlice", "objSliceUv", "objTint", "objUvRect", "paramMask", "PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS",
 		"samplerUv", "samplerUvRects", "shadowMap", "shadowMatrix", "Shadows", "shadowValues", "shadowVisibility", "specularTxm",
-		"time", "view", "world",
+		"time", "view", "viewColor", "viewColorPremultiplied", "world",
 	};
 
 	// The macros the engine and the materials define: a member named like one would be replaced by its value. USE_* are

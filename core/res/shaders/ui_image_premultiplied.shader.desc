@@ -1,0 +1,23 @@
+{
+    "__type" : "shader_desc",
+    "__version" : 1,
+    "__guid" : "c67a1a94-8a1f-4a24-a8c9-e19a2ab4e3e7",
+    "vertex" : "res://shaders/ui_image.vert",
+    "fragment" : "res://shaders/ui_image.frag",
+    "defines" : ["PREMULTIPLIED_TEXTURE"],
+    "transparent" : true,
+    "name" : "UI image (premultiplied)",
+    "samplers" : [
+        {
+            "slot" : 0,
+            "name" : "image",
+            "label" : "Image",
+            "color" : false
+        }
+    ],
+    "passes" : {
+        "ui" : {
+            "defines" : ["UI_PASS"]
+        }
+    }
+}

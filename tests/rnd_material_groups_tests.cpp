@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_null_driver.h"
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/render/rnd_bindings.h>
 #include <snk/render/rnd_material_groups.h>
 #include <snk/render/shader/rnd_material_params.h>
@@ -292,6 +293,32 @@ BOOST_AUTO_TEST_CASE(ALinearView_BindsAGroupOfItsOwn_WithTheColoursDecoded)
 	};
 	BOOST_TEST_CONTEXT("display") { check(display, m->runtime.material_params, false); }
 	BOOST_TEST_CONTEXT("linear") { check(linear, m->linear_params, true); }
+}
+
+BOOST_AUTO_TEST_CASE(ATextureThatCannotBeDecoded_IsSaid_WhereTheShaderCallsItAColour)
+{
+	int warnings = 0;
+	const engine::log_sink_handle sink = engine::add_log_sink([&](std::string_view, engine::log_level level, std::string_view message) {
+		if (level == engine::log_level::warn && message.find("is \"color\": true") != std::string_view::npos) ++warnings;
+	});
+	texture_header mask = small_texture();
+	mask.data.format = texture_header::TYPE::R8;
+	auto texture = make_texture(driver, mask);
+	const auto m = material(params_of(1.f), { textures.add(texture.handle()) });
+	m->color_slots = 1u;
+	groups.set_linear(true);
+	bind(*m);
+	BOOST_TEST(warnings == 0);
+
+	const auto declared = material(params_of(2.f), m->runtime.samplers);
+	declared->color_slots = declared->declared_color_slots = 1u;
+	groups.set_linear(false);
+	bind(*declared);
+	BOOST_TEST(warnings == 0);
+	groups.set_linear(true);
+	bind(*declared);
+	bind(*declared);
+	BOOST_TEST(warnings == 1);
 }
 
 BOOST_AUTO_TEST_CASE(ALinearView_ReadsTheParamsOfAnUnknownLayoutAsTheyAre)

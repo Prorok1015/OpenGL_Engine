@@ -198,6 +198,15 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		return shown;
 	}
 
+	// The camera of `view` is drawn by the engine's linear pipeline (#2042).
+	scn::camera_component& use_linear(scn::world_context& view)
+	{
+		const entt::entity camera = view.state().view<scn::camera_component>().front();
+		view.state().emplace<scn::camera_pipeline>(camera).pipeline =
+			storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc");
+		return view.state().get<scn::camera_component>(camera);
+	}
+
 	void draw()
 	{
 		constexpr int frames = 8;
@@ -588,8 +597,7 @@ BOOST_AUTO_TEST_CASE(TheTransparentMaterial_IsDrawnHalfOverWhatIsBehindIt, * tt:
 BOOST_AUTO_TEST_CASE(TheLinearPipeline_AddsLightAndBlendsInLinearColour, * tt::disabled())
 {
 	auto& reg = world->state();
-	reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).pipeline =
-		storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc");
+	use_linear(*world);
 	add_quad(k_bottom_left, res::tag::make("materials/unlit.mat.desc"));
 	add_quad(k_top_left + glm::vec3{ 0.f, 0.f, -0.5f }, res::tag::make("materials/unlit.mat.desc"));
 	face_the_camera(add_quad(k_top_left, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
@@ -621,12 +629,6 @@ BOOST_AUTO_TEST_CASE(TheLinearPipeline_AddsLightAndBlendsInLinearColour, * tt::d
 // #2042: the layers of one picture, each with a scene of its own.
 BOOST_AUTO_TEST_CASE(ALinearLayer_LiesOverTheOneBelowByItsAlpha, * tt::disabled())
 {
-	const res::tag linear = storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc");
-	const auto use_linear = [&](scn::world_context& view) -> scn::camera_component& {
-		const entt::entity camera = view.state().view<scn::camera_component>().front();
-		view.state().emplace<scn::camera_pipeline>(camera).pipeline = linear;
-		return view.state().get<scn::camera_component>(camera);
-	};
 	use_linear(*world);
 	for (const glm::vec3& place : { k_bottom_left, k_bottom_right, k_top_left }) add_quad(place, res::tag::make("materials/unlit.mat.desc"));
 
@@ -1070,7 +1072,12 @@ BOOST_AUTO_TEST_CASE(ImagesOnAMesh_BlendAsInTheUi, * tt::disabled())
 
 // A UI world with a half transparent and an opaque panel and nothing beside them, on a mesh over a blue one: what its target holds
 // is premultiplied, so the material of the mesh does not multiply it again. The colours are those of the panels drawn over blue.
-BOOST_AUTO_TEST_CASE(AUiWorldOnAMesh_BlendsAsItsPanelsWould, * tt::disabled())
+struct ui_monitor_fixture : gl_picture_fixture
+{
+	void draw_monitor();
+};
+
+void ui_monitor_fixture::draw_monitor()
 {
 	auto& rs = storage.require<res::resource_system>();
 	const res::tag screen{ res::tag::memory, "gl_picture/hud" };
@@ -1101,11 +1108,27 @@ BOOST_AUTO_TEST_CASE(AUiWorldOnAMesh_BlendsAsItsPanelsWould, * tt::disabled())
 	reg.emplace<scn::world_display>(monitor).world = "hud";
 
 	draw();
+	const auto* problems = reg.ctx().find<scn::view_problems>();
+	BOOST_TEST((!problems || problems->rows.empty()));
+}
+
+// #2042: the target of the UI holds finished colours times their alpha. Over blue in linear colour half of each is 188; Neutral
+// takes a pure 255 to 243 and gives a little of it to the other channels.
+BOOST_FIXTURE_TEST_CASE(AUiWorldOnAMeshOfALinearView_IsDecodedWithoutItsAlpha, ui_monitor_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	draw_monitor();
+	check_at(k_bottom_left, { 0.25f, 0.5f }, { 188, 0, 188 });
+	check_at(k_bottom_left, { 0.75f, 0.75f }, { 30, 243, 30 });
+	check_at(k_bottom_left, { 0.75f, 0.25f }, { 30, 30, 243 });
+}
+
+BOOST_FIXTURE_TEST_CASE(AUiWorldOnAMesh_BlendsAsItsPanelsWould, ui_monitor_fixture, * tt::disabled())
+{
+	draw_monitor();
 	check_at(k_bottom_left, { 0.25f, 0.5f }, { 128, 0, 127 });
 	check_at(k_bottom_left, { 0.75f, 0.75f }, { 0, 255, 0 });
 	check_at(k_bottom_left, { 0.75f, 0.25f }, { 0, 0, 255 });
-	const auto* problems = reg.ctx().find<scn::view_problems>();
-	BOOST_TEST((!problems || problems->rows.empty()));
 }
 
 // A scrolled list in its container, laid out by the systems: the panels and the texts of the cards end at the same pixels.
@@ -1211,6 +1234,36 @@ BOOST_AUTO_TEST_CASE(Texts_InTheirColours_DepthTestedAndCut, * tt::disabled())
 		check_point({ 0.25f, -0.5f }, { 255, 255, 0 });
 		check_point({ 0.45f, -0.5f }, background);
 	}
+}
+
+// #2042: a text and a picture of the scene keep their colours in a linear view, and their edges and tints blend linearly.
+BOOST_AUTO_TEST_CASE(TextsAndImagesOfALinearView_KeepTheirColours, * tt::disabled())
+{
+	use_linear(*world);
+	const auto label = [&](glm::vec3 origin, glm::vec4 rgba, scn::text_render_mode mode) {
+		scn::text_component text;
+		text.text = "A";
+		text.size = 0.5f;
+		text.color = rgba;
+		text.render_mode = mode;
+		add_text(origin, text);
+	};
+	label({ -0.9f, -0.1f, -1.5f }, { 0.5f, 0.25f, 0.75f, 1.f }, scn::text_render_mode::cutout);
+	label({ -0.5f, -0.1f, -1.5f }, { 0.5f, 0.25f, 0.75f, 1.f }, scn::text_render_mode::blend);
+	label({ 0.1f, -0.1f, -1.5f }, { 0.75f, 0.75f, 0.75f, 0.5f }, scn::text_render_mode::blend);
+	auto& reg = world->state();
+	const entt::entity image = reg.create();
+	reg.emplace<scn::world_transform>(image, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, k_top_left + glm::vec3{ -0.5f, 0.5f, 0.f }) });
+	reg.emplace<scn::ui_image>(image, scn::ui_image{ .texture = one_colour("gl_picture/grey", { 191, 191, 191, 255 }), .size = { 1.f, 1.f } });
+
+	constexpr int frames_to_load = 12;
+	BOOST_REQUIRE_EQUAL(run_frames(frames_to_load), frames_to_load);
+	draw();
+	BOOST_TEST_CONTEXT("cutout") { check_point({ -0.775f, -0.325f }, { 128, 64, 191 }); }
+	BOOST_TEST_CONTEXT("blend") { check_point({ -0.375f, -0.325f }, { 128, 64, 191 }); }
+	// Over nothing the view keeps the colour times its alpha.
+	BOOST_TEST_CONTEXT("half transparent") { check_point({ 0.225f, -0.325f }, { 96, 96, 96 }); }
+	BOOST_TEST_CONTEXT("image") { check_point(glm::vec2{ k_top_left }, { 191, 191, 191 }); }
 }
 
 // ui.pipeline.desc draws the texts with their mode `ui` and premultiplied blending (#1636).

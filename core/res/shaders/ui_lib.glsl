@@ -20,7 +20,10 @@ vec2 nineSlice(vec2 cell, vec4 borders)
 // `texel` with the draw's tint, premultiplied. Where PREMULTIPLIED_TEXTURE is defined the texel is so already (a camera's target).
 vec4 uiColor(vec4 texel)
 {
-#ifndef PREMULTIPLIED_TEXTURE
+#ifdef PREMULTIPLIED_TEXTURE
+    // Read as it is (ui_image_premultiplied.shader.desc): the texture unit would decode the colour times its alpha.
+    texel = viewColorPremultiplied(texel);
+#else
     texel.rgb *= texel.a;
 #endif
     vec4 tint = drawTint();

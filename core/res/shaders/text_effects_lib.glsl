@@ -16,7 +16,7 @@ int textLayer()
 
 vec4 textLayerColor(int layer)
 {
-    return objParams[layer - TEXT_OUTLINE];
+    return viewColorPremultiplied(objParams[layer - TEXT_OUTLINE]);
 }
 
 vec2 textShadowOffset()

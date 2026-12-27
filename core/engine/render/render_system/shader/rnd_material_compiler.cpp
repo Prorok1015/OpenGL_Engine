@@ -258,6 +258,17 @@ namespace
 		return slots;
 	}
 
+	std::uint32_t declared_color_slots_of(const rnd::shader_desc* desc)
+	{
+		std::uint32_t slots = 0;
+		if (desc) {
+			for (const rnd::shader_sampler& sampler : desc->samplers) {
+				if (sampler.usable && sampler.color.value_or(false)) slots |= 1u << sampler.slot;
+			}
+		}
+		return slots;
+	}
+
 	void add_alpha_test(rnd::shader_config::constant_data& cdata, const rnd::material_desc& mat, const rnd::shader_desc* desc)
 	{
 		if (alpha_cutoff_of(mat, desc) <= 0.0f || defines_name(cdata.defines, rnd::k_alpha_split_define) || defines_name(cdata.defines, rnd::k_alpha_test_define)) {
@@ -297,6 +308,7 @@ std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
 	out->opaque = variants.intern(cfg.cdata, pass_define_opaque);
 	out->runtime = std::move(cfg.rdata);
 	out->color_slots = color_slots_of(shader.desc.get());
+	out->declared_color_slots = declared_color_slots_of(shader.desc.get());
 	out->knows_colors = !cfg.cdata.material.empty() || compiler.params_kind() == material_params_kind::phong;
 
 	// A failed shader is final: rebuilding would only log the same error every frame.
