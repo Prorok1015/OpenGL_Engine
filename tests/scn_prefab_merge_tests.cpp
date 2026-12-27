@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "test_endless_prefabs.hpp"
 #include "test_scene_env.hpp"
 #include <snk/model_codec/scn_glm_json_convert.h>
 #include <snk/desc/desc_node_id.h>
@@ -3367,6 +3368,79 @@ BOOST_AUTO_TEST_CASE(APrefabThatPutsItselfInThroughRecords_Ends)
 			BOOST_TEST(child_names(reg, x).empty());
 		}
 	}
+}
+
+BOOST_AUTO_TEST_CASE(PrefabsThatAddEachOtherWithoutEnd_AreCutByTheInstancesOnOnePath)
+{
+	for (const test_util::endless_prefabs& one : test_util::prefabs_without_end()) {
+		BOOST_TEST_CONTEXT(std::string(one.name)) {
+			scn::spawn_limits few;
+			few.nodes_per_spawn = 20'000;
+			const spawn_limits_scope limits(few);
+			const std::string folder = "memory://t/" + std::string(one.name) + "_";
+			for (const auto& [file, text] : test_util::as_prefab_files(one, folder)) put(file.substr(std::string_view{ "memory://t/" }.size()), text);
+			const res::tag tag{ folder + "L.prefab.desc" };
+			const auto level = load<scn::prefab_desc>(tag);
+			BOOST_REQUIRE(level);
+
+			const log_count cut(engine::log_level::error, "prefab instances stand one inside another");
+			entt::registry world;
+			scn::assemble_prefab(*assembler, world, world.create(), *level, "level", tag);
+			BOOST_TEST(cut.count() > 0u);
+		}
+	}
+}
+
+// Instances on nodes one below another in one file are a tree of attachments, not a loop: more of them than the nesting depth is fine.
+BOOST_AUTO_TEST_CASE(ALongChainOfInstancesInOneFile_IsBuiltWhole)
+{
+	constexpr int count = 40;
+	put("link.prefab.desc", R"({"__type":"prefab_desc","__version":3})");
+	std::string chain;
+	for (int i = count; i > 0; --i) {
+		chain = std::format(R"({{"__id":"{:016x}","name":"link","components":{{"ref":"memory://t/link.prefab.desc"}},"children":[{}]}})", i, chain);
+	}
+	const auto tag = put("chain.prefab.desc", prefab_with_children(chain));
+	const auto desc = load<scn::prefab_desc>(tag);
+	BOOST_REQUIRE(desc);
+	root = reg.create();
+	scn::assemble_prefab(*assembler, reg, root, *desc, "chain", tag);
+	entt::entity at = root;
+	for (int i = 0; i < count; ++i) {
+		at = child_named(reg, at, "link");
+		BOOST_REQUIRE(reg.valid(at));
+		BOOST_REQUIRE(reg.all_of<scn::prefab_instance>(at));
+	}
+}
+
+// The level only moves a node inside c1: a reload of the model rebuilds c1 alone, what the game did beside it stays.
+BOOST_AUTO_TEST_CASE(AReloadOfTheModel_ThatTheLevelOnlyMovesOrEdits_LeavesItsNeighboursAlone)
+{
+	put_and_signal("squad.prefab.desc", prefab_with_children(R"({"__id":"00000000000000c1","name":"c1","components":{"body":"memory://t/robot.prefab.desc"}},
+		{"__id":"00000000000000c2","name":"c2","components":{"body":"memory://t/robot.prefab.desc"}},{"__id":"00000000000000c3","name":"c3"},
+		{"__id":"00000000000000c4","name":"c4"})"));
+	const live_level level = spawn_level(R"({"target":["00000000000000c1","00000000000000a1"],"component":"transform","path":"/position","value":[3,3,3]},)"
+		+ on_c1(R"("component":"stat","path":"","value":{"hp":5})") + "," + on_c1(R"("component":"stat","path":"/label","value":"level")"));
+	const entt::entity n = child_named(reg, level.top, "n");
+	const entt::entity c3 = child_named(reg, n, "c3");
+	reg.get<scn::local_transform>(c3).local = glm::translate(glm::mat4{ 1.0f }, glm::vec3{ 9, 0, 0 });
+	reg.destroy(child_named(reg, n, "c4"));
+	const auto live_children = [&] {
+		return std::ranges::count_if(reg.get<scn::children_component>(n).children, [&](entt::entity child) { return reg.valid(child); });
+	};
+	BOOST_REQUIRE(live_children() == 3);
+
+	reload("robot.prefab.desc", R"({"__type":"prefab_desc","__version":3,"components":{"stat":{"__type":"stat_desc","hp":11,"limits":{"min":2,"max":8}}},
+		"children":[{"__id":"00000000000000a1","name":"arm"}]})");
+
+	BOOST_TEST((translation_of(reg, c3) == glm::vec3{ 9, 0, 0 }));
+	BOOST_TEST(live_children() == 3); // c4 did not come back
+	const entt::entity c1 = level.c1(reg);
+	BOOST_TEST(stat(c1).hp == 5);
+	BOOST_TEST(stat(c1).label == "level");
+	BOOST_TEST(stat(c1).limit_max == 8);
+	BOOST_TEST((translation_of(reg, child_named(reg, c1, "arm")) == glm::vec3{ 3, 3, 3 }));
+	BOOST_TEST(stat(child_named(reg, n, "c2")).hp == 11);
 }
 
 // c1 has a record of squad, which may not instantiate squad, beside one of the level: a reload tells them apart as the spawn does.

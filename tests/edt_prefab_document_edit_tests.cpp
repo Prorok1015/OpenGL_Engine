@@ -1300,6 +1300,17 @@ BOOST_AUTO_TEST_CASE(ApplyOverrideRecords_AFieldBuiltAnewAfterItWasSetToNull_Kee
 	BOOST_TEST(now.stat.limit_max == 0);
 }
 
+// An object in place of a list: the record of an element would become a key of the object if the two were joined.
+BOOST_AUTO_TEST_CASE(ApplyOverrideRecords_AnObjectInPlaceOfAList_ComesAfterTheRecordsOfItsElements)
+{
+	const auto now = apply_in_turn(*this, { of_nested_root("stat", "", R"({"hp":5})"), of_nested_root("stat", "/list/0", "1"),
+		of_nested_root("stat", "", R"({"list":{"b":1}})") });
+	BOOST_REQUIRE(now.records.size() == 3u);
+	BOOST_TEST(now.records[1].path == "/list/0");
+	BOOST_TEST(now.records[2].path.empty());
+	BOOST_TEST(now.stat.hp == 5);
+}
+
 // #2021: the tree of the editor below a nested instance shows the node a record adds there as the scene builds it.
 BOOST_AUTO_TEST_CASE(ListChildren_OfANodeInsideANestedInstance_ShowsTheInstanceARecordAdds)
 {

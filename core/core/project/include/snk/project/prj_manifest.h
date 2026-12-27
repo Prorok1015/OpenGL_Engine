@@ -33,6 +33,9 @@ namespace prj
 	{
 		static constexpr std::size_t k_min_nesting_depth = 1;
 		static constexpr std::size_t k_max_nesting_depth = 64;
+		// Not a setting: how many instances stand one inside another on one path of the tree, whatever file each is from. Only
+		// prefabs that add each other through records come this far (#2021); a deeper tree overflows the stack of Windows (1 MB).
+		static constexpr std::size_t k_max_instances_on_path = 96;
 		static constexpr std::size_t k_min_nodes_per_spawn = 1'000;
 		static constexpr std::size_t k_max_nodes_per_spawn = 100'000'000;
 

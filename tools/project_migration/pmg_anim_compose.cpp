@@ -1,5 +1,6 @@
 #include <snk/project_migration/pmg_anim_compose.h>
 #include <snk/project_migration/pmg_apply.h>
+#include <snk/project/prj_manifest.h>
 #include <snk/desc/desc_json_ops.h>
 #include <snk/desc/desc_node_id.h>
 #include <snk/model_codec/res_reference.h>
@@ -661,7 +662,8 @@ void composer::apply_records(node& root, const std::vector<record>& records, con
 	}
 }
 
-bool composer::materialize(const node& from, node& out, const std::shared_ptr<const file_scope>& scope, const node_path& at)
+// `on_path`: how many instances `from` stands in along the tree; grows by those it opens.
+bool composer::materialize(const node& from, node& out, const std::shared_ptr<const file_scope>& scope, const node_path& at, std::size_t& on_path)
 {
 	std::string problem;
 	std::shared_ptr<const tree> made_from;
@@ -680,6 +682,9 @@ bool composer::materialize(const node& from, node& out, const std::shared_ptr<co
 			problem = std::format("{} is inside itself", file.name);
 		} else if (scope->depth >= m_limits.nesting) {
 			problem = std::format("prefabs are nested deeper than {} there (project setting prefab_limits.nesting_depth)", m_limits.nesting);
+		} else if (on_path >= prefab_spawn_limits::k_max_instances_on_path) {
+			problem = std::format("more than {} instances stand one inside another there: the prefabs add each other through their records",
+				prefab_spawn_limits::k_max_instances_on_path);
 		} else {
 			made_from = tree_of(file);
 			file_name = file.name;
@@ -691,7 +696,8 @@ bool composer::materialize(const node& from, node& out, const std::shared_ptr<co
 
 	if (made_from) {
 		const auto inside = std::make_shared<const file_scope>(file_scope{ file_name, scope, scope->depth + 1 });
-		if (!materialize(made_from->root, out, inside, at)) out = made_from->root;
+		++on_path;
+		if (!materialize(made_from->root, out, inside, at, on_path)) out = made_from->root;
 		for (node& child : out.children) {
 			if (!child.inside) child.inside = inside;
 		}
@@ -713,7 +719,7 @@ bool composer::materialize(const node& from, node& out, const std::shared_ptr<co
 }
 
 void composer::walk(const node& raw, const node_path& at, const std::shared_ptr<const file_scope>& scope,
-	const skipper& skip, const visitor& call)
+	const skipper& skip, const visitor& call, std::size_t on_path)
 {
 	if (++m_nodes > m_limits.nodes) {
 		throw too_many_nodes(std::format("it makes more than {} nodes (project setting prefab_limits.nodes_per_spawn)", m_limits.nodes));
@@ -728,13 +734,13 @@ void composer::walk(const node& raw, const node_path& at, const std::shared_ptr<
 	}
 	node made;
 	const node* now = &raw;
-	if (materialize(raw, made, scope, at)) now = &made;
+	if (materialize(raw, made, scope, at, on_path)) now = &made;
 	call(at, *now);
 	for (const node& child : now->children) {
 		if (child.id == desc::invalid_node_id) continue;
 		node_path below = at;
 		below.push_back(child.id);
-		walk(child, below, child.inside ? child.inside : scope, skip, call);
+		walk(child, below, child.inside ? child.inside : scope, skip, call, on_path);
 	}
 }
 
@@ -753,7 +759,7 @@ void composer::visit(const prefab_file& file, const json::object& root, const sk
 		call({}, unknown);
 		return;
 	}
-	walk(made->root, {}, std::make_shared<const file_scope>(file_scope{ file.name, nullptr, 0 }), skip, call);
+	walk(made->root, {}, std::make_shared<const file_scope>(file_scope{ file.name, nullptr, 0 }), skip, call, 0);
 }
 
 json::value prj::migration::anim::clip_named(const std::vector<clip_entry>& clips, std::string_view name, std::string& problem)

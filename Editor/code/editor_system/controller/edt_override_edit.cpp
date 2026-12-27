@@ -768,6 +768,21 @@ namespace
 		});
 	}
 
+	// Whether `held` points into a list that `merge` puts an object in place of.
+	bool points_into_a_list_replaced_by(const scn::override_record& held, const json::object& merge)
+	{
+		std::vector<std::string> tokens;
+		if (!desc::json_pointer_tokens(held.path, tokens)) return false;
+		const json::object* at = &merge;
+		for (std::size_t i = 0; i < tokens.size(); ++i) {
+			const json::value* said = at->if_contains(tokens[i]);
+			if (!said) return i > 0 && (tokens[i] == "-" || std::ranges::all_of(tokens[i], [] (char c) { return c >= '0' && c <= '9'; }));
+			if (!said->is_object()) return false;
+			at = &said->as_object();
+		}
+		return false;
+	}
+
 	// Merges into `held`, a record at a pointer, what a later merge of the whole component says of its place. False: nothing of
 	// the record is left, the merge sets that place itself.
 	bool take_from_merge(scn::override_record& held, const json::object& merge)
@@ -814,7 +829,10 @@ namespace
 			return same_place(held) && held.path.empty();
 		});
 		if (merges_before == std::make_reverse_iterator(open) || !merges_before->value.is_object()
-			|| builds_on_a_plain_value(merges_before->value.as_object(), record.value.as_object())) {
+			|| builds_on_a_plain_value(merges_before->value.as_object(), record.value.as_object())
+			|| std::any_of(open, records.end(), [&] (const scn::override_record& held) {
+				return same_place(held) && points_into_a_list_replaced_by(held, record.value.as_object());
+			})) {
 			records.push_back(std::move(record));
 			return;
 		}

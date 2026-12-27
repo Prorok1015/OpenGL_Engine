@@ -195,7 +195,7 @@ namespace prj::migration::anim
 		void set_component(node& at, std::string_view key, const boost::json::value& value);
 		void set_field(component& into, std::string_view name, const boost::json::value& value) const;
 
-		bool materialize(const node& from, node& out, const std::shared_ptr<const file_scope>& scope, const node_path& at);
+		bool materialize(const node& from, node& out, const std::shared_ptr<const file_scope>& scope, const node_path& at, std::size_t& on_path);
 		void apply_records(node& root, const std::vector<record>& records, const std::shared_ptr<const file_scope>& scope, const node_path& at);
 		void apply_set(node& on, const record& one, applied_record& result);
 		// `root`: the node the records are on, which is expanded.
@@ -205,7 +205,7 @@ namespace prj::migration::anim
 		const std::set<std::uint64_t>& child_ids(const prefab_file& prefab);
 		bool instance_has_child(const node& instance, std::uint64_t id);
 		void walk(const node& raw, const node_path& at, const std::shared_ptr<const file_scope>& scope,
-			const skipper& skip, const visitor& call);
+			const skipper& skip, const visitor& call, std::size_t on_path);
 
 		reading m_how;
 		opener m_open;
