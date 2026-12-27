@@ -6,6 +6,9 @@
 #include "edt_thumbnail_service.h"
 #include "edt_document_creator.h"
 #include "edt_font_import.h"
+#include "edt_sound_import.h"
+#include <snk/audio/aud_sound_desc.h>
+#include <snk/desc/desc_describe.h>
 #include "edt_image_import.h"
 #include "edt_material_creator.h"
 #include "edt_ui_probe_imgui.h"
@@ -110,9 +113,25 @@ namespace edt
 	void asset_browser_panel::set_font_importer([[maybe_unused]] font_importer* importer, [[maybe_unused]] image_picker pick_file)
 	{
 #if SNK_HAS_FREETYPE
-		m_font_form = importer && pick_file ? std::make_unique<font_import_form>(*importer) : nullptr;
-		m_pick_font = std::move(pick_file);
+		m_font_import.form = importer && pick_file ? std::make_unique<asset_import_form>(*importer) : nullptr;
+		m_font_import.pick = std::move(pick_file);
 #endif
+	}
+
+	void asset_browser_panel::set_sound_importer(sound_importer* importer, image_picker pick_file)
+	{
+		m_sound_import.form = importer && pick_file ? std::make_unique<asset_import_form>(*importer) : nullptr;
+		m_sound_import.pick = std::move(pick_file);
+	}
+
+	void asset_browser_panel::draw_import_item(import_window& window, const std::filesystem::path& folder)
+	{
+		if (!window.form || !menu_item(window.item)) return;
+		window.pick([&window, alive = std::weak_ptr<int>(m_alive), target = fs_paths::generic_utf8_of(folder)](const std::filesystem::path& picked) {
+			if (!alive.lock()) return;
+			window.form->open(target, picked);
+			window.requested = true;
+		});
 	}
 
 	void asset_browser_panel::draw_create_menu_item(const std::filesystem::path& folder)
@@ -136,18 +155,8 @@ namespace edt
 			m_material_form->open(fs_paths::generic_utf8_of(folder));
 			m_material_requested = true;
 		}
-#if SNK_HAS_FREETYPE
-		if (m_font_form && menu_item("Import Font...")) {
-			const std::string target = fs_paths::generic_utf8_of(folder);
-			m_pick_font([this, alive = std::weak_ptr<int>(m_alive), target](const std::filesystem::path& picked) {
-				if (!alive.lock()) {
-					return;
-				}
-				m_font_form->open(target, picked);
-				m_font_requested = true;
-			});
-		}
-#endif
+		draw_import_item(m_font_import, folder);
+		draw_import_item(m_sound_import, folder);
 		if (m_image_form && menu_item("Import Image...")) {
 			const std::string target = fs_paths::generic_utf8_of(folder);
 			m_pick_image([this, alive = std::weak_ptr<int>(m_alive), target](const std::filesystem::path& picked) {
@@ -160,21 +169,19 @@ namespace edt
 		}
 	}
 
-#if SNK_HAS_FREETYPE
-	void asset_browser_panel::draw_font_window()
+	void asset_browser_panel::draw_import_window(import_window& window, const std::function<void(asset_import_form&)>& draw_choice)
 	{
-		if (!m_font_form) {
+		if (!window.form) {
 			return;
 		}
-		constexpr const char* title = "Import Font";
-		if (m_font_requested) {
-			ImGui::OpenPopup(title);
-			m_font_requested = false;
+		if (window.requested) {
+			ImGui::OpenPopup(window.title);
+			window.requested = false;
 		}
-		if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+		if (!ImGui::BeginPopupModal(window.title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
 			return;
 		}
-		font_import_form& form = *m_font_form;
+		asset_import_form& form = *window.form;
 		ImGui::TextDisabled("Source: %s", fs_paths::utf8_of(form.source()).c_str());
 		ImGui::TextDisabled("Folder: res://%s", form.folder().c_str());
 		std::vector<char> buffer(std::max<std::size_t>(form.name().size() + 64, 256), '\0');
@@ -186,6 +193,7 @@ namespace edt
 		if (buffer.data() != form.name()) {
 			form.set_name(buffer.data());
 		}
+		if (draw_choice) draw_choice(form);
 		ImGui::TextDisabled("Files written:");
 		for (const std::string& file : form.final_names()) {
 			ImGui::BulletText("%s", file.c_str());
@@ -209,9 +217,24 @@ namespace edt
 		}
 		ImGui::EndPopup();
 	}
-#else
-	void asset_browser_panel::draw_font_window() {}
-#endif
+
+	void asset_browser_panel::draw_sound_choice(asset_import_form& form)
+	{
+		if (ImGui::IsWindowAppearing()) {
+			m_sound_category = aud::category::sfx;
+			m_sound_loop = false;
+		}
+		if (ImGui::BeginCombo("Category", std::string(desc::enum_item_name(m_sound_category)).c_str())) {
+			for (std::size_t i = 0; i < aud::k_category_count; ++i) {
+				const auto category = static_cast<aud::category>(i);
+				if (ImGui::Selectable(std::string(desc::enum_item_name(category)).c_str(), category == m_sound_category)) m_sound_category = category;
+			}
+			ImGui::EndCombo();
+		}
+		if (ImGui::IsItemHovered()) ImGui::SetTooltip("Which of the player's volumes the sound follows");
+		ImGui::Checkbox("Loop", &m_sound_loop);
+		form.set_fields(sound_importer::fields_of(m_sound_category, m_sound_loop));
+	}
 
 	void asset_browser_panel::ask_reimport(std::string target)
 	{
@@ -946,7 +969,8 @@ namespace edt
 		draw_create_window();
 		draw_material_window();
 		draw_image_window();
-		draw_font_window();
+		draw_import_window(m_font_import);
+		draw_import_window(m_sound_import, [this](asset_import_form& form) { draw_sound_choice(form); });
 		draw_variant_window();
 		m_prefab_window.draw(colors());
 		draw_operation_window();

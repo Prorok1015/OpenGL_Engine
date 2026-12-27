@@ -1,4 +1,6 @@
 #include "edt_editor_system.h"
+#include "edt_timeline_commands.h"
+#include "edt_timeline_edit.h"
 #include "edt_instance_material.h"
 #include "edt_font_status.h"
 #include "edt_text_commands.h"
@@ -422,6 +424,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			return edt::unsaved_edits_holder(m_context->documents(), tag);
 		},
 		.project_open = [&data] { return data.has_value<prj::project_context>(); },
+		.sound_is_damaged = [this](const res::tag& file) { if (m_problems) m_problems->sound_is_damaged(file); },
 		// A copy: the export's job asks it off the main thread.
 		.guid_paths = [this]() -> paths_of_guid_fn {
 			if (!m_asset_component) return {};
@@ -708,6 +711,13 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		};
 		m_panels->asset_browser()->set_font_importer(fonts, pick);
 	}
+	m_panels->asset_browser()->set_sound_importer(m_import->sound_import(), [this](std::function<void(const std::filesystem::path&)> picked) {
+		pick_file_options options;
+		options.title = "Import Sound";
+		options.start_path = std::filesystem::current_path();
+		options.extensions = { ".wav", ".ogg" };
+		m_context->dialogs().pick_file(std::move(options), std::move(picked));
+	});
 
 	// Registration order is the render order and the View menu order (panels_component::install).
 	m_panels->install(m_registrations, [this] {
@@ -826,6 +836,33 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		desc_files.events = &m_context->events();
 		desc_files.document_names = m_asset_open->document_names();
 		for (auto& command : register_desc_file_commands(m_context->actions().commands(), std::move(desc_files))) {
+			m_registrations.push_back(std::move(command));
+		}
+	}
+	// #1993: timeline.* over the open .anim.desc documents.
+	{
+		timeline_command_ports timeline_ports{ .services = m_services, .layout = m_asset_open->desc_layout() };
+		timeline_ports.open = [this](const res::tag& source, std::string& why) -> data_document* {
+			document_manager& documents = m_context->documents();
+			document* open = documents.find_by_source(source);
+			if (!open) {
+				const open_outcome outcome = m_asset_open->open_for_agent(source);
+				why = outcome.why;
+				open = documents.find_by_source(source);
+			}
+			auto* data = dynamic_cast<data_document*>(open);
+			if (!data && why.empty()) why = "the file is not open as a data document";
+			return data;
+		};
+		timeline_ports.gesture_active = [this] { return person_is_editing(); };
+		timeline_ports.person_is_typing = [this](const data_document& clip) { return m_asset_open->data_documents().person_is_typing_in(clip.id()); };
+		timeline_ports.locked = [this] { return m_play && m_play->active(); };
+		timeline_ports.session_edit = [this](data_document& clip, const cmd::origin& from, const std::function<bool()>& edit) {
+			return m_agent ? m_agent->edit_document(clip, from, edit, &timeline_edit::problems_of) : edit();
+		};
+		timeline_ports.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr;
+		timeline_ports.events = &m_context->events();
+		for (auto& command : register_timeline_commands(m_context->actions().commands(), std::move(timeline_ports))) {
 			m_registrations.push_back(std::move(command));
 		}
 	}
@@ -1055,6 +1092,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			m_modeller->drop_dirty();
 			m_shader_editor->drop_dirty();
 		};
+		agent_ports.document_busy = [this](const data_document& document) {
+			return person_is_editing() || m_asset_open->data_documents().person_is_typing_in(document.id());
+		};
 		agent_ports.request_stop = [&data] { data.require<app::app_loop_service_interface>().request_stop(); };
 		// The guard is in place before the server can take a call.
 		m_vcs->guard_config_files(editor_config_files());
@@ -1154,6 +1194,14 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			: std::string{ "The settings could not be written: they apply until the editor closes." };
 	};
 	m_asset_open->data_documents().set_timeline_snap([this] { return m_timeline_settings.snap; }, set_timeline_snap);
+	m_asset_open->data_documents().set_timeline_widths(
+		[this] { return std::pair{ m_timeline_settings.names_width, m_timeline_settings.panel_width }; },
+		[this](float names, float panel) -> std::string {
+			m_timeline_settings.names_width = names;
+			m_timeline_settings.panel_width = panel;
+			return save_timeline_settings(m_res, m_timeline_settings) ? std::string{}
+				: std::string{ "The settings could not be written: they apply until the editor closes." };
+		});
 	m_theme_settings->settings_panel().set_timeline(timeline_settings_port{ .get = [this] { return m_timeline_settings; }, .set_snap = set_timeline_snap });
 	install_autosave_recovery(headless);
 	if (m_asset_component) {
@@ -1453,6 +1501,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context) m_problems->follow_embedded_worlds();
 		if (m_context) m_problems->follow_ui_layout();
 		if (m_context) m_problems->follow_fonts();
+		if (m_context) m_problems->follow_sounds(data.has_value<aud::audio_system>() ? &data.require<aud::audio_system>() : nullptr);
 		if (m_context && data.has_value<rnd::text_services>()) m_problems->follow_atlas(data.require<rnd::text_services>());
 		if (m_context) m_problems->follow_texts();
 		if (m_context) m_problems->follow_localization();
