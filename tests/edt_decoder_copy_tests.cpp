@@ -4,7 +4,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
 // #1054: the decoder and exactly the DLLs it loads from its own folder, copied once per set of files for its AppContainer.
 
@@ -34,6 +38,14 @@ struct copy_fixture
 	test_util::temp_dir dir{ "decoder_copy" };
 	fs::path decoder;
 	const fs::path base = dir.path() / "copies";
+
+	// The half made and the half removed count too.
+	std::size_t folders_of_copies() const
+	{
+		std::size_t folders = 0;
+		for (const fs::directory_entry& entry : fs::directory_iterator(base / "snk_model_decoder")) folders += entry.is_directory() ? 1 : 0;
+		return folders;
+	}
 };
 
 }
@@ -59,19 +71,81 @@ BOOST_AUTO_TEST_CASE(TheCopyHoldsTheDecoder_TheListedDlls_AndTheRuntime_AndNothi
 BOOST_AUTO_TEST_CASE(TheSameSet_IsCopiedOnce_AnotherSetGetsAnotherFolder_AndTheOldOneGoes)
 {
 	std::string error;
-	const auto first = edt::make_decoder_copy(decoder, base, error);
+	auto first = edt::make_decoder_copy(decoder, base, error);
 	BOOST_REQUIRE_MESSAGE(first.has_value(), error);
-	const auto again = edt::make_decoder_copy(decoder, base, error);
+	auto again = edt::make_decoder_copy(decoder, base, error);
 	BOOST_REQUIRE_MESSAGE(again.has_value(), error);
 	BOOST_CHECK(again->folder == first->folder);
+	const fs::path old_folder = first->folder;
+	first.reset();
+	again.reset();
 
 	// Another engine with the same decoder is another set: no old DLL stays beside the new decoder.
 	dir.write("build/snk_engine.dll", "the next engine");
 	const auto next = edt::make_decoder_copy(decoder, base, error);
 	BOOST_REQUIRE_MESSAGE(next.has_value(), error);
-	BOOST_CHECK(next->folder != first->folder);
+	BOOST_CHECK(next->folder != old_folder);
 	BOOST_CHECK_EQUAL(read_text(next->folder / "snk_engine.dll"), "the next engine");
-	BOOST_CHECK(!fs::exists(first->folder));
+	BOOST_CHECK_EQUAL(folders_of_copies(), 1u);
+	BOOST_CHECK(!fs::exists(old_folder.string() + ".0.lock"));
+}
+
+// #2114: two editors of two builds are open; one of the first build is opened twice.
+BOOST_AUTO_TEST_CASE(ACopyAnEditorHolds_IsNotRemovedByAnotherBuild_UntilItsLastHolderGoes)
+{
+	std::string error;
+	auto first = edt::make_decoder_copy(decoder, base, error);
+	auto first_again = edt::make_decoder_copy(decoder, base, error);
+	BOOST_REQUIRE_MESSAGE(first && first_again, error);
+	const fs::path old_folder = first->folder;
+	dir.write("build/snk_engine.dll", "the next engine");
+
+	auto next = edt::make_decoder_copy(decoder, base, error);
+	BOOST_REQUIRE_MESSAGE(next.has_value(), error);
+	BOOST_CHECK(first->is_there());
+	first.reset();
+	next.reset();
+	next = edt::make_decoder_copy(decoder, base, error);
+	BOOST_REQUIRE_MESSAGE(next.has_value(), error);
+	BOOST_CHECK(first_again->is_there());
+	BOOST_CHECK_EQUAL(folders_of_copies(), 2u);
+
+	first_again.reset();
+	next = edt::make_decoder_copy(decoder, base, error);
+	BOOST_REQUIRE_MESSAGE(next.has_value(), error);
+	BOOST_CHECK(!fs::exists(old_folder));
+	BOOST_CHECK(next->is_there());
+}
+
+BOOST_AUTO_TEST_CASE(EditorsThatMakeTheSameCopyAtOnce_AllGetItWhole)
+{
+	std::vector<std::optional<edt::decoder_copy>> copies(6);
+	std::vector<std::string> errors(copies.size());
+	{
+		std::vector<std::jthread> editors;
+		for (std::size_t i = 0; i < copies.size(); ++i) editors.emplace_back([&, i] { copies[i] = edt::make_decoder_copy(decoder, base, errors[i]); });
+	}
+	for (std::size_t i = 0; i < copies.size(); ++i) {
+		BOOST_REQUIRE_MESSAGE(copies[i].has_value(), errors[i]);
+		BOOST_CHECK(copies[i]->is_there());
+		BOOST_CHECK(copies[i]->in_use != nullptr);
+	}
+	BOOST_CHECK_EQUAL(folders_of_copies(), 1u);
+	for (const fs::directory_entry& entry : fs::directory_iterator(base / "snk_model_decoder")) {
+		BOOST_CHECK_MESSAGE(!entry.path().filename().string().starts_with("new."), entry.path());
+	}
+}
+
+BOOST_AUTO_TEST_CASE(ACopyWithAFileGoneOrCut_IsNotThere)
+{
+	std::string error;
+	const auto copy = edt::make_decoder_copy(decoder, base, error);
+	BOOST_REQUIRE_MESSAGE(copy.has_value(), error);
+	BOOST_CHECK(copy->is_there());
+	fs::resize_file(copy->folder / "snk_engine.dll", 3);
+	BOOST_CHECK(!copy->is_there());
+	fs::remove(copy->folder / "snk_engine.dll");
+	BOOST_CHECK(!copy->is_there());
 }
 
 BOOST_AUTO_TEST_CASE(AChangedFileInTheCopy_IsReplaced)

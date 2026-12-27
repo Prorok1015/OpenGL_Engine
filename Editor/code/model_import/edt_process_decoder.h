@@ -109,13 +109,15 @@ namespace edt {
 		// copy; if that fails too, unconfined with the editor's own word on its sandbox, or refused under `required`).
 		decode_outcome launch(decode_runner_config config, const decode_request& request, const std::vector<bundle_blob>& files,
 			const import_source& source, std::stop_token stop) const;
-		// The copy of the decoder a container runs from, made once a session; nullopt with `why` extended when it cannot be.
-		std::optional<decoder_copy> copy_of_decoder(const std::filesystem::path& decoder, std::string& why) const;
-		// `stale` did not run: another editor of another build may have removed it. Made again, once per failure.
-		std::optional<decoder_copy> renew_copy(const std::filesystem::path& decoder, const decoder_copy& stale, std::string& why) const;
+		// The copy of the decoder a container runs from, made once a session, a failure is remembered for config.ask_again; nullopt with `why` extended when it cannot be.
+		// `taken_away`: only because its files went meanwhile.
+		std::optional<decoder_copy> copy_of_decoder(const decode_runner_config& config, std::string& why, bool& taken_away) const;
+		// `stale` did not run: an editor from before #2114 may have removed it. Made again, once per failure.
+		std::optional<decoder_copy> renew_copy(const decode_runner_config& config, const decoder_copy& stale, std::string& why,
+			bool& taken_away) const;
 		using time_point = std::chrono::steady_clock::time_point;
 		// The AppContainer of config.container_name, made (or found) on first use and kept for the life of this decoder (#1099);
-		// one Windows refused is asked for again after a minute. Runs that need it at once share one answer. `again`: asks for it
+		// one Windows refused is asked for again after config.ask_again. Runs that need it at once share one answer. `again`: asks for it
 		// even if it is there, which waits for a process that is making it (#2113). Null: stopped or past `deadline`.
 		std::shared_ptr<const platform::app_container> container(const decode_runner_config& config, std::stop_token stop, time_point deadline,
 			bool again) const;
@@ -127,6 +129,7 @@ namespace edt {
 		mutable std::mutex m_copy_mutex;
 		mutable std::optional<decoder_copy> m_copy;
 		mutable std::string m_copy_error;
+		mutable std::chrono::steady_clock::time_point m_copy_refused_at;
 		mutable std::mutex m_container_mutex;
 		mutable std::condition_variable_any m_container_made;
 		mutable bool m_container_making = false;

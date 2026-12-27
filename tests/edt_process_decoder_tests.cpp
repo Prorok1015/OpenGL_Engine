@@ -1725,6 +1725,16 @@ namespace
 {
 	// A decoder of these tests alone: its AppContainer profile and its copy are nobody else's, so breaking them breaks no test that
 	// another process of the run is in.
+	void take_copies_away(const fs::path& decoder)
+	{
+		std::vector<fs::path> folders;
+		for (const fs::directory_entry& entry : fs::directory_iterator(edt::decoder_copy_base() / decoder.stem())) {
+			if (entry.is_directory()) folders.push_back(entry.path());
+		}
+		std::error_code ec;
+		for (const fs::path& folder : folders) fs::remove_all(folder, ec);
+	}
+
 	struct own_container
 	{
 		own_container()
@@ -1783,6 +1793,9 @@ namespace
 			}
 			BOOST_REQUIRE_EQUAL(broken, 1u);
 		}
+
+		// As an editor from before #2114 does, which knows no locks.
+		void take_the_copies_away() const { take_copies_away(config.decoder); }
 
 		test_util::temp_dir dir{ "own_decoder" };
 		edt::decode_runner_config config = decoder_config();
@@ -1890,6 +1903,79 @@ BOOST_AUTO_TEST_CASE(AMakerThatWasStopped_LeavesNoAnswerToTheImportThatWaits)
 	BOOST_TEST(makers == 2);
 }
 
+// #2114: two editors of two builds with one folder of copies, open at once and used in turn.
+BOOST_AUTO_TEST_CASE(DecodersOfTwoBuilds_KeepTheirCopies_AndBothStayConfined)
+{
+	own_container own;
+	own.config.sandbox = edt::sandbox_mode::required;
+	const triangle_source source;
+	test_util::temp_dir other_build("other_build");
+	fs::copy(own.dir.path(), other_build.path(), fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+	other_build.write("another_build.txt", "x");
+	auto other_config = own.config;
+	other_config.decoder = other_build.path() / own.config.decoder.filename();
+	std::ofstream(fs::path(other_config.decoder).replace_extension(".deps"), std::ios::app) << "\nanother_build.txt\n";
+
+	std::atomic<int> copies{ 0 };
+	const auto log = engine::add_log_sink([&copies](std::string_view, engine::log_level, std::string_view message) {
+		if (message.starts_with("copy of the decoder:")) ++copies;
+	});
+	const edt::process_decoder one(*rs, *descs, own.config);
+	const edt::process_decoder other(*rs, *descs, other_config);
+	for (int turn = 0; turn < 2; ++turn) {
+		for (const edt::process_decoder* decoder : { &one, &other }) {
+			const std::string refusal = refusal_of(*decoder, source);
+			BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
+		}
+	}
+	BOOST_TEST(copies == 2);
+}
+
+BOOST_AUTO_TEST_CASE(ACopyThatCouldNotBeMade_IsMadeForALaterImport)
+{
+	own_container own;
+	own.config.ask_again = std::chrono::milliseconds::zero();
+	own.config.sandbox = edt::sandbox_mode::required;
+	const triangle_source source;
+	const fs::path deps = fs::path(own.config.decoder).replace_extension(".deps");
+	const fs::path hidden = own.dir.path() / "hidden";
+	fs::rename(deps, hidden);
+	const edt::process_decoder decoder(*rs, *descs, own.config);
+	const std::string refusal = refusal_of(decoder, source);
+	BOOST_CHECK_MESSAGE(refusal.find(".deps") != std::string::npos, refusal);
+
+	fs::rename(hidden, deps);
+	const std::string later = refusal_of(decoder, source);
+	BOOST_CHECK_MESSAGE(later.empty(), later);
+}
+
+// A copy taken away between its making and the start says nothing about the sandbox: made again once, never decoded without it.
+BOOST_AUTO_TEST_CASE(ACopyTakenAwayBeforeTheStart_IsMadeAgainOnce_ThenRefused_AlsoUnderOn)
+{
+	for (const int times : { 1, 2 }) {
+		BOOST_TEST_CONTEXT("taken away " << times << " times") {
+			own_container own;
+			const triangle_source source;
+			int made = 0;
+			const auto log = engine::add_log_sink([&](std::string_view, engine::log_level, std::string_view message) {
+				if (message.starts_with("copy of the decoder:") && ++made <= times) own.take_the_copies_away();
+			});
+			std::vector<edt::decoder_sandbox_status> heard;
+			const edt::process_decoder decoder(*rs, *descs, own.config, [&heard](const edt::decoder_sandbox_status& status) { heard.push_back(status); });
+			const std::string refusal = refusal_of(decoder, source);
+			BOOST_TEST(made == 2);
+			if (times == 1) {
+				BOOST_CHECK_MESSAGE(refusal.empty(), refusal);
+				BOOST_REQUIRE_EQUAL(heard.size(), 1u);
+				BOOST_CHECK_MESSAGE(heard.front().fs, heard.front().why);
+			} else {
+				BOOST_CHECK_MESSAGE(refusal.find("removed again and again") != std::string::npos, refusal);
+				BOOST_CHECK(heard.empty());
+			}
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE(ImportsThatWaitForTheContainerAtOnce_ShareOneAnswer)
 {
 	own_container own;
@@ -1979,7 +2065,7 @@ BOOST_AUTO_TEST_CASE(AProfileNoChildStartsIn_IsRepaired_AndTheModelIsDecodedInIt
 	}
 }
 
-// #1054: another editor of another build removes the copies it does not use: a copy that is gone is made again, and
+// #1054: an editor from before #2114 removes the copies of other builds: a copy that is gone is made again, and
 // the decoder still runs in its AppContainer.
 BOOST_AUTO_TEST_CASE(ACopyOfTheDecoderThatWasRemoved_IsMadeAgain)
 {
@@ -1996,8 +2082,7 @@ BOOST_AUTO_TEST_CASE(ACopyOfTheDecoderThatWasRemoved_IsMadeAgain)
 	BOOST_REQUIRE_MESSAGE(first.error.empty(), first.error);
 	for (const res::tag& tag : first.created_tags) rs->erase(tag);
 
-	std::error_code ec;
-	fs::remove_all(edt::decoder_copy_base() / fs::path(config.decoder).stem(), ec);
+	take_copies_away(config.decoder);
 	const edt::import_intermediate again = decoder.import(source, nullptr);
 	BOOST_REQUIRE_MESSAGE(again.error.empty(), again.error);
 	BOOST_CHECK_MESSAGE(again.sandbox.fs && again.sandbox.syscalls, again.sandbox.why);

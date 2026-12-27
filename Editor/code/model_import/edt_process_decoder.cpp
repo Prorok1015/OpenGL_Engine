@@ -954,9 +954,6 @@ edt::decode_outcome edt::process_decoder::run(const decode_request& request, con
 
 namespace {
 
-// An answer of Windows about the profile that is no use may be another one later: a policy, a full disk.
-constexpr std::chrono::minutes k_ask_windows_again{ 1 };
-
 #if defined(_WIN32)
 bool wait_unless_stopped(std::chrono::milliseconds pause, const std::stop_token& stop)
 {
@@ -1011,6 +1008,7 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 	};
 	std::string why;
 	bool suspect_profile = false;
+	bool copy_taken_away = false;
 	const auto run_copy = [&](const decoder_copy& from) {
 		decode_runner_config copied = config;
 		copied.decoder = from.program;
@@ -1032,16 +1030,20 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 			if (!failed_where_it_is(in_place)) return in_place;
 			suspect_profile = profile_suspected(in_place, config.decoder);
 			why = why_of(in_place);
-			copy = copy_of_decoder(config.decoder, why);
+			copy = copy_of_decoder(config, why, copy_taken_away);
 			if (!copy) return std::nullopt;
 		}
 		decode_outcome confined = run_copy(*copy);
-		if (failed_where_it_is(confined) && copy_from_before && !suspect_profile) {
-			copy = renew_copy(config.decoder, *copy, why);
-			if (copy) confined = run_copy(*copy);
+		if (failed_where_it_is(confined) && (!copy->is_there() || (copy_from_before && !suspect_profile))) {
+			why = why_of(confined);
+			suspect_profile = false;
+			copy = renew_copy(config, *copy, why, copy_taken_away);
+			if (!copy) return std::nullopt;
+			confined = run_copy(*copy);
 		}
 		if (!failed_where_it_is(confined)) return confined;
 		why = why_of(confined);
+		copy_taken_away = !copy->is_there();
 		return std::nullopt;
 	};
 	// This system can have the container, another process stands in the way: never without it then, whatever the mode.
@@ -1067,9 +1069,12 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 	if (config.container->ok()) {
 		if (std::optional<decode_outcome> done = try_confined()) return *std::move(done);
 	}
+	// The way out stays in the message: a virus scanner that takes the decoder away looks the same.
+	const std::string taken_away = "; the copy of the decoder is removed again and again (by an older editor that is open, or a virus scanner), try again";
+	if (copy_taken_away) return refused_now(why + taken_away, false);
 	const bool in_vain_lately = [&] {
 		const std::lock_guard lock(m_container_mutex);
-		return m_repaired_in_vain && clock::now() - *m_repaired_in_vain < k_ask_windows_again;
+		return m_repaired_in_vain && clock::now() - *m_repaired_in_vain < config.ask_again;
 	}();
 	if (config.container->ok() && suspect_profile && !in_vain_lately) {
 		egLOG_WARN("edt/decoder", "the decoder does not start in its AppContainer, the profile is made again: {}", why);
@@ -1079,6 +1084,7 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 			if (std::optional<decode_outcome> end = take_container(container(config, stop, deadline, true))) return *std::move(end);
 			if (!config.container->ok()) break;
 			if (std::optional<decode_outcome> done = try_confined()) return *std::move(done);
+			if (copy_taken_away) return refused_now(why + taken_away, false);
 			if (!suspect_profile) break;
 		}
 		const std::lock_guard lock(m_container_mutex);
@@ -1122,7 +1128,7 @@ std::shared_ptr<const platform::app_container> edt::process_decoder::container(c
 	}
 	if (!again && is_asked_for()) {
 		const bool refused_lately = !platform::app_container_setup::busy(*m_container)
-			&& std::chrono::steady_clock::now() - m_container_since < k_ask_windows_again;
+			&& std::chrono::steady_clock::now() - m_container_since < config.ask_again;
 		if (m_container->ok() || refused_lately) return m_container;
 	}
 	m_container_making = true;
@@ -1152,20 +1158,29 @@ std::shared_ptr<const platform::app_container> edt::process_decoder::container(c
 	return stop.stop_requested() ? nullptr : made;
 }
 
-std::optional<edt::decoder_copy> edt::process_decoder::copy_of_decoder(const std::filesystem::path& decoder, std::string& why) const
+std::optional<edt::decoder_copy> edt::process_decoder::copy_of_decoder(const decode_runner_config& config, std::string& why, bool& taken_away) const
 {
 	const std::lock_guard lock(m_copy_mutex);
-	if (!m_copy && m_copy_error.empty()) {
-		std::string error;
-		m_copy = make_decoder_copy(decoder, decoder_copy_base(), error);
-		if (!m_copy) m_copy_error = error.empty() ? std::string("no copy of the decoder could be made") : error;
+	taken_away = false;
+	if (m_copy) return m_copy;
+	if (!m_copy_error.empty() && std::chrono::steady_clock::now() - m_copy_refused_at < config.ask_again) {
+		why += "; " + m_copy_error;
+		return std::nullopt;
 	}
-	if (!m_copy) why += "; " + m_copy_error;
-	return m_copy;
+	std::string error;
+	m_copy = make_decoder_copy(config.decoder, decoder_copy_base(), error, &taken_away);
+	m_copy_error.clear();
+	if (m_copy) return m_copy;
+	why += "; " + error;
+	if (!taken_away) {
+		m_copy_error = std::move(error);
+		m_copy_refused_at = std::chrono::steady_clock::now();
+	}
+	return std::nullopt;
 }
 
-std::optional<edt::decoder_copy> edt::process_decoder::renew_copy(const std::filesystem::path& decoder, const decoder_copy& stale,
-	std::string& why) const
+std::optional<edt::decoder_copy> edt::process_decoder::renew_copy(const decode_runner_config& config, const decoder_copy& stale,
+	std::string& why, bool& taken_away) const
 {
 	{
 		const std::lock_guard lock(m_copy_mutex);
@@ -1174,7 +1189,7 @@ std::optional<edt::decoder_copy> edt::process_decoder::renew_copy(const std::fil
 			m_copy_error.clear();
 		}
 	}
-	return copy_of_decoder(decoder, why);
+	return copy_of_decoder(config, why, taken_away);
 }
 
 edt::model_file_scan edt::process_decoder::scan(const import_source& source, ds::task_context* task) const
