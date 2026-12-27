@@ -169,6 +169,14 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		return e;
 	}
 
+	// add_quad turns the plane's normal away from the camera, which the light of a shadow test must not: a quad of `width` by
+	// `height` in the same place with the normal towards it.
+	void face_the_camera(entt::entity quad, float width, float height)
+	{
+		glm::mat4& at = world->state().get<scn::world_transform>(quad).world;
+		at = glm::mat4{ glm::vec4{ width, 0.f, 0.f, 0.f }, glm::vec4{ 0.f, 0.f, 1.f, 0.f }, glm::vec4{ 0.f, -height, 0.f, 0.f }, at[3] };
+	}
+
 	// A world whose camera sees the same square as the picture's, and draws it into `viewport` of `texture`.
 	scn::world_context& add_shown_world(std::string_view name, const res::tag& texture, const glm::ivec4& viewport)
 	{
@@ -485,6 +493,68 @@ BOOST_AUTO_TEST_CASE(OppositeFacesOfACube_AreLitByTheSideTheLightComesFrom, * tt
 	BOOST_TEST_CONTEXT("the face to the light") { check_point({ 0.f, 0.f }, { 191, 191, 191 }); }
 	read_picture(back);
 	BOOST_TEST_CONTEXT("the face away from it") { check_point({ 0.f, 0.f }, { 64, 64, 64 }); }
+}
+
+// #2038: a face the light grazes (N.L 0.15) has no stripes and a card above it still shades it, with the texels of a short and
+// of the default shadow distance, at the origin and 500 m from it.
+BOOST_AUTO_TEST_CASE(AFaceTheLightGrazes_HasNoStripes_AndIsShadedByWhatStandsAboveIt, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	const entt::entity face = add_quad({ 0.f, 0.f, -2.f }, white);
+	const entt::entity card = add_quad({ -0.5f, 0.5f, -1.95f }, white);
+	face_the_camera(face, 2.f, 2.f);
+	face_the_camera(card, 0.5f, 0.25f);
+	const entt::entity camera = reg.view<scn::camera_component>().front();
+	// Past the default shadow distance, which then decides the size of a texel.
+	reg.get<scn::camera_component>(camera).far_distance = 100.f;
+	const entt::entity sun = reg.create();
+	auto& light = reg.emplace<scn::directional_light>(sun, scn::directional_light{ .direction = { 0.98869f, 0.f, -0.15f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f },
+		.cast_shadows = true });
+
+	glm::vec3 placed_at{ 0.f };
+	const auto move_to = [&](const glm::vec3& origin) {
+		for (const entt::entity e : { face, card, camera }) {
+			reg.get<scn::world_transform>(e).world[3] += glm::vec4{ origin - placed_at, 0.f };
+		}
+		placed_at = origin;
+	};
+	struct setup { float distance; float origin; };
+	for (const setup each : { setup{ 3.f, 0.f }, setup{ 30.f, 0.f }, setup{ 30.f, 500.f } }) {
+		light.shadow_distance = each.distance;
+		move_to({ each.origin, each.origin * 0.3f, -each.origin });
+		draw();
+		BOOST_TEST_CONTEXT("shadow distance " << each.distance << " at " << each.origin) {
+			for (const float x : { -0.85f, -0.45f, -0.05f, 0.35f, 0.75f }) {
+				for (const float y : { -0.8f, -0.4f, 0.f }) check_point({ x, y }, { 83, 83, 83 });
+			}
+			check_point({ 0.6f, 0.5f }, { 83, 83, 83 });
+			BOOST_TEST_CONTEXT("in the card's shadow") { check_point({ -0.15f, 0.5f }, { 64, 64, 64 }); }
+		}
+	}
+}
+
+// #2038: a card lying 2 mm above a table keeps its shadow: on a flat face the lookup is hardly lifted off it.
+BOOST_AUTO_TEST_CASE(ACardLyingOnATable_ShadesIt, * tt::disabled())
+{
+	auto& reg = world->state();
+	scn::material_desc white = material({ "LIGHTS_ENABLED" });
+	white.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 1.f });
+	face_the_camera(add_quad({ 0.f, 0.f, -2.f }, white), 1.f, 1.f);
+	// The card ends at the middle of the picture and throws 8 mm of shadow to the right of it.
+	const entt::entity card = add_quad({ -0.25f, 0.f, -1.998f }, white);
+	face_the_camera(card, 0.5f, 0.5f);
+	reg.get<scn::camera_component>(reg.view<scn::camera_component>().front()).ortho_size = 0.1f;
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.970143f, 0.f, -0.242536f, 0.f },
+		.diffuse = { 0.5f, 0.5f, 0.5f, 1.f }, .ambient = { 0.25f, 0.25f, 0.25f, 1.f }, .specular = glm::vec4{ 0.f },
+		.cast_shadows = true, .shadow_distance = 3.f });
+
+	draw();
+	BOOST_TEST_CONTEXT("the lit table") { check_point({ 0.6f, 0.f }, { 95, 95, 95 }); }
+	// 4 mm past the edge of the card, x of the picture being 5 cm a unit: between the ambient 64 and the lit 95.
+	BOOST_TEST(pixel_at({ 0.08f, 0.f })[0] <= 80);
 }
 
 // #2039: the engine's transparent material lets half of what is behind it through.

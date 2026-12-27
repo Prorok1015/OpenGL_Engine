@@ -33,11 +33,36 @@ rnd::ShaderManager::ShaderManager(driver::driver_interface* ptr, res::resource_s
 	lights.debug_name = "GlobalLights";
 	m_lights = drv->create_buffer(lights);
 
+	driver::buffer_desc shadows;
+	shadows.size = sizeof(shadow_params);
+	shadows.usage = driver::buffer_usage::uniform;
+	shadows.update = driver::buffer_update::dynamic;
+	shadows.debug_name = "Shadows";
+	m_shadows = drv->create_buffer(shadows);
+	const shadow_params none;
+	drv->update_buffer(m_shadows, 0, std::as_bytes(std::span{ &none, 1 }));
+
+	driver::texture_header map;
+	map.data.format = driver::texture_header::TYPE::D32F;
+	map.usage = driver::texture_usage::depth_target | driver::texture_usage::sampled;
+	map.depth_compare = true;
+	m_no_shadow_map = drv->create_texture(map);
+	// Lit everywhere, also for a shader that reads the map without asking the block whether there is one.
+	const float far_depth = 1.0f;
+	drv->update_texture(m_no_shadow_map, &far_depth, {});
+
+	m_frame_group = drv->create_bind_group(frame_group_of(m_no_shadow_map), driver::lifetime::persistent);
+}
+
+rnd::driver::bind_group_desc rnd::ShaderManager::frame_group_of(driver::texture_handle shadow_map) const
+{
 	driver::bind_group_desc frame;
 	frame.layout = m_layouts.frame;
 	frame.entries.push_back({ driver::binding_type::ubo, bindings::matrices_slot, m_matrices, 0, sizeof(global_params), driver::texture_handle{} });
 	frame.entries.push_back({ driver::binding_type::ubo, bindings::lights_slot, m_lights, 0, sizeof(lights_params), driver::texture_handle{} });
-	m_frame_group = drv->create_bind_group(frame, driver::lifetime::persistent);
+	frame.entries.push_back({ driver::binding_type::ubo, bindings::shadow_slot, m_shadows, 0, sizeof(shadow_params), driver::texture_handle{} });
+	frame.entries.push_back({ driver::binding_type::texture, bindings::shadow_map_slot, {}, 0, 0, shadow_map });
+	return frame;
 }
 
 rnd::ShaderManager::~ShaderManager()
@@ -48,6 +73,8 @@ rnd::ShaderManager::~ShaderManager()
 	drv->destroy_bind_group(m_frame_group);
 	drv->destroy_buffer(m_matrices);
 	drv->destroy_buffer(m_lights);
+	drv->destroy_buffer(m_shadows);
+	drv->destroy(m_no_shadow_map);
 }
 
 void rnd::ShaderManager::begin_frame() const
@@ -57,6 +84,8 @@ void rnd::ShaderManager::begin_frame() const
 	}
 	m_retired.clear();
 	++m_frame;
+	// The group of a map lives for one frame.
+	drop_shadow();
 	for (program_slot& slot : m_programs) {
 		if (!slot.hidden && slot.last_used + unused_frames < m_frame) {
 			slot.hidden = true;
@@ -242,6 +271,21 @@ void rnd::ShaderManager::on_file_changed(const res::tag& file) const
 void rnd::ShaderManager::update_global_uniform(const global_params& val) const
 {
 	drv->update_buffer(m_matrices, 0, std::as_bytes(std::span{ &val, 1 }));
+	drop_shadow();
+}
+
+void rnd::ShaderManager::drop_shadow() const
+{
+	if (!m_shadow_group) return;
+	m_shadow_group = {};
+	const shadow_params none;
+	drv->update_buffer(m_shadows, 0, std::as_bytes(std::span{ &none, 1 }));
+}
+
+void rnd::ShaderManager::set_shadow(const shadow_params& val, driver::texture_handle map) const
+{
+	drv->update_buffer(m_shadows, 0, std::as_bytes(std::span{ &val, 1 }));
+	m_shadow_group = drv->create_bind_group(frame_group_of(map), driver::lifetime::transient);
 }
 
 void rnd::ShaderManager::update_global_sun(const lights_params& val) const
@@ -251,5 +295,5 @@ void rnd::ShaderManager::update_global_sun(const lights_params& val) const
 
 void rnd::ShaderManager::bind_frame() const
 {
-	drv->set_bind_group(driver::frame_set, m_frame_group);
+	drv->set_bind_group(driver::frame_set, m_shadow_group ? m_shadow_group : m_frame_group);
 }

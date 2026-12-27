@@ -290,22 +290,22 @@ namespace {
 			bool ok() const { return error.empty(); }
 		};
 
-		// The bytes on disk now, through the resolver, never the cache; at most k_desc_file_limit.
-		read_result read_fresh(const std::string& relative, const located_file& file) const
+		// The bytes on disk now, through the resolver, never the cache; at most `limit`.
+		read_result read_fresh(const std::string& relative, const located_file& file, std::size_t limit = edt::k_desc_file_limit) const
 		{
+			const auto too_large = [&](std::uint64_t size) {
+				return std::format("'{}' is {} bytes: at most {} {}", relative, size, limit,
+					limit == edt::k_desc_file_limit ? "go through desc.* in one call" : "are opened");
+			};
 			std::error_code ec;
 			const auto size = fs::file_size(file.file, ec);
 			if (ec) return { {}, std::format("'{}' could not be read", relative) };
-			if (size > edt::k_desc_file_limit) {
-				return { {}, std::format("'{}' is {} bytes: at most {} go through desc.* in one call", relative, size, edt::k_desc_file_limit) };
-			}
+			if (size > limit) return { {}, too_large(size) };
 			const auto raw = m_deps.res.fetch_data(tag_of(relative));
 			if (!raw) return { {}, "the project resources are not mounted" };
 			if (!raw->wait_for(k_read_timeout)) return { {}, std::format("'{}' could not be read in {} s", relative, k_read_timeout.count()) };
 			if (!raw->is_ready()) return { {}, std::format("'{}' could not be read", relative) };
-			if (raw->data.size() > edt::k_desc_file_limit) {
-				return { {}, std::format("'{}' is {} bytes: at most {} go through desc.* in one call", relative, raw->data.size(), edt::k_desc_file_limit) };
-			}
+			if (raw->data.size() > limit) return { {}, too_large(raw->data.size()) };
 			return { raw->data, {} };
 		}
 
@@ -1523,7 +1523,7 @@ edt::desc_file_read edt::read_desc_file(res::resource_system& resources, const d
 	out.engine_layer = !out.top_layer && layout.engine_base && layout.layers && is_engine_layer(layout.layers(), found.layer, layout.engine_base());
 	// A person's document: an entry the path rules reject was compared by file, so unreadable_entry is not this file (#966).
 	out.in_open_level = files.belongs_to_open_level(found).claim == level_claim::this_file;
-	desc_files::read_result read = files.read_fresh(named.path, found);
+	desc_files::read_result read = files.read_fresh(named.path, found, document_size_limit(named.path));
 	if (!read.ok()) {
 		out.located = false;
 		out.error = std::move(read.error);
@@ -1532,6 +1532,11 @@ edt::desc_file_read edt::read_desc_file(res::resource_system& resources, const d
 	out.bytes = std::move(read.bytes);
 	out.version = edt::code_version_of(out.bytes);
 	return out;
+}
+
+std::size_t edt::document_size_limit(std::string_view name)
+{
+	return name.ends_with(".anim.desc") ? res::json_byte_limit(name) : k_desc_file_limit;
 }
 
 std::string edt::desc_root_guid(std::span<const std::byte> bytes)

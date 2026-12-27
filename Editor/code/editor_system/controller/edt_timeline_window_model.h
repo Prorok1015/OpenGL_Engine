@@ -47,6 +47,10 @@ namespace edt
 		void toggle_expanded(const std::string& group);
 		void expand_group_of(std::size_t track);
 
+		// Tracks a search leaves out: nothing of them stays selected, so no key press edits what is not seen.
+		void set_hidden(std::vector<bool> hidden);
+		bool is_hidden(std::size_t track) const { return track < m_hidden.size() && m_hidden[track]; }
+
 		const std::set<key_id>& selection() const { return m_selection; }
 		bool is_selected(key_id key) const { return m_selection.contains(key); }
 		std::optional<std::size_t> selected_track() const { return m_track; }
@@ -120,6 +124,7 @@ namespace edt
 		std::vector<group> m_groups;
 		std::optional<scn::timeline_problem> m_problem;
 		std::vector<bool> m_usable;
+		std::vector<bool> m_hidden;
 		bool m_readable = true;
 		std::set<std::string> m_expanded;
 		std::set<key_id> m_selection;

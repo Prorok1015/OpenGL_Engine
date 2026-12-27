@@ -220,6 +220,22 @@ BOOST_AUTO_TEST_CASE(RemountingWhileOtherThreadsRead_NeverReadsAGoneResolver)
 	BOOST_TEST(!record->destroyed_during_call.load());
 }
 
+BOOST_AUTO_TEST_CASE(AnAdapter_IsFoundWhateverTheCaseOfTheExtension)
+{
+	rs->registrate_adapter<probe_adapter>(probe_adapter::INFO);
+	const auto loads = [this](const char* name) {
+		const res::tag tag{ name };
+		ram->files[tag] = test_util::to_bytes("text");
+		const auto handle = require_loaded<probe_resource>(tag);
+		return handle.is_ready() && !handle.has_error();
+	};
+	BOOST_TEST(loads("memory://t/a.probe"));
+	BOOST_TEST(loads("memory://t/b.PROBE"));
+	BOOST_TEST(loads("memory://t/c.Probe"));
+	BOOST_TEST(!loads("memory://t/d.probes"));
+	rs->unregistrate_adapter(probe_adapter::INFO);
+}
+
 BOOST_AUTO_TEST_CASE(AddingAndRemovingAnAdapterWhileOtherThreadsLookItUp)
 {
 	std::atomic<int> started = 0;
