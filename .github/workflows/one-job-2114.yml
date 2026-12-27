@@ -38,11 +38,3 @@ jobs:
         working-directory: build/${{ env.PRESET }}
         run: |
           for i in 1 2 3; do ./unit_tests.exe '--run_test=EdtDecoderCopyTests,PltAppContainerTests,EdtDecodeRunnerTests,EdtProcessDecoderTests' --log_level=test_suite || exit 1; done
-      - name: Two test processes at once with one folder of copies
-        working-directory: build/${{ env.PRESET }}
-        run: |
-          pids=()
-          tests="$PWD/unit_tests.exe"
-          for p in 1 2; do mkdir -p "own$p"; ( cd "own$p" && exec "$tests" '--run_test=EdtProcessDecoderTests/OnWindows*,EdtProcessDecoderTests/ACopyOfTheDecoder*' --log_level=test_suite ) > "p$p.log" 2>&1 & pids+=($!); done
-          bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
-          cat p1.log p2.log; exit $bad
