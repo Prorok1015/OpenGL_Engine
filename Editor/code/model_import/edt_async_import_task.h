@@ -35,6 +35,15 @@ namespace edt {
 		// How many more were not loaded than missing_textures lists (mdl::k_max_missing_textures).
 		std::size_t                        missing_textures_not_listed = 0;
 
+		// The clips the import renamed because another clip of the model has their name (#1986), and how many more
+		// (mdl::k_max_renamed_clips).
+		struct clip_rename {
+			std::string from;
+			std::string to;
+		};
+		std::vector<clip_rename>           renamed_clips;
+		std::size_t                        renamed_clips_not_listed = 0;
+
 		// Non-empty means failure.
 		std::string                        error;
 

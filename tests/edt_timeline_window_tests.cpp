@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "test_import_record.hpp"
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include "edt_data_document.h"
@@ -241,6 +242,24 @@ BOOST_FIXTURE_TEST_CASE(EscapeDuringADrag_PutsTheKeysBack_WithoutARecord, window
 	BOOST_TEST(times(0)[1] == 0.5f);
 	BOOST_TEST(document.history().size() == 0u);
 	BOOST_TEST(!document.is_dirty());
+}
+
+BOOST_AUTO_TEST_CASE(AnImportedClip_IsNotEditedByTheMouseOrTheKeys)
+{
+	window_fixture imported(k_clip);
+	test_util::write_import_record(imported.res_root, "robot.prefab.desc", { { "clip.anim.desc", std::string(64, 'b') } });
+	BOOST_REQUIRE(imported.document.reload().opened);
+	imported.frames(3);
+	const std::string opened = json::serialize(imported.document.own());
+	const auto from = imported.key(0, 1);
+	imported.move_to(from);
+	imported.button(true);
+	imported.move_to({ from.x + 80.f, from.y });
+	imported.button(false);
+	imported.press(ImGuiKey_Delete);
+
+	BOOST_TEST(imported.times(0).size() == 3u);
+	BOOST_TEST(json::serialize(imported.document.own()) == opened);
 }
 
 BOOST_FIXTURE_TEST_CASE(DoubleClickOnATrack_AddsAKeyWithTheValueOfTheCurve, window_fixture)

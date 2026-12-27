@@ -228,6 +228,9 @@ edt::import_intermediate edt::import_model_into(const import_source& source, mdl
 	im.skin_weights = std::move(imported.skin_weights);
 	im.missing_textures = std::move(imported.missing_textures);
 	im.missing_textures_not_listed = imported.missing_textures_not_listed;
+	im.renamed_clips.reserve(imported.renamed_clips.size());
+	for (mdl::clip_rename& clip : imported.renamed_clips) im.renamed_clips.push_back({ std::move(clip.from), std::move(clip.to) });
+	im.renamed_clips_not_listed = imported.renamed_clips_not_listed;
 
 	egLOG("edt/import", "Background import done: '{}' → {} memory resources", display_name_of(abs_path), im.all_tags.size());
 	for (const auto& t : im.all_tags) {

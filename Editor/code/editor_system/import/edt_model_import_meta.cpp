@@ -344,6 +344,7 @@ edt::model_import_record edt::read_model_import_record(const fs::path& top, cons
 	if (top.empty()) return refuse(cmd::codes::disabled, "no project is open");
 
 	const read_meta existing = read_existing(top, where);
+	record.damaged = existing.status != platform::beneath::read_status::ok && existing.status != platform::beneath::read_status::missing;
 	switch (existing.status) {
 	case platform::beneath::read_status::ok:
 		break;
@@ -361,6 +362,7 @@ edt::model_import_record edt::read_model_import_record(const fs::path& top, cons
 	}
 	const res::asset_meta_result read = res::read_asset_meta(existing.text);
 	if (!read) {
+		record.damaged = read.error.kind != res::asset_meta_error_kind::newer_than_engine;
 		if (read.error.kind == res::asset_meta_error_kind::newer_than_engine) {
 			return refuse(cmd::codes::invalid_args,
 				std::format("{} was written by a newer editor: nothing was re-imported", named));

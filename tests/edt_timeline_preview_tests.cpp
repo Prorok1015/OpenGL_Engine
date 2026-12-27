@@ -149,7 +149,8 @@ struct preview_fixture : test_util::scene_env
 	void open_level(bool timeline = true, bool instance = false, std::string_view card_children = {})
 	{
 		std::ofstream(content / "card.prefab.desc", std::ios::binary) << R"({"__type":"prefab_desc","__version":5,"children":[
-			{"__id":"00000000000000c1","name":"Face","components":{"player":{"__type":"timeline_player_desc","clip":"res://flip.anim.desc"}}}]})";
+			{"__id":"00000000000000c1","name":"Face","components":{"player":{"__type":"timeline_player_desc","clip":"res://flip.anim.desc"}}},
+			{"__id":"00000000000000c2","name":"Back"}]})";
 		std::string text = R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
 			{"__type":"world_desc","__version":5,"name":"w0","systems":SYSTEMS,"children":[
 				{"__id":"00000000000000a2","name":"Crate"},
@@ -525,6 +526,49 @@ BOOST_AUTO_TEST_CASE(APreviewPlayedToItsEnd_SavesTheSameBytes_WithNoPreviewField
 
 // The Inspector's "+ Add Component": the type is offered, the component goes into the node and the edit is committed; the
 // player is in the live world, in the saved file and in the level opened again.
+BOOST_AUTO_TEST_CASE(SetClipCommand_ChangesThePlayersClip_OrGivesANodeOne_AsOneStepOfUndo)
+{
+	open_level();
+	const auto set_clip = [&](std::uint64_t id) {
+		const std::string args = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(id)
+			+ R"("]},"clip":"res://marked.anim.desc"})";
+		return commands.invoke("timeline.player.set_clip", json::parse(args), cmd::origin::ui());
+	};
+	const auto clip_of = [&](std::uint64_t id) { return std::string{ world().get<scn::timeline_player>(entity(id)).clip.view() }; };
+
+	const cmd::result on_card = set_clip(k_card);
+	BOOST_REQUIRE_MESSAGE(on_card.ok, on_card.error);
+	BOOST_TEST(clip_of(k_card) == "res://marked.anim.desc");
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST(clip_of(k_card) == "res://flip.anim.desc");
+
+	const cmd::result on_crate = set_clip(k_crate);
+	BOOST_REQUIRE_MESSAGE(on_crate.ok, on_crate.error);
+	BOOST_TEST(clip_of(k_crate) == "res://marked.anim.desc");
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST(!world().all_of<scn::timeline_player>(entity(k_crate)));
+}
+
+BOOST_AUTO_TEST_CASE(SetClipCommand_InsideAnInstance_OverridesItsPlayer_AndRefusesANodeWithoutOne)
+{
+	open_level(true, true);
+	const auto set_clip = [&](std::uint64_t child) {
+		const std::string args = std::string(R"({"ref":{"context":"w0","path":[")") + desc::format_node_id(0xa4) + R"(",")"
+			+ desc::format_node_id(child) + R"("]},"clip":"res://marked.anim.desc"})";
+		return commands.invoke("timeline.player.set_clip", json::parse(args), cmd::origin::ui());
+	};
+	const cmd::result without = set_clip(0xc2);
+	BOOST_TEST(!without.ok);
+	BOOST_TEST(without.error == "the node has no timeline player: add one in the prefab");
+	BOOST_TEST(!state.is_dirty());
+
+	const cmd::result with = set_clip(0xc1);
+	BOOST_REQUIRE_MESSAGE(with.ok, with.error);
+	BOOST_TEST(state.is_dirty());
+	BOOST_REQUIRE(state.undo());
+	BOOST_TEST(!state.is_dirty());
+}
+
 BOOST_AUTO_TEST_CASE(APlayerAddedInEdit_IsSaved_AndThereWhenTheLevelOpensAgain)
 {
 	open_level();
@@ -1431,6 +1475,32 @@ BOOST_AUTO_TEST_CASE(TheOffer_IsOfTheObjectThatPlays_AndRefusedInPlayAndUnderAno
 	BOOST_TEST(edt::is_component_shown_as("scn.directional_light", "directional_light_desc"));
 	BOOST_TEST(edt::is_component_shown_as("mod.glow", "mod.glow"));
 	BOOST_TEST(!edt::is_component_shown_as("scn.text_effects", "text_desc"));
+}
+
+// What the window's "+ Track" does with a field of its offer.
+BOOST_AUTO_TEST_CASE(TheWindowsAddTrack_PutsTheOfferedFieldIntoTheClip_AsOneStepOfUndo)
+{
+	use_game_layer();
+	open_level();
+	edt::desc_file_layout layout;
+	layout.top_layer = [this] { return content; };
+	layout.layers = [this] { return std::vector<fs::path>{ content }; };
+	layout.open_level_files = [] { return std::vector<std::string>{}; };
+	edt::data_document document(services, layout);
+	BOOST_REQUIRE(document.open(res::tag::make("flip.anim.desc")).opened);
+	edt::timeline_window_panel panel(document, services, edt::document_id{ 7 });
+	const auto nodes = edt::timeline_targets(services, "w0", { k_card }, scn::timeline_desc{});
+	BOOST_REQUIRE(nodes.size() == 1u);
+	const auto scale = std::ranges::find_if(nodes[0].fields, [](const edt::timeline_target_field& held) {
+		return held.component == "transform" && held.path == "/scale";
+	});
+	BOOST_REQUIRE(scale != nodes[0].fields.end());
+
+	BOOST_REQUIRE_MESSAGE(panel.add_track(nodes[0], *scale), panel.refusal());
+	document.commit_pending();
+	BOOST_TEST(document.own().at("tracks").as_array().size() == 2u);
+	BOOST_REQUIRE(document.undo());
+	BOOST_TEST(document.own().at("tracks").as_array().size() == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(TheInspectorsAnimateItem_AddsTheTrack_UnlessTheClipIsReadOnly)
