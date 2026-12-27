@@ -109,12 +109,14 @@ namespace edt {
 		// copy; if that fails too, unconfined with the editor's own word on its sandbox, or refused under `required`).
 		decode_outcome launch(decode_runner_config config, const decode_request& request, const std::vector<bundle_blob>& files,
 			const import_source& source, std::stop_token stop) const;
-		// The copy of the decoder a container runs from, made once a session, a failure is remembered for config.ask_again; nullopt with `why` extended when it cannot be.
-		// `taken_away`: only because its files went meanwhile.
-		std::optional<decoder_copy> copy_of_decoder(const decode_runner_config& config, std::string& why, bool& taken_away) const;
+		// The copy of the decoder a container runs from, made once a session, a copy_failure::system is remembered for config.ask_again; nullopt with `why` extended when it cannot be.
+		std::optional<decoder_copy> copy_of_decoder(const decode_runner_config& config, const copy_wait& wait, std::string& why,
+			copy_failure& failure) const;
 		// `stale` did not run: an editor from before #2114 may have removed it. Made again, once per failure.
-		std::optional<decoder_copy> renew_copy(const decode_runner_config& config, const decoder_copy& stale, std::string& why,
-			bool& taken_away) const;
+		std::optional<decoder_copy> renew_copy(const decode_runner_config& config, const copy_wait& wait, const decoder_copy& stale,
+			std::string& why, copy_failure& failure) const;
+		// Not owned when the import is over first: another one may be copying for seconds.
+		std::unique_lock<std::timed_mutex> lock_copy(const copy_wait& wait) const;
 		using time_point = std::chrono::steady_clock::time_point;
 		// The AppContainer of config.container_name, made (or found) on first use and kept for the life of this decoder (#1099);
 		// one Windows refused is asked for again after config.ask_again. Runs that need it at once share one answer. `again`: asks for it
@@ -126,7 +128,7 @@ namespace edt {
 		const desc::desc_system& m_descs;
 		decode_runner_config m_config;
 		sandbox_listener m_on_sandbox;
-		mutable std::mutex m_copy_mutex;
+		mutable std::timed_mutex m_copy_mutex;
 		mutable std::optional<decoder_copy> m_copy;
 		mutable std::string m_copy_error;
 		mutable std::chrono::steady_clock::time_point m_copy_refused_at;
