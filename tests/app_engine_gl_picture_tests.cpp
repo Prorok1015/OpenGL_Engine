@@ -48,7 +48,9 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <memory_resource>
 #include <span>
@@ -897,11 +899,25 @@ struct review_fixture : gl_picture_fixture
 		return shown;
 	}
 
+	// The fixture has a sky of one colour in place of the engine's pictures (mount_repo_res); a person has to see the real one.
+	void use_the_real_sky()
+	{
+		auto& rs = storage.require<res::resource_system>();
+		for (const char* face : { "right", "left", "top", "bottom", "front", "back" }) {
+			const std::string name = std::string{ "skybox/" } + face + ".jpg";
+			std::ifstream file(std::filesystem::path{ SNK_CORE_RES_DIR } / name, std::ios::binary);
+			const std::string picture{ std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+			BOOST_REQUIRE_MESSAGE(picture.size() > 10000u, name << " is no picture of a sky");
+			BOOST_REQUIRE(rs.store(res::tag::make(name), test_util::to_bytes(picture)));
+		}
+	}
+
 	// The scene lit as `left` and as `right` side by side, in the display pipeline (top) and in the linear one.
 	void keep_both_lights(const char* name, const glm::ivec2& size, const lighting& left, const lighting& right)
 	{
 		auto& reg = world->state();
 		const entt::entity camera = reg.view<scn::camera_component>().front();
+		use_the_real_sky();
 		const entt::entity sky = test_util::add_sky(*world, storage.require<res::resource_system>(), res::tag::make("skybox/sky_material.desc"), 0.f);
 		const entt::entity sun = reg.create();
 		test_util::text_golden::picture sheet{ .size = size * 2, .rgba = std::vector<std::byte>(static_cast<std::size_t>(size.x) * size.y * 16) };
