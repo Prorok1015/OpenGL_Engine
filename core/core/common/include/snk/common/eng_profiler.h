@@ -1,9 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <array>
 #include <mutex>
+#include <string_view>
 #include <vector>
 #include <cstdint>
 #include <snk/common/snk_api.h>
@@ -101,6 +103,38 @@ namespace ds
 	// drops them when profiler_forgotten_count changes.
 	void profiler_forget_entries();
 	uint64_t profiler_forgotten_count();
+
+	// The thread that begins the frames
+	std::thread::id profiler_frame_thread();
+
+	struct zone_self_time
+	{
+		const char* name = nullptr;
+		float self_us = 0.0f;
+	};
+
+	// The CPU zones of `thread`, each without the zones inside it: together they are the time of its top-level zones.
+	// `entries` stand in the order the zones ended.
+	inline std::vector<zone_self_time> profiler_self_times(const std::vector<profile_entry>& entries, std::thread::id thread)
+	{
+		std::vector<zone_self_time> result;
+		std::array<float, 257> inside{};
+		for (const profile_entry& entry : entries) {
+			if (entry.thread_id != thread || entry.timeline != profiler_timeline::cpu) continue;
+			float& children = inside[entry.depth + 1u];
+			const float self_us = std::max(entry.duration_us - children, 0.0f);
+			children = 0.0f;
+			inside[entry.depth] += entry.duration_us;
+			const auto same = std::find_if(result.begin(), result.end(), [&](const zone_self_time& zone) { return zone.name == entry.name; });
+			if (same != result.end()) same->self_us += self_us;
+			else result.push_back({ entry.name, self_us });
+		}
+		return result;
+	}
+
+	// The same text, kept until the process ends: a zone needs a name that outlives what it names. Takes a lock, so call
+	// it once and keep the pointer.
+	const char* profiler_name(std::string_view text);
 
 	// Dump last frame stats to engine log (category "profiler")
 	void profiler_dump_to_log();

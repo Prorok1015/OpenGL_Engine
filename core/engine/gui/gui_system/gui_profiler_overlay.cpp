@@ -65,6 +65,7 @@ void profiler_overlay::drop_forgotten_names()
 	forgotten_count_ = count;
 	smoothed_map_.clear();
 	display_stats_.clear();
+	frame_zones_.clear();
 	hierarchy_by_timeline_.clear();
 	selected_.clear();
 	last_clicked_row_ = -1;
@@ -123,8 +124,29 @@ void profiler_overlay::refresh_stats()
 		last_clicked_row_ = -1;
 	}
 
+	refresh_frame_zones();
+
 	// Update hierarchy
 	build_hierarchy();
+#endif
+}
+
+void profiler_overlay::refresh_frame_zones()
+{
+#if defined(ENGINE_PROFILE_ENABLED)
+	const auto last = ds::profiler_self_times(ds::profiler_last_frame_entries(), ds::profiler_frame_thread());
+	if (last.empty()) return;
+
+	// A zone the last frame did not have fades out: kept, it would stay in the sum for good.
+	const float alpha = frame_zones_.empty() ? 1.0f : smoothing_;
+	for (auto& zone : frame_zones_) zone.self_us *= 1.0f - alpha;
+	for (const auto& now : last) {
+		auto it = std::ranges::find(frame_zones_, now.name, &ds::zone_self_time::name);
+		if (it == frame_zones_.end()) it = frame_zones_.insert(frame_zones_.end(), { now.name, 0.0f });
+		it->self_us += alpha * now.self_us;
+	}
+	std::erase_if(frame_zones_, [](const ds::zone_self_time& zone) { return zone.self_us < 0.01f; });
+	std::ranges::sort(frame_zones_, std::ranges::greater{}, &ds::zone_self_time::self_us);
 #endif
 }
 
@@ -589,14 +611,20 @@ void profiler_overlay::render_frame_bar()
 {
 	if (display_stats_.empty()) return;
 
-	// In hierarchy mode with a specific timeline tab, filter the bar
-	bool filter = (view_mode_ == profiler_view_mode::hierarchy && hierarchy_timeline_filter_ >= 0);
-	auto tl_filter = static_cast<ds::profiler_timeline>(hierarchy_timeline_filter_);
+	const bool gpu = view_mode_ == profiler_view_mode::hierarchy
+		&& hierarchy_timeline_filter_ == static_cast<int>(ds::profiler_timeline::gpu);
+	std::vector<ds::zone_self_time> zones;
+	if (gpu) {
+		for (const auto& s : display_stats_) {
+			if (s.timeline == ds::profiler_timeline::gpu) zones.push_back({ s.name, s.total_us });
+		}
+	} else {
+		zones = frame_zones_;
+	}
 
 	float total_us = 0.0f;
-	for (auto& s : display_stats_) {
-		if (filter && s.timeline != tl_filter) continue;
-		total_us += s.total_us;
+	for (const auto& zone : zones) {
+		total_us += zone.self_us;
 	}
 	if (total_us <= 0.0f) return;
 
@@ -623,18 +651,17 @@ void profiler_overlay::render_frame_bar()
 
 	float x = pos.x;
 	int drawn = 0;
-	for (size_t i = 0; i < display_stats_.size() && drawn < 20; ++i) {
-		auto& s = display_stats_[i];
-		if (filter && s.timeline != tl_filter) continue;
+	for (size_t i = 0; i < zones.size() && drawn < 20; ++i) {
+		const auto& zone = zones[i];
 
-		float w = (s.total_us / total_us) * bar_width;
+		float w = (zone.self_us / total_us) * bar_width;
 		if (w < 1.0f) { ++drawn; continue; }
 
 		ImU32 color = palette[drawn % palette_size];
 		draw->AddRectFilled(ImVec2{x, pos.y}, ImVec2{x + w, pos.y + bar_height}, color);
 
 		if (w > 40.0f) {
-			const char* name = s.name ? s.name : "?";
+			const char* name = zone.name ? zone.name : "?";
 			draw->AddText(ImVec2{x + 2.0f, pos.y + 4.0f}, IM_COL32(255, 255, 255, 255), name);
 		}
 
@@ -643,7 +670,7 @@ void profiler_overlay::render_frame_bar()
 	}
 
 	ImGui::Dummy(ImVec2{bar_width, bar_height});
-	ImGui::Text("Frame: %s %s", format_time(total_us).c_str(), time_unit_suffix());
+	ImGui::Text("%s: %s %s", gpu ? "GPU" : "Frame", format_time(total_us).c_str(), time_unit_suffix());
 }
 
 } // namespace gui

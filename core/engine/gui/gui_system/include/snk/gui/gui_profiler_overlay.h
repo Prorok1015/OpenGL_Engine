@@ -57,6 +57,9 @@ namespace gui
 		std::vector<smoothed_zone> display_stats_;
 		std::unordered_map<const char*, smoothed_zone> smoothed_map_;
 
+		// The bar: the zones of the frame's thread without the zones inside them, smoothed
+		std::vector<ds::zone_self_time> frame_zones_;
+
 		// Hierarchy view data - roots grouped by timeline
 		std::map<uint8_t, std::vector<hierarchy_node>> hierarchy_by_timeline_;
 
@@ -83,6 +86,7 @@ namespace gui
 
 		void drop_forgotten_names();
 		void refresh_stats();
+		void refresh_frame_zones();
 		void build_hierarchy();
 		void apply_sort();
 		void render_controls();

@@ -765,7 +765,7 @@ struct linear_picture_fixture : gl_picture_fixture
 		world = kept;
 	}
 
-	void add_red_spark(const glm::vec3& place, float red = 0.2f)
+	void add_red_spark(const glm::vec3& place, float red = 0.2f, float glow = 1.f)
 	{
 		auto& reg = world->state();
 		const entt::entity node = reg.create();
@@ -778,6 +778,7 @@ struct linear_picture_fixture : gl_picture_fixture
 		emitter.size = { 0.8f, 0.8f };
 		emitter.color_start = emitter.color_end = glm::vec4{ red, 0.f, 0.f, 1.f };
 		emitter.blend = scn::particles::blend_mode::additive;
+		emitter.glow = glow;
 	}
 
 	scn::material_desc unlit(float red, float green, float blue)
@@ -1148,6 +1149,35 @@ BOOST_FIXTURE_TEST_CASE(AnAdditiveParticle_AddsItsLightInALinearView, linear_pic
 	add_red_spark(k_bottom_left);
 	draw();
 	check_point(glm::vec2{ k_bottom_left }, { 197, 191, 191 });
+}
+
+// #2123: glow multiplies the light: 0.132 of red in place of 0.033.
+BOOST_FIXTURE_TEST_CASE(AGlowingParticle_AddsMoreLightInALinearView, linear_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -0.5f }, res::tag::make("materials/unlit.mat.desc"));
+	add_red_spark(k_bottom_left, 0.2f, 4.f);
+	draw();
+	check_point(glm::vec2{ k_bottom_left }, { 212, 191, 191 });
+}
+
+// The neutral curve turns what is far brighter than white towards white: at glow 1 the green here is 165.
+BOOST_FIXTURE_TEST_CASE(AGlowingParticle_IsNotCutAtWhite, linear_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -0.5f }, res::tag::make("materials/unlit.mat.desc"));
+	add_red_spark(k_bottom_left, 1.f, 8.f);
+	draw();
+	check_point(glm::vec2{ k_bottom_left }, { 254, 197, 197 });
+}
+
+// The usual view has no room above white.
+BOOST_FIXTURE_TEST_CASE(AGlowingParticle_LooksAsAnyOtherInAUsualView, linear_picture_fixture, * tt::disabled())
+{
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -0.5f }, res::tag::make("materials/unlit.mat.desc"));
+	add_red_spark(k_bottom_left, 0.2f, 4.f);
+	draw();
+	check_point(glm::vec2{ k_bottom_left }, { 242, 191, 191 });
 }
 
 // The scene of the upper layer is empty under the particle: its light is added to the lower layer in screen numbers.
