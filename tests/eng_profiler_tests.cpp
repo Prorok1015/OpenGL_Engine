@@ -202,6 +202,41 @@ BOOST_AUTO_TEST_CASE(AZoneOfAWorker_IsInTheFrameItEndedIn)
 	BOOST_TEST(ended->frame_number == began + 1);
 }
 
+// #2147
+BOOST_AUTO_TEST_CASE(SelfTimes_AddUpToTheTopLevelZonesOfTheThread)
+{
+	const std::thread::id frame_thread = std::this_thread::get_id();
+	const std::thread::id worker;
+	const auto zone = [](const char* name, float us, uint8_t depth, std::thread::id thread, ds::profiler_timeline timeline = ds::profiler_timeline::cpu) {
+		return ds::profile_entry{ name, us, depth, timeline, 1, thread };
+	};
+	const char* const draw = "Draw";
+	const std::vector<ds::profile_entry> entries{
+		zone(draw, 10.0f, 2, frame_thread),
+		zone("Decode", 500.0f, 0, worker),
+		zone(draw, 20.0f, 2, frame_thread),
+		zone("Render", 50.0f, 1, frame_thread),
+		zone("[GPU] Draw", 300.0f, 1, frame_thread, ds::profiler_timeline::gpu),
+		zone("Update", 30.0f, 1, frame_thread),
+		zone("Frame", 100.0f, 0, frame_thread),
+		zone("After", 5.0f, 0, frame_thread),
+	};
+	const std::vector<ds::zone_self_time> self = ds::profiler_self_times(entries, frame_thread);
+	const auto of = [&](std::string_view name) {
+		const auto it = std::ranges::find_if(self, [&](const ds::zone_self_time& z) { return name == z.name; });
+		return it == self.end() ? -1.0f : it->self_us;
+	};
+	BOOST_TEST(self.size() == 5u);
+	BOOST_TEST(of("Draw") == 30.0f);
+	BOOST_TEST(of("Render") == 20.0f);
+	BOOST_TEST(of("Update") == 30.0f);
+	BOOST_TEST(of("Frame") == 20.0f);
+	BOOST_TEST(of("After") == 5.0f);
+	float sum = 0.0f;
+	for (const ds::zone_self_time& z : self) sum += z.self_us;
+	BOOST_TEST(sum == 105.0f);
+}
+
 BOOST_AUTO_TEST_CASE(Macro_ProfileScope_Compiles)
 {
 	PROFILE_SCOPE("MacroTest");

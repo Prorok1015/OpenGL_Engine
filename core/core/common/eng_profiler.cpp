@@ -5,6 +5,7 @@
 #include <mutex>
 #include <algorithm>
 #include <unordered_map>
+#include <set>
 #include <string>
 
 namespace ds
@@ -26,6 +27,7 @@ namespace ds
 
 		std::atomic<uint64_t> g_frame{ 0 };
 		std::atomic<uint64_t> g_forgotten{ 0 };
+		std::atomic<std::thread::id> g_frame_thread{};
 
 		struct registered_thread_data : profiler_thread_data
 		{
@@ -73,6 +75,7 @@ namespace ds
 
 		// Frame boundary management only — no entry push.
 		// Frame timing should be captured via PROFILE_SCOPE at the call site.
+		g_frame_thread = std::this_thread::get_id();
 		td.frame_number = ++g_frame;
 		td.current_depth = 0;
 	}
@@ -144,6 +147,25 @@ namespace ds
 	uint64_t profiler_forgotten_count()
 	{
 		return g_forgotten;
+	}
+
+	std::thread::id profiler_frame_thread()
+	{
+		return g_frame_thread;
+	}
+
+	const char* profiler_name(std::string_view text)
+	{
+		struct name_pool
+		{
+			std::mutex mutex;
+			std::set<std::string, std::less<>> names;
+		};
+		static name_pool& pool = *new name_pool;
+		const std::lock_guard lock(pool.mutex);
+		auto it = pool.names.find(text);
+		if (it == pool.names.end()) it = pool.names.emplace(text).first;
+		return it->c_str();
 	}
 
 	void profiler_dump_to_log()
