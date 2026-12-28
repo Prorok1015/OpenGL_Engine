@@ -291,11 +291,12 @@ BOOST_AUTO_TEST_CASE(AMaterialWithoutAName_SharesNoFileWithASecondOfOneName)
 {"name":"material","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"name":"material","pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}},
 {"pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},{"name":"A"},{"name":"B"},{"name":"C"},{"name":"D"},{"name":"E"})");
 	std::string nameless_first = model;
+	// assimp numbers the materials as the meshes name them first: "A" goes before the nameless one, which stays the third.
 	const std::size_t second = nameless_first.find(R"("material":1})");
-	const std::size_t nameless = nameless_first.find(R"("material":2})");
+	const std::size_t other = nameless_first.find(R"("material":3})");
 	BOOST_REQUIRE(second != std::string::npos);
-	BOOST_REQUIRE(nameless != std::string::npos);
-	std::swap(nameless_first[second + 11], nameless_first[nameless + 11]);
+	BOOST_REQUIRE(other != std::string::npos);
+	std::swap(nameless_first[second + 11], nameless_first[other + 11]);
 
 	for (const std::string& text : { model, nameless_first }) {
 		sink.stored.clear();

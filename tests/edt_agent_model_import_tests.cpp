@@ -1417,12 +1417,12 @@ BOOST_AUTO_TEST_CASE(TheCommandAsksAPersonAndStartsAJob)
 	}
 }
 
-BOOST_AUTO_TEST_CASE(APerson_WithOnlyAPath_GetsTheDialogAsBefore)
+BOOST_AUTO_TEST_CASE(APerson_WithOnlyAPath_GetsTheDialog_WithTheSettingsOfANewImport)
 {
 	const cmd::result result = call(cmd::origin::ui(), R"({"path":"/models/m.glb"})");
 	BOOST_CHECK(result.ok);
 	BOOST_TEST((dialog_imports == std::vector<std::string>{ "/models/m.glb" }));
-	BOOST_CHECK((dialog_settings == std::vector<edt::model_import_settings>{ {} }));
+	BOOST_CHECK((dialog_settings == std::vector<edt::model_import_settings>{ edt::k_new_model_settings }));
 	BOOST_CHECK_EQUAL(imports, 0);
 }
 
