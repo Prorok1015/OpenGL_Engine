@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace gui { struct theme_semantic_colors; }
 
@@ -109,6 +110,8 @@ namespace edt
 		void on_before_begin() override;
 		void on_render() override;
 		void on_hidden() override;
+		// The width and height a window opens with the first time, in pixels at the 13 px font (edt::em).
+		virtual std::pair<float, float> first_size() const { return { 520.f, 460.f }; }
 		// Under the Save button, above the fields' scrolling child; nothing here.
 		virtual void draw_before_fields() {}
 		// Under the toolbar, the rest of the window: the fields in a scrolling child. A window with an editor of its

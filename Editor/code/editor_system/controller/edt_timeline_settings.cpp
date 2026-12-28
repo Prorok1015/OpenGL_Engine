@@ -24,21 +24,22 @@ edt::timeline_settings edt::load_timeline_settings(res::resource_system& resourc
 		const float step = static_cast<float>(snap->to_number<double>());
 		if (std::isfinite(step) && step >= 0.0f) out.snap = step;
 	}
-	const auto width = [&held](std::string_view name, float& out_width, float least) {
+	const auto size = [&held](std::string_view name, float& out_size, float least, float most) {
 		const json::value* stored = held.get_object().if_contains(name);
 		if (!stored || !stored->is_number()) return;
 		const float value = static_cast<float>(stored->to_number<double>());
-		if (std::isfinite(value)) out_width = std::clamp(value, least, k_timeline_max_column_width);
+		if (std::isfinite(value)) out_size = std::clamp(value, least, most);
 	};
-	width("names_width", out.names_width, k_timeline_min_names_width);
-	width("panel_width", out.panel_width, k_timeline_min_panel_width);
+	size("names_width", out.names_width, k_timeline_min_names_width, k_timeline_max_column_width);
+	size("panel_width", out.panel_width, k_timeline_min_panel_width, k_timeline_max_column_width);
+	size("panel_height", out.panel_height, k_timeline_min_panel_height, k_timeline_max_panel_height);
 	return out;
 }
 
 bool edt::save_timeline_settings(res::resource_system& resources, const timeline_settings& settings)
 {
 	return write_setting(resources, k_settings_name, json::serialize(json::object{ { "snap", settings.snap },
-		{ "names_width", settings.names_width }, { "panel_width", settings.panel_width } }));
+		{ "names_width", settings.names_width }, { "panel_width", settings.panel_width }, { "panel_height", settings.panel_height } }));
 }
 
 const char* edt::timeline_snap_label(float step)

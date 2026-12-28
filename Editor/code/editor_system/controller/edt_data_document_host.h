@@ -4,6 +4,7 @@
 #include "edt_desc_file_commands.h"
 #include "edt_pipeline_live.h"
 #include "edt_timeline_node_preview.h"
+#include "edt_timeline_settings.h"
 #include "edt_window_host.h"
 #include "edt_asset_usages.h"
 #include "edt_document_toolbar_model.h"
@@ -149,10 +150,10 @@ namespace edt
 		void set_sound_preview(sound_preview* preview) { m_sound_preview = preview; }
 		// The snap step of the timeline windows (#1989); unset: each window keeps its own.
 		// The widths of the timeline windows' columns (names, key panel), shared the same way.
-		void set_timeline_widths(std::function<std::pair<float, float>()> get, std::function<std::string(float, float)> set)
+		void set_timeline_sizes(std::function<timeline_settings()> get, std::function<std::string(const timeline_settings&)> set)
 		{
-			m_timeline_widths = std::move(get);
-			m_set_timeline_widths = std::move(set);
+			m_timeline_sizes = std::move(get);
+			m_set_timeline_sizes = std::move(set);
 		}
 		void set_timeline_snap(std::function<float()> get, std::function<std::string(float)> set)
 		{
@@ -211,8 +212,8 @@ namespace edt
 		sound_preview* m_sound_preview = nullptr;
 		std::function<float()> m_timeline_snap;
 		std::function<std::string(float)> m_set_timeline_snap;
-		std::function<std::pair<float, float>()> m_timeline_widths;
-		std::function<std::string(float, float)> m_set_timeline_widths;
+		std::function<timeline_settings()> m_timeline_sizes;
+		std::function<std::string(const timeline_settings&)> m_set_timeline_sizes;
 
 		struct window
 		{
