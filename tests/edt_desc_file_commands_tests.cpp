@@ -319,8 +319,17 @@ BOOST_AUTO_TEST_CASE(AnAgentsMaterial_GetsTheMenusParent_UnlessItNamesOne)
 		return parent ? std::string(parent->as_string()) : std::string{};
 	};
 
+	const auto defines_on_disk = [this](const char* file) {
+		const json::value on_disk = json::parse(read_file(res_root / "materials" / file));
+		const json::value* defines = on_disk.as_object().if_contains("defines");
+		return defines ? json::serialize(*defines) : std::string{};
+	};
+
 	make_material("materials/plain.mat.desc", R"({"__type":"material_desc"})");
 	BOOST_TEST(parent_on_disk("plain.mat.desc") == base);
+	BOOST_TEST(defines_on_disk("plain.mat.desc") == R"(["LIGHTS_ENABLED"])");
+	make_material("materials/unlit.mat.desc", R"({"__type":"material_desc","defines":[]})");
+	BOOST_TEST(defines_on_disk("unlit.mat.desc") == "[]");
 
 	// A shader alone keeps the base too, as the menu's Create Material from a shader writes it.
 	make_material("materials/shaded.mat.desc", R"({"__type":"material_desc","shader":"res://shaders/a.shader.desc"})");
@@ -329,6 +338,7 @@ BOOST_AUTO_TEST_CASE(AnAgentsMaterial_GetsTheMenusParent_UnlessItNamesOne)
 
 	make_material("materials/child.mat.desc", R"({"__type":"material_desc","__parent":"res://materials/plain.mat.desc"})");
 	BOOST_TEST(parent_on_disk("child.mat.desc") == "res://materials/plain.mat.desc");
+	BOOST_TEST(defines_on_disk("child.mat.desc").empty());
 
 	const auto table = call("desc.create", desc_args("materials/table.desc", R"({"__type":"test.texture_table"})"));
 	BOOST_REQUIRE_MESSAGE(table.ok, table.error);

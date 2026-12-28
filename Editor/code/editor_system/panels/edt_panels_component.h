@@ -4,9 +4,12 @@
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/common/eng_memory_report.h>
 #include <snk/editor/edt_registration.h>
+#include <entt/fwd.hpp>
+#include "edt_placement.h"
 #include <filesystem>
 #include <functional>
 #include <atomic>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -54,6 +57,8 @@ namespace edt
 	// (registration order is the render order and the View menu order). The panels of the migration and the agents are made
 	// elsewhere and join through add(). editor_system creates it first (panels made and wired to the controllers), calls
 	// install() where the windows go in, and reaches a panel through the accessors.
+	struct pick_point;
+
 	class panels_component
 	{
 	public:
@@ -63,6 +68,7 @@ namespace edt
 			editor_services& services;
 			scene_document& state;
 			scene_editor& scene;
+			level_controller& level_ctrl;
 			world_controller& worlds;
 			res::resource_system& resources;
 			rnd::render_system& rnd;
@@ -131,6 +137,9 @@ namespace edt
 
 	private:
 		void wire_scene_callbacks();
+		void wire_placement();
+		// A model too big for the view is moved away until it fits, once its meshes are spawned (#2090).
+		void fit_added_node(const entt::registry& world, const pick_point& view);
 		std::unique_ptr<thumbnail_service> make_thumbnail_service();
 		// The cache the thumbnails use now (null: none), made, kept or closed after the project and its trust as they are.
 		std::shared_ptr<thumbnail_disk_cache> refresh_thumbnail_cache();
@@ -142,6 +151,12 @@ namespace edt
 		std::shared_ptr<scene_hierarchy_panel> m_hierarchy;
 		std::shared_ptr<inspector_panel> m_inspector;
 		std::shared_ptr<viewport_panel> m_viewport;
+		struct pending_fit
+		{
+			node_fit node;
+			int frames = 0;
+		};
+		std::optional<pending_fit> m_fit;
 		std::shared_ptr<game_view_panel> m_game_view;
 		std::shared_ptr<console_panel> m_console;
 		std::shared_ptr<problems_panel> m_problems_panel;

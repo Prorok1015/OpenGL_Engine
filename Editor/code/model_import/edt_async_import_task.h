@@ -44,6 +44,20 @@ namespace edt {
 		std::vector<clip_rename>           renamed_clips;
 		std::size_t                        renamed_clips_not_listed = 0;
 
+		// Maps of the model's materials that do not show (#2044), and how many more (mdl::k_max_map_warnings).
+		enum class map_fault : std::uint8_t { other_uv_set, no_tangents };
+		struct map_warning {
+			std::string material;
+			std::string map;
+			map_fault   fault = map_fault::other_uv_set;
+		};
+		std::vector<map_warning>           map_warnings;
+		std::size_t                        map_warnings_not_listed = 0;
+
+		// mdl::import_result::unstated_metals (#2209).
+		std::vector<std::string>           unstated_metals;
+		std::size_t                        unstated_metals_not_listed = 0;
+
 		// Non-empty means failure.
 		std::string                        error;
 

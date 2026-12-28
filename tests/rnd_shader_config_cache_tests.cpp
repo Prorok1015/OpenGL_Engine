@@ -159,6 +159,17 @@ BOOST_AUTO_TEST_CASE(WithProgram_KeepsDefinesAndIsMemoized)
 	BOOST_TEST(cache.size() == count);
 }
 
+// #2189: a material whose shader is still loading has no stage, and no pass may give it one of the engine's.
+BOOST_AUTO_TEST_CASE(WithProgram_OfAVariantWithoutStagesIsThatVariant)
+{
+	rnd::shader_config_cache cache;
+	rnd::shader_config::constant_data empty;
+	empty.defines = { "A" };
+	const auto source = cache.intern(empty);
+	BOOST_CHECK(cache.with_program(source, make_cdata().program) == source);
+	BOOST_TEST(cache.size() == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(CompiledMaterial_IsCurrentOnlyForSameInputs)
 {
 	auto desc = std::make_shared<int>(0);

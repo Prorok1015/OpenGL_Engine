@@ -57,7 +57,11 @@ namespace edt
 
 		// Called when a file is dropped onto the viewport from the Asset Browser.
 		// Argument: absolute filesystem path of the dropped asset.
-		void set_on_asset_dropped(std::function<void(const std::string&)> cb) { m_on_asset_dropped = std::move(cb); }
+		void set_on_asset_dropped(std::function<void(const std::string&, const std::optional<pick_point>&)> cb) { m_on_asset_dropped = std::move(cb); }
+		// The middle of the editor camera's image as last drawn; nothing before the first frame with that camera.
+		const std::optional<pick_point>& view_point() const { return m_view_point; }
+		// Once a drawn frame, after the transform pass, with the world on show and the editor camera.
+		void set_on_world_drawn(std::function<void(entt::registry&, const pick_point&)> cb) { m_on_world_drawn = std::move(cb); }
 
 		// A drag of a UI element's gizmo, to be written to the file as one edit (#1768).
 		void set_on_ui_moved(std::function<bool(std::span<const moved_element>)> cb) { m_on_ui_moved = std::move(cb); }
@@ -145,7 +149,9 @@ namespace edt
 		std::function<void(const viewport_pick&)> m_on_pick;
 		viewport_lights m_lights;
 		viewport_lights::write_change m_on_light_changed;
-		std::function<void(const std::string&)> m_on_asset_dropped;
+		std::function<void(const std::string&, const std::optional<pick_point>&)> m_on_asset_dropped;
+		std::function<void(entt::registry&, const pick_point&)> m_on_world_drawn;
+		std::optional<pick_point> m_view_point;
 		std::function<void(std::span<const uint64_t>, glm::vec3, glm::vec3, glm::vec3)> m_on_transform_committed;
 	};
 }

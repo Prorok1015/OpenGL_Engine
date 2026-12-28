@@ -165,6 +165,9 @@ jobs:
           python3 tools/ci/check_old_compiler_caches.py --repo .
       - name: Check what the plan asks for
         run: python3 tools/ci/check_build_plan.py
+      # #2179: release.yml runs it only on a tag, too late to learn that it is wrong.
+      - name: Check what counts as a green night for a release
+        run: python3 tools/ci/check_release_night.py --self-test
       - name: Check the pinned vtables of the module interfaces
         env:
           EVENT: ${{ github.event_name }}
@@ -290,7 +293,7 @@ jobs:
       - name: Check the .resource files of the repository's resource trees
         run: |
           python3 tools/ci/asset_ids.py --self-test
-          python3 tools/ci/asset_ids.py --check core/res projects/sandbox/res tests/static_game/project/res tools/headless/card_glow/res
+          python3 tools/ci/asset_ids.py --check core/res projects/sandbox/res tests/static_game/project/res tools/headless/card_glow/res Editor/data/templates/projects/empty/res
 
   build:
     name: ${{ matrix.name }}
@@ -840,6 +843,22 @@ jobs:
           fi
           if ! grep -q 'probe_font' <<<"${symbols}"; then
             echo "::error::${lib} does not export fnt::probe_font"
+            exit 1
+          fi
+
+      # #1970: miniaudio, libogg and libvorbis stay inside the engine: a game module may bring its own, and GTK may load the
+      # system libvorbis into the editor.
+      - name: Check the engine library exports no audio library symbol
+        run: |
+          lib="$(find build/ci-linux-gcc-debug -type f \( -name 'libsnk_engine.so' -o -name 'libsnk_engined.so' \) | head -n 1)"
+          test -n "${lib}" || { echo "::error::libsnk_engine is not built"; exit 1; }
+          symbols="$(nm -D --defined-only "${lib}" | awk '{print $NF}')"
+          if grep -E '^(ma_|ogg|vorbis_)' <<<"${symbols}"; then
+            echo "::error::${lib} exports audio library symbols (listed above)"
+            exit 1
+          fi
+          if ! grep -q '_ZN3scn' <<<"${symbols}"; then
+            echo "::error::${lib} exports no scene symbol: the list is not the engine's"
             exit 1
           fi
 

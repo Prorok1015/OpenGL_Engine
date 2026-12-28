@@ -1,8 +1,11 @@
 #pragma once
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <memory_resource>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
+#include <snk/driver/rnd_handle.h>
 #include <snk/render/rnd_color_space.h>
 #include <snk/render/rnd_gpu_blocks.h>
 #include <snk/common/mem_allocator.h>
@@ -41,8 +44,17 @@ namespace rnd {
 		// Those that light what the packet's camera sees.
 		std::pmr::vector<point_light_t> points{ds::frame_allocator()};
 
+		// The sky's light on surfaces turned to +X, -X, +Y, -Y, +Z and -Z of the world.
+		std::array<glm::vec3, 6> sky{};
+		// Apart from the colours, as the intensity of a lamp. 0: the sky gives no light.
+		float sky_ambient = 0.f;
+		// What metal/rough surfaces mirror of the sky (rnd_sky_mirror.h), and how strongly; null: only the light above.
+		driver::texture_handle sky_mirror;
+		float sky_reflection = 0.f;
+
 		// Convert to GPU-ready lights_params for render_context::write_lights().
 		// Respects lights_params::MAX_LIGHT_COUNT limit.
+		// Without the strength of the sky's reflection: the pass that binds the mirror sets it (rnd_draw_primitive.cpp).
 		// `linear`: the colours decoded, for a view of a linear pipeline (render_packet_t::linear_color).
 		rnd::lights_params to_gpu_params(bool linear = false) const {
 			const auto shown = [linear](const auto& color) { return linear ? linear_of(color) : color; };
@@ -63,6 +75,9 @@ namespace rnd {
 				result.point_lights[i] = { light.position, light.range, shown(light.color) * light.intensity, light.cone_offset, light.direction, light.cone_scale };
 			}
 			result.point_light_count = static_cast<int>(point_count);
+			for (std::size_t i = 0; i < sky.size(); ++i) {
+				result.sky[i] = glm::vec4{ shown(sky[i]) * sky_ambient, 0.f };
+			}
 			return result;
 		}
 	};

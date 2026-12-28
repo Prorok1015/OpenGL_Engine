@@ -2,6 +2,7 @@
 #include <snk/render/shader/rnd_material_compiler.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include "shader/rnd_engine_material_compiler.h"
+#include "shader/rnd_program_stages.h"
 #include <snk/resource/res_system.h>
 #include <snk/common/engine_assert.h>
 #include <snk/common/fs_paths.h>
@@ -224,9 +225,12 @@ void rnd::material_instance_cache::compile(slot& s, const std::shared_ptr<materi
 		}
 		set_param_problems(desc->get_tag(), s.material_tag, material_param_problems(*desc, m_variants.resolve(s.material->base).material));
 	}
+	const bool shader_settled = shader.desc || !s.shader.is_valid();
 	if (shader.failed) {
 		report_problem(s.shader.get_tag(), s.material_tag, s.shader.error_text(), false);
-	} else if (shader.desc && !s.reload_failed && !any_slot(s.shader.get_tag(), s.material_tag, true)) {
+	} else if (shader_settled && !has_stages(m_variants.resolve(s.material->base))) {
+		report_problem(s.shader.get_tag(), s.material_tag, shader.desc ? "its program has no stage" : "the material has no shader", false);
+	} else if (shader_settled && !s.reload_failed && !any_slot(s.shader.get_tag(), s.material_tag, true)) {
 		clear_problem(s.shader.get_tag(), s.material_tag, k_load_code);
 	}
 	check_transparent_path(s, *desc, shader);
@@ -453,8 +457,10 @@ void rnd::material_instance_cache::report_problem(const res::tag& shader, std::s
 	if (reload) {
 		egLOG_ERROR("render/material", "the shader '{}' of '{}' did not reload, the material keeps its previous program: {}",
 			shader.view(), material, error);
+	} else if (!shader.is_valid()) {
+		egLOG_ERROR("render/material", "'{}' is not drawn: {}", material, error);
 	} else {
-		egLOG_ERROR("render/material", "the shader '{}' of '{}' did not load, the material is not drawn: {}",
+		egLOG_ERROR("render/material", "the shader '{}' of '{}' gives no program, the material is not drawn: {}",
 			shader.view(), material, error);
 	}
 	m_problems.push_back(shader_problem{ shader, 0, 0, std::string(k_load_code), error, std::string{ material } });

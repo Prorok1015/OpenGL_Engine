@@ -140,6 +140,7 @@ vec4 calculatePhongModel(vec3 norm, vec3 surfaceNorm, vec4 materialColor, vec4 m
     // phase 2: Point and spot lights
     for(int i = 0; i < min(pointLightCount, MAX_LIGHT_COUNT); i++)
         result += calcPointLight(pointLights[i], norm, materialColor, materialSpecular, viewDir, fragPos);
+    result.rgb += snk_incomingSky(norm) * materialColor.rgb;
     // The alpha test reads the sum of the directional lights (#2072): without one it gets what a face turned to a white sun has.
     if (dirLightCount == 0) {
         result.a = 2.0 * materialColor.a;

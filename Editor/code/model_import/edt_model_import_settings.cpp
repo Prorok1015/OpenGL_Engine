@@ -9,6 +9,7 @@ namespace json = boost::json;
 namespace {
 
 constexpr std::array<std::string_view, 2> k_normals_names = { "smooth", "flat" };
+constexpr std::array<std::string_view, 2> k_materials_names = { "phong", "metal_rough" };
 
 // A key or value from outside, cut and without control characters, for an error text.
 std::string shown(std::string_view text)
@@ -111,9 +112,29 @@ std::string_view edt::model_normals_name(model_normals normals)
 	return k_normals_names[static_cast<std::size_t>(normals)];
 }
 
-edt::model_settings_parse edt::parse_model_settings(const json::value& value, unknown_settings_keys unknown)
+bool edt::has_metal_rough(std::string_view file_name)
+{
+	std::string folded(file_name);
+	std::ranges::transform(folded, folded.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	return folded.ends_with(".glb") || folded.ends_with(".gltf");
+}
+
+edt::model_import_settings edt::settings_of_model(std::string_view file_name, model_import_settings asked)
+{
+	if (!has_metal_rough(file_name)) asked.materials = model_materials::phong;
+	return asked;
+}
+
+std::string_view edt::model_materials_name(model_materials materials)
+{
+	return k_materials_names[static_cast<std::size_t>(materials)];
+}
+
+edt::model_settings_parse edt::parse_model_settings(const json::value& value, unknown_settings_keys unknown,
+	const model_import_settings& missing)
 {
 	model_settings_parse out;
+	out.settings = missing;
 	if (value.is_null()) return out;
 	if (!value.is_object()) {
 		out.error = "settings must be an object";
@@ -136,6 +157,14 @@ edt::model_settings_parse edt::parse_model_settings(const json::value& value, un
 			} else {
 				out.settings.normals = static_cast<model_normals>(found - k_normals_names.begin());
 			}
+		} else if (key == "materials") {
+			const auto found = item.is_string() ? std::ranges::find(k_materials_names, std::string_view(item.as_string()))
+				: k_materials_names.end();
+			if (found == k_materials_names.end()) {
+				out.error = "settings.materials must be one of phong, metal_rough";
+			} else {
+				out.settings.materials = static_cast<model_materials>(found - k_materials_names.begin());
+			}
 		} else if (key == "tangents") {
 			if (item.is_bool()) {
 				out.settings.tangents = item.as_bool();
@@ -156,7 +185,7 @@ edt::model_settings_parse edt::parse_model_settings(const json::value& value, un
 				}
 			}
 		} else if (unknown == unknown_settings_keys::refuse) {
-			out.error = std::format("settings.{} is not a setting of a model (version, source, normals, tangents)",
+			out.error = std::format("settings.{} is not a setting of a model (version, source, normals, tangents, materials)",
 				shown(key));
 		}
 		if (!out.error.empty()) return out;
@@ -171,6 +200,7 @@ json::object edt::model_settings_json(const model_import_settings& settings,
 	if (source) out["source"] = json::object{ { "name", source->name }, { "sha256", source->sha256 } };
 	out["normals"] = model_normals_name(settings.normals);
 	out["tangents"] = settings.tangents;
+	out["materials"] = model_materials_name(settings.materials);
 	return out;
 }
 
@@ -238,6 +268,6 @@ edt::model_source_record edt::model_source_of(std::string_view file_name, std::s
 
 std::string edt::model_settings_text(const model_import_settings& settings)
 {
-	return std::format("normals {}, tangents {}", model_normals_name(settings.normals),
-		settings.tangents ? "on" : "off");
+	return std::format("normals {}, tangents {}, materials {}", model_normals_name(settings.normals),
+		settings.tangents ? "on" : "off", model_materials_name(settings.materials));
 }

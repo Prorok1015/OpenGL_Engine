@@ -2,6 +2,7 @@
 #include "edt_model_import_form.h"
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -31,7 +32,7 @@ BOOST_AUTO_TEST_CASE(Open_ShowsTheModel_WithTheDefaults)
 	BOOST_REQUIRE(form.open("/models/robot.glb", recorder()));
 	BOOST_CHECK(form.is_open());
 	BOOST_TEST(form.shown_name() == "robot.glb");
-	BOOST_CHECK(form.settings() == edt::model_import_settings{});
+	BOOST_CHECK(form.settings() == edt::k_new_model_settings);
 	BOOST_CHECK(imported.empty());
 }
 
@@ -60,7 +61,23 @@ BOOST_AUTO_TEST_CASE(Cancel_ImportsNothing_AndTheNextOpenStartsFromTheDefaults)
 	BOOST_CHECK(imported.empty());
 
 	BOOST_REQUIRE(form.open("/models/other.glb", recorder()));
-	BOOST_CHECK(form.settings() == edt::model_import_settings{});
+	BOOST_CHECK(form.settings() == edt::k_new_model_settings);
+}
+
+BOOST_AUTO_TEST_CASE(MetalAndRoughness_AreOfferedForGltfAlone)
+{
+	for (const auto& [name, offered] : { std::pair{ "robot.glb", true }, std::pair{ "robot.GLTF", true }, std::pair{ "robot.obj", false },
+			std::pair{ "robot.fbx", false } }) {
+		edt::model_import_settings_form other;
+		BOOST_REQUIRE(other.open(name, recorder()));
+		BOOST_TEST(other.offers_metal_rough() == offered, name);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AReimport_KeepsThePhongMaterialsItsRecordNames)
+{
+	BOOST_REQUIRE(form.open_reimport("/models/robot.glb", "res://robot.prefab.desc", {}, {}, recorder()));
+	BOOST_CHECK(form.settings().materials == edt::model_materials::phong);
 }
 
 BOOST_AUTO_TEST_CASE(ASecondModel_WhileOpen_IsRefused)

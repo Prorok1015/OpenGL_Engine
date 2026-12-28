@@ -129,11 +129,16 @@ namespace edt
 		// Who makes the edits committed now; edits of an agent are recorded as its (AI_INTEGRATION.md §3.4).
 		const cmd::origin& edit_origin() const { return m_origin; }
 		cmd::origin exchange_edit_origin(cmd::origin origin) { return std::exchange(m_origin, std::move(origin)); }
+		// Draws the fields of a node of the active world while a person still drags them (#2200): nothing is committed. False
+		// for a node that is not one of the active world, or one that only a rebuild of the world can show.
+		bool preview(const scn::prefab_desc::prefab_node& node, bool transform, std::vector<std::string> components);
 		// What the last commit compared and copied.
 		const scene_commit_stats& last_commit_stats() const { return m_last_stats; }
 
 		// Set by scene_editor, which knows how to reload a world from its desc. Returns false when it did nothing.
 		void set_pusher(std::function<bool()> pusher) { m_pusher = std::move(pusher); }
+		// Shows where a node the patcher refuses stands, while it is dragged.
+		void set_placement_previewer(std::function<bool(const scn::prefab_desc::prefab_node&)> previewer) { m_placement_previewer = std::move(previewer); }
 		// Applies the field edits of the last commit (edit of a node's transform, name or component data) to the live entities of
 		// the active world instead of rebuilding it; false: nothing was changed, the world is rebuilt as before. All or nothing.
 		void set_node_patcher(std::function<bool(std::span<const scene_node_edit>)> patcher) { m_node_patcher = std::move(patcher); }
@@ -201,6 +206,7 @@ namespace edt
 		editor_events* m_events = nullptr;
 		std::function<bool()> m_pusher;
 		std::function<bool(std::span<const scene_node_edit>)> m_node_patcher;
+		std::function<bool(const scn::prefab_desc::prefab_node&)> m_placement_previewer;
 		std::function<bool(std::size_t)> m_world_reloader;
 		std::function<autosave_snapshot()> m_autosave_capture;
 

@@ -1,4 +1,5 @@
 #include "edt_scene_editor.h"
+#include "edt_component_names.h"
 #include <boost/json.hpp>
 #include <snk/desc/desc_system.h>
 #include <snk/scene/ui/scn_ui_layout.h>
@@ -26,6 +27,7 @@ edt::scene_editor::scene_editor(scene_document& state, editor_services& services
 	m_state.set_pusher([this] { return serialize_and_push(); });
 	m_state.set_world_reloader([this](std::size_t index) { return reload_world(index); });
 	m_state.set_node_patcher([this](std::span<const scene_node_edit> edits) { return patch_nodes(edits); });
+	m_state.set_placement_previewer([this](const prefab_node& node) { return preview_placement(node); });
 }
 
 edt::scene_editor::~scene_editor()
@@ -33,6 +35,17 @@ edt::scene_editor::~scene_editor()
 	m_state.set_pusher(nullptr);
 	m_state.set_world_reloader(nullptr);
 	m_state.set_node_patcher(nullptr);
+	m_state.set_placement_previewer(nullptr);
+}
+
+namespace {
+
+// A sun, a sky and a UI element are not where their node stands.
+bool stands_somewhere(std::string_view type_name)
+{
+	return type_name != "directional_light_desc" && type_name != "skybox_desc" && !type_name.starts_with("ui_");
+}
+
 }
 
 // ─── Entity CRUD ─────────────────────────────────────────────────────────────
@@ -40,7 +53,7 @@ edt::scene_editor::~scene_editor()
 void edt::scene_editor::create_entity(const std::string& type_name)
 {
 	if (edits_locked()) return;
-	std::string base = (type_name == "Empty" || type_name.empty()) ? "Entity" : type_name;
+	std::string base = (type_name == "Empty" || type_name.empty()) ? "Entity" : component_display_name(type_name);
 	std::string key  = make_unique_key(base);
 
 	prefab_node node;
@@ -55,9 +68,33 @@ void edt::scene_editor::create_entity(const std::string& type_name)
 
 	auto* world = m_state.active_world_desc();
 	if (!world) return;
+	if (placement && stands_somewhere(type_name)) {
+		if (const std::optional<glm::vec3> position = placement()) place_node(node, *position, nullptr);
+	}
 	if (on_before_modify) on_before_modify();
 	world->get_root().children.push_back(std::move(node));
 	m_state.commit("Create entity");
+}
+
+void edt::scene_editor::move_node(uint64_t node_id, const glm::vec3& position)
+{
+	if (edits_locked()) return;
+	auto* world = m_state.active_world_desc();
+	auto* node = world ? find_node_by_id(world->get_root().children, node_id) : nullptr;
+	if (!node) return;
+	node->position = position;
+	node->has_transform = true;
+	m_state.commit("Move into view");
+}
+
+void edt::scene_editor::place_node(prefab_node& node, const glm::vec3& position, const prefab_node* prefab_root)
+{
+	if (prefab_root) {
+		node.rotation = prefab_root->rotation;
+		node.scale = prefab_root->scale;
+	}
+	node.position = position;
+	node.has_transform = true;
 }
 
 void edt::scene_editor::create_entity_from_node(prefab_node node)
@@ -369,6 +406,15 @@ bool edt::scene_editor::patch_nodes(std::span<const scene_node_edit> edits)
 	return patch_live_nodes(m_state.world_descs[index], lvl.get(*world_name).state(), *m_services.assembler(), edits);
 }
 
+bool edt::scene_editor::preview_placement(const prefab_node& node)
+{
+	const std::string* world_name = m_state.active_world_name();
+	auto ctx_mgr = m_services.ctx_manager.lock();
+	if (!world_name || !ctx_mgr) return false;
+	scn::context_set& lvl = ctx_mgr->level_set();
+	return lvl.has(*world_name) && m_placement_preview.apply(lvl.get(*world_name).state(), node);
+}
+
 void edt::scene_editor::sync_ecs_transforms_to_desc()
 {
 	if (write_live_transforms_into(m_state.world_descs)) {
@@ -426,7 +472,8 @@ std::string edt::scene_editor::make_unique_key(const std::string& base_name) con
 	if (!has_name(base_name))
 		return base_name;
 	for (int i = 1; ; ++i) {
-		std::string candidate = base_name + "_" + std::to_string(i);
+		// "Point light 2" for the second one; "Entity" keeps its file-like suffix.
+		std::string candidate = base_name == "Entity" ? base_name + "_" + std::to_string(i) : base_name + " " + std::to_string(i + 1);
 		if (!has_name(candidate))
 			return candidate;
 	}

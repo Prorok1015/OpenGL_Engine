@@ -1,5 +1,6 @@
 #include <snk/common/fs_paths.h>
 #include "edt_asset_browser_panel.h"
+#include <snk/common/logger/engine_log.h>
 #include "edt_prefab_variant_creator.h"
 #include "edt_asset_filter.h"
 #include "edt_code_section.h"
@@ -468,6 +469,17 @@ namespace edt
 		ImGui::EndPopup();
 	}
 
+	bool asset_browser_panel::is_level_file(const layer_entry& file)
+	{
+		const std::string relative = fs_paths::utf8_of(file.relative);
+		std::string desc_type;
+		if (asset_kind_needs_desc_type(m_kinds, relative) && file.layer < m_layers.size()) {
+			int budget = 1;
+			desc_type = m_desc_types.type_of(m_layers[file.layer], file.relative, budget).value_or(std::string{});
+		}
+		return asset_kind_of(m_kinds, relative, desc_type) == "level";
+	}
+
 	material_menu_item asset_browser_panel::material_item_of(const layer_entry& file)
 	{
 		const std::string relative = fs_paths::utf8_of(file.relative);
@@ -821,6 +833,7 @@ namespace edt
 				m_ui_probe->begin_pass("asset_browser");
 
 			const size_t top_layer = m_layers.size() - 1;
+			const std::string start_level = m_start_level.current ? m_start_level.current() : std::string{};
 			for (std::size_t index = 0; index < m_entries.size(); ++index) {
 				const entry& e = m_entries[index];
 				// Entries that come from a lower layer are dimmed; the tooltip names the layer root.
@@ -856,6 +869,14 @@ namespace edt
 				}
 				if (from_lower_layer)
 					ImGui::PopStyleColor();
+				if (!e.src.is_dir && !start_level.empty() && start_level == res::tag::make(m_rows[index]).view()) {
+					constexpr const char* mark = "start level";
+					const ImVec2 size = ImGui::CalcTextSize(mark);
+					const ImVec2 row_min = ImGui::GetItemRectMin();
+					const ImVec2 row_max = ImGui::GetItemRectMax();
+					ImGui::GetWindowDrawList()->AddText({ row_max.x - size.x - ImGui::GetStyle().FramePadding.x, row_min.y },
+						ImGui::ColorConvertFloat4ToU32(colors().info), mark);
+				}
 				if (ImGui::IsItemHovered()) {
 					std::string tip;
 					if (m_layers.size() > 1)
@@ -913,6 +934,8 @@ namespace edt
 							m_offers_model_reimport = m_reimport_model && has_sidecar
 								&& to_lower(fs_paths::utf8_of(e.src.path.filename())).ends_with(".prefab.desc");
 							m_material_item = m_material_form ? material_item_of(e.src) : material_menu_item::none;
+							m_offers_start_level = m_start_level.set && m_start_level.current && is_level_file(e.src)
+								&& m_start_level.current() != res::tag::make(fs_paths::generic_utf8_of(e.src.relative)).view();
 						}
 						if (m_offers_open_as_data && menu_item("Open as data")) {
 							m_open_as_data(res::tag::make(fs_paths::generic_utf8_of(e.src.relative)));
@@ -920,6 +943,12 @@ namespace edt
 						if (m_operation_form) {
 							draw_operation_items(e.src, true);
 							ImGui::Separator();
+						}
+						if (m_offers_start_level && menu_item("Set as Start Level")) {
+							const std::string tag{ res::tag::make(fs_paths::generic_utf8_of(e.src.relative)).view() };
+							if (const std::string why = m_start_level.set(tag); !why.empty()) {
+								egLOG_WARN("Editor/AssetBrowser", "The start level was not set: {}", why);
+							}
 						}
 						if (menu_item("Copy path"))
 							ImGui::SetClipboardText(fs_paths::utf8_of(e.src.path).c_str());

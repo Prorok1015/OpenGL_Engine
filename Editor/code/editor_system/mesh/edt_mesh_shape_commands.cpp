@@ -297,6 +297,7 @@ namespace edt::mesh
 				made["name"] = args.if_contains("name") ? args.at("name") : json::value(stem.substr(0, stem.size() - poly_file_suffix.size()));
 				if (const json::value* index = args.if_contains("index")) made["index"] = *index;
 				if (scale) made["scale"] = json::array{ scale->x, scale->y, scale->z };
+				if (const json::value* position = args.if_contains("position")) made["position"] = *position;
 				made["components"] = json::object{ { "mesh", json::object{ { "type", "mesh_node_desc" }, { "fields", std::move(fields) } } } };
 				return m_deps.commands.invoke("scene.node.create", std::move(made), call.from);
 			}
@@ -490,7 +491,7 @@ namespace edt::mesh
 			"shape.create (poly: its source file) and `scale` as its size; the same creation and undo as scene.node.create";
 		add.args_schema = parse_schema(R"({"type":"object","properties":{"poly":{"type":"string","minLength":1,"description":"shapes/a.poly.desc, with or without the res protocol"},
 			"parent":{"type":"object","description":"a node ref, as in scene.node.create"},"name":{"type":"string","minLength":1},
-			"scale":{"type":"array","items":{"type":"number"}},"material":{"type":"string","description":"a material desc tag"},
+			"scale":{"type":"array","items":{"type":"number"}},"position":{"type":"array","items":{"type":"number"}},"material":{"type":"string","description":"a material desc tag"},
 			"index":{"type":"integer","minimum":0}},"required":["poly","parent"],"additionalProperties":false})");
 		add.result_schema = parse_schema(R"({"type":"object"})");
 		add.mutates = true;

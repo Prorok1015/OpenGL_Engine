@@ -15,6 +15,21 @@ namespace edt
 	[[nodiscard]] bool patch_live_nodes(const scn::world_desc& desc, entt::registry& reg, const scn::ecs_assembler& assembler,
 		std::span<const scene_node_edit> edits);
 
+	// Where a prefab instance stands, shown while its transform is dragged (#2200): the patch refuses such a node, so only the
+	// matrix of its live entity is written, as the gizmo writes it.
+	class instance_placement_preview
+	{
+	public:
+		// A node with no transform of its own is put back to what the entity had before the preview wrote it. False when the
+		// node has no live entity.
+		bool apply(entt::registry& reg, const scn::prefab_desc::prefab_node& node);
+
+	private:
+		entt::entity m_entity = entt::null;
+		glm::mat4 m_origin{ 1.f };
+		glm::mat4 m_written{ 1.f };
+	};
+
 	// Ends every editor preview of a timeline player in `reg` now, through the release of #1472 PR 3a: what the previews wrote
 	// goes back where it is still theirs (#1539). patch_live_nodes calls it before it writes, so an edit lands on the rest pose
 	// and the next frame of a preview does not write over it; a rebuild ends them by replacing the players.

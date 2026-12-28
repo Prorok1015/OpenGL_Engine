@@ -235,7 +235,7 @@ edt::file_menu_component::file_menu_component(ports from)
 	hooks.open_project = start_editor_on;
 	// From disk, not through res::: a recursive copy into a folder that no mount covers yet.
 	hooks.create_project = [](const std::filesystem::path& folder, const std::string& name) {
-		// The template ships without .resource sidecars: each new project gets ids of its own (#765).
+		// Each new project gets ids of its own (#765), and the references between its files follow them.
 		return prj::create_project(*cfg_edt_data_path / "templates" / "projects" / "empty", folder, name,
 			[](const std::filesystem::path& staging) { return give_template_fresh_ids(staging); });
 	};

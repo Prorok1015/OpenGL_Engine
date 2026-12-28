@@ -2,6 +2,7 @@
 #include "heap_allocation_counter.hpp"
 #include "rnd_pipeline_call_fixture.hpp"
 #include "module_pass_type.hpp"
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
 #include <snk/ecs/ecs_system.h>
@@ -30,6 +31,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <format>
 #include <fstream>
@@ -158,8 +160,36 @@ namespace
 
 		rnd::texture_manager& textures() { return storage.require<rnd::render_system>().get_texture_manager(); }
 
+		// Draws of the box, in every pass of the next frame.
+		std::ptrdiff_t box_draws()
+		{
+			std::ptrdiff_t draws = 0;
+			for (const recorded_pass& pass : capture_frame(0).passes) {
+				draws += std::ranges::count(pass.draws, 36u, &recorded_draw::index_count);
+			}
+			return draws;
+		}
+
+		res::res_handle<scn::material_desc> material_of_shader(std::string_view name, const res::tag& shader)
+		{
+			auto& resources = storage.require<res::resource_system>();
+			const res::tag tag(res::tag::memory, std::format("on_request/{}.desc", name));
+			scn::material_desc material;
+			material.queue = scn::pass_queue::OPAQUE;
+			material.shader = resources.require<rnd::shader_desc>(shader);
+			resources.pin_resource(tag, std::move(material));
+			return resources.require<scn::material_desc>(tag);
+		}
+
 		std::shared_ptr<layer_probe> probe = std::make_shared<layer_probe>();
+		std::atomic<int> shader_errors{ 0 };
+		engine::log_sink_handle error_sink = engine::add_log_sink([this](std::string_view category, engine::log_level level, std::string_view) {
+			if (level == engine::log_level::error && (category == "shader/load" || category == "render/material")) ++shader_errors;
+		});
 	};
+
+	constexpr std::string_view k_scene_shader = R"({"__type":"shader_desc","__version":1,
+		"vertex":"res://shaders/scene.vert","fragment":"res://shaders/scene.frag"})";
 
 	using times = std::map<int, int>;
 }
@@ -636,6 +666,66 @@ BOOST_AUTO_TEST_CASE(AMaterialFileThatIsReadAgain_AndADirtyMaterial_WakeTheView)
 	world.state().patch<scn::material_desc_component>(mesh, [](scn::material_desc_component& edited) { edited.dirty = true; });
 	BOOST_TEST((count() == times{ { 1, 1 } }));
 	BOOST_TEST(!material.dirty);
+	BOOST_TEST(shader_errors.load() == 0);
+}
+
+// #2189
+BOOST_AUTO_TEST_CASE(AMeshWhoseShaderIsLoading_IsInNoPass_AndTheViewWakesWhenItHasLoaded)
+{
+	const res::tag shader(res::tag::memory, "on_request/late.shader.desc");
+	auto& world = add_view("ui", 1, k_screen);
+	world.state().emplace<scn::directional_light>(world.state().create(), scn::directional_light{ .direction = { 0.f, -1.f, -1.f, 0.f },
+		.diffuse = glm::vec4{ 1.f }, .ambient = glm::vec4{ 0.f }, .specular = glm::vec4{ 0.f }, .cast_shadows = true });
+	settle();
+	scn::request_redraw(world.state());
+	const std::ptrdiff_t of_one_box = box_draws();
+	BOOST_TEST(of_one_box == 3, "the shadow map, the depth prepass and the opaque pass: " << of_one_box);
+
+	memory_files->hold(shader);
+	const auto material = material_of_shader("late", shader);
+	add_mesh(world, "late", k_box, 24, 36, material, { 1.f, 0.f, -5.f });
+	settle();
+	BOOST_REQUIRE(!material->shader.is_ready());
+	BOOST_REQUIRE(!material->shader.has_error());
+	scn::request_redraw(world.state());
+	BOOST_TEST(box_draws() == of_one_box);
+	BOOST_TEST(shader_errors.load() == 0);
+	BOOST_TEST(storage.require<rnd::render_system>().shader_problems().empty());
+	BOOST_TEST(count().empty());
+
+	BOOST_REQUIRE(memory_files->store(shader, to_bytes(std::string{ k_scene_shader })));
+	memory_files->deliver(shader);
+	BOOST_TEST(count()[1] >= 1);
+	scn::request_redraw(world.state());
+	BOOST_TEST(box_draws() == 2 * of_one_box);
+	BOOST_TEST(shader_errors.load() == 0);
+}
+
+// #2189: the hot reload hands the entity a new material whose shader nobody has loaded yet.
+BOOST_AUTO_TEST_CASE(AMaterialFileReadAgainWithAnotherShader_IsDrawnInEveryFrame)
+{
+	auto& resources = storage.require<res::resource_system>();
+	const res::tag file = res::tag::make("materials/__on_request_moved__.material.desc");
+	const res::tag shader = res::tag::make("shaders/__on_request_moved__.shader.desc");
+	const auto store = [&](std::string_view shader_path) {
+		BOOST_REQUIRE(resources.store(file, to_bytes(std::format(
+			R"({{"__type":"material_desc","__version":1,"shader":"{}"}})", shader_path))));
+	};
+	store("res://shaders/scene.shader.desc");
+	BOOST_REQUIRE(resources.store(shader, to_bytes(std::string{ k_scene_shader })));
+	auto& world = add_view("ui", 1, k_screen, k_left, scn::camera_refresh::every_frame);
+	const entt::entity mesh = add_mesh(world, "filed", k_box, 24, 36, resources.require<scn::material_desc>(file));
+	settle();
+	const std::ptrdiff_t of_both = box_draws();
+	BOOST_REQUIRE(of_both > 0);
+
+	store(shader.view());
+	resources.signal_changed(file);
+	for (int frame = 0; frame < k_settle_frames; ++frame) {
+		BOOST_TEST_CONTEXT("frame " << frame) { BOOST_TEST(box_draws() == of_both); }
+	}
+	BOOST_TEST((world.state().get<scn::material_desc_component>(mesh).mlt_desc->shader.get_tag() == shader));
+	BOOST_TEST(shader_errors.load() == 0);
 }
 
 BOOST_AUTO_TEST_CASE(AnotherPipelineOfTheProject_WakesTheView)
