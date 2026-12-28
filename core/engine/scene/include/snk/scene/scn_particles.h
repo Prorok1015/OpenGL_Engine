@@ -59,6 +59,7 @@ namespace desc
 		f("color_end").color(),
 		f("texture").filter("txm.desc").write_if_valid().tooltip("Tinted by the colour; empty: a round dot with a soft edge"),
 		f("blend").tooltip("additive: adds its light to what is behind, for sparks and fire"),
+		f("glow").range(1, 20, 0.1).write_if_not_default().tooltip("Brighter than white in Linear light; no effect in As before"),
 		f("death_burst").tooltip("Particles born where one dies, a firework's burst; theirs leave nothing"),
 		f("death_speed").tooltip("From, to"),
 		f("death_lifetime").tooltip("Seconds, from and to"),
@@ -101,6 +102,7 @@ namespace scn
 		bool follow_node = false;
 		res::tag texture;
 		particles::blend_mode blend = particles::blend_mode::alpha;
+		float glow = 1.f;
 		// Where the emission is, kept by the engine while the world plays: a world restored from a snapshot goes on from
 		// here. Not in the desc.
 		float elapsed = 0.f;
@@ -183,10 +185,11 @@ namespace scn
 		bool follow_node = false;
 		res::tag texture;
 		particles::blend_mode blend = particles::blend_mode::alpha;
+		float glow = 1.f;
 
 		BOOST_DESCRIBE_CLASS(particle_emitter_desc, (), (playing, rate, burst, duration, loop, max_particles, shape, extent,
 			cone_angle, speed, lifetime, gravity, drag, size, color_start, color_end, death_burst, death_speed, death_lifetime,
-			death_size, death_color_start, death_color_end, seed, prewarm, follow_node, texture, blend), (), ())
+			death_size, death_color_start, death_color_end, seed, prewarm, follow_node, texture, blend, glow), (), ())
 	};
 
 	SNK_API void assemble_particle_emitter(entt::registry& reg, entt::entity e, const particle_emitter_desc& desc, std::string_view name);
