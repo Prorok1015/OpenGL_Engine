@@ -1,0 +1,11 @@
+name: Windows package check of a fix (temporary)
+on:
+  push:
+    branches: [wip/nightly-msvc-release]
+permissions:
+  contents: read
+jobs:
+  package:
+    uses: ./.github/workflows/windows-package.yml
+    with:
+      run-tests: true
