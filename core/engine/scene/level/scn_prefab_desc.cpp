@@ -1242,7 +1242,8 @@ namespace {
 								desc::format_node_id(record.target[depth])) });
 					} else if (sink) {
 						sink->stale.push_back({ index, scn::stale_override::reason::node_gone,
-							std::format("node {} is not part of '{}' any more", desc::format_node_id(record.target[depth]), node->name) });
+							std::format("node {} is not part of {} any more", desc::format_node_id(record.target[depth]),
+								node->name.empty() ? std::string{ "the prefab" } : std::format("'{}'", node->name)) });
 					} else {
 						egLOG_WARN("desc", "override: no node {} below '{}', record skipped", desc::format_node_id(record.target[depth]), node->name);
 					}

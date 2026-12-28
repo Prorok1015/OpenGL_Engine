@@ -586,7 +586,7 @@ std::string root_layout_note(const std::filesystem::path& file, const std::vecto
 	constexpr std::string_view copies = " Your copies of its clips do not follow: check them.";
 	if (had.name.empty() != has.name.empty()) {
 		return std::format("This import {} the movement of the model's root in a node '{}' below the prefab's root. Overrides made in "
-			"levels on nodes inside the model (Problems lists them) will not find those nodes.{}",
+			"levels on nodes inside the model will not find those nodes: Problems lists them when such a level is open.{}",
 			has.name.empty() ? "no longer puts" : "puts", has.name.empty() ? had.name : has.name, copies);
 	}
 	if (has.name.empty() || (had.posed_below == has.posed_below && had.rest == has.rest)) return {};
