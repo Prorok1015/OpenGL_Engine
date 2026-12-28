@@ -71,6 +71,15 @@ vec4 viewColorPremultiplied(vec4 color)
     return vec4(viewColor(whole) * color.a, color.a);
 }
 
+// The weight of a fragment of the order-independent transparency; `premultiplied` is its colour times its alpha, `depth` its
+// gl_FragCoord.z. The sum is in RGBA16F: a bright fragment weighs less, so about twenty of them over a pixel still fit.
+float snkOitWeight(vec4 premultiplied, float depth)
+{
+    float weight = clamp(pow(min(1.0, premultiplied.a * 10.0) + 0.01, 3.0) * 1e8 * pow(1.0 - depth * 0.9, 3.0), 1e-2, 3e3);
+    float brightest = max(premultiplied.r, max(premultiplied.g, premultiplied.b));
+    return min(weight, 3e3 / max(brightest, 1.0));
+}
+
 // Set 3: the object being drawn. The draw's element of the ring is picked by a dynamic offset. The block is
 // rnd::object_data (rnd_bindings.h): objParams holds the material parameters the object sets for itself, laid out as
 // the material's own block, a bit of paramMask for each. Read them with param_<name>() of snk_material_params.glsl.

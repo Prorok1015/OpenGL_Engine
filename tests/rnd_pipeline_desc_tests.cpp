@@ -8,6 +8,7 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_pipeline_desc.h>
+#include <snk/render/rnd_render_packet.hpp>
 #include <snk/resource/res_system.h>
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
@@ -481,6 +482,10 @@ BOOST_AUTO_TEST_CASE(AReader_IsCheckedForEachFlagOfAView)
 		"/passes/1/inputs/0/name", "pipeline/reader_condition");
 	expect(pair("main.pipeline.desc", R"({"main_view":true})", R"({"has_overlays":true})"),
 		"/passes/1/inputs/0/name", "pipeline/reader_condition");
+	expect(pair("monitor.pipeline.desc", R"({"linear_output":false})", R"({"target_is_texture":true})"),
+		"/passes/1/inputs/0/name", "pipeline/reader_condition");
+	// The window takes no linear light.
+	BOOST_TEST(compile(pair("window.pipeline.desc", R"({"linear_output":false})", R"({"target_is_texture":false})")).ok());
 	expect(pair("editor.pipeline.desc", R"({"editor_camera":true})", R"({"target_is_texture":true})"),
 		"/passes/1/inputs/0/name", "pipeline/reader_condition");
 	BOOST_TEST(compile(pair("narrower.pipeline.desc", R"({"has_overlays":true})",
@@ -497,6 +502,27 @@ BOOST_AUTO_TEST_CASE(AConditionNoViewMeets_IsAProblem)
 			R"({{"name":"n","primitive":"draw","when":{{"view":{{"editor_camera":true,"{}":true}}}},"targets":{{"color":[{{"name":"view.color"}}]}}}})", flag)),
 			"/passes/0/when/view", "pipeline/impossible_condition");
 	}
+	expect(pipeline("never_window.pipeline.desc",
+		R"({"name":"n","primitive":"draw","when":{"view":{"linear_output":true,"target_is_texture":false}},"targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0/when/view", "pipeline/impossible_condition");
+}
+
+// #2045: what a monitor of a linear scene gives as light is not the window's picture.
+BOOST_AUTO_TEST_CASE(AView_GivesLinearLightIntoATextureAlone)
+{
+	const auto runs_for = [&](const rnd::render_packet_t& packet) {
+		const rnd::compiled_pipeline compiled = compile(pipeline("light.pipeline.desc",
+			R"({"name":"n","primitive":"draw","when":{"view":{"linear_output":true}},"targets":{"color":[{"name":"view.color"}]}})"));
+		BOOST_REQUIRE(compiled.find_pass("n"));
+		return (rnd::views_of(*compiled.find_pass("n")) & rnd::view_of(packet)) != 0u;
+	};
+	rnd::render_packet_t packet;
+	packet.linear_output = true;
+	BOOST_TEST(!runs_for(packet));
+	packet.camera.color_targets.push_back(res::tag{ res::tag::memory, "monitor" });
+	BOOST_TEST(runs_for(packet));
+	packet.linear_output = false;
+	BOOST_TEST(!runs_for(packet));
 }
 
 BOOST_AUTO_TEST_CASE(TheFlagsOfAView_AreReadAndSaved)
@@ -728,6 +754,26 @@ BOOST_AUTO_TEST_CASE(FindParentCycle_ReturnsTheChainOrNothing)
 	}).empty());
 }
 
+// #2040: what adds its light to a linear scene keeps the scene's alpha, so it adds over an empty background too.
+BOOST_AUTO_TEST_CASE(TheLinearPipeline_AddsParticlesLightWithoutItsAlpha)
+{
+	using factor = rnd::driver::blend_state::factor;
+	const rnd::compiled_pipeline pipeline = compile(resources().engine_file("pipelines/linear.pipeline.desc"));
+	const rnd::compiled_pipeline_pass* additive = pipeline.find_pass("additive");
+	BOOST_REQUIRE(additive);
+	BOOST_REQUIRE(additive->pass.state && additive->pass.state->blend && additive->pass.state->blend->size() == 1u);
+	const rnd::driver::blend_state blend = additive->pass.state->blend->front().to_driver();
+	BOOST_TEST((blend.src_factor == factor::ONE && blend.dst_factor == factor::ONE));
+	BOOST_TEST(blend.separate_alpha);
+	BOOST_TEST((blend.src_alpha_factor == factor::ZERO && blend.dst_alpha_factor == factor::ONE));
+	BOOST_REQUIRE(additive->pass.targets && additive->pass.targets->color);
+	BOOST_TEST(additive->pass.targets->color->front().name == "scene");
+
+	const rnd::driver::blend_state half = rnd::pass_blend_desc{ .src = rnd::pass_blend_factor::one,
+		.dst = rnd::pass_blend_factor::one_minus_src_alpha, .eq = {}, .alpha_src = {}, .alpha_dst = rnd::pass_blend_factor::zero }.to_driver();
+	BOOST_TEST((half.separate_alpha && half.src_alpha_factor == factor::ONE && half.dst_alpha_factor == factor::ZERO));
+}
+
 // The engine's default pipeline is today's frame as data (EPIC-85 section 4): it loads without a problem, in the order the
 // seven passes run, opaque, sky and debug split by target_is_texture, each with the state and targets of the old pass class.
 BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
@@ -806,6 +852,64 @@ BOOST_AUTO_TEST_CASE(AFixedTarget_HasAResolution_AndItsPassHasOneSize)
 			R"({"name":"s","primitive":"draw","targets":{"color":[{"name":"accum","load":"clear"}],"depth":{"name":"shadow","load":"clear"}}})",
 			std::format("{},{}", shadow, k_accum)),
 		"/passes/0/targets/depth/name", "pipeline/target_size");
+}
+
+// #2045: a chain of targets, each a part of the one before; the scale of the first resizes them all.
+BOOST_AUTO_TEST_CASE(AScaledTarget_HasAScale_OfTheViewOrOfAnotherScaledOne)
+{
+	const auto targets = [](std::string_view half, std::string_view quarter) {
+		return std::format(R"({},"half":{{"format":"RGBA16F",{}}},"quarter":{{"format":"RGBA16F",{}}})", k_accum, half, quarter);
+	};
+	const std::string_view half = R"("size":"scaled","scale":0.5)";
+	const std::string_view quarter = R"("size":"scaled","scale":0.5,"of":"half")";
+	const auto clears = [](std::string_view first, std::string_view second, std::string_view load = "clear") {
+		return std::format(R"({{"name":"c","primitive":"clear","targets":{{"color":[{{"name":"{}","load":"{}"}},{{"name":"{}","load":"{}"}}]}}}})",
+			first, load, second, load);
+	};
+	const res::tag good = pipeline("ok.pipeline.desc", "", targets(half, quarter));
+	BOOST_TEST(problems_of(good).empty());
+	const boost::json::value saved = saved_json<rnd::pipeline_desc>(good);
+	const boost::json::object& kept = saved.as_object().at("targets").as_object().at("quarter").as_object();
+	BOOST_TEST(std::string(kept.at("size").as_string()) == "scaled");
+	BOOST_TEST(kept.at("scale").to_number<double>() == 0.5);
+	BOOST_TEST(std::string(kept.at("of").as_string()) == "half");
+	BOOST_TEST(!saved.as_object().at("targets").as_object().at("half").as_object().contains("of"));
+
+	struct wrong { const char* name; std::string_view half; std::string_view quarter; const char* pointer; };
+	for (const wrong& each : {
+			wrong{ "none", R"("size":"scaled")", quarter, "/targets/half/scale" },
+			wrong{ "large", R"("size":"scaled","scale":1.5)", quarter, "/targets/half/scale" },
+			wrong{ "tiny", R"("size":"scaled","scale":0.001)", quarter, "/targets/half/scale" },
+			wrong{ "view", R"("scale":0.5)", half, "/targets/half/scale" },
+			wrong{ "camera", R"("size":"scaled","scale":0.5,"camera":"tp_accum_target")", quarter, "/targets/half/camera" },
+			wrong{ "unknown", half, R"("size":"scaled","scale":0.5,"of":"nobody")", "/targets/quarter/of" },
+			wrong{ "of_the_view", half, R"("size":"scaled","scale":0.5,"of":"accum")", "/targets/quarter/of" },
+			wrong{ "own", half, R"("size":"scaled","scale":0.5,"of":"quarter")", "/targets/quarter/of" },
+			wrong{ "circle", R"("size":"scaled","scale":0.5,"of":"quarter")", quarter, "/targets/quarter/of" } }) {
+		BOOST_TEST_CONTEXT(each.name) {
+			expect(pipeline(std::format("{}.pipeline.desc", each.name), "", targets(each.half, each.quarter)), each.pointer, "pipeline/target_size");
+		}
+	}
+	expect(pipeline("mixed.pipeline.desc", clears("half", "quarter"), targets(half, quarter)), "/passes/0/targets/color/1/name", "pipeline/target_size");
+	expect(pipeline("viewed.pipeline.desc", clears("accum", "half"), targets(half, quarter)), "/passes/0/targets/color/1/name", "pipeline/target_size");
+	expect(pipeline("kept.pipeline.desc", clears("half", "half2", "camera"),
+			std::format(R"({},"half2":{{"format":"RGBA16F",{}}})", targets(half, quarter), half)),
+		"/passes/0/targets/color/0/load", "pipeline/target_size");
+	// The whole of another target is of its size.
+	for (const std::string_view same : { half, std::string_view{ R"("size":"scaled","scale":1,"of":"half")" } }) {
+		BOOST_TEST(problems_of(pipeline("pair.pipeline.desc", clears("half", "half2"),
+			std::format(R"({},"half2":{{"format":"RGBA16F",{}}})", targets(half, quarter), same))).empty());
+	}
+	const auto chain_of = [](std::size_t length) {
+		std::string out = R"("t0":{"format":"RGBA8","size":"scaled","scale":1})";
+		for (std::size_t i = 1; i <= length; ++i) {
+			out += std::format(R"(,"t{}":{{"format":"RGBA8","size":"scaled","scale":1,"of":"t{}"}})", i, i - 1);
+		}
+		return out;
+	};
+	BOOST_TEST(problems_of(pipeline("longest.pipeline.desc", "", chain_of(rnd::k_max_target_chain))).empty());
+	expect(pipeline("too_long.pipeline.desc", "", chain_of(rnd::k_max_target_chain + 1)),
+		std::format("/targets/t{}/of", rnd::k_max_target_chain + 1), "pipeline/target_size");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -56,6 +56,8 @@ function(_snk_shipping_executable target module)
 		endforeach()
 	elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_OBJCOPY)
 		target_compile_options(${target} PRIVATE -g)
+		# crash.log names the build by it (#1867); not every compiler asks the linker for one.
+		target_link_options(${target} PRIVATE LINKER:--build-id)
 		target_compile_options(${module} PRIVATE -g)
 		add_custom_command(TARGET ${target} POST_BUILD VERBATIM
 			COMMAND ${CMAKE_OBJCOPY} --only-keep-debug $<TARGET_FILE:${target}> $<TARGET_FILE:${target}>.debug

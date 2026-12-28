@@ -59,6 +59,10 @@ namespace rnd::driver
 		factor src_factor = factor::ONE;
 		factor dst_factor = factor::ZERO;
 		equation blend_eq = equation::ADD;
+		// Without it the alpha is blended by the factors of the colour.
+		bool separate_alpha = false;
+		factor src_alpha_factor = factor::ONE;
+		factor dst_alpha_factor = factor::ZERO;
 
 		friend bool operator==(const blend_state&, const blend_state&) = default;
 	};
@@ -149,6 +153,8 @@ namespace rnd::driver
 			for (const blend_state& b : desc.blend) {
 				mix(static_cast<std::uint64_t>(b.enabled) | static_cast<std::uint64_t>(b.src_factor) << 8
 					| static_cast<std::uint64_t>(b.dst_factor) << 16 | static_cast<std::uint64_t>(b.blend_eq) << 24);
+				mix(static_cast<std::uint64_t>(b.separate_alpha) | static_cast<std::uint64_t>(b.src_alpha_factor) << 8
+					| static_cast<std::uint64_t>(b.dst_alpha_factor) << 16);
 			}
 			mix(desc.color_formats.size());
 			for (const auto& format : desc.color_formats) {
