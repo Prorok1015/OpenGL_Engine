@@ -1,9 +1,6 @@
 #include "edt_model_import_form.h"
 #include <snk/common/fs_paths.h>
 #include <snk/common/text_escape.h>
-#include <algorithm>
-#include <cctype>
-#include <string>
 #include <utility>
 
 bool edt::model_import_settings_form::open(std::filesystem::path source, import_fn on_import)
@@ -30,9 +27,7 @@ bool edt::model_import_settings_form::open_reimport(std::filesystem::path source
 
 bool edt::model_import_settings_form::offers_metal_rough() const
 {
-	std::string extension = fs_paths::utf8_of(m_source.extension());
-	std::ranges::transform(extension, extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-	return extension == ".glb" || extension == ".gltf";
+	return has_metal_rough(fs_paths::utf8_of(m_source.filename()));
 }
 
 void edt::model_import_settings_form::submit()

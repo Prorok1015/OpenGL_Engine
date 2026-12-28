@@ -697,7 +697,7 @@ void edt::agent_model_import::plan_targets(const agent_import_request& request, 
 	if (settings.source) {
 		return refuse(cmd::codes::invalid_args, "settings.source is written by the import, not asked for");
 	}
-	plan.settings = settings.settings;
+	plan.settings = settings_of_model(request.path, settings.settings);
 	const agent_level_path folder = check_agent_folder(request.folder.empty() ? "assets/" + plan.name : request.folder);
 	if (!folder.ok()) return refuse(cmd::codes::invalid_args, "the folder: " + folder.error);
 	plan.folder = folder.path;
