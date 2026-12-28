@@ -19,6 +19,8 @@
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_fields.h>
 #include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_animation.h>
+#include <snk/common/deprecated_use.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/level/scn_world_snapshot.h>
 #include <snk/scene/scn_tween.h>
@@ -2212,6 +2214,7 @@ BOOST_AUTO_TEST_CASE(APlayerRemovedOrItsEntityDestroyedDuringABlend_LeavesNothin
 	step(0.25f, true);
 	BOOST_TEST(reg.get<gauge>(removed).value == 3.0f);
 }
+
 // 0.3.0 kept what a model played in scn.animation_controller and its clips in the collection; a game may hold such a capture in
 // its saves. Nothing of it plays by itself: the game asks with play_timeline.
 BOOST_AUTO_TEST_CASE(AModelOfAWorldCapturedByEngine030_StandsStillUntilPlayTimeline)
@@ -2238,6 +2241,11 @@ BOOST_AUTO_TEST_CASE(AModelOfAWorldCapturedByEngine030_StandsStillUntilPlayTimel
 	const entt::entity again = view.front();
 	for (int frame = 0; frame < 3; ++frame) step(world, 0.25f);
 	BOOST_TEST(world.get<gauge>(again).value == 3.0f);
+	BOOST_TEST(!world.all_of<scn::timeline_player>(again));
+	BOOST_TEST(restored.unknown.contains("scn.animation_controller"));
+	SNK_DEPRECATED_USE_BEGIN
+	BOOST_TEST(!scn::play_animation(world, again, "Run"));
+	SNK_DEPRECATED_USE_END
 
 	BOOST_REQUIRE(scn::play_timeline(world, again, once));
 	step(world, 0.25f);

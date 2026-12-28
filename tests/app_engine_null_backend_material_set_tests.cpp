@@ -177,6 +177,7 @@ BOOST_AUTO_TEST_CASE(ATrackOfAMaterialParameter_MakesNoGpuBufferInAWarmFrame)
 	BOOST_REQUIRE(run_frames(4) == 4);
 
 	std::vector<std::size_t> buffers;
+	std::vector<std::size_t> groups;
 	std::set<std::string> written;
 	int frame = 0;
 	auto& stages = storage.require<app::frame_stage_registry>();
@@ -185,6 +186,7 @@ BOOST_AUTO_TEST_CASE(ATrackOfAMaterialParameter_MakesNoGpuBufferInAWarmFrame)
 	});
 	stages.add_stage("param_track_probe", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
 		buffers.push_back(driver()->calls().buffers_created);
+		groups.push_back(driver()->calls().bind_groups_created);
 		for (const auto& packet : packets()) {
 			for (const auto& dc : packet.opaque_draws) {
 				if (const rnd::object_params* own = packet.params_of(dc)) {
@@ -199,6 +201,8 @@ BOOST_AUTO_TEST_CASE(ATrackOfAMaterialParameter_MakesNoGpuBufferInAWarmFrame)
 
 	BOOST_REQUIRE(buffers.size() == 5u);
 	BOOST_TEST(std::ranges::count(buffers, buffers.front()) == 5);
+	BOOST_REQUIRE(groups.size() == 5u);
+	BOOST_TEST(std::ranges::count(groups, groups.front()) == 5);
 	// The track does write: the object's own parameters differ from frame to frame.
 	BOOST_TEST(written.size() > 1u);
 	expect_no_violations();

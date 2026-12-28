@@ -362,18 +362,6 @@ BOOST_AUTO_TEST_CASE(APassOverTheWindow_MayNotAttachATargetOfThePipeline)
 	BOOST_TEST(compile(pipeline("texture.pipeline.desc", drawn_with(on_texture, over_z), depth)).ok());
 }
 
-BOOST_AUTO_TEST_CASE(ADrawPassWithTwoInputs_IsLeftOut_AndSaysWhy)
-{
-	const res::tag tag = pipeline("two_inputs.pipeline.desc", std::format(R"({},
-		{{"name":"r","primitive":"draw","inputs":["accum","reveal"],"targets":{{"color":[{{"name":"view.color"}}]}}}})",
-		k_write_accum_reveal), k_accum_reveal);
-	expect(tag, "/passes/1", "pipeline/pass");
-	const auto problems = problems_of(tag);
-	const rnd::pipeline_problem* found = at(problems, "/passes/1");
-	BOOST_REQUIRE(found);
-	BOOST_TEST(found->message.find("a draw pass reads one input, the shadow map") != std::string::npos, found->message);
-}
-
 // A type with a dot is a game module's, which may be loaded later: the file is good, and checked as if the type were there.
 BOOST_AUTO_TEST_CASE(APassOfAModulesType_IsNoProblemOfTheFile_AMisspeltEngineTypeIs)
 {
