@@ -984,16 +984,23 @@ BOOST_FIXTURE_TEST_CASE(ACardTable_IsKeptForReview, bloom_picture_fixture, * tt:
 	keep_for_review("bloom_card_table");
 }
 
-// The engine's sparks to the left, a fire made of them to the right, a card between them. Without bloom, 0.25, 0.5 and 1.
-BOOST_FIXTURE_TEST_CASE(AFireAndSparks_AreKeptForReview, bloom_picture_fixture, * tt::disabled())
+// A fire, the engine's sparks and a lamp beside a card. Without bloom, 0.15, 0.25 and 0.4.
+BOOST_FIXTURE_TEST_CASE(AFireSparksAndALamp_AreKeptForReview, bloom_picture_fixture, * tt::disabled())
 {
 	world->set_time_scale(0.f);
 	shine(0.9f, 0.25f);
 	add_plate({ 0.f, 0.f, -4.f }, { 4.f, 3.f }, { 0.13f, 0.14f, 0.2f }, false);
 	add_plate({ 0.f, -1.3f, -3.5f }, { 4.f, 0.4f }, { 0.35f, 0.22f, 0.14f }, true);
-	add_plate({ 0.f, -0.4f, -3.f }, { 0.8f, 1.3f }, { 0.95f, 0.93f, 0.88f }, true);
-	add_effect("particles/sparks.prefab.desc", { -1.2f, -1.1f, -2.f });
-	add_effect("particles/sparks.prefab.desc", { 1.2f, -1.1f, -2.f }, [](scn::particle_emitter& fire) {
+	add_plate({ 1.55f, -0.5f, -3.f }, { 0.6f, 0.9f }, { 0.95f, 0.93f, 0.88f }, true);
+	scn::material_desc bulb = unlit(0.f, 0.f, 0.f);
+	bulb.set_uniform("emissive", json::array{ 2.4f, 2.f, 1.4f, 1.f });
+	face_the_camera(add_quad({ 1.05f, 0.35f, -2.5f }, std::move(bulb)), 0.25f, 0.25f);
+	auto& reg = world->state();
+	const entt::entity lamp = reg.create();
+	reg.emplace<scn::world_transform>(lamp, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 1.05f, 0.35f, -2.2f }) });
+	reg.emplace<scn::point_light>(lamp, scn::point_light{ .color = { 1.f, 0.85f, 0.6f, 1.f }, .range = 4.f });
+	add_effect("particles/sparks.prefab.desc", { -0.1f, -1.1f, -2.f });
+	add_effect("particles/sparks.prefab.desc", { -1.3f, -1.1f, -2.f }, [](scn::particle_emitter& fire) {
 		fire.rate = 120.f;
 		fire.cone_angle = 12.f;
 		fire.speed = { 0.4f, 1.1f };
@@ -1002,7 +1009,7 @@ BOOST_FIXTURE_TEST_CASE(AFireAndSparks_AreKeptForReview, bloom_picture_fixture, 
 		fire.size = { 0.35f, 0.05f };
 		fire.color_end = { 1.f, 0.15f, 0.02f, 0.f };
 	});
-	keep_for_review("bloom_fire", { { 0.0, 1.5 }, { 0.25, 1.5 }, { 0.5, 1.5 }, { 1.0, 1.5 } });
+	keep_for_review("bloom_fire", { { 0.0, 1.5 }, { 0.15, 1.5 }, { 0.25, 1.5 }, { 0.4, 1.5 } });
 	for (const auto [entity, runtime] : world->state().view<scn::particle_runtime>().each()) {
 		BOOST_TEST(runtime.emitter.living().size() > 50u);
 	}
