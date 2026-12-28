@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <memory>
@@ -45,7 +46,12 @@ namespace rnd
 	// A `shader_pass` mode the engine has no program for: a warning, since shaders may declare it.
 	inline constexpr std::string_view k_mode_without_program_code = "pipeline/mode_without_program";
 	// A `when.settings` key no variable has: a warning, since a module registers its variables late.
+	// The bloom of the open project: the manifest's "bloom". The variable render/bloom (cfg or --set) wins over it, and without both
+	// the pipeline says. Drawn from the next frame on. Main thread.
+	SNK_API void set_project_bloom(std::optional<float> strength);
+
 	inline constexpr std::string_view k_unknown_setting_code = "pipeline/unknown_setting";
+	inline constexpr std::string_view k_setting_value_code = "pipeline/setting_value";
 	inline constexpr std::string_view k_linear_not_encoded_code = "pipeline/linear_not_encoded";
 
 	class render_system

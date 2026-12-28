@@ -307,13 +307,13 @@ namespace
 	}
 
 	prj::manifest parse_object(const json::object& root, std::vector<std::string>& warnings,
-		prj::prefab_spawn_limits& prefab_limits, std::string& default_pipeline)
+		prj::prefab_spawn_limits& prefab_limits, std::string& default_pipeline, std::optional<float>& bloom)
 	{
 		warn_unknown_fields(root,
 			// migrated_with and applied_steps belong to project migration (tools/project_migration), package to the cook
 			// (tools/game_cook), not to struct manifest.
 			{ "format_version", "name", "engine_version", "start_scene", "input_actions", "content_roots", "modules", "platforms",
-				"prefab_limits", "default_pipeline", "migrated_with", "applied_steps", "package" },
+				"prefab_limits", "default_pipeline", "bloom", "migrated_with", "applied_steps", "package" },
 			"$", warnings);
 
 		const auto required = [&root](std::string_view key) -> const json::value& {
@@ -367,6 +367,16 @@ namespace
 				default_pipeline = std::string{ std::string_view{ pipeline->get_string() } };
 			} else {
 				warnings.push_back("$.default_pipeline: expected a res:// tag, ignored");
+			}
+		}
+
+		// Not fatal either. The upper end is the pipeline's to say.
+		if (const auto* strength = root.if_contains("bloom")) {
+			const double value = strength->is_number() ? strength->to_number<double>() : -1.0;
+			if (value >= 0.0 && value <= std::numeric_limits<float>::max()) {
+				bloom = static_cast<float>(value);
+			} else {
+				warnings.push_back("$.bloom: expected a number, 0 or more, ignored");
 			}
 		}
 
@@ -473,7 +483,7 @@ prj::manifest_result prj::parse_manifest(std::string_view text)
 	}
 
 	try {
-		result.data = parse_object(root.get_object(), result.warnings, result.prefab_limits, result.default_pipeline);
+		result.data = parse_object(root.get_object(), result.warnings, result.prefab_limits, result.default_pipeline, result.bloom);
 	} catch (const manifest_failure& failure) {
 		result.error = manifest_error{ failure.json_path, failure.reason };
 	}

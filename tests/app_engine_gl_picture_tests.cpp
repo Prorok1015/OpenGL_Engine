@@ -2,6 +2,7 @@
 #include "null_engine_fixture.hpp"
 #include "ui_image_scene.hpp"
 #include "rnd_test_fonts.hpp"
+#include "text_golden.hpp"
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
@@ -40,6 +41,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <memory>
@@ -811,10 +814,7 @@ struct bloom_picture_fixture : linear_picture_fixture
 	void use_bloom(double strength)
 	{
 		use_edited("bloom", [strength](json::object& pipeline) {
-			for (json::value& pass : pipeline.at("passes").as_array()) {
-				if (std::string_view(pass.at("name").as_string()).starts_with("bloom")) pass.as_object()["enabled"] = true;
-			}
-			pass_of(pipeline, "bloom_add")["params"] = json::object{ { "strength", strength } };
+			pipeline.at("settings").at("bloom").as_object()["default"] = strength;
 		});
 	}
 
@@ -824,6 +824,54 @@ struct bloom_picture_fixture : linear_picture_fixture
 		scn::material_desc fire = unlit(0.f, 0.f, 0.f);
 		fire.set_uniform("emissive", json::array{ 4.f, 4.f, 4.f, 1.f });
 		face_the_camera(add_quad(place, std::move(fire)), 0.25f, 0.25f);
+	}
+
+	// The scene without bloom, with a weak one, and with a weak one that starts at 1.5, from left to right: for a person to look at,
+	// uploaded by CI from ui_scene_review/.
+	void keep_for_review(const std::string& name)
+	{
+		constexpr glm::ivec2 size{ 480, 360 };
+		auto& reg = world->state();
+		auto& camera = reg.get<scn::camera_component>(reg.view<scn::camera_component>().front());
+		camera.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, size } };
+		camera.ortho_size = 3.f;
+		test_util::text_golden::picture shown{ .size = { size.x * 3, size.y }, .rgba = {} };
+		const std::size_t row = static_cast<std::size_t>(size.x) * 4;
+		shown.rgba.resize(row * 3 * size.y);
+		struct look { double strength; double threshold; };
+		std::size_t column = 0;
+		for (const look& each : { look{ 0.0, 1.0 }, look{ 0.25, 1.0 }, look{ 0.25, 1.5 } }) {
+			use_edited(std::format("review{}", column), [&each](json::object& pipeline) {
+				pipeline.at("settings").at("bloom").as_object()["default"] = each.strength;
+				pass_of(pipeline, "bloom_down1").at("params").as_object()["threshold"] = each.threshold;
+			});
+			constexpr int frames = 8;
+			BOOST_REQUIRE_EQUAL(run_frames(frames), frames);
+			BOOST_TEST(validating_driver()->state().total() == 0u);
+			const rnd::driver::texture_handle drawn = textures().binding(textures().id_of(target)).handle;
+			BOOST_REQUIRE(static_cast<bool>(drawn));
+			const std::vector<std::byte> rows_up = storage.require<rnd::render_system>().get_driver()->read_texture(drawn, { 0, 0, size });
+			BOOST_REQUIRE_EQUAL(rows_up.size(), row * size.y);
+			for (int line = 0; line < size.y; ++line) {
+				std::memcpy(shown.rgba.data() + (row * 3 * line + row * column), rows_up.data() + row * (size.y - 1 - line), row);
+			}
+			++column;
+		}
+		test_util::text_golden::write_png(std::filesystem::path("ui_scene_review") / (name + ".png"), shown);
+	}
+
+	void shine(float diffuse, float ambient)
+	{
+		auto& reg = world->state();
+		reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+			.diffuse = { diffuse, diffuse, diffuse, 1.f }, .ambient = { ambient, ambient, ambient, 1.f }, .specular = glm::vec4{ 0.f } });
+	}
+
+	void add_plate(const glm::vec3& place, const glm::vec2& size, const glm::vec3& colour, bool lit)
+	{
+		scn::material_desc look = lit ? material({ "LIGHTS_ENABLED" }) : unlit(0.f, 0.f, 0.f);
+		look.set_uniform("albedo", json::array{ colour.r, colour.g, colour.b, 1.f });
+		face_the_camera(add_quad(place, std::move(look)), size.x, size.y);
 	}
 
 	std::vector<color> grid() const
@@ -873,6 +921,45 @@ BOOST_FIXTURE_TEST_CASE(AFire_GlowsAllAround_AndLessTheFartherFromIt, bloom_pict
 			nearer = right;
 		}
 	}
+}
+
+BOOST_FIXTURE_TEST_CASE(AWhiteSurfaceUnderABrightSun_IsKeptForReview, bloom_picture_fixture, * tt::disabled())
+{
+	shine(1.6f, 0.45f);
+	add_plate({ 0.f, 0.f, -4.f }, { 4.f, 3.f }, { 0.3f, 0.3f, 0.3f }, false);
+	add_plate({ 0.f, -0.2f, -3.f }, { 2.4f, 1.6f }, { 1.f, 1.f, 1.f }, true);
+	add_plate({ -0.6f, -0.2f, -2.f }, { 0.6f, 0.8f }, { 0.8f, 0.2f, 0.15f }, true);
+	add_plate({ 0.6f, -0.2f, -2.f }, { 0.6f, 0.8f }, { 0.2f, 0.35f, 0.8f }, true);
+	keep_for_review("bloom_white_surface");
+}
+
+BOOST_FIXTURE_TEST_CASE(ACardTable_IsKeptForReview, bloom_picture_fixture, * tt::disabled())
+{
+	shine(0.9f, 0.25f);
+	add_plate({ 0.f, 0.f, -4.f }, { 4.f, 3.f }, { 0.35f, 0.22f, 0.14f }, true);
+	for (const float x : { -1.2f, 0.f, 1.2f }) {
+		add_plate({ x, 0.f, -3.f }, { 0.9f, 1.4f }, { 0.92f, 0.75f, 0.24f }, false);
+		add_plate({ x, 0.f, -2.5f }, { 0.8f, 1.3f }, { 0.95f, 0.93f, 0.88f }, true);
+		add_plate({ x, 0.2f, -2.f }, { 0.65f, 0.7f }, { 0.25f, 0.45f, 0.6f }, true);
+	}
+	keep_for_review("bloom_card_table");
+}
+
+// The number of the project reaches the shader of a pipeline that is already built.
+BOOST_FIXTURE_TEST_CASE(TheBloomOfTheProject_IsDrawnAsItIsSet, bloom_picture_fixture, * tt::disabled())
+{
+	add_fire({ 0.f, 0.f, -2.f });
+	use_linear(*world);
+	const auto glow_at = [&](std::optional<float> strength) {
+		rnd::set_project_bloom(strength);
+		draw();
+		return pixel_at({ 0.4f, 0.f })[0];
+	};
+	const int weak = glow_at(0.25f);
+	BOOST_TEST(weak > 20);
+	BOOST_TEST(glow_at(0.75f) > weak + 20);
+	BOOST_TEST(glow_at(0.f) == 0);
+	BOOST_TEST(glow_at(std::nullopt) == 0);
 }
 
 BOOST_FIXTURE_TEST_CASE(TwoViewsOfOneTexture_DoNotGlowIntoEachOther, bloom_picture_fixture, * tt::disabled())

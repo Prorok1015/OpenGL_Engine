@@ -311,8 +311,8 @@ namespace rnd
 	};
 	BOOST_DESCRIBE_STRUCT(pass_targets_desc, (), (color, depth))
 
-	// A param of a pass. A fullscreen pass takes a number or an array of 1 to 4 numbers, read by the shader as a vec4; a pass of a
-	// module takes what the schema of its type says.
+	// A param of a pass. A fullscreen pass takes a number or an array of 1 to 4 numbers, read by the shader as a vec4, or
+	// {"setting": name}, a number of the pipeline's settings; a pass of a module takes what the schema of its type says.
 	struct pass_param_value
 	{
 		// As the file has it, and as it is written back.
@@ -320,6 +320,8 @@ namespace rnd
 
 		// The value as the shader reads it, the numbers it does not have as 0; nullopt when it is no number and no list of 1 to 4.
 		SNK_API std::optional<std::array<float, 4>> numbers() const;
+		// The name in {"setting": name}; empty for any other value. Points into `json`.
+		SNK_API std::string_view setting() const;
 
 		bool operator==(const pass_param_value&) const = default;
 	};

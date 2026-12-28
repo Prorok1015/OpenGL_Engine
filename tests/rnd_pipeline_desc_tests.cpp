@@ -729,7 +729,7 @@ BOOST_AUTO_TEST_CASE(EveryShippedPassAndPipeline_SavesToItsOwnJson)
 }
 
 // #2045: the bloom is of the light of the scene, before the picture is encoded and anything is laid over it, and a monitor
-// leaves it to the camera that sees the monitor. It is off until its look is chosen.
+// leaves it to the camera that sees the monitor. It is off unless the project sets it.
 BOOST_AUTO_TEST_CASE(TheBloomOfTheLinearPipeline_IsMadeOnce_BeforeThePictureIsEncoded)
 {
 	const rnd::compiled_pipeline pipeline = compile(resources().engine_file("pipelines/linear.pipeline.desc"));
@@ -743,11 +743,73 @@ BOOST_AUTO_TEST_CASE(TheBloomOfTheLinearPipeline_IsMadeOnce_BeforeThePictureIsEn
 		BOOST_TEST_CONTEXT(pass.name) {
 			BOOST_TEST(!encoded);
 			BOOST_TEST(!pass.enabled);
+			BOOST_TEST(!pass.off_in_file);
 			BOOST_REQUIRE((pass.when && pass.when->view));
 			BOOST_TEST((pass.when->view->linear_output == std::optional<bool>(false)));
 		}
 	}
 	BOOST_TEST(bloom == 10u);
+}
+
+namespace
+{
+	// `strength` and `condition` as JSON, in a pass that blurs nothing.
+	std::string with_number(std::string_view settings, std::string_view strength, std::string_view condition)
+	{
+		return std::format(R"({{"__type":"pipeline_desc","__version":1,"settings":{},"targets":{{"ping":{{"format":"RGBA8","size":"view"}}}},"passes":[
+			{{"__type":"pass_desc","__version":1,"name":"a","primitive":"fullscreen","when":{{"settings":[{}]}},
+			"shader":{{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"}},
+			"params":{{"strength":{}}},"targets":{{"color":[{{"name":"ping","load":"clear"}}]}}}}]}})", settings, condition, strength);
+	}
+
+	constexpr std::string_view k_glow = R"({"glow":{"key":"render/test_desc_number","default":0.5,"min":0,"max":2}})";
+	constexpr std::string_view k_glow_param = R"({"setting":"glow"})";
+	constexpr std::string_view k_glow_condition = R"({"setting":"glow","nonzero":true})";
+}
+
+// #2045: a number is declared once, and the params and conditions name it.
+BOOST_AUTO_TEST_CASE(ANumberOfThePipeline_IsNamedByAParamAndACondition_AndSaved)
+{
+	const res::tag tag = put("number.pipeline.desc", with_number(k_glow, k_glow_param, k_glow_condition));
+	const rnd::compiled_pipeline compiled = compile(tag);
+	for (const rnd::pipeline_problem& problem : compiled.problems) BOOST_ERROR(problem.json_pointer << ": " << problem.message);
+	BOOST_REQUIRE_EQUAL(compiled.numbers.size(), 1u);
+	BOOST_TEST(compiled.numbers[0].read.value == 0.5f);
+	BOOST_TEST((compiled.numbers[0].read.problem == rnd::setting_problem::no_variable));
+
+	const boost::json::value saved = saved_json<rnd::pipeline_desc>(tag);
+	const boost::json::object& glow = saved.at("settings").at("glow").as_object();
+	BOOST_TEST(std::string(glow.at("key").as_string()) == "render/test_desc_number");
+	BOOST_TEST(glow.at("default").to_number<double>() == 0.5);
+	const boost::json::object& pass = saved.at("passes").as_array().at(0).as_object();
+	BOOST_TEST((pass.at("params").at("strength") == boost::json::parse(k_glow_param)));
+	BOOST_TEST((pass.at("when").at("settings").as_array().at(0) == boost::json::parse(k_glow_condition)));
+}
+
+BOOST_AUTO_TEST_CASE(AWrongNumberOfThePipeline_IsAProblemWhereItIs)
+{
+	struct wrong { const char* name; std::string_view settings; std::string_view strength; std::string_view condition; const char* pointer; const char* code; };
+	for (const wrong& each : {
+			wrong{ "foreign", R"({"glow":{"key":"project/trust","default":0,"min":0,"max":1}})", k_glow_param, k_glow_condition,
+				"/settings/glow/key", "pipeline/invalid_setting" },
+			wrong{ "prefix_alone", R"({"glow":{"key":"render/","default":0,"min":0,"max":1}})", k_glow_param, k_glow_condition,
+				"/settings/glow/key", "pipeline/invalid_setting" },
+			wrong{ "empty_range", R"({"glow":{"key":"render/a","default":1,"min":1,"max":1}})", k_glow_param, k_glow_condition,
+				"/settings/glow/max", "pipeline/invalid_setting" },
+			wrong{ "outside", R"({"glow":{"key":"render/a","default":3,"min":0,"max":1}})", k_glow_param, k_glow_condition,
+				"/settings/glow/default", "pipeline/invalid_setting" },
+			wrong{ "no_default", R"({"glow":{"key":"render/a","min":0,"max":1}})", k_glow_param, k_glow_condition,
+				"/settings/glow/default", "pipeline/invalid_setting" },
+			wrong{ "undeclared_param", k_glow, R"({"setting":"shine"})", k_glow_condition, "/passes/0/params/strength", "pipeline/undeclared_setting" },
+			wrong{ "undeclared_condition", k_glow, k_glow_param, R"({"setting":"shine","nonzero":true})",
+				"/passes/0/when/settings/0/setting", "pipeline/undeclared_setting" },
+			wrong{ "both", k_glow, k_glow_param, R"({"setting":"glow","nonzero":true,"key":"a","equals":1})", "/passes/0/when/settings/0", "pipeline/invalid_when" },
+			wrong{ "zero", k_glow, k_glow_param, R"({"setting":"glow","nonzero":false})", "/passes/0/when/settings/0", "pipeline/invalid_when" },
+			wrong{ "more", k_glow, R"({"setting":"glow","scale":2})", k_glow_condition, "/passes/0/params/strength", "pipeline/invalid_pass" } }) {
+		BOOST_TEST_CONTEXT(each.name) {
+			expect(put(std::format("{}.pipeline.desc", each.name), with_number(each.settings, each.strength, each.condition)), each.pointer, each.code);
+		}
+	}
 }
 
 // #2042: a pipeline that says nothing computes in the colours of the screen and is saved without the field.
@@ -820,7 +882,7 @@ BOOST_AUTO_TEST_CASE(EveryNestedSchema_HasAFactory)
 {
 	static const char* const nested[] = { "pass_filter_desc", "pass_shader_desc", "pass_input_desc", "pass_blend_desc",
 		"pass_depth_desc", "pass_state_desc", "pass_color_target_desc", "pass_depth_target_desc", "pass_targets_desc",
-		"pipeline_sampler_desc", "pipeline_target_desc", "pass_view_condition_desc", "pass_when_desc" };
+		"pipeline_sampler_desc", "pipeline_target_desc", "pipeline_setting_desc", "pass_view_condition_desc", "pass_when_desc" };
 	for (std::size_t i = 0; i < sizeof(nested) / sizeof(nested[0]); ++i) {
 		const bool registered = descs().is_registered(nested[i]);
 		BOOST_CHECK_MESSAGE(registered, std::string{ "no factory for " } + nested[i]);
