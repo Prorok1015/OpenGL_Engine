@@ -137,6 +137,10 @@ namespace edt
 		void resync_worlds_after_reload();
 
 		void add_desc_to_scene(const res::res_handle<desc::desc_base>& handle, const std::string& key);
+		// Where the next add of the asset `tag` goes: the point it was dropped on. Used once.
+		void set_drop_position(const res::tag& tag, const glm::vec3& position) { m_drop = { tag, position }; }
+		// The node add_desc_to_scene made (#2090).
+		std::function<void(std::uint64_t)> on_asset_added;
 
 		// Hot reload of the edited level (editor_tag): watched on the resource system of the layer that loaded it, and
 		// unwatched there even after the game layer changed. The level's own file (level_tag) is watched with it (#1188).
@@ -228,6 +232,7 @@ namespace edt
 		scene_document& m_state;
 		editor_services& m_services;
 		scene_editor& m_scene_editor;
+		std::optional<std::pair<res::tag, glm::vec3>> m_drop;
 		world_controller& m_world_ctrl;
 		res::resource_system* m_watched_resources = nullptr;
 		res::tag m_watched_tag;

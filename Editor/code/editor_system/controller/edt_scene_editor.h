@@ -39,6 +39,10 @@ namespace edt
 
 		void create_entity(const std::string& type_name);
 		void create_entity_from_node(prefab_node node);
+		// A node of the world's root, one step of undo.
+		void move_node(uint64_t node_id, const glm::vec3& position);
+		// Puts `node` at `position`. An instance keeps the turn and the size of the prefab's root, which its own transform replaces.
+		static void place_node(prefab_node& node, const glm::vec3& position, const prefab_node* prefab_root);
 		void delete_entity(uint64_t node_id);
 		void delete_entities(const std::vector<uint64_t>& node_ids);
 		void duplicate_entity(uint64_t node_id);
@@ -77,6 +81,8 @@ namespace edt
 
 		// Callbacks set by the coordinator
 		std::function<void()> on_before_modify;
+		// Where a new node goes in the active world (#2090); unset or nothing: the origin.
+		std::function<std::optional<glm::vec3>()> placement;
 		std::function<void(entt::registry&)> on_save_camera;
 		std::function<void(entt::registry&)> on_inject_camera;
 

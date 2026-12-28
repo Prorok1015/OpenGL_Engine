@@ -188,6 +188,9 @@ namespace edt
 				break;
 			}
 		}
+		if (have_camera && !agent_view) {
+			m_view_point = pick_point{ cam_view, cam_proj, { size.x * 0.5f, size.y * 0.5f }, { size.x, size.y } };
+		}
 
 		// Display the editor camera render target texture
 		auto& textures = m_rnd.get_texture_manager();
@@ -202,8 +205,13 @@ namespace edt
 				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload("ASSET_PATH")) {
 					std::string path(static_cast<const char*>(payload->Data),
 					                 static_cast<size_t>(payload->DataSize) - 1);
+					std::optional<pick_point> under_mouse;
+					if (have_camera && !agent_view) {
+						const ImVec2 mouse = ImGui::GetIO().MousePos;
+						under_mouse = pick_point{ cam_view, cam_proj, { mouse.x - m_image_pos.x, mouse.y - m_image_pos.y }, m_viewport_size };
+					}
 					if (m_on_asset_dropped)
-						m_on_asset_dropped(path);
+						m_on_asset_dropped(path, under_mouse);
 				}
 				ImGui::EndDragDropTarget();
 			}
@@ -261,6 +269,10 @@ namespace edt
 		if (reg && !agent_view)
 			render_orientation_gizmo(*reg);
 		render_fps_overlay();
+		// Last: what is called may rebuild the world the frame was drawn from.
+		if (have_camera && !agent_view && m_on_world_drawn && m_get_registry) {
+			if (entt::registry* drawn = m_get_registry()) m_on_world_drawn(*drawn, *m_view_point);
+		}
 	}
 
 	void viewport_panel::run_click(entt::registry& reg, bool takes_input, bool usable, bool locked, const glm::mat4& cam_view, const glm::mat4& cam_proj)

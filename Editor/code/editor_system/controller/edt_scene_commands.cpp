@@ -733,6 +733,7 @@ namespace {
 			made["name"] = args.if_contains("name") ? args.at("name") : json::value(shape_name);
 			if (const json::value* index = args.if_contains("index")) made["index"] = *index;
 			if (const json::value* given = args.if_contains("scale")) made["scale"] = *given;
+			if (const json::value* given = args.if_contains("position")) made["position"] = *given;
 			made["components"] = json::object{ { "mesh", json::object{ { "type", "mesh_node_desc" }, { "fields", std::move(fields) } } } };
 			return create_node(ctx, call, scene, made, out, changing);
 		});
@@ -1429,7 +1430,7 @@ std::vector<edt::registration> edt::register_scene_commands(cmd::command_registr
 	add("shape.add_base", "Create a node under `parent` with a mesh of a ready-made unit shape (box, plane, sphere, cylinder, capsule_s, capsule_m, capsule_l: "
 			"shapes/<shape>.geom.desc in the resources) and `scale` as its size; without `material` the engine's lit grey one; "
 			"the same creation as scene.node.create",
-		args_with(std::string(R"("parent":@REF@,"shape":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"scale":{"type":"array","items":{"type":"number"}},)")
+		args_with(std::string(R"("parent":@REF@,"shape":{"type":"string","minLength":1},"name":{"type":"string","minLength":1},"scale":{"type":"array","items":{"type":"number"}},"position":{"type":"array","items":{"type":"number"}},)")
 			+ std::string(R"("material":{"type":"string","description":"a material desc tag, res://..."},)") + std::string(index_arg_schema), R"("parent","shape")"),
 		ref_result, &shape_add_base);
 	add("shape.update_nodes", "(Not a tool: shape.rebuild calls it.) Give every mesh node of the scene that draws `geometry` (a res:// tag) the range vx_begin, vx_end, ind_begin, ind_end: what a rebuilt shape needs; "
