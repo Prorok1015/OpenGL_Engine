@@ -33,7 +33,8 @@ namespace ds
 	// The frame that runs now, the same for every thread: profiler_mark_frame begins the next one.
 	SNK_API uint64_t profiler_current_frame();
 
-	// The zones of one thread, written by it alone. The thread reads its own without the lock.
+	// The zones of one thread, written by it alone (profiler_forget_entries empties them). The thread reads its own without
+	// the lock.
 	struct profiler_thread_data
 	{
 		std::array<profile_entry, PROFILER_RING_BUFFER_SIZE> entries{};
@@ -95,6 +96,11 @@ namespace ds
 
 	// Get per-zone aggregate stats for the last completed frame
 	std::vector<zone_stats> profiler_last_frame_stats();
+
+	// Drops the entries of every thread: a name may point into a library that was unloaded. Whoever keeps names of entries
+	// drops them when profiler_forgotten_count changes.
+	void profiler_forget_entries();
+	uint64_t profiler_forgotten_count();
 
 	// Dump last frame stats to engine log (category "profiler")
 	void profiler_dump_to_log();

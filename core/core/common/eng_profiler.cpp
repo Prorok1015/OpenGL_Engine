@@ -14,7 +14,7 @@ namespace ds
 		struct thread_registry
 		{
 			std::mutex mutex;
-			std::vector<const profiler_thread_data*> threads;
+			std::vector<profiler_thread_data*> threads;
 		};
 
 		// Never destroyed: a detached thread may end after the statics are gone.
@@ -25,6 +25,7 @@ namespace ds
 		}
 
 		std::atomic<uint64_t> g_frame{ 0 };
+		std::atomic<uint64_t> g_forgotten{ 0 };
 
 		struct registered_thread_data : profiler_thread_data
 		{
@@ -128,6 +129,21 @@ namespace ds
 			[](const zone_stats& a, const zone_stats& b) { return a.total_us > b.total_us; });
 
 		return result;
+	}
+
+	void profiler_forget_entries()
+	{
+		const std::lock_guard lock(registry().mutex);
+		for (profiler_thread_data* thread : registry().threads) {
+			const std::lock_guard thread_lock(thread->mutex);
+			thread->write_index = 0;
+		}
+		++g_forgotten;
+	}
+
+	uint64_t profiler_forgotten_count()
+	{
+		return g_forgotten;
 	}
 
 	void profiler_dump_to_log()
