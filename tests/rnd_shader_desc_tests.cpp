@@ -1218,7 +1218,8 @@ static std::vector<std::string> global_names_of(const std::string& text)
 BOOST_AUTO_TEST_CASE(EveryGlobalNameOfTheMaterialProgramsIsNoParameterName)
 {
 	const fs::path dir = fs::path{ SNK_CORE_RES_DIR } / "shaders";
-	std::vector<std::string> files{ "scene.vert", "scene.frag", "z_prepass.vert", "z_prepass.frag", "mix_opaque_trans_scene.frag" };
+	std::vector<std::string> files{ "scene.vert", "scene.frag", "z_prepass.vert", "z_prepass.frag", "mix_opaque_trans_scene.frag",
+		"pbr.frag" };
 	std::set<std::string> names;
 	for (std::size_t index = 0; index < files.size(); ++index) {
 		std::ifstream in(dir / files[index], std::ios::binary);
@@ -1233,6 +1234,7 @@ BOOST_AUTO_TEST_CASE(EveryGlobalNameOfTheMaterialProgramsIsNoParameterName)
 	}
 	BOOST_REQUIRE(names.contains("cameraPosition"));
 	BOOST_REQUIRE(names.contains("fragWeight"));
+	BOOST_REQUIRE(names.contains("pbrShade"));
 	json::array entries;
 	std::vector<std::string> checked;
 	for (const std::string& name : names) {

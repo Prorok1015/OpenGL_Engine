@@ -30,7 +30,7 @@ layout (location = 1) out float fragWeight;
 out vec4 fragColor;
 #endif
 
-vec3 surfaceNormal()
+vec3 pbrMeshNormal()
 {
 #ifdef USE_NORMAL_MAP
     return PS.TBN[2];
@@ -39,7 +39,7 @@ vec3 surfaceNormal()
 #endif
 }
 
-vec3 shadingNormal()
+vec3 pbrNormal()
 {
 #ifdef USE_NORMAL_MAP
     vec3 normal = texture(normalTxm, samplerUv(2, PS.UV)).rgb * 2.0 - 1.0;
@@ -53,8 +53,8 @@ vec3 shadingNormal()
 void main()
 {
     vec4 base = pbrBaseColor(PS.UV);
-    PbrSurface surface = pbrSurface(base.rgb, shadingNormal(), PS.UV);
-    vec3 color = pbrShade(surface, surfaceNormal(), PS.FragPos) + pbrEmissive(PS.UV);
+    PbrSurface surface = pbrSurface(base.rgb, pbrNormal(), PS.UV);
+    vec3 color = pbrShade(surface, pbrMeshNormal(), PS.FragPos) + pbrEmissive(PS.UV);
     // After every map and fwidth above: past a discard the derivatives of its neighbours are undefined.
 #if defined(PBR_TRANSPARENT)
     if (base.a >= 1.0) {
