@@ -98,7 +98,7 @@ jobs:
           tool=build/ci-linux-gcc-debug/tools/desc_resave/desc_resave
           status=0
           "$tool" core/res --check || status=1
-          "$tool" projects/sandbox/res --check || status=1
+          "$tool" projects/sandbox/res --base core/res --edt Editor/data --check || status=1
           exit $status
 
       - uses: actions/upload-artifact@v4
