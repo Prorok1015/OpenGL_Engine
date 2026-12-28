@@ -81,6 +81,16 @@ public:
 
 	// A held tag stays loading until release(), which fails what was asked for meanwhile: what a slow load looks like.
 	void hold(const res::tag& tag) { held[tag]; }
+	// Ends the load with the file stored by now.
+	void deliver(const res::tag& tag)
+	{
+		const auto still = held.extract(tag);
+		if (still.empty()) return;
+		for (const auto& block : still.mapped()) {
+			auto copy = files.at(tag);
+			block->set_ready(std::move(copy));
+		}
+	}
 	void release(const res::tag& tag)
 	{
 		const auto still = held.find(tag);
