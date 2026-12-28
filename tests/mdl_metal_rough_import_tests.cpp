@@ -263,7 +263,7 @@ BOOST_AUTO_TEST_CASE(MaterialsOfOneNameThatDiffer_GetAFileEach_AndEqualOnesShare
 {"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}},
 {"name":"Red","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"name":"Red","pbrMetallicRoughness":{"baseColorFactor":[0.5,0,0,1]}},
 {"name":"Red","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"name":"Red_2"},
-{"name":"Spare"},{"name":"Other"}],
+{"name":"red","pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},{"name":"Other"}],
 )");
 	memory_files named{ "m.gltf", model };
 	wanted.materials = mdl::material_model::phong;
@@ -275,7 +275,9 @@ BOOST_AUTO_TEST_CASE(MaterialsOfOneNameThatDiffer_GetAFileEach_AndEqualOnesShare
 	BOOST_TEST(diffuse("Red") != diffuse("Red_3"));
 	// "Red_2" is the model's own, and the second material equal to "Red" has no file of its own.
 	BOOST_TEST(text_of(material("Red_2"), "name") == "Red_2");
-	BOOST_TEST(!sink.stored.contains("memory://m/materials/Red_4.mat.desc"));
+	// "red" would be the file of "Red" on Windows.
+	BOOST_TEST(text_of(material("red_4"), "name") == "red");
+	BOOST_TEST(!sink.stored.contains("memory://m/materials/red.mat.desc"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
