@@ -201,10 +201,7 @@ rnd::shader_config rnd::default_material_compiler::compile(const material_desc& 
 		cdata = shader.desc->config(mat.defines).cdata;
 	} else {
 		cdata.defines = mat.defines;
-		// A shader that failed to load is reported by material_instance_cache, once per material (#1273).
-		if (!mat.shader.is_valid()) {
-			egLOG_WARN("render/material", "'{}' has no shader, it is not drawn", mat.get_tag().view());
-		}
+		// A material without a shader or with one that failed is reported by material_instance_cache, once (#1273).
 	}
 
 	rdata.material_params = pack_material_params(mat, cdata.material, shader.desc.get());
