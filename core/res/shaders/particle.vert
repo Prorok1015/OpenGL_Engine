@@ -12,6 +12,7 @@ out vec4 vColor;
 void main()
 {
     vUv = aUv;
-    vColor = aColor;
+    // Decoded before the soft edge of the dot takes its share, so a linear view keeps the edge.
+    vColor = viewColorPremultiplied(aColor);
     gl_Position = projection * view * world * vec4(aPos, 1.0);
 }

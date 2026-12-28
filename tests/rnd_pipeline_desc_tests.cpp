@@ -783,6 +783,26 @@ BOOST_AUTO_TEST_CASE(FindParentCycle_ReturnsTheChainOrNothing)
 	}).empty());
 }
 
+// #2040: what adds its light to a linear scene keeps the scene's alpha, so it adds over an empty background too.
+BOOST_AUTO_TEST_CASE(TheLinearPipeline_AddsParticlesLightWithoutItsAlpha)
+{
+	using factor = rnd::driver::blend_state::factor;
+	const rnd::compiled_pipeline pipeline = compile(resources().engine_file("pipelines/linear.pipeline.desc"));
+	const rnd::compiled_pipeline_pass* additive = pipeline.find_pass("additive");
+	BOOST_REQUIRE(additive);
+	BOOST_REQUIRE(additive->pass.state && additive->pass.state->blend && additive->pass.state->blend->size() == 1u);
+	const rnd::driver::blend_state blend = additive->pass.state->blend->front().to_driver();
+	BOOST_TEST((blend.src_factor == factor::ONE && blend.dst_factor == factor::ONE));
+	BOOST_TEST(blend.separate_alpha);
+	BOOST_TEST((blend.src_alpha_factor == factor::ZERO && blend.dst_alpha_factor == factor::ONE));
+	BOOST_REQUIRE(additive->pass.targets && additive->pass.targets->color);
+	BOOST_TEST(additive->pass.targets->color->front().name == "scene");
+
+	const rnd::driver::blend_state half = rnd::pass_blend_desc{ .src = rnd::pass_blend_factor::one,
+		.dst = rnd::pass_blend_factor::one_minus_src_alpha, .eq = {}, .alpha_src = {}, .alpha_dst = rnd::pass_blend_factor::zero }.to_driver();
+	BOOST_TEST((half.separate_alpha && half.src_alpha_factor == factor::ONE && half.dst_alpha_factor == factor::ZERO));
+}
+
 // The engine's default pipeline is today's frame as data (EPIC-85 section 4): it loads without a problem, in the order the
 // seven passes run, opaque, sky and debug split by target_is_texture, each with the state and targets of the old pass class.
 BOOST_AUTO_TEST_CASE(TheDefaultPipeline_IsTodaysFrame)
