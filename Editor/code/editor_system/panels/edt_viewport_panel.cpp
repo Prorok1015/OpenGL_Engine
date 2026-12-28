@@ -53,6 +53,7 @@ namespace edt
 	void viewport_panel::on_hidden()
 	{
 		m_ui_drag.cancel(m_get_registry ? m_get_registry() : nullptr);
+		m_lights.cancel(m_get_registry ? m_get_registry() : nullptr);
 		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), {"viewport_toolbar"});
 		if (m_click) m_click->cancel();
 		if (entt::registry* reg = m_get_registry ? m_get_registry() : nullptr)
@@ -207,6 +208,17 @@ namespace edt
 		reg = m_get_registry ? m_get_registry() : nullptr;
 		if (reg)
 			render_ui_selection(*reg, cam_view, cam_proj, !locked);
+		// Before the transform gizmo, so that a handle of a light wins over the rings around it.
+		if (reg && have_camera) {
+			const auto clicked = m_lights.draw({ *reg, m_selection.get(), !locked, cam_view, cam_proj, m_image_pos, m_viewport_size, colors() },
+				m_on_light_changed, [reg] { end_timeline_previews(*reg); });
+			if (clicked && !locked && m_on_pick) {
+				const ImGuiIO& io = ImGui::GetIO();
+				m_on_pick({ { *clicked }, io.KeyCtrl ? pick_op::remove : io.KeyShift ? pick_op::add : pick_op::replace });
+			}
+			// The pick and the commit may have reloaded the world.
+			reg = m_get_registry ? m_get_registry() : nullptr;
+		}
 		if (!locked && reg && m_selection.get() != entt::null && reg->valid(m_selection.get()) && !is_ui_element_selected())
 			render_transform_gizmo(*reg, cam_view, cam_proj);
 
