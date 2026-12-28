@@ -1349,41 +1349,46 @@ BOOST_FIXTURE_TEST_CASE(TheGlowIn1080Rows_IsThatOfAHalvedPicture, bloom_picture_
 	BOOST_TEST((drawn_view(size) != shown));
 }
 
-// Two pixels of light in a window four times as high as the first copy: samples that pass some pixels by would lose it at every
-// other place, and its glow would flicker.
+// Two by two pixels of light. In 2160 rows samples that pass some pixels by would lose it at every other place. In 900 the copy is
+// no whole part of the window, and the glow changes the most.
 BOOST_FIXTURE_TEST_CASE(ASmallSparkInALargeWindow_GlowsWhereverItIs, bloom_picture_fixture, * tt::disabled())
 {
-	constexpr glm::ivec2 size{ 256, 2160 };
-	constexpr float pixel = 2.f / static_cast<float>(size.y);
 	const entt::entity spark = add_quad({ 0.f, 0.f, -2.f }, burning(8.f));
 	use_bloom(1.0);
-	int least = std::numeric_limits<int>::max();
-	int most = 0;
-	for (int moved = 0; moved < 4; ++moved) {
-		world->state().get<scn::world_transform>(spark).world[3] = glm::vec4{ glm::vec2{ static_cast<float>(moved) * pixel }, -2.f, 1.f };
-		face_the_camera(spark, 2.f * pixel, 2.f * pixel);
-		const std::vector<std::byte> pixels = drawn_view(size);
-		int light = 0;
-		for (int y = -40; y < 40; ++y) {
-			for (int x = -40; x < 40; ++x) light += red_of(pixels, size, size / 2 + glm::ivec2{ x, y });
+	struct window { int height; float allowed; };
+	for (const window& each : { window{ 2160, 1.45f }, window{ 900, 1.6f } }) {
+		const glm::ivec2 size{ 256, each.height };
+		const float pixel = 2.f / static_cast<float>(size.y);
+		int least = std::numeric_limits<int>::max();
+		int most = 0;
+		for (int moved = 0; moved < 5; ++moved) {
+			world->state().get<scn::world_transform>(spark).world[3] = glm::vec4{ glm::vec2{ static_cast<float>(moved) * pixel }, -2.f, 1.f };
+			face_the_camera(spark, 2.f * pixel, 2.f * pixel);
+			const std::vector<std::byte> pixels = drawn_view(size);
+			int light = 0;
+			for (int y = -40; y < 40; ++y) {
+				for (int x = -40; x < 40; ++x) light += red_of(pixels, size, size / 2 + glm::ivec2{ x, y });
+			}
+			least = std::min(least, light);
+			most = std::max(most, light);
 		}
-		least = std::min(least, light);
-		most = std::max(most, light);
+		BOOST_TEST_MESSAGE("the light of the spark in " << each.height << " rows: " << least << " to " << most);
+		BOOST_TEST(least > 50000);
+		BOOST_TEST(static_cast<float>(most) < each.allowed * static_cast<float>(least), each.height << " rows: " << least << " to " << most);
 	}
-	BOOST_TEST_MESSAGE("the light of the spark: " << least << " to " << most);
-	BOOST_TEST(least > 50000);
-	BOOST_TEST(least * 3 > most * 2);
 }
 
 BOOST_FIXTURE_TEST_CASE(TheGlow_IsDrawnInAViewOfAnyShape, bloom_picture_fixture, * tt::disabled())
 {
-	face_the_camera(add_quad({ 0.f, 0.f, -2.f }, burning()), 4.f, 1.5f);
+	face_the_camera(add_quad({ 0.f, 0.f, -2.f }, burning()), 4.f, 1.2f);
 	use_bloom(1.0);
 	for (const glm::ivec2& size : { glm::ivec2{ 1, 1 }, glm::ivec2{ 3, 2 }, glm::ivec2{ 2, 900 }, glm::ivec2{ 900, 2 }, glm::ivec2{ 200, 700 },
 			glm::ivec2{ 5, 5 }, glm::ivec2{ 128, 128 } }) {
 		BOOST_TEST_CONTEXT(size.x << " by " << size.y) {
 			const std::vector<std::byte> pixels = drawn_view(size);
 			BOOST_TEST(red_of(pixels, size, size / 2) > 200);
+			// Black without the glow: the fire ends at 0.8 of the height.
+			if (size.y >= 128) BOOST_TEST(red_of(pixels, size, { size.x / 2, size.y * 84 / 100 }) > 20);
 		}
 	}
 }

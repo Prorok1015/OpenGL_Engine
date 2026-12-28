@@ -78,6 +78,23 @@ namespace
 		std::memcpy(&texel, quad.geometry.small_vertices.data() + offset, sizeof(texel));
 		return texel;
 	}
+
+	std::string copy_pass(std::string_view name, std::string_view from, std::string_view to)
+	{
+		return std::format(R"({{"name":"{}","primitive":"fullscreen","shader":{{"vertex":"engine://shaders/composition.vert",)"
+			R"("fragment":"engine://shaders/composition.frag"}},"inputs":["{}","{}"],)"
+			R"("targets":{{"color":[{{"name":"{}","load":"clear"}}]}}}})", name, from, from, to);
+	}
+
+	std::vector<const recorded_pass*> passes_named(const recorded_frame& frame, std::string_view name, std::size_t count)
+	{
+		std::vector<const recorded_pass*> found;
+		for (const recorded_pass& pass : frame.passes) {
+			if (pass.name == name) found.push_back(&pass);
+		}
+		BOOST_REQUIRE_EQUAL(found.size(), count);
+		return found;
+	}
 }
 
 BOOST_FIXTURE_TEST_SUITE(RndSizedTargetTests, sized_target_fixture)
@@ -176,16 +193,11 @@ BOOST_AUTO_TEST_CASE(AScaledTarget_IsAPartOfTheViewsRectangle_DrawnWhole)
 {
 	store_target({ 512, 256 });
 	const res::tag pipeline{ res::tag::memory, "fixture_pipelines/scaled.pipeline.desc" };
-	const auto step = [](std::string_view name, std::string_view from, std::string_view to) {
-		return std::format(R"({{"name":"{}","primitive":"fullscreen","shader":{{"vertex":"engine://shaders/composition.vert",)"
-			R"("fragment":"engine://shaders/composition.frag"}},"inputs":["{}","{}"],)"
-			R"("targets":{{"color":[{{"name":"{}","load":"clear"}}]}}}})", name, from, from, to);
-	};
 	BOOST_REQUIRE(storage.require<res::resource_system>().store(pipeline, to_bytes(std::format(
 		R"({{"__type":"pipeline_desc","__version":1,"targets":{{"scene":{{"format":"RGBA16F","size":"view"}},)"
 		R"("half":{{"format":"RGBA16F","size":"scaled","scale":0.5}},"small":{{"format":"RGBA16F","size":"scaled","scale":0.1,"of":"half"}}}},)"
 		R"("passes":[{{"name":"scene","primitive":"clear","targets":{{"color":[{{"name":"scene","load":"clear"}}]}}}},{},{},{}]}})",
-		step("down", "scene", "half"), step("further", "half", "small"), step("back", "small", "view.color")))));
+		copy_pass("down", "scene", "half"), copy_pass("further", "half", "small"), copy_pass("back", "small", "view.color")))));
 	const glm::ivec4 left{ 0, 0, 200, 101 };
 	const glm::ivec4 right{ 256, 10, 256, 200 };
 	for (const auto& [name, rect] : { std::pair{ "left", left }, std::pair{ "right", right } }) {
@@ -199,17 +211,9 @@ BOOST_AUTO_TEST_CASE(AScaledTarget_IsAPartOfTheViewsRectangle_DrawnWhole)
 
 	struct expected { glm::ivec4 rect; glm::ivec2 half; glm::ivec2 small; };
 	std::size_t views = 0;
-	const auto passes_named = [&](std::string_view name) {
-		std::vector<const recorded_pass*> found;
-		for (const recorded_pass& pass : frame.passes) {
-			if (pass.name == name) found.push_back(&pass);
-		}
-		BOOST_REQUIRE_EQUAL(found.size(), 2u);
-		return found;
-	};
-	const auto down = passes_named("down");
-	const auto further = passes_named("further");
-	const auto back = passes_named("back");
+	const auto down = passes_named(frame, "down", 2);
+	const auto further = passes_named(frame, "further", 2);
+	const auto back = passes_named(frame, "back", 2);
 	for (const expected& each : { expected{ left, { 100, 51 }, { 10, 6 } }, expected{ right, { 128, 100 }, { 13, 10 } } }) {
 		BOOST_TEST_CONTEXT("the view at " << each.rect.x) {
 			const recorded_draw& halved = down[views]->draws.at(0);
@@ -228,6 +232,42 @@ BOOST_AUTO_TEST_CASE(AScaledTarget_IsAPartOfTheViewsRectangle_DrawnWhole)
 			BOOST_CHECK((input_size(shown) == glm::vec2{ each.small }));
 		}
 		++views;
+	}
+}
+
+// #2045: the same rows for views of any height, but no more than the view has, and a chain that starts from them.
+BOOST_AUTO_TEST_CASE(AFixedHeightTarget_HasItsRowsInEveryView_AndSoHaveThePartsOfIt)
+{
+	store_target({ 512, 256 });
+	const res::tag pipeline{ res::tag::memory, "fixture_pipelines/rows.pipeline.desc" };
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(pipeline, to_bytes(std::format(
+		R"({{"__type":"pipeline_desc","__version":1,"targets":{{"scene":{{"format":"RGBA16F","size":"view"}},)"
+		R"("rows":{{"format":"RGBA16F","size":"fixed_height","height":40}},"half":{{"format":"RGBA16F","size":"scaled","scale":0.5,"of":"rows"}}}},)"
+		R"("passes":[{{"name":"scene","primitive":"clear","targets":{{"color":[{{"name":"scene","load":"clear"}}]}}}},{},{},{}]}})",
+		copy_pass("down", "scene", "rows"), copy_pass("further", "rows", "half"), copy_pass("back", "half", "view.color")))));
+	struct expected { std::string_view name; glm::ivec4 rect; glm::ivec2 rows; glm::ivec2 half; };
+	const std::vector<expected> views{ { "low", { 0, 0, 200, 101 }, { 80, 40 }, { 40, 20 } },
+		{ "high", { 256, 10, 256, 200 }, { 52, 40 }, { 26, 20 } }, { "lower_than_the_target", { 0, 110, 100, 30 }, { 100, 30 }, { 50, 15 } } };
+	for (const expected& each : views) {
+		auto& reg = add_view(each.name, 0, each.rect, k_atlas).state();
+		for (const entt::entity camera : reg.view<scn::camera_component>()) {
+			reg.emplace<scn::camera_pipeline>(camera).pipeline = pipeline;
+		}
+	}
+
+	const recorded_frame frame = capture_frame(4);
+
+	const auto down = passes_named(frame, "down", views.size());
+	const auto further = passes_named(frame, "further", views.size());
+	for (std::size_t i = 0; i < views.size(); ++i) {
+		BOOST_TEST_CONTEXT(views[i].name) {
+			const recorded_draw& first = down[i]->draws.at(0);
+			BOOST_CHECK((down[i]->colors.at(0).size == views[i].rows));
+			BOOST_CHECK((first.viewport == glm::ivec4{ 0, 0, views[i].rows }));
+			BOOST_CHECK((input_size(first) == glm::vec2{ views[i].rect.z, views[i].rect.w }));
+			BOOST_CHECK((further[i]->colors.at(0).size == views[i].half));
+			BOOST_CHECK((input_size(further[i]->draws.at(0)) == glm::vec2{ views[i].rows }));
+		}
 	}
 }
 

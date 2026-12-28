@@ -1053,7 +1053,7 @@ BOOST_AUTO_TEST_CASE(AFixedHeightTarget_KeepsTheShapeOfTheView_AndIsNeverLarger)
 	for (const sized& each : {
 			sized{ { 1920, 1080 }, { 960, 540 } }, sized{ { 1919, 1080 }, { 960, 540 } }, sized{ { 3840, 2160 }, { 960, 540 } },
 			sized{ { 1280, 720 }, { 960, 540 } }, sized{ { 640, 360 }, { 640, 360 } }, sized{ { 1080, 1920 }, { 304, 540 } },
-			sized{ { 1, 16384 }, { 1, 540 } }, sized{ { 16384, 1 }, { 16384, 1 } }, sized{ { 3, 2 }, { 3, 2 } } }) {
+			sized{ { 1, 16384 }, { 1, 540 } }, sized{ { 16384, 1 }, { 16384, 1 } }, sized{ { 3, 2 }, { 3, 2 } }, sized{ { 0, 0 }, { 1, 1 } } }) {
 		BOOST_TEST_CONTEXT(each.view.x << " by " << each.view.y) {
 			const glm::ivec2 made = rnd::fixed_height_extent(each.view, 540);
 			BOOST_TEST(made.x == each.target.x);

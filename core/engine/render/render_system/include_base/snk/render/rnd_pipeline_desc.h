@@ -123,8 +123,9 @@ namespace rnd
 	// The width keeps the shape of the view, rounded up to a pixel.
 	inline glm::ivec2 fixed_height_extent(const glm::ivec2& view, int height)
 	{
-		const int rows = std::min(height, view.y);
-		return { static_cast<int>((std::int64_t{ view.x } * rows + view.y - 1) / view.y), rows };
+		const std::int64_t view_rows = std::max(view.y, 1);
+		const std::int64_t rows = std::clamp<std::int64_t>(height, 1, view_rows);
+		return { static_cast<int>((std::max(view.x, 1) * rows + view_rows - 1) / view_rows), static_cast<int>(rows) };
 	}
 
 	inline constexpr float k_min_target_scale = 1.f / 64.f;
