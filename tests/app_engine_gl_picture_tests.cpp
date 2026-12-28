@@ -51,6 +51,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <memory_resource>
 #include <span>
@@ -1155,12 +1156,34 @@ struct bloom_picture_fixture : linear_picture_fixture
 		});
 	}
 
-	// 16 pixels of light 25 times as bright as white.
-	void add_fire(const glm::vec3& place)
+	// 25 times as bright as white.
+	scn::material_desc burning(float emissive = 4.f)
 	{
-		scn::material_desc fire = unlit(0.f, 0.f, 0.f);
-		fire.set_uniform("emissive", json::array{ 4.f, 4.f, 4.f, 1.f });
-		face_the_camera(add_quad(place, std::move(fire)), 0.25f, 0.25f);
+		scn::material_desc out = unlit(0.f, 0.f, 0.f);
+		out.set_uniform("emissive", json::array{ emissive, emissive, emissive, 1.f });
+		return out;
+	}
+
+	void add_fire(const glm::vec3& place) { face_the_camera(add_quad(place, burning()), 0.25f, 0.25f); }
+
+	// The picture in a window of `size`, its rows from the bottom.
+	std::vector<std::byte> drawn_view(const glm::ivec2& size)
+	{
+		auto& reg = world->state();
+		reg.get<scn::camera_component>(reg.view<scn::camera_component>().front()).m_viewport = scn::viewport{ glm::ivec4{ 0, 0, size } };
+		constexpr int frames = 8;
+		BOOST_REQUIRE_EQUAL(run_frames(frames), frames);
+		BOOST_TEST(validating_driver()->state().total() == 0u);
+		const rnd::driver::texture_handle drawn = textures().binding(textures().id_of(target)).handle;
+		BOOST_REQUIRE(static_cast<bool>(drawn));
+		std::vector<std::byte> pixels = storage.require<rnd::render_system>().get_driver()->read_texture(drawn, { 0, 0, size });
+		BOOST_REQUIRE_EQUAL(pixels.size(), static_cast<std::size_t>(size.x) * size.y * 4);
+		return pixels;
+	}
+
+	static int red_of(const std::vector<std::byte>& pixels, const glm::ivec2& size, const glm::ivec2& at)
+	{
+		return std::to_integer<int>(pixels[(static_cast<std::size_t>(at.y) * size.x + at.x) * 4]);
 	}
 
 	struct look
@@ -1175,9 +1198,7 @@ struct bloom_picture_fixture : linear_picture_fixture
 	{
 		constexpr glm::ivec2 size{ 480, 360 };
 		auto& reg = world->state();
-		auto& camera = reg.get<scn::camera_component>(reg.view<scn::camera_component>().front());
-		camera.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, size } };
-		camera.ortho_size = 3.f;
+		reg.get<scn::camera_component>(reg.view<scn::camera_component>().front()).ortho_size = 3.f;
 		test_util::text_golden::picture shown{ .size = { size.x * static_cast<int>(looks.size()), size.y }, .rgba = {} };
 		const std::size_t row = static_cast<std::size_t>(size.x) * 4;
 		shown.rgba.resize(row * looks.size() * size.y);
@@ -1187,13 +1208,7 @@ struct bloom_picture_fixture : linear_picture_fixture
 				pipeline.at("settings").at("bloom").as_object()["default"] = each.strength;
 				pass_of(pipeline, "bloom_down1").at("params").as_object()["threshold"] = each.threshold;
 			});
-			constexpr int frames = 8;
-			BOOST_REQUIRE_EQUAL(run_frames(frames), frames);
-			BOOST_TEST(validating_driver()->state().total() == 0u);
-			const rnd::driver::texture_handle drawn = textures().binding(textures().id_of(target)).handle;
-			BOOST_REQUIRE(static_cast<bool>(drawn));
-			const std::vector<std::byte> rows_up = storage.require<rnd::render_system>().get_driver()->read_texture(drawn, { 0, 0, size });
-			BOOST_REQUIRE_EQUAL(rows_up.size(), row * size.y);
+			const std::vector<std::byte> rows_up = drawn_view(size);
 			for (int line = 0; line < size.y; ++line) {
 				std::memcpy(shown.rgba.data() + (row * looks.size() * line + row * column), rows_up.data() + row * (size.y - 1 - line), row);
 			}
@@ -1279,6 +1294,96 @@ BOOST_FIXTURE_TEST_CASE(AFire_GlowsAllAround_AndLessTheFartherFromIt, bloom_pict
 				BOOST_TEST(std::abs(pixel_at(side)[0] - right) <= 2);
 			}
 			nearer = right;
+		}
+	}
+}
+
+// The picture of a window twice as high is the same picture: its glow takes the same share of it.
+BOOST_FIXTURE_TEST_CASE(TheGlow_TakesTheSameShareOfAnyWindow, bloom_picture_fixture, * tt::disabled())
+{
+	face_the_camera(add_quad({ 0.f, 0.f, -2.f }, burning()), 0.2f, 0.2f);
+	use_bloom(0.25);
+	constexpr std::array shares{ 0.08f, 0.1f, 0.125f };
+	std::array<int, shares.size()> wanted{};
+	for (const int height : { 1080, 720, 1440 }) {
+		const glm::ivec2 size{ height, height };
+		const std::vector<std::byte> pixels = drawn_view(size);
+		for (std::size_t i = 0; i < shares.size(); ++i) {
+			const int found = red_of(pixels, size, { height / 2 + static_cast<int>(height * shares[i]), height / 2 });
+			if (height == 1080) wanted[i] = found;
+			BOOST_TEST(found > 20);
+			BOOST_TEST(std::abs(found - wanted[i]) <= 4, height << " rows, " << shares[i] << " of them from the middle: " << found << ", not " << wanted[i]);
+		}
+	}
+}
+
+// In 1080 rows the first copy is half of the picture, as the look was chosen: the size of the window changes nothing there.
+BOOST_FIXTURE_TEST_CASE(TheGlowIn1080Rows_IsThatOfAHalvedPicture, bloom_picture_fixture, * tt::disabled())
+{
+	add_fire({ 0.11f, 0.07f, -2.f });
+	face_the_camera(add_quad({ -0.3f, 0.2f, -2.f }, burning()), 0.013f, 0.013f);
+	constexpr glm::ivec2 size{ 641, 1080 };
+	use_bloom(1.0);
+	const std::vector<std::byte> shown = drawn_view(size);
+
+	auto& rs = storage.require<res::resource_system>();
+	const auto file = rs.require_sync<res::text_resource>(rs.engine_file("shaders/bloom_down.frag")).get_sync();
+	BOOST_REQUIRE(file);
+	std::string halving{ file->str() };
+	const std::string_view measured = "round(vec2(abs(dFdx(texel.x)), abs(dFdy(texel.y))) * 64.0) / 64.0";
+	const std::size_t at = halving.find(measured);
+	BOOST_REQUIRE(at != std::string::npos);
+	halving.replace(at, measured.size(), "vec2(2.0)");
+	BOOST_REQUIRE(rs.store(res::tag::make("shaders/__halving__.frag"), test_util::to_bytes(halving)));
+	use_edited("halved", [](json::object& pipeline) {
+		pipeline.at("settings").at("bloom").as_object()["default"] = 1.0;
+		json::object& first = pipeline.at("targets").at("bloom1").as_object();
+		first.erase("height");
+		first["size"] = "scaled";
+		first["scale"] = 0.5;
+		pass_of(pipeline, "bloom_down1")["shader"] = json::object{ { "vertex", "engine://shaders/composition.vert" },
+			{ "fragment", "res://shaders/__halving__.frag" } };
+	});
+	BOOST_TEST((drawn_view(size) == shown));
+	use_edited("without", [](json::object&) {});
+	BOOST_TEST((drawn_view(size) != shown));
+}
+
+// Two pixels of light in a window four times as high as the first copy: samples that pass some pixels by would lose it at every
+// other place, and its glow would flicker.
+BOOST_FIXTURE_TEST_CASE(ASmallSparkInALargeWindow_GlowsWhereverItIs, bloom_picture_fixture, * tt::disabled())
+{
+	constexpr glm::ivec2 size{ 256, 2160 };
+	constexpr float pixel = 2.f / static_cast<float>(size.y);
+	const entt::entity spark = add_quad({ 0.f, 0.f, -2.f }, burning(8.f));
+	use_bloom(1.0);
+	int least = std::numeric_limits<int>::max();
+	int most = 0;
+	for (int moved = 0; moved < 4; ++moved) {
+		world->state().get<scn::world_transform>(spark).world[3] = glm::vec4{ glm::vec2{ static_cast<float>(moved) * pixel }, -2.f, 1.f };
+		face_the_camera(spark, 2.f * pixel, 2.f * pixel);
+		const std::vector<std::byte> pixels = drawn_view(size);
+		int light = 0;
+		for (int y = -40; y < 40; ++y) {
+			for (int x = -40; x < 40; ++x) light += red_of(pixels, size, size / 2 + glm::ivec2{ x, y });
+		}
+		least = std::min(least, light);
+		most = std::max(most, light);
+	}
+	BOOST_TEST_MESSAGE("the light of the spark: " << least << " to " << most);
+	BOOST_TEST(least > 50000);
+	BOOST_TEST(least * 3 > most * 2);
+}
+
+BOOST_FIXTURE_TEST_CASE(TheGlow_IsDrawnInAViewOfAnyShape, bloom_picture_fixture, * tt::disabled())
+{
+	face_the_camera(add_quad({ 0.f, 0.f, -2.f }, burning()), 4.f, 1.5f);
+	use_bloom(1.0);
+	for (const glm::ivec2& size : { glm::ivec2{ 1, 1 }, glm::ivec2{ 3, 2 }, glm::ivec2{ 2, 900 }, glm::ivec2{ 900, 2 }, glm::ivec2{ 200, 700 },
+			glm::ivec2{ 5, 5 }, glm::ivec2{ 128, 128 } }) {
+		BOOST_TEST_CONTEXT(size.x << " by " << size.y) {
+			const std::vector<std::byte> pixels = drawn_view(size);
+			BOOST_TEST(red_of(pixels, size, size / 2) > 200);
 		}
 	}
 }

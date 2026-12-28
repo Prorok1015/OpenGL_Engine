@@ -186,8 +186,9 @@ namespace rnd
 		glm::ivec2 size_of(const pipeline_runtime::target& target) const
 		{
 			if (target.side > 0) return glm::ivec2{ target.side };
-			if (target.scale <= 0.f) return m_target_size;
 			const glm::ivec4& viewport = m_packet.camera.viewport;
+			if (target.height > 0) return fixed_height_extent({ viewport.z, viewport.w }, target.height);
+			if (target.scale <= 0.f) return m_target_size;
 			const glm::vec2 whole{ target.of ? size_of(m_runtime.m_targets[*target.of]) : glm::ivec2{ viewport.z, viewport.w } };
 			// 0.1 of 300 is a little more than 30 in floats, and no 31.
 			constexpr float rounding = 1e-3f;
@@ -317,9 +318,10 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 		t.sampling = desc.sampler.value_or(pipeline_sampler_desc{}).to_sampling();
 		t.side = desc.size == pipeline_target_size_mode::fixed ? static_cast<int>(desc.resolution) : 0;
 		t.scale = desc.size == pipeline_target_size_mode::scaled ? desc.scale : 0.f;
+		t.height = desc.size == pipeline_target_size_mode::fixed_height ? static_cast<int>(desc.height) : 0;
 		t.sampling.fixed_extent = t.has_own_size();
 	}
-	// The pipeline is checked: `of` names a scaled target and no chain of them closes.
+	// The pipeline is checked: `of` names a scaled or a fixed_height target and no chain of them closes.
 	for (target& t : m_targets) {
 		const std::string& of = m_pipeline.targets.at(t.name).of;
 		if (t.scale <= 0.f || of.empty()) continue;

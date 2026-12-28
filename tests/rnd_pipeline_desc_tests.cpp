@@ -1009,4 +1009,57 @@ BOOST_AUTO_TEST_CASE(AScaledTarget_HasAScale_OfTheViewOrOfAnotherScaledOne)
 		std::format("/targets/t{}/of", rnd::k_max_target_chain + 1), "pipeline/target_size");
 }
 
+// #2045: the same rows in any window, so that a blur of them takes the same share of it.
+BOOST_AUTO_TEST_CASE(AFixedHeightTarget_HasAHeight_AndScaledOnesMayBeAPartOfIt)
+{
+	const auto targets = [](std::string_view rows, std::string_view half) {
+		return std::format(R"({},"rows":{{"format":"RGBA16F",{}}},"half":{{"format":"RGBA16F",{}}})", k_accum, rows, half);
+	};
+	const std::string_view rows = R"("size":"fixed_height","height":540)";
+	const std::string_view half = R"("size":"scaled","scale":0.5,"of":"rows")";
+	const res::tag good = pipeline("ok.pipeline.desc", "", targets(rows, half));
+	BOOST_TEST(problems_of(good).empty());
+	const boost::json::value saved = saved_json<rnd::pipeline_desc>(good);
+	const boost::json::object& kept = saved.as_object().at("targets").as_object();
+	BOOST_TEST(std::string(kept.at("rows").as_object().at("size").as_string()) == "fixed_height");
+	BOOST_TEST(kept.at("rows").as_object().at("height").to_number<int>() == 540);
+	BOOST_TEST(!kept.at("half").as_object().contains("height"));
+
+	struct wrong { const char* name; std::string_view rows; const char* pointer; };
+	for (const wrong& each : {
+			wrong{ "none", R"("size":"fixed_height")", "/targets/rows/height" },
+			wrong{ "large", R"("size":"fixed_height","height":8193)", "/targets/rows/height" },
+			wrong{ "view", R"("size":"view","height":540)", "/targets/rows/height" },
+			wrong{ "scaled", R"("size":"scaled","scale":0.5,"height":540)", "/targets/rows/height" },
+			wrong{ "with_a_scale", R"("size":"fixed_height","height":540,"scale":0.5)", "/targets/rows/scale" },
+			wrong{ "with_a_side", R"("size":"fixed_height","height":540,"resolution":64)", "/targets/rows/resolution" },
+			wrong{ "camera", R"("size":"fixed_height","height":540,"camera":"tp_accum_target")", "/targets/rows/camera" } }) {
+		BOOST_TEST_CONTEXT(each.name) {
+			expect(pipeline(std::format("{}.pipeline.desc", each.name), "", targets(each.rows, half)), each.pointer, "pipeline/target_size");
+		}
+	}
+
+	const std::string_view clears_both = R"({"name":"c","primitive":"clear","targets":{"color":[{"name":"rows","load":"clear"},{"name":"other","load":"clear"}]}})";
+	const auto with_other = [&](std::string_view other) {
+		return pipeline("pair.pipeline.desc", clears_both, std::format(R"({},"other":{{"format":"RGBA16F",{}}})", targets(rows, half), other));
+	};
+	BOOST_TEST(problems_of(with_other(rows)).empty());
+	expect(with_other(R"("size":"fixed_height","height":270)"), "/passes/0/targets/color/1/name", "pipeline/target_size");
+}
+
+BOOST_AUTO_TEST_CASE(AFixedHeightTarget_KeepsTheShapeOfTheView_AndIsNeverLarger)
+{
+	struct sized { glm::ivec2 view; glm::ivec2 target; };
+	for (const sized& each : {
+			sized{ { 1920, 1080 }, { 960, 540 } }, sized{ { 1919, 1080 }, { 960, 540 } }, sized{ { 3840, 2160 }, { 960, 540 } },
+			sized{ { 1280, 720 }, { 960, 540 } }, sized{ { 640, 360 }, { 640, 360 } }, sized{ { 1080, 1920 }, { 304, 540 } },
+			sized{ { 1, 16384 }, { 1, 540 } }, sized{ { 16384, 1 }, { 16384, 1 } }, sized{ { 3, 2 }, { 3, 2 } } }) {
+		BOOST_TEST_CONTEXT(each.view.x << " by " << each.view.y) {
+			const glm::ivec2 made = rnd::fixed_height_extent(each.view, 540);
+			BOOST_TEST(made.x == each.target.x);
+			BOOST_TEST(made.y == each.target.y);
+		}
+	}
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -1,7 +1,7 @@
 #version 450 core
 
-// One step down of the bloom (#2045): a copy of the input half as large, blurred. The step that has a threshold keeps only the
-// light above it.
+// One step down of the bloom (#2045): a smaller copy of the input, blurred: half as large, and in the step that has a
+// threshold as large as its target is. That one keeps only the light above the threshold.
 in vec2 texel;
 flat in vec4 inputRect;
 layout (location = 0) out vec4 frag;
@@ -36,19 +36,41 @@ vec4 kept(vec3 color, float weight)
     return vec4(color * weight, weight);
 }
 
-void main()
+// The input around `at`, blurred for one pixel twice as large as `reach`.
+vec4 blurred(vec2 at, vec2 reach)
 {
-    vec3 inner = lightAt(vec2(-1.0, -1.0)) + lightAt(vec2(1.0, -1.0)) + lightAt(vec2(-1.0, 1.0)) + lightAt(vec2(1.0, 1.0));
-    vec3 middle = lightAt(vec2(0.0));
-    vec3 left = lightAt(vec2(-2.0, 0.0));
-    vec3 right = lightAt(vec2(2.0, 0.0));
-    vec3 below = lightAt(vec2(0.0, -2.0));
-    vec3 above = lightAt(vec2(0.0, 2.0));
+    vec3 inner = lightAt(at + vec2(-1.0, -1.0) * reach) + lightAt(at + vec2(1.0, -1.0) * reach)
+        + lightAt(at + vec2(-1.0, 1.0) * reach) + lightAt(at + reach);
+    vec3 middle = lightAt(at);
+    vec3 left = lightAt(at + vec2(-2.0, 0.0) * reach);
+    vec3 right = lightAt(at + vec2(2.0, 0.0) * reach);
+    vec3 below = lightAt(at + vec2(0.0, -2.0) * reach);
+    vec3 above = lightAt(at + vec2(0.0, 2.0) * reach);
 
     vec4 sum = kept(inner * 0.25, 0.5);
-    sum += kept((lightAt(vec2(-2.0, -2.0)) + left + below + middle) * 0.25, 0.125);
-    sum += kept((lightAt(vec2(2.0, -2.0)) + right + below + middle) * 0.25, 0.125);
-    sum += kept((lightAt(vec2(-2.0, 2.0)) + left + above + middle) * 0.25, 0.125);
-    sum += kept((lightAt(vec2(2.0, 2.0)) + right + above + middle) * 0.25, 0.125);
-    frag = vec4(sum.rgb / sum.a, 1.0);
+    sum += kept((lightAt(at + vec2(-2.0, -2.0) * reach) + left + below + middle) * 0.25, 0.125);
+    sum += kept((lightAt(at + vec2(2.0, -2.0) * reach) + right + below + middle) * 0.25, 0.125);
+    sum += kept((lightAt(at + vec2(-2.0, 2.0) * reach) + left + above + middle) * 0.25, 0.125);
+    sum += kept((lightAt(at + vec2(2.0, 2.0) * reach) + right + above + middle) * 0.25, 0.125);
+    return vec4(sum.rgb / sum.a, 1.0);
+}
+
+void main()
+{
+#ifdef PASS_PARAM_threshold
+    // The first copy has the same rows in any window. Of a picture more than twice as large each pixel is the mean of several
+    // blurred parts: samples farther apart would miss small sparks, and they would flicker as they move.
+    vec2 texelsPerPixel = round(vec2(abs(dFdx(texel.x)), abs(dFdy(texel.y))) * 64.0) / 64.0;
+    ivec2 parts = max(ivec2(ceil(texelsPerPixel * 0.5)), ivec2(1));
+    vec2 part = texelsPerPixel / vec2(parts);
+    vec4 sum = vec4(0.0);
+    for (int y = 0; y < parts.y; ++y) {
+        for (int x = 0; x < parts.x; ++x) {
+            sum += blurred((vec2(x, y) + 0.5) * part - texelsPerPixel * 0.5, part * 0.5);
+        }
+    }
+    frag = sum / float(parts.x * parts.y);
+#else
+    frag = blurred(vec2(0.0), vec2(1.0));
+#endif
 }

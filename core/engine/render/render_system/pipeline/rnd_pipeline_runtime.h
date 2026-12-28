@@ -68,9 +68,11 @@ namespace rnd
 			// Of a scaled target, 0: not one. A part of the view's rectangle, or of the target `of` of m_targets.
 			float scale = 0.f;
 			std::optional<std::size_t> of;
+			// Of a fixed_height target, 0: not one.
+			int height = 0;
 
 			// Else it is as large as the view's output.
-			bool has_own_size() const { return side > 0 || scale > 0.f; }
+			bool has_own_size() const { return side > 0 || scale > 0.f || height > 0; }
 		};
 
 		struct pass_entry
