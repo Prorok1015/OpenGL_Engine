@@ -299,9 +299,9 @@ namespace
 					std::string refused;
 					const fs::path named = edt::csv_path(path, self->m_deps.project_root(), false, refused);
 					if (!refused.empty() || !fs::exists(named, ec)) return self->run_export(language, path, false);
-					self->m_deps.dialogs.choose("Export Translation CSV", path + " exists.", { "Overwrite" },
+					self->m_deps.dialogs.choose("Export Translation CSV", path + " exists.", { "Overwrite", "Cancel" },
 						[self, language, path](std::optional<std::size_t> index) {
-							if (index) self->run_export(language, path, true);
+							if (index == std::optional<std::size_t>{ 0 }) self->run_export(language, path, true);
 						});
 				});
 		}
@@ -345,9 +345,9 @@ namespace
 			}
 			m_deps.dialogs.choose("Import Translation CSV",
 				std::format("{} strings of '{}' change.{}", read.plan.changed_keys, text_escape::escaped_text(read.plan.language, k_shown_bytes),
-					report), { "Import" },
+					report), { "Import", "Cancel" },
 				[self = shared_from_this(), path, version = read.version, plan = read.plan](std::optional<std::size_t> index) {
-					if (!index) return;
+					if (index != std::optional<std::size_t>{ 0 }) return;
 					const edt::action_result done = self->m_actions.invoke("localization.import",
 						json::object{ { "path", path }, { "version", version } });
 					if (!done.ok) return self->tell_error(done.error);
