@@ -106,11 +106,11 @@ struct material_set_fixture : test_util::null_engine_fixture
 		return result;
 	}
 
-	// What a material's group holds, as text: the params bytes and the three maps (null stands for a placeholder).
+	// What a material's group holds, as text: the params bytes and the maps (null stands for a placeholder).
 	std::string content_of(const rnd::compiled_material& material)
 	{
 		std::string key(reinterpret_cast<const char*>(material.runtime.material_params.data()), material.runtime.material_params.size());
-		for (std::size_t slot = 0; slot < 3; ++slot) {
+		for (std::size_t slot = 0; slot < rnd::bindings::material_texture_count; ++slot) {
 			const rnd::texture_id id = slot < material.runtime.samplers.size() ? material.runtime.samplers[slot] : rnd::texture_id{};
 			const rnd::texture_binding bound = textures().binding(id);
 			// The slot and its generation, as the group is keyed; a slot with no texture reads as a placeholder.
@@ -170,7 +170,8 @@ BOOST_AUTO_TEST_CASE(TheGroupHoldsWhatTheCompilerProducedForTheMaterial, * boost
 			}
 			const auto* info = driver()->group_info(bind.group);
 			BOOST_REQUIRE(info);
-			BOOST_REQUIRE(info->entries.size() == 5u);
+			// The parameters, the maps and which part of each is read.
+			BOOST_REQUIRE(info->entries.size() == 2u + rnd::bindings::material_texture_count);
 			const auto* bytes = driver()->buffer_bytes(info->entries[0].buffer);
 			BOOST_REQUIRE(bytes);
 			BOOST_REQUIRE(bytes->size() == sizeof(rnd::material_params));

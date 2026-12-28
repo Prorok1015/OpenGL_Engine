@@ -329,11 +329,15 @@ std::optional<std::string> rnd::per_draw_texture_problem(const material_desc& ma
 			"slot 0 at samplerUv(0, uv)", shader.get_tag().view());
 	}
 	const std::vector<std::string> defines = shader.config(material.defines).cdata.defines;
-	const bool has_map = std::ranges::any_of(defines, [](std::string_view define) {
-		return define.substr(0, define.find_first_of(" \t")) == k_diffuse_map_define;
+	// A define of the shader's own is its word that the map is read under it; phong's is looked for in the source.
+	const shader_sampler* map = shader.sampler(0);
+	const bool own_define = map && !map->define.empty() && map->define != k_diffuse_map_define;
+	const std::string_view map_name = own_define ? std::string_view{ map->define } : k_diffuse_map_define;
+	const bool has_map = std::ranges::any_of(defines, [map_name](std::string_view define) {
+		return define.substr(0, define.find_first_of(" \t")) == map_name;
 	});
-	if ((*use & per_draw_use::map_behind_define) != 0 && !has_map) {
-		return std::format("the material does not define {}, so its shader reads no texture in slot 0", k_diffuse_map_define);
+	if ((own_define || (*use & per_draw_use::map_behind_define) != 0) && !has_map) {
+		return std::format("the material does not define {}, so its shader reads no texture in slot 0", map_name);
 	}
 	return std::string{};
 }

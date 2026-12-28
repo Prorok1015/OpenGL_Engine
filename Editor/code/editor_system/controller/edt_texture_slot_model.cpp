@@ -8,7 +8,6 @@
 #include <snk/desc/desc_describe.h>
 #include <boost/json/object.hpp>
 #include <algorithm>
-#include <array>
 #include <format>
 #include <utility>
 
@@ -16,21 +15,16 @@ namespace json = boost::json;
 
 namespace
 {
-	const std::array<edt::texture_slot, 3> k_material_slots{ {
-		{ .index = 0, .name = "Diffuse" },
-		{ .index = 1, .name = "Specular" },
-		{ .index = 2, .name = "Normal" },
-	} };
-
-	// By slot; empty: none that a filled slot turns on.
-	std::string_view define_of(const edt::texture_slot& slot)
+	edt::texture_slot slot_of(const rnd::shader_desc* shader, const rnd::shader_sampler& sampler)
 	{
-		if (slot.type != rnd::sampler_type::texture_2d) return {};
-		switch (slot.index) {
-		case 0: return "USE_TXM_AS_DIFFUSE";
-		case 1: return "USE_SPECULAR_MAP";
-		default: return {};
-		}
+		return { .index = sampler.slot, .name = sampler.label.empty() ? sampler.name : sampler.label, .declared = true, .type = sampler.type,
+			.define = std::string(rnd::map_define(shader, sampler.slot)) };
+	}
+
+	edt::texture_slot undeclared_slot(const rnd::shader_desc& shader, std::size_t slot)
+	{
+		return { .index = slot, .name = std::format("Slot {}", slot), .declared = false,
+			.define = std::string(rnd::map_define(&shader, static_cast<std::uint32_t>(slot))) };
 	}
 
 	const json::value* samplers_of(const json::value& shown)
@@ -40,30 +34,26 @@ namespace
 	}
 }
 
-std::span<const edt::texture_slot> edt::material_texture_slots()
-{
-	return k_material_slots;
-}
-
 std::vector<edt::texture_slot> edt::material_texture_slots(const rnd::shader_desc* shader, const json::value& samplers)
 {
 	const bool declares = shader && std::ranges::any_of(shader->samplers, &rnd::shader_sampler::usable);
-	if (!declares) {
-		return { k_material_slots.begin(), k_material_slots.end() };
-	}
 	std::vector<texture_slot> out;
+	if (!declares) {
+		for (const rnd::shader_sampler& sampler : rnd::phong_samplers()) out.push_back(slot_of(shader, sampler));
+		return out;
+	}
 	const json::array* filled = samplers.if_array();
 	for (std::uint32_t slot = 0; slot < rnd::bindings::material_texture_count; ++slot) {
 		if (const rnd::shader_sampler* sampler = shader->sampler(slot)) {
-			out.push_back({ .index = slot, .name = sampler->label.empty() ? sampler->name : sampler->label, .declared = true, .type = sampler->type });
+			out.push_back(slot_of(shader, *sampler));
 		} else if (filled && slot < filled->size() && !(*filled)[slot].is_null()) {
-			out.push_back({ .index = slot, .name = std::format("Slot {}", slot), .declared = false });
+			out.push_back(undeclared_slot(*shader, slot));
 		}
 	}
 	// A list longer than the material's slots (the compiler reads only the first ones) still shows what it holds.
 	for (std::size_t slot = rnd::bindings::material_texture_count; filled && slot < filled->size(); ++slot) {
 		if (!(*filled)[slot].is_null()) {
-			out.push_back({ .index = slot, .name = std::format("Slot {}", slot), .declared = false });
+			out.push_back(undeclared_slot(*shader, slot));
 		}
 	}
 	return out;
@@ -150,7 +140,7 @@ bool edt::texture_slot_model::write(const texture_slot& slot, json::value value,
 {
 	// A click, not a drag: a record of its own, apart from an edit of a field still pending.
 	m_document.commit_pending();
-	std::string_view define = define_of(slot);
+	std::string_view define = slot.define;
 	if (!define.empty() && !(m_shader_tests && m_shader_tests(define))) define = {};
 	const bool changed = m_document.edit([&](json::value& shown) {
 		if (!shown.is_object()) return false;

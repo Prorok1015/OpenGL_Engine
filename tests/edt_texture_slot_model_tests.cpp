@@ -118,7 +118,7 @@ struct slot_fixture : test_util::scene_env
 		fs::copy(fs::path(SNK_CORE_RES_DIR) / "shaders", lower / "shaders", fs::copy_options::recursive | fs::copy_options::overwrite_existing);
 	}
 
-	static const edt::texture_slot& slot(std::size_t index) { return edt::material_texture_slots()[index]; }
+	static edt::texture_slot slot(std::size_t index) { return edt::material_texture_slots(nullptr, json::value{})[index]; }
 
 	res::tag texture_of(const res::tag& picture) const
 	{
@@ -169,7 +169,7 @@ BOOST_FIXTURE_TEST_SUITE(EdtTextureSlotModelTests, slot_fixture)
 
 BOOST_AUTO_TEST_CASE(TheSlots_AreDiffuseSpecularNormal_AtTheirPlacesInSamplers)
 {
-	BOOST_REQUIRE(edt::material_texture_slots().size() == 3u);
+	BOOST_REQUIRE(edt::material_texture_slots(nullptr, json::value{}).size() == 3u);
 	BOOST_TEST(slot(0).name == "Diffuse");
 	BOOST_TEST(slot(1).name == "Specular");
 	BOOST_TEST(slot(2).name == "Normal");
@@ -633,6 +633,30 @@ BOOST_AUTO_TEST_CASE(AShaderThatDoesNotTestTheDefines_GetsNone)
 	BOOST_TEST((own_defines(data) == list({ "USE_SPECULAR_MAP" })));
 	BOOST_REQUIRE(material.slots.clear(slots.front()));
 	BOOST_TEST((own_defines(data) == list({ "USE_SPECULAR_MAP" })));
+}
+
+// #2044: the define of a slot is the one its shader declares; the rest of the material's defines stay.
+BOOST_AUTO_TEST_CASE(ADefineTheShaderDeclares_FollowsItsSlot)
+{
+	put("shaders/own.vert", "#version 450\nvoid main() {}\n");
+	put("shaders/own.frag", "#version 450\n#ifdef USE_GLOW_MAP\n#endif\n#ifdef USE_TXM_AS_DIFFUSE\n#endif\nvoid main() {}\n");
+	put("shaders/own.shader.desc", R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/own.vert",
+		"fragment":"res://shaders/own.frag","samplers":[{"slot":0,"name":"base"},{"slot":4,"name":"glow","define":"USE_GLOW_MAP"}]})");
+	edt::data_document& data = open(put("own.desc",
+		R"({"__type":"material_desc","__version":3,"shader":"res://shaders/own.shader.desc","defines":["LIGHTS_ENABLED"]})"));
+	window_slots material(data, services);
+	const std::vector<edt::texture_slot> slots = material.slots.slots(material.window.program().get());
+	BOOST_REQUIRE(slots.size() == 2u);
+	BOOST_TEST(slots[1].index == 4u);
+
+	BOOST_REQUIRE(material.slots.set(slots[1], json::string("res://g.txm.desc")));
+	BOOST_TEST((own_samplers(data) == list({ nullptr, nullptr, nullptr, nullptr, "res://g.txm.desc" })));
+	BOOST_TEST((own_defines(data) == list({ "LIGHTS_ENABLED", "USE_GLOW_MAP" })));
+	BOOST_REQUIRE(material.slots.clear(slots[1]));
+	BOOST_TEST((own_defines(data) == list({ "LIGHTS_ENABLED" })));
+	// A sampler that names none has the one it had before the key.
+	BOOST_REQUIRE(material.slots.set(slots[0], json::string("res://b.txm.desc")));
+	BOOST_TEST((own_defines(data) == list({ "LIGHTS_ENABLED", "USE_TXM_AS_DIFFUSE" })));
 }
 
 // A field edit still pending (a widget let go of later) is a record of its own, before the slot's.

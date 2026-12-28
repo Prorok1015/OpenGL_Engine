@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
+#include <snk/render/rnd_bindings.h>
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/render/rnd_render_service_init.h>
 #include <snk/desc/desc_json_schema.h>
@@ -237,6 +238,10 @@ BOOST_AUTO_TEST_CASE(ShippedProgramsLoadAndSaveToTheirOwnBytes)
 			const rnd::shader_sampler* first = shader->sampler(0);
 			BOOST_REQUIRE(first);
 			BOOST_TEST((first->type == (sky ? rnd::sampler_type::texture_cube : rnd::sampler_type::texture_2d)));
+			// #2044: the shipped phong shaders say what the engine takes for a shader that says nothing.
+			for (const rnd::shader_sampler& phong : rnd::phong_samplers()) {
+				if (!sky) BOOST_TEST((shader->sampler(phong.slot) && *shader->sampler(phong.slot) == phong));
+			}
 
 			const std::vector<std::byte> saved = adapter.serialize(tag, shader);
 			const std::vector<std::byte>& file = ram_res.files.at(tag);
@@ -797,7 +802,7 @@ BOOST_AUTO_TEST_CASE(NameAndSamplers_AreReadAndWrittenBack_ASamplerWithAProblemI
 		"name":"Glass",
 		"samplers":[
 			{"slot":0,"name":"tint","label":"Tint map"},
-			{"slot":3,"name":"far"},
+			{"slot":6,"name":"far"},
 			{"slot":0,"name":"again"},
 			{"slot":1,"name":"tint"},
 			{"slot":2,"name":"2bad"},
@@ -829,7 +834,7 @@ BOOST_AUTO_TEST_CASE(NameAndSamplers_AreReadAndWrittenBack_ASamplerWithAProblemI
 	BOOST_TEST(shader->sampler(2)->label.empty());
 
 	const json::value written = ser(*shader).at("samplers");
-	const json::value read = json::parse(R"([{"slot":0,"name":"tint","label":"Tint map"},{"slot":3,"name":"far"},
+	const json::value read = json::parse(R"([{"slot":0,"name":"tint","label":"Tint map"},{"slot":6,"name":"far"},
 		{"slot":0,"name":"again"},{"slot":1,"name":"tint"},{"slot":2,"name":"2bad"},{"slot":2,"name":"mask"},"x"])");
 	BOOST_TEST(written == read);
 	BOOST_TEST(ser(*shader).at("name").as_string() == "Glass");
@@ -860,6 +865,88 @@ BOOST_AUTO_TEST_CASE(TheColorOfASampler_IsReadAndWrittenBack_AWrongOneIsAWarning
 	BOOST_TEST(!shader->samplers[2].color.has_value());
 	BOOST_TEST(ser(*shader).at("samplers") == json::parse(
 		R"([{"slot":0,"name":"mask","color":false},{"slot":1,"name":"paint","color":true},{"slot":2,"name":"odd","color":"yes"}])"));
+}
+
+// #2044: a wrong define is a warning at its pointer, is not used, and stays in the file.
+BOOST_AUTO_TEST_CASE(TheDefineOfASampler_IsReadAndWrittenBack_AWrongOneIsAWarningAndNotUsed)
+{
+	const char* samplers = R"([{"slot":0,"name":"base","define":"USE_BASE_MAP"},{"slot":1,"name":"again","define":"USE_BASE_MAP"},
+		{"slot":2,"name":"spaced","define":"USE A"},{"slot":3,"name":"engines","define":"OPAQUE"},
+		{"slot":4,"name":"param","type":"2d","define":"glow"},{"slot":5,"name":"phong","define":"shininess"}])";
+	put("mapped.shader.desc", std::string{ R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
+		"parameters":[{"name":"glow","type":"float","default":1.0}],"samplers":)" } + samplers + "}");
+	const auto items = diagnostics_of(tag_of("mapped.shader.desc"));
+	BOOST_TEST(items.size() == 5u);
+	const auto shader = load<rnd::shader_desc>(tag_of("mapped.shader.desc"));
+	BOOST_REQUIRE(shader);
+	BOOST_REQUIRE_EQUAL(shader->samplers.size(), 6u);
+	BOOST_TEST(shader->samplers[0].define == "USE_BASE_MAP");
+	for (std::size_t i = 1; i < shader->samplers.size(); ++i) {
+		BOOST_TEST_CONTEXT(i) {
+			BOOST_TEST(at(items, std::format("/samplers/{}/define", i)));
+			BOOST_TEST(shader->samplers[i].usable);
+			BOOST_TEST(shader->samplers[i].define.empty());
+		}
+	}
+	BOOST_TEST(ser(*shader).at("samplers") == json::parse(samplers));
+}
+
+// The map would turn on what the shader has for a pass, or could not turn off what is always on.
+BOOST_AUTO_TEST_CASE(TheDefineOfASampler_ThatTheShaderSetsItself_IsAWarningAndNotUsed)
+{
+	const char* samplers = R"([{"slot":3,"name":"wear","define":"DEPTH_ONLY"},{"slot":4,"name":"dust","define":"DUSTY"},
+		{"slot":5,"name":"moss","define":"USE_MOSS_MAP"}])";
+	put("own_defines.shader.desc", std::string{ R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
+		"defines":["DUSTY 2"],"passes":{"depth_only":{"defines":["DEPTH_ONLY"]}},"samplers":)" } + samplers + "}");
+	const auto items = diagnostics_of(tag_of("own_defines.shader.desc"));
+	BOOST_TEST(items.size() == 2u);
+	BOOST_TEST(at(items, "/samplers/0/define"));
+	BOOST_TEST(at(items, "/samplers/1/define"));
+	const auto shader = load<rnd::shader_desc>(tag_of("own_defines.shader.desc"));
+	BOOST_REQUIRE(shader);
+	BOOST_REQUIRE_EQUAL(shader->samplers.size(), 3u);
+	BOOST_TEST(shader->samplers[0].define.empty());
+	BOOST_TEST(shader->samplers[1].define.empty());
+	BOOST_TEST(shader->samplers[2].define == "USE_MOSS_MAP");
+	BOOST_TEST(ser(*shader).at("samplers") == json::parse(samplers));
+}
+
+BOOST_AUTO_TEST_CASE(TheDefinesTheEngineOrGlslOwns_AreNoDefinesOfASampler)
+{
+	for (const char* define : { "ALPHA_TEST", "LIGHTS_ENABLED", "USE_ANIMATION", "LINEAR_OUTPUT", "PREMULTIPLIED_TEXTURE", "PASS_PARAM_curve",
+		"SNK_MAP", "samplerUv", "texture", "vec4", "gl_Map", "GL_map", "defined", "A__B", "" }) {
+		BOOST_TEST_CONTEXT(define) {
+			std::vector<rnd::shader_sampler> read;
+			const json::value in = json::parse(std::format(R"([{{"slot":0,"name":"map","define":"{}"}}])", define));
+			BOOST_REQUIRE(rnd::shader_samplers_from_json(read, in, ""));
+			BOOST_REQUIRE_EQUAL(read.size(), 1u);
+			BOOST_TEST(read[0].define.empty());
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheDefineOfASlot_IsTheShaders_ElseThatOfPhong_AndACubeHasNone)
+{
+	const auto with = [](std::vector<rnd::shader_sampler> samplers) {
+		rnd::shader_desc shader = program({});
+		shader.samplers = std::move(samplers);
+		return shader;
+	};
+	BOOST_TEST(rnd::map_define(nullptr, 0) == "USE_TXM_AS_DIFFUSE");
+	BOOST_TEST(rnd::map_define(nullptr, 1) == "USE_SPECULAR_MAP");
+	for (std::uint32_t slot = 2; slot < rnd::bindings::material_texture_count; ++slot) BOOST_TEST(rnd::map_define(nullptr, slot).empty());
+	const rnd::shader_desc named = with({ { .slot = 0, .name = "base" }, { .slot = 4, .name = "glow", .define = "USE_GLOW_MAP" } });
+	BOOST_TEST(rnd::map_define(&named, 0) == "USE_TXM_AS_DIFFUSE");
+	BOOST_TEST(rnd::map_define(&named, 1) == "USE_SPECULAR_MAP");
+	BOOST_TEST(rnd::map_define(&named, 4) == "USE_GLOW_MAP");
+	const rnd::shader_desc sky = with({ { .slot = 0, .name = "sky", .type = rnd::sampler_type::texture_cube } });
+	BOOST_TEST(rnd::map_define(&sky, 0).empty());
+	// Named by another slot: emptying slot 0 must not turn that one's map off.
+	const rnd::shader_desc moved = with({ { .slot = 0, .name = "mask" }, { .slot = 3, .name = "base", .define = "USE_TXM_AS_DIFFUSE" } });
+	BOOST_TEST(rnd::map_define(&moved, 0).empty());
+	BOOST_TEST(rnd::map_define(&moved, 3) == "USE_TXM_AS_DIFFUSE");
+	const rnd::shader_desc alone = with({ { .slot = 3, .name = "base", .define = "USE_TXM_AS_DIFFUSE" } });
+	BOOST_TEST(rnd::map_define(&alone, 0).empty());
 }
 
 // #1553: "type" of a sampler is "2d" or "cube", absent is 2d. A cube is written back with its type, a 2D sampler without one, so

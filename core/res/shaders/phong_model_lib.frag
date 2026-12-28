@@ -1,7 +1,7 @@
 #include "snk_common.glsl"
 
 // Set 2: the material. The block MaterialParams is written by the engine from the "parameters" of the program's
-// .shader.desc (#1461), the phong block when it declares none; the maps are the three texture slots of rnd_bindings.h;
+// .shader.desc (#1461), the phong block when it declares none; the maps are texture slots of rnd_bindings.h;
 // a map the material lacks is a placeholder, only the defines say it is used.
 #include "snk_material_params.glsl"
 #include "per_draw_lib.glsl"

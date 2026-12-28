@@ -39,12 +39,14 @@
         {
             "slot" : 0,
             "name" : "diffuse",
-            "label" : "Diffuse"
+            "label" : "Diffuse",
+            "define" : "USE_TXM_AS_DIFFUSE"
         },
         {
             "slot" : 1,
             "name" : "specular",
-            "label" : "Specular"
+            "label" : "Specular",
+            "define" : "USE_SPECULAR_MAP"
         },
         {
             "slot" : 2,

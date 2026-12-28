@@ -185,6 +185,16 @@ BOOST_AUTO_TEST_CASE(AProgramsSource_TellsTheTableWhatItReads)
 	BOOST_TEST(problem_of(plain, { "USE_TXM_AS_DIFFUSE" }).value().find("per_draw_lib.glsl") != std::string::npos);
 	BOOST_TEST(problem_of(scene, {}).value().find("USE_TXM_AS_DIFFUSE") != std::string::npos);
 	BOOST_TEST(problem_of(scene, { "USE_TXM_AS_DIFFUSE" }).value().empty());
+	// #2044: a shader that names the define of slot 0 itself.
+	const res::tag own_fragment{ "memory://object_params/own_map.frag" };
+	BOOST_REQUIRE(resources.store(own_fragment, test_util::to_bytes(
+		"#version 450\n#define objUvRect vec4(0.0)\nout vec4 color;\nvoid main() { color = objUvRect; }\n")));
+	const res::tag own{ "memory://object_params/own_map.shader.desc" };
+	BOOST_REQUIRE(resources.store(own, test_util::to_bytes(R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert",
+		"fragment": "memory://object_params/own_map.frag", "samplers": [ { "slot": 0, "name": "base", "define": "USE_BASE_MAP" } ] })")));
+	render.check_shader_program(own);
+	BOOST_TEST(problem_of(own, { "USE_TXM_AS_DIFFUSE" }).value().find("USE_BASE_MAP") != std::string::npos);
+	BOOST_TEST(problem_of(own, { "USE_BASE_MAP" }).value().empty());
 
 	const auto plain_desc = resources.require_sync<rnd::shader_desc>(plain).get_sync();
 	const auto scene_desc = resources.require_sync<rnd::shader_desc>(scene).get_sync();
