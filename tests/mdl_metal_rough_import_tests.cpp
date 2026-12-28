@@ -287,15 +287,25 @@ BOOST_AUTO_TEST_CASE(MaterialsOfOneNameThatDiffer_GetAFileEach_AndEqualOnesShare
 // The second "material" would be material_2, the file of the nameless one after it.
 BOOST_AUTO_TEST_CASE(AMaterialWithoutAName_SharesNoFileWithASecondOfOneName)
 {
-	memory_files named{ "m.gltf", with_materials(R"(
+	const std::string model = with_materials(R"(
 {"name":"material","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"name":"material","pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}},
-{"pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},{"name":"A"},{"name":"B"},{"name":"C"},{"name":"D"},{"name":"E"})") };
-	result = mdl::import_model("m.gltf", named, sink, options, wanted);
-	BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
+{"pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},{"name":"A"},{"name":"B"},{"name":"C"},{"name":"D"},{"name":"E"})");
+	std::string nameless_first = model;
+	const std::size_t second = nameless_first.find(R"("material":1})");
+	const std::size_t nameless = nameless_first.find(R"("material":2})");
+	BOOST_REQUIRE(second != std::string::npos);
+	BOOST_REQUIRE(nameless != std::string::npos);
+	std::swap(nameless_first[second + 11], nameless_first[nameless + 11]);
 
-	check_color(material("material"), "albedo", { 1.0, 0.0, 0.0, 1.0 });
-	check_color(material("material_2"), "albedo", { 0.0, 0.0, 1.0, 1.0 });
-	check_color(material("material_3"), "albedo", { 0.0, 1.0, 0.0, 1.0 });
+	for (const std::string& text : { model, nameless_first }) {
+		sink.stored.clear();
+		memory_files named{ "m.gltf", text };
+		result = mdl::import_model("m.gltf", named, sink, options, wanted);
+		BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
+		check_color(material("material"), "albedo", { 1.0, 0.0, 0.0, 1.0 });
+		check_color(material("material_2"), "albedo", { 0.0, 0.0, 1.0, 1.0 });
+		check_color(material("material_3"), "albedo", { 0.0, 1.0, 0.0, 1.0 });
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()
