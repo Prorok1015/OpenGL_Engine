@@ -33,7 +33,9 @@ void edt::data_document_panel::refresh_title()
 void edt::data_document_panel::on_before_begin()
 {
 	refresh_title();
-	ImGui::SetNextWindowSize(ImVec2(em(520.f), em(460.f)), ImGuiCond_FirstUseEver);
+	const auto [width, height] = first_size();
+	const ImVec2 screen = ImGui::GetMainViewport()->WorkSize;
+	ImGui::SetNextWindowSize(ImVec2(std::min(em(width), screen.x * 0.9f), std::min(em(height), screen.y * 0.9f)), ImGuiCond_FirstUseEver);
 	if (m_focus) {
 		ImGui::SetNextWindowFocus();
 		m_focus = false;

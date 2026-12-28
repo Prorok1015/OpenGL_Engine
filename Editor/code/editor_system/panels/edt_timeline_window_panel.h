@@ -41,14 +41,15 @@ namespace edt
 			std::function<std::string(float)> set;
 		};
 		void set_snap_port(snap_port port) { m_snap = std::move(port); }
-		// The widths of the names and of the key panel (timeline_settings); unset: the window keeps its own.
-		struct width_port
+		// The sizes of the names and of the key panel (timeline_settings, whose snap is not looked at); unset: the window
+		// keeps its own.
+		struct size_port
 		{
-			std::function<std::pair<float, float>()> get;
+			std::function<timeline_settings()> get;
 			// Called when an edge is let go; the error, empty when they were stored.
-			std::function<std::string(float names, float panel)> set;
+			std::function<std::string(const timeline_settings&)> set;
 		};
-		void set_width_port(width_port port) { m_widths = std::move(port); }
+		void set_size_port(size_port port) { m_sizes_port = std::move(port); }
 		// Shows only the tracks whose node, component or field holds `text`, whatever the case of ASCII letters.
 		void set_search(std::string text) { m_search = std::move(text); }
 		// The live preview on a node (#1990): `selected` names the node Preview takes when it is switched on. Unset: the
@@ -84,6 +85,8 @@ namespace edt
 		// The draggable edges of the names column and of the key panel.
 		std::optional<point> names_edge_position() const { return m_names_edge; }
 		std::optional<point> panel_edge_position() const { return m_panel_edge; }
+		// Pixels of the key panel that are only reached by scrolling.
+		float key_panel_hidden() const { return m_key_panel_hidden; }
 		std::optional<point> event_position(std::size_t event) const;
 		std::optional<point> events_lane_position(float time) const;
 		// The selected event's name (0) and data (1) fields.
@@ -96,6 +99,8 @@ namespace edt
 		std::optional<point> bezier_handle_position(std::size_t handle) const;
 
 	protected:
+		// Under the tracks, a bezier key's graph is in view.
+		std::pair<float, float> first_size() const override { return { 560.f, 720.f }; }
 		void draw_body() override;
 		void on_hidden() override;
 
@@ -148,7 +153,17 @@ namespace edt
 		void draw_rows(float names_width, bool read_only);
 		void filter_tracks();
 		// A handle of `width` x `height` at the cursor; dragging it right adds `sign` times the distance to `column`.
-		std::optional<point> draw_edge(const char* id, float width, float height, float& column, float sign, float least);
+		struct edge_size
+		{
+			float& stored;
+			float shown;
+			// 1: grows as the edge goes along its axis; -1: against it.
+			float sign;
+			float least;
+			float most;
+		};
+		// `across`: the edge stands upright and is dragged sideways.
+		std::optional<point> draw_edge(const char* id, float width, float height, bool across, const edge_size& size);
 		void handle_canvas(bool read_only);
 		void handle_keys(bool read_only);
 		void draw_key_panel(bool read_only);
@@ -195,10 +210,11 @@ namespace edt
 		float m_lanes_width = 0.0f;
 		float m_ruler_y = 0.0f;
 		snap_port m_snap;
-		width_port m_widths;
-		timeline_settings m_columns_width;
+		size_port m_sizes_port;
+		timeline_settings m_sizes;
 		std::optional<point> m_names_edge;
 		std::optional<point> m_panel_edge;
+		float m_key_panel_hidden = 0.0f;
 		std::string m_search;
 		preview_port m_preview;
 		// What the "+ Track" menu shows, taken when it opens.
