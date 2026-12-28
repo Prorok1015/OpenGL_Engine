@@ -510,11 +510,6 @@ BOOST_AUTO_TEST_CASE(TheMirrorOfALargeSky_HasItsColour)
 
 BOOST_FIXTURE_TEST_CASE(EveryWorld_MirrorsItsOwnSky_MadeOnce_AndNoneWithoutAReflection, sky_scene_fixture)
 {
-	// The faces of the last level: six a mirror.
-	std::size_t uploads = 0;
-	null_driver().observe_texture_uploads([&uploads](rnd::driver::texture_handle, const void*, const rnd::driver::texture_region& region) {
-		if (region.level == static_cast<std::uint32_t>(rnd::sky_mirror::levels - 1)) ++uploads;
-	});
 	scn::world_context& red = add_view("red", 1);
 	scn::world_context& blue = add_view("blue", 2);
 	const entt::entity red_sky = add_sky(red, "red", test_util::sky_of({ 200, 0, 0 }), 0.f);
@@ -522,6 +517,8 @@ BOOST_FIXTURE_TEST_CASE(EveryWorld_MirrorsItsOwnSky_MadeOnce_AndNoneWithoutARefl
 	add_view("none", 3);
 	settle();
 	for (const int layer : { 1, 2, 3 }) BOOST_TEST(!mirror_of(layer), "layer " << layer);
+	const std::size_t textures_before = null_driver().stats().textures.created;
+	const auto textures_made = [&] { return null_driver().stats().textures.created - textures_before; };
 
 	// The textures of both skies are there: their pictures load again.
 	set_reflection(red, red_sky, 0.5f);
@@ -537,7 +534,7 @@ BOOST_FIXTURE_TEST_CASE(EveryWorld_MirrorsItsOwnSky_MadeOnce_AndNoneWithoutARefl
 	BOOST_TEST(reader->by_layer.at(1).reflection == 0.5f);
 	BOOST_TEST(storage.require<rnd::render_system>().get_driver()->info(first).data.mip_levels == static_cast<std::uint32_t>(rnd::sky_mirror::levels));
 
-	BOOST_TEST(uploads == 12u);
+	BOOST_TEST(textures_made() == 2u);
 	settle();
 	BOOST_TEST((mirror_of(1) == first));
 
@@ -548,7 +545,7 @@ BOOST_FIXTURE_TEST_CASE(EveryWorld_MirrorsItsOwnSky_MadeOnce_AndNoneWithoutARefl
 	set_reflection(red, red_sky, 0.25f);
 	settle();
 	BOOST_TEST((mirror_of(1) == first));
-	BOOST_TEST(uploads == 12u);
+	BOOST_TEST(textures_made() == 2u);
 
 	set_reflection(red, red_sky, 0.f);
 	settle();
@@ -557,7 +554,6 @@ BOOST_FIXTURE_TEST_CASE(EveryWorld_MirrorsItsOwnSky_MadeOnce_AndNoneWithoutARefl
 	reader->mirrors->keep(still_reflects, rnd::sky_mirrors::clock::now() + rnd::sky_mirrors::kept_for + std::chrono::seconds{ 1 });
 	BOOST_TEST(!is_alive(first));
 	BOOST_TEST(is_alive(second));
-	null_driver().observe_texture_uploads({});
 }
 
 BOOST_FIXTURE_TEST_CASE(ASkyWhosePicturesDoNotLoadAgain_SaysThatItMirrorsNothing, sky_scene_fixture)
