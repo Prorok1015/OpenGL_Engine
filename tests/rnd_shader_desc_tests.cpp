@@ -891,6 +891,26 @@ BOOST_AUTO_TEST_CASE(TheDefineOfASampler_IsReadAndWrittenBack_AWrongOneIsAWarnin
 	BOOST_TEST(ser(*shader).at("samplers") == json::parse(samplers));
 }
 
+// The map would turn on what the shader has for a pass, or could not turn off what is always on.
+BOOST_AUTO_TEST_CASE(TheDefineOfASampler_ThatTheShaderSetsItself_IsAWarningAndNotUsed)
+{
+	const char* samplers = R"([{"slot":3,"name":"wear","define":"DEPTH_ONLY"},{"slot":4,"name":"dust","define":"DUSTY"},
+		{"slot":5,"name":"moss","define":"USE_MOSS_MAP"}])";
+	put("own_defines.shader.desc", std::string{ R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
+		"defines":["DUSTY 2"],"passes":{"depth_only":{"defines":["DEPTH_ONLY"]}},"samplers":)" } + samplers + "}");
+	const auto items = diagnostics_of(tag_of("own_defines.shader.desc"));
+	BOOST_TEST(items.size() == 2u);
+	BOOST_TEST(at(items, "/samplers/0/define"));
+	BOOST_TEST(at(items, "/samplers/1/define"));
+	const auto shader = load<rnd::shader_desc>(tag_of("own_defines.shader.desc"));
+	BOOST_REQUIRE(shader);
+	BOOST_REQUIRE_EQUAL(shader->samplers.size(), 3u);
+	BOOST_TEST(shader->samplers[0].define.empty());
+	BOOST_TEST(shader->samplers[1].define.empty());
+	BOOST_TEST(shader->samplers[2].define == "USE_MOSS_MAP");
+	BOOST_TEST(ser(*shader).at("samplers") == json::parse(samplers));
+}
+
 BOOST_AUTO_TEST_CASE(TheDefinesTheEngineOrGlslOwns_AreNoDefinesOfASampler)
 {
 	for (const char* define : { "ALPHA_TEST", "LIGHTS_ENABLED", "USE_ANIMATION", "LINEAR_OUTPUT", "PREMULTIPLIED_TEXTURE", "PASS_PARAM_curve",

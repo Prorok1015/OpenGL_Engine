@@ -11,7 +11,9 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cstdint>
 #include <format>
+#include <optional>
 #include <sstream>
 
 // The engine's own defines: the one source of the light array length (the std140 layout of GlobalLights depends
@@ -183,8 +185,24 @@ static void add_material_block_problems(const std::vector<rnd::mapped_includes>&
 	}
 }
 
+// The rects a copy of per_draw_lib.glsl has in its MaterialUv, whose code starts at `at`; nothing when it does not say so in figures.
+static std::optional<std::uint32_t> uv_rects_of(std::string_view code, std::size_t at)
+{
+	const std::string_view block = code.substr(at, code.find('}', at) - at);
+	constexpr std::string_view member = "samplerUvRects";
+	const std::size_t found = block.find(member);
+	const std::size_t open = found == std::string_view::npos ? found : block.find('[', found + member.size());
+	if (open == std::string_view::npos) return std::nullopt;
+	const std::size_t first = block.find_first_not_of(" \t\r\n", open + 1);
+	if (first == std::string_view::npos) return std::nullopt;
+	std::uint32_t count = 0;
+	const auto [end, error] = std::from_chars(block.data() + first, block.data() + block.size(), count);
+	return error == std::errc{} ? std::optional{ count } : std::nullopt;
+}
+
 // A block of the shader's own at SNK_UBO(2, 1): in a program a material draws with, the engine binds MaterialUv there. A
-// warning (rnd::k_reserved_slot_code) and no error, for a pass with bind groups of its own may use the slot.
+// warning (rnd::k_reserved_slot_code) and no error, for a pass with bind groups of its own may use the slot. So is an old copy of
+// MaterialUv: a map past its last rect is read by whatever lies there.
 static void add_reserved_slot_problems(const std::string& body, const std::vector<res::tag>& sources, std::vector<rnd::shader_problem>& out)
 {
 	const std::string code = rnd::blank_comments(body);
@@ -210,11 +228,19 @@ static void add_reserved_slot_problems(const std::string& body, const std::vecto
 		std::size_t end = at;
 		while (end < code.size() && is_identifier_char(code[end])) ++end;
 		const std::string_view name = std::string_view{ code }.substr(at, end - at);
-		if (name == "MaterialUv") {
+		const std::optional<std::uint32_t> rects = name == "MaterialUv" ? uv_rects_of(code, end) : std::nullopt;
+		if (name == "MaterialUv" && (!rects || *rects >= rnd::bindings::material_texture_count)) {
 			continue;
 		}
 		const std::size_t line = static_cast<std::size_t>(std::count(code.begin(), code.begin() + static_cast<std::ptrdiff_t>(found), '\n')) + 1;
 		const rnd::source_location where = rnd::locate_line(body, line);
+		if (rects) {
+			out.push_back(make_problem(where.source < sources.size() ? sources[where.source] : sources.front(), where.line,
+				std::string{ rnd::k_reserved_slot_code },
+				std::format("samplerUvRects has {} rects and a material {} maps: the maps past them are read wrong; take the engine's new per_draw_lib.glsl",
+					*rects, rnd::bindings::material_texture_count)));
+			continue;
+		}
 		out.push_back(make_problem(where.source < sources.size() ? sources[where.source] : sources.front(), where.line,
 			std::string{ rnd::k_reserved_slot_code },
 			std::format("the block '{}' is at SNK_UBO({}, {}), where the engine binds MaterialUv (per_draw_lib.glsl): drawn with a material it "
