@@ -84,11 +84,23 @@ namespace
 		return found == node.children.end() ? nullptr : &*found;
 	}
 
-	// `node` with the content it instantiates; `node` itself when it instantiates none.
+	// `node` with the content it instantiates; `node` itself when it instantiates none. The records that find nothing are
+	// taken off first: expanding would log each as skipped, and for the planned prefab nothing has been written yet.
 	const prefab_node& expanded(const project_view& view, const prefab_node& node, prefab_node& storage)
 	{
 		res::tag source;
-		return scn::expand_instance(view.assembler, node, storage, source) ? storage : node;
+		std::optional<prefab_node> trimmed;
+		if (!node.overrides.empty()) {
+			const std::vector<scn::stale_override> stale = scn::find_stale_records(view.assembler, node);
+			for (auto it = stale.rbegin(); it != stale.rend(); ++it) {
+				if (it->why != scn::stale_override::reason::node_gone && it->why != scn::stale_override::reason::component_gone) continue;
+				if (!trimmed) trimmed = node;
+				trimmed->overrides.erase(trimmed->overrides.begin() + static_cast<std::ptrdiff_t>(it->index));
+			}
+		}
+		const bool made = scn::expand_instance(view.assembler, trimmed ? *trimmed : node, storage, source);
+		if (made) return storage;
+		return node;
 	}
 
 	bool resolves(const project_view& view, const prefab_node& from, std::span<const std::uint64_t> path)

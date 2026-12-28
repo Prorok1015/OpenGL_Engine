@@ -1,3 +1,5 @@
+#include "gizmo/edt_transform_gizmo.hpp"
+#include <glm/gtc/matrix_transform.hpp>
 #include <boost/test/unit_test.hpp>
 #include <entt/entt.hpp>
 #include "edt_gizmo_state.h"
@@ -208,6 +210,28 @@ BOOST_AUTO_TEST_CASE(ARegistryThatIsNotTheOneSeenLast_EndsADragOfTheRotateRing_A
 	BOOST_REQUIRE((same_id == ent));
 	frame();
 	BOOST_TEST(rotate.ring == -1);
+}
+
+// #2142: the rotate rings turn a node without touching its scale, and by the angle turned.
+BOOST_AUTO_TEST_CASE(ARingTurnOfAnUnevenlyScaledNode_KeepsItsScale_AndAddsTheAngle)
+{
+	const glm::mat4 placed = glm::translate(glm::mat4(1.0f), glm::vec3(1, 2, 3));
+	const glm::mat4 rotated = glm::yawPitchRoll(glm::radians(40.f), glm::radians(10.f), glm::radians(20.f));
+	for (const glm::vec3 scale : { glm::vec3(2.f, 1.f, 0.5f), glm::vec3(-2.f, 1.f, 0.5f) }) {
+		const glm::mat4 local = placed * rotated * glm::scale(glm::mat4(1.0f), scale);
+		for (int axis = 0; axis < 3; ++axis) {
+			glm::vec3 own{ 0.f };
+			own[axis] = 1.f;
+			const glm::mat4 turned = edt::turned_about_own_axis(local, own, glm::radians(30.f));
+			// A mirror turns the ring of an unmirrored axis the other way, as it did before.
+			const bool reversed = (scale.x < 0.f) != (scale[axis] < 0.f);
+			const glm::mat4 expected = placed * rotated * glm::rotate(glm::mat4(1.0f), glm::radians(reversed ? -30.f : 30.f), own)
+				* glm::scale(glm::mat4(1.0f), scale);
+			for (int column = 0; column < 4; ++column) {
+				for (int row = 0; row < 4; ++row) BOOST_TEST(std::abs(turned[column][row] - expected[column][row]) < 1e-5f);
+			}
+		}
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()
