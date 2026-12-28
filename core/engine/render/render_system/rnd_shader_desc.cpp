@@ -169,19 +169,21 @@ namespace
 	// and what they include), the phong members aside: a member of MaterialParams is global too, so it would be declared
 	// twice. RndShaderDescTests checks the list against the files.
 	constexpr std::string_view engine_shader_names[] = {
-		"aBitangent", "aBonesWeight", "aColor", "aNormal", "aPos", "aTangent", "aTexCoords", "BoneMatrices", "boneOffset", "bones",
-		"calcDirectionalLight", "calcPointLight", "calculatePhongModel", "cameraPosition", "culcSkinMatrix", "data",
-		"diffuseTxm", "DirectionalLight", "dirLightCount", "dirlights", "drawTint", "fragColor", "fragWeight", "getMaterialColor",
+		"aBitangent", "aBonesWeight", "aColor", "aNormal", "aPos", "aTangent", "aTexCoords", "baseColorTxm", "BoneMatrices", "boneOffset",
+		"bones", "calcDirectionalLight", "calcPointLight", "calculatePhongModel", "cameraPosition", "culcSkinMatrix", "data", "diffuseTxm",
+		"DirectionalLight", "dirLightCount", "dirlights", "drawTint", "emissiveTxm", "fragColor", "fragWeight", "getMaterialColor",
 		"getMaterialSpecular", "getMeshMatrix", "getNormalVector", "getTBNMatrix", "GlobalLights", "IndexesBuffer", "linearView", "main",
-		"matAlphaCutoff", "matDiffuse", "matEmissive", "MaterialParams", "MaterialUv", "Matrices", "matShininess", "normalTxm", "ObjectData",
-		"objParams", "objSlice", "objSliceUv", "objTint", "objUvRect", "paramMask", "PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS",
-		"samplerUv", "samplerUvRects", "shadowMap", "shadowMatrix", "Shadows", "shadowValues", "shadowVisibility", "snkOitWeight", "specularTxm",
-		"time", "view", "viewColor", "viewColorPremultiplied", "world",
+		"matAlphaCutoff", "matDiffuse", "matEmissive", "MaterialParams", "MaterialUv", "Matrices", "matShininess", "metallicRoughnessTxm",
+		"normalTxm", "ObjectData", "objParams", "objSlice", "objSliceUv", "objTint", "objUvRect", "occlusionTxm", "paramMask",
+		"pbrAmbient", "pbrBaseColor", "pbrDirect", "pbrEmissive", "pbrMeshNormal", "pbrNormal", "pbrShade", "PbrSurface", "pbrSurface",
+		"PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS", "samplerUv", "samplerUvRects", "shadowMap",
+		"shadowMatrix", "Shadows", "shadowValues", "shadowVisibility", "snkOitWeight", "specularTxm", "time", "view", "viewColor",
+		"viewColorPremultiplied", "world",
 	};
 
 	// The macros the engine and the materials define: a member named like one would be replaced by its value. USE_* are
 	// the materials' switches.
-	constexpr std::string_view engine_define_names[] = { "ALPHA_SPLIT", "ALPHA_TEST", "LIGHTS_ENABLED", "MAX_LIGHT_COUNT", "OPAQUE" };
+	constexpr std::string_view engine_define_names[] = { "ALPHA_SPLIT", "ALPHA_TEST", "LIGHTS_ENABLED", "MAX_LIGHT_COUNT", "OPAQUE", "PBR_TRANSPARENT" };
 
 	bool is_digit_in(char c, char low, char high)
 	{
