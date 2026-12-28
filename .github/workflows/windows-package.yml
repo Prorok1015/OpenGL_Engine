@@ -255,9 +255,10 @@ jobs:
       # The unit tests on the shared Release engine (what the removed "Windows MSVC Shared Release" job ran).
       # Built in the package's shared tree (only the test sources and Boost.Test are left to compile), with no step
       # limit, as the build matrix does: a cold compiler cache makes it ~30 minutes. The run has the matrix's limit.
+      # -k 0, as in the test builds of nightly.yml: a night shows every file that does not compile, not only the first.
       - name: Build unit tests (shared Release engine)
         if: inputs.run-tests && matrix.config == 'Release'
-        run: cmake --build build/ci-windows-msvc-release --target unit_tests --parallel
+        run: cmake --build build/ci-windows-msvc-release --target unit_tests --parallel -- -k 0
 
       - name: Run unit tests (shared Release engine)
         if: inputs.run-tests && matrix.config == 'Release'

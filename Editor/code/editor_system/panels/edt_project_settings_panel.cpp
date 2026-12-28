@@ -10,6 +10,7 @@ namespace
 {
 	constexpr double k_follow_seconds = 1.0;
 	constexpr std::uint32_t k_pipeline_field = 1;
+	constexpr std::uint32_t k_start_level_field = 2;
 	constexpr const char* k_classic_note = "Light is computed as in earlier versions; the project looks the same.";
 	constexpr const char* k_linear_note = "Light and transparency add up correctly and bright places stop washing out. "
 		"The scene will look different, so lights may need retuning.";
@@ -46,10 +47,41 @@ void edt::project_settings_panel::on_render()
 		ImGui::TextWrapped("%s", state.error.c_str());
 		return;
 	}
+	draw_start_level();
 	draw_lighting();
 	if (!m_message.empty()) {
 		ImGui::TextColored(colors().warning, "%s", m_message.c_str());
 	}
+}
+
+void edt::project_settings_panel::draw_start_level()
+{
+	const project_settings::state& state = m_model.view();
+	ImGui::SeparatorText("Start level");
+	ImGui::PushID("start_level");
+	if (state.start_level.empty()) {
+		ImGui::TextUnformatted("No start level: a built game has nothing to open.");
+	} else {
+		ImGui::TextWrapped("%s", state.start_level.c_str());
+	}
+	if (state.start_level_missing) {
+		ImGui::TextColored(colors().warning, "This level was not found.");
+	}
+	const picker::catalog* catalog = m_catalog ? m_catalog() : nullptr;
+	ImGui::BeginDisabled(!catalog);
+	if (ImGui::Button("Choose...")) {
+		ImGui::OpenPopup(schema_ui::k_picker_popup);
+	}
+	ImGui::EndDisabled();
+	const picker::filter levels{ desc::field_kind::desc_ref, "level_desc", {} };
+	boost::json::value picked;
+	if (catalog && schema_ui::draw_picker_popup(levels, *catalog, m_picker, k_start_level_field, picked)) {
+		const std::string_view path = picked.is_object()
+			? std::string_view(picked.as_object().at("path").as_string())
+			: std::string_view(picked.as_string());
+		m_message = m_model.set_start_level(std::string(path));
+	}
+	ImGui::PopID();
 }
 
 void edt::project_settings_panel::on_hidden()

@@ -77,6 +77,13 @@ edt::panels_component::panels_component(ports from)
 	m_thumbnails = make_thumbnail_service();
 	m_asset_browser->set_thumbnails(m_thumbnails.get());
 	m_asset_browser->set_ui_probe(m_ui_probe);
+	if (const project_settings::ports& settings = m_ports.project_settings; settings.start_level) {
+		m_asset_browser->set_start_level_port({ settings.start_level, [settings](const std::string& tag) {
+			project_settings::model manifest{ settings };
+			manifest.reload();
+			return manifest.set_start_level(tag);
+		} });
+	}
 	if (const auto code_roots = m_ports.resources.mount_roots(prj::k_code_protocol); !code_roots.empty()) {
 		code_actions actions{ m_ports.resources, code_tree_model{ code_roots.back() },
 			[](const std::filesystem::path& file) { return platform::open_in_shell(file); } };

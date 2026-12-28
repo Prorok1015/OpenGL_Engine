@@ -89,8 +89,9 @@ BOOST_AUTO_TEST_CASE(ALightWithANumberThatIsNone_LightsNothing)
 			BOOST_TEST(!scn::detail::light_in_world(scn::spot_light{}, glm::translate(node, { 0.f, bad, 0.f })));
 		}
 	}
-	// Each is a number, their product is not.
-	BOOST_TEST(!scn::detail::light_in_world(scn::point_light{ .color = glm::vec4{ 1e30f }, .intensity = 1e30f }, node));
+	// Each is a number, their product is not. Volatile: MSVC Release folds the overflow of constants and warns (C4756).
+	const volatile float huge = 1e30f;
+	BOOST_TEST(!scn::detail::light_in_world(scn::point_light{ .color = glm::vec4{ huge }, .intensity = huge }, node));
 }
 
 BOOST_AUTO_TEST_CASE(AVeryNarrowSpotLight_IsWholeOnItsAxis)
