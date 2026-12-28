@@ -30,6 +30,9 @@ namespace mdl
 	// The same for the clips the import renamed (import_result::renamed_clips).
 	inline constexpr std::size_t k_max_renamed_clips = 256;
 	inline constexpr std::size_t k_max_renamed_clip_name_bytes = 1024;
+	// The same for import_result::map_warnings.
+	inline constexpr std::size_t k_max_map_warnings = 256;
+	inline constexpr std::size_t k_max_material_name_bytes = 1024;
 
 	// What a model may hold (#1119): a scene past any of these is refused with failure::too_large before anything is written.
 	inline constexpr std::uint64_t k_max_scene_nodes = 65536;
@@ -178,6 +181,20 @@ namespace mdl
 		std::string to;
 	};
 
+	// A map of a metal/rough material that is in the model and does not show (#2044).
+	enum class map_fault
+	{
+		other_uv_set, // it lies by another uv set than the first, the only one the meshes keep: the material lacks it
+		no_tangents,  // a normal map on a mesh without tangents: it is in its slot, its define is off
+	};
+
+	struct map_warning
+	{
+		std::string material;
+		std::string map; // "occlusion"
+		map_fault fault = map_fault::other_uv_set;
+	};
+
 	struct import_result
 	{
 		// "__type": "prefab_desc" and the tree, not stamped: the caller's desc system stamps and stores it.
@@ -200,6 +217,9 @@ namespace mdl
 		// The clips that got another name than the model gives them; at most k_max_renamed_clips, the rest only counted.
 		std::vector<clip_rename> renamed_clips;
 		std::size_t renamed_clips_not_listed = 0;
+		// Once for each map of a material; at most k_max_map_warnings, the rest only counted.
+		std::vector<map_warning> map_warnings;
+		std::size_t map_warnings_not_listed = 0;
 	};
 
 	enum class normals_mode

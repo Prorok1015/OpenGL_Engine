@@ -48,7 +48,7 @@ struct memory_sink final : mdl::import_sink
 	std::map<std::string, std::vector<std::byte>> stored;
 };
 
-// A triangle for each material.
+// A triangle for each material, the last of which has no name, and one without a material.
 constexpr std::string_view k_model = R"GLTF({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Root","mesh":0}],
 "extensionsUsed":["KHR_materials_unlit","KHR_materials_pbrSpecularGlossiness","KHR_materials_emissive_strength"],
 "buffers":[{"byteLength":60,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/"}],
@@ -63,12 +63,14 @@ constexpr std::string_view k_model = R"GLTF({"asset":{"version":"2.0"},"scene":0
 {"name":"Glass","alphaMode":"BLEND","pbrMetallicRoughness":{"baseColorFactor":[1,1,1,0.5]}},
 {"name":"Lightmapped","occlusionTexture":{"index":4,"texCoord":1}},
 {"name":"Unlit","extensions":{"KHR_materials_unlit":{}}},
-{"name":"Gloss","extensions":{"KHR_materials_pbrSpecularGlossiness":{"diffuseFactor":[1,0,0,1],"glossinessFactor":0.5}}}],
+{"name":"Gloss","extensions":{"KHR_materials_pbrSpecularGlossiness":{"diffuseFactor":[1,0,0,1],"glossinessFactor":0.5}}},
+{"pbrMetallicRoughness":{"roughnessFactor":0.5}}],
 "meshes":[{"name":"Mesh","primitives":[
 {"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0},{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":1},
 {"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":2},{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":3},
 {"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":4},{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":5},
-{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":6}]}]})GLTF";
+{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":6},{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":7},
+{"attributes":{"POSITION":0,"TEXCOORD_0":1}}]}]})GLTF";
 
 constexpr std::string_view k_phong_shader = "res://shaders/mix_opaque_trans_scene.shader.desc";
 constexpr std::string_view k_metal_rough_shader = "res://shaders/pbr.shader.desc";
@@ -89,7 +91,7 @@ struct import_fixture
 
 	void run()
 	{
-		const mdl::import_result result = mdl::import_model("m.gltf", files, sink, options, wanted);
+		result = mdl::import_model("m.gltf", files, sink, options, wanted);
 		BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
 	}
 
@@ -123,6 +125,7 @@ struct import_fixture
 	memory_sink sink;
 	mdl::import_options options;
 	mdl::import_settings wanted;
+	mdl::import_result result;
 };
 
 }
@@ -185,6 +188,35 @@ BOOST_AUTO_TEST_CASE(AMapByTheSecondUvSet_IsLeftOut)
 	const json::object lightmapped = material("Lightmapped");
 	BOOST_TEST(!lightmapped.contains("samplers"));
 	BOOST_TEST(lightmapped.at("defines").as_array().empty());
+	BOOST_REQUIRE_EQUAL(result.map_warnings.size(), 1u);
+	BOOST_TEST(result.map_warnings[0].material == "Lightmapped");
+	BOOST_TEST(result.map_warnings[0].map == "occlusion");
+	BOOST_CHECK(result.map_warnings[0].fault == mdl::map_fault::other_uv_set);
+}
+
+BOOST_AUTO_TEST_CASE(AMeshWithoutAMaterial_IsWhiteAndNoMetal_AndNoNamelessMaterialTakesItsFile)
+{
+	run();
+	const json::object none = material("no_material");
+	check_color(none, "albedo", { 1.0, 1.0, 1.0, 1.0 });
+	BOOST_TEST(number(none, "metallic") == 0.0);
+	BOOST_TEST(number(none, "roughness") == 1.0);
+	const json::object nameless = material("material_7");
+	BOOST_TEST(number(nameless, "metallic") == 1.0);
+	BOOST_TEST(number(nameless, "roughness") == 0.5, tt::tolerance(1e-5));
+}
+
+BOOST_AUTO_TEST_CASE(ANormalMapWithoutTangents_KeepsItsSlot_AndIsOff)
+{
+	wanted.meshes.tangents = false;
+	run();
+	const json::object full = material("Full");
+	BOOST_TEST(full.at("samplers").as_array().at(2).is_string());
+	const json::array defines{ "USE_BASE_COLOR_MAP", "USE_METALLIC_ROUGHNESS_MAP", "USE_EMISSIVE_MAP", "USE_OCCLUSION_MAP" };
+	BOOST_TEST(json::serialize(full.at("defines")) == json::serialize(defines));
+	const auto warned = std::ranges::find(result.map_warnings, "Full", &mdl::map_warning::material);
+	BOOST_REQUIRE(warned != result.map_warnings.end());
+	BOOST_CHECK(warned->fault == mdl::map_fault::no_tangents);
 }
 
 BOOST_AUTO_TEST_CASE(AMaterialWithoutMetalAndRoughness_StaysPhong)
@@ -197,7 +229,7 @@ BOOST_AUTO_TEST_CASE(AMaterialWithoutMetalAndRoughness_StaysPhong)
 
 BOOST_AUTO_TEST_CASE(WithoutTheSetting_EveryMaterialIsPhong_WithTheNumbersOfTheFile)
 {
-	const mdl::import_result result = mdl::import_model("m.gltf", files, sink, options);
+	result = mdl::import_model("m.gltf", files, sink, options);
 	BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
 	const json::object full = material("Full");
 	BOOST_TEST(text_of(full, "shader") == k_phong_shader);

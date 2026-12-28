@@ -794,8 +794,30 @@ private:
 		return m_options.textures == mdl::texture_mode::copy ? copied_texture(name) : referenced_texture(name);
 	}
 
-	json::value process_material(aiMaterial* material)
+	void warn_of_map(std::string_view material, std::string_view map, mdl::map_fault fault)
 	{
+		if (!m_maps_warned.insert(std::format("{}/{}", map, material)).second) return;
+		egLOG_WARN(k_log, "model '{}': the {} map of the material '{}' {}", logged(m_options.display_name), map, logged(material),
+			fault == mdl::map_fault::no_tangents ? "is off: a mesh with it has no tangents" : "is left out: it lies by another uv set than the first");
+		if (m_out.map_warnings.size() >= mdl::k_max_map_warnings) {
+			++m_out.map_warnings_not_listed;
+			return;
+		}
+		m_out.map_warnings.push_back({ cut_on_code_point(material, mdl::k_max_material_name_bytes), std::string(map), fault });
+	}
+
+	bool drawn_with_tangents(unsigned int material_index) const
+	{
+		for (unsigned int m = 0; m < m_scene->mNumMeshes; ++m) {
+			const aiMesh* mesh = m_scene->mMeshes[m];
+			if (mesh->mMaterialIndex == material_index && !mesh->HasTangentsAndBitangents()) return false;
+		}
+		return true;
+	}
+
+	json::value process_material(unsigned int index)
+	{
+		aiMaterial* const material = m_scene->mMaterials[index];
 		for (const texture_kind& logged_type : k_logged_types) {
 			if (material->GetTextureCount(logged_type.type) > 0) {
 				aiString str;
@@ -805,13 +827,20 @@ private:
 			}
 		}
 
-		const std::string mat_name = material->GetName().C_Str();
+		const bool metal_rough = m_materials == mdl::material_model::metal_rough && is_metal_rough(*material);
+		// The glTF importer ends its list with the material of the meshes that name none.
+		const bool given_by_importer = metal_rough && index + 1 == m_scene->mNumMaterials;
+		std::string mat_name = material->GetName().C_Str();
+		// Materials without a name would all be the first one's file.
+		if (metal_rough && mat_name.empty()) mat_name = given_by_importer ? "no_material" : std::format("material_{}", index);
 		json::object jsmaterial;
 		jsmaterial["__type"] = "material_desc";
 		jsmaterial["__parent"] = "res://base_material.desc";
 		jsmaterial["name"] = mat_name;
-		if (m_materials == mdl::material_model::metal_rough && is_metal_rough(*material)) {
-			write_metal_rough(material, jsmaterial);
+		if (metal_rough) {
+			write_metal_rough(material, mat_name, drawn_with_tangents(index), jsmaterial);
+			// glTF has it a metal, which is nearly black without a sky to reflect: nobody chose that for these meshes.
+			if (given_by_importer) jsmaterial["uniforms"].as_object()["metallic"] = 0.f;
 		} else {
 			write_phong(material, jsmaterial);
 		}
@@ -873,30 +902,27 @@ private:
 	}
 
 	// The slots, defines and parameters of pbr.shader.desc.
-	void write_metal_rough(aiMaterial* material, json::object& jsmaterial)
+	void write_metal_rough(aiMaterial* material, std::string_view name, bool tangents, json::object& jsmaterial)
 	{
 		json::array samplers;
 		json::array defines;
-		const auto add_map = [&](std::size_t slot, aiTextureType type, std::string_view define) {
+		const auto add_map = [&](std::size_t slot, aiTextureType type, std::string_view define, std::string_view kind) {
 			int uv_set = 0;
 			material->Get(AI_MATKEY_UVWSRC(type, 0), uv_set);
 			// The meshes keep the first set alone: by it the map would lie anywhere.
-			if (uv_set != 0) {
-				egLOG_WARN(k_log, "model '{}': a texture of the material '{}' lies by its uv set {}, only the first is read: no {}",
-					logged(m_options.display_name), logged(material->GetName().C_Str()), uv_set, define);
-				return;
-			}
+			if (uv_set != 0) return warn_of_map(name, kind, mdl::map_fault::other_uv_set);
 			json::value map = material_texture(material, type);
 			if (map.is_null()) return;
 			if (samplers.size() <= slot) samplers.resize(slot + 1);
 			samplers[slot] = std::move(map);
+			if (type == aiTextureType_NORMALS && !tangents) return warn_of_map(name, kind, mdl::map_fault::no_tangents);
 			defines.push_back(json::string(define));
 		};
-		add_map(0, aiTextureType_BASE_COLOR, "USE_BASE_COLOR_MAP");
-		add_map(2, aiTextureType_NORMALS, "USE_NORMAL_MAP");
-		add_map(3, aiTextureType_METALNESS, "USE_METALLIC_ROUGHNESS_MAP");
-		add_map(4, aiTextureType_EMISSIVE, "USE_EMISSIVE_MAP");
-		add_map(5, aiTextureType_LIGHTMAP, "USE_OCCLUSION_MAP");
+		add_map(0, aiTextureType_BASE_COLOR, "USE_BASE_COLOR_MAP", "base color");
+		add_map(2, aiTextureType_NORMALS, "USE_NORMAL_MAP", "normal");
+		add_map(3, aiTextureType_METALNESS, "USE_METALLIC_ROUGHNESS_MAP", "metal and roughness");
+		add_map(4, aiTextureType_EMISSIVE, "USE_EMISSIVE_MAP", "emissive");
+		add_map(5, aiTextureType_LIGHTMAP, "USE_OCCLUSION_MAP", "occlusion");
 		if (!samplers.empty()) jsmaterial["samplers"] = std::move(samplers);
 
 		json::object uniforms;
@@ -1100,7 +1126,7 @@ private:
 			mesh_node_comp["vx_end"] = vx_end;
 			mesh_node_comp["ind_begin"] = ind_begin;
 			mesh_node_comp["ind_end"] = ind_end;
-			mesh_node_comp["material"] = process_material(m_scene->mMaterials[mesh->mMaterialIndex]);
+			mesh_node_comp["material"] = process_material(mesh->mMaterialIndex);
 
 			json::object mesh_components;
 			mesh_components["mesh_node_desc"] = mesh_node_comp;
@@ -1227,6 +1253,7 @@ private:
 	std::unordered_set<std::string> m_clip_names;
 	std::vector<std::pair<res::tag, std::vector<std::byte>>> m_clip_files;
 	std::unordered_set<std::string> m_missing_seen;
+	std::unordered_set<std::string> m_maps_warned;
 	const std::string m_texture_stem;
 	std::unordered_map<unsigned int, json::value> m_embedded;
 	std::uint64_t m_embedded_bytes = 0;

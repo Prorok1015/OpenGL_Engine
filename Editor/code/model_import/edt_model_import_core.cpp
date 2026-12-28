@@ -233,6 +233,13 @@ edt::import_intermediate edt::import_model_into(const import_source& source, mdl
 	im.renamed_clips.reserve(imported.renamed_clips.size());
 	for (mdl::clip_rename& clip : imported.renamed_clips) im.renamed_clips.push_back({ std::move(clip.from), std::move(clip.to) });
 	im.renamed_clips_not_listed = imported.renamed_clips_not_listed;
+	im.map_warnings.reserve(imported.map_warnings.size());
+	for (mdl::map_warning& warning : imported.map_warnings) {
+		im.map_warnings.push_back({ std::move(warning.material), std::move(warning.map),
+			warning.fault == mdl::map_fault::no_tangents ? import_intermediate::map_fault::no_tangents
+				: import_intermediate::map_fault::other_uv_set });
+	}
+	im.map_warnings_not_listed = imported.map_warnings_not_listed;
 
 	egLOG("edt/import", "Background import done: '{}' → {} memory resources", display_name_of(abs_path), im.all_tags.size());
 	for (const auto& t : im.all_tags) {
