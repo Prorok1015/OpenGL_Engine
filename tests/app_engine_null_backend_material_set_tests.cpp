@@ -811,6 +811,25 @@ std::string read_shader_file(const char* name)
 
 }
 
+// #2044: a linear view decodes the colours alone; read as a colour, a metal and rough map of 0.5 would say 0.21.
+BOOST_AUTO_TEST_CASE(ALinearView_DecodesTheColoursOfAMetalRoughMaterial_NotItsData)
+{
+	auto& render = storage.require<rnd::render_system>();
+	rnd::material_compiler_interface* compiler = render.get_material_compiler();
+	BOOST_REQUIRE(compiler);
+	scn::material_desc material;
+	material.shader = storage.require<res::resource_system>().require_sync<rnd::shader_desc>(res::tag::make("shaders/pbr.shader.desc"));
+	test_util::pump(tasks);
+	rnd::shader_config_cache variants;
+	const auto compiled = rnd::build_compiled_material(*compiler, variants, render.get_texture_manager(),
+		std::make_shared<const scn::material_desc>(material), false);
+	const auto decodes = [&](std::uint32_t slot) { return (compiled->color_slots & (1u << slot)) != 0; };
+	for (const std::uint32_t slot : { rnd::bindings::diffuse_slot, rnd::bindings::emissive_slot }) BOOST_TEST(decodes(slot), slot);
+	for (const std::uint32_t slot : { rnd::bindings::normal_slot, rnd::bindings::metallic_roughness_slot, rnd::bindings::occlusion_slot }) {
+		BOOST_TEST(!decodes(slot), slot);
+	}
+}
+
 // #1439 review: the depth prepass draws every opaque material, so for each shader it must discard by the same rule as the
 // shader's own opaque pass, with the defines that material really compiles with: a cutoff of 0.5 on scene, any on mix.
 BOOST_AUTO_TEST_CASE(ThePrepassDiscardsByTheSameRuleAsTheOpaquePass_ForEveryOpaqueShader)

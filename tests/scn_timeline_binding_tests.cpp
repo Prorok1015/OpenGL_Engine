@@ -1749,6 +1749,28 @@ BOOST_AUTO_TEST_CASE(AnAlbedoOfATexturedMaterial_StartsAtNoTint_AnUnloadedOneAtT
 	BOOST_TEST(reg.get<scn::material_params_override>(bare).values[0].y == 1.0f);
 }
 
+// #2044: the map of a metal/rough material multiplies its colour, so the object's own colour starts from the material's: a clip
+// that fades in must not turn a red thing white first.
+BOOST_AUTO_TEST_CASE(TheColourOfAMetalRoughMaterialWithAMap_StartsAtTheMaterials)
+{
+	put("mapped.shader.desc", R"({ "__type": "shader_desc", "vertex": "res://shaders/scene.vert", "fragment": "res://shaders/pbr.frag",
+		"parameters": [ { "name": "albedo", "type": "color", "default": [1.0, 1.0, 1.0, 1.0] } ],
+		"samplers": [ { "slot": 0, "name": "base_color", "define": "USE_BASE_COLOR_MAP" } ] })");
+	put("mapped.mat.desc", R"({ "__type": "material_desc", "shader": "memory://t/mapped.shader.desc", "defines": ["USE_BASE_COLOR_MAP"],
+		"uniforms": { "albedo": [1.0, 0.0, 0.0, 1.0] } })");
+	const entt::entity root = reg.create();
+	auto& drawn = reg.emplace<scn::material_desc_component>(root);
+	BOOST_REQUIRE(require_loaded<rnd::shader_desc>(tag_of("mapped.shader.desc")).get());
+	drawn.mlt_desc = require_loaded<scn::material_desc>(tag_of("mapped.mat.desc"));
+	BOOST_REQUIRE(drawn.mlt_desc.get());
+	BOOST_REQUIRE(drawn.mlt_desc.get()->shader.get());
+	scn::timeline_track albedo = track_of("material", "/uniforms/albedo", scn::timeline_value_type::color, { 0.0f });
+	albedo.values = { 0.0f, 0.0f, 1.0f, 1.0f };
+	const glm::vec4 start = material_start(reg, catalog, root, albedo, 0);
+	BOOST_TEST(start.x == 1.0f);
+	BOOST_TEST(start.y == 0.0f);
+}
+
 // #1461: a blend starts where the compiler packs the material (pack_material_params): a shader that declares parameters
 // gives its declared default to a value the material lacks, and the const fallback of phong_model_lib.frag to a name it
 // does not declare, whatever the material holds under that name.
