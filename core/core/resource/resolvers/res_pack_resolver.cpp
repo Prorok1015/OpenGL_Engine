@@ -32,7 +32,7 @@ namespace
 
 		void read(const res::pack_entry& entry, async_raw_data block)
 		{
-			// noexcept: as in ds::task_system, for the text in crash.log (#1867).
+			// noexcept: as in ds::task_system, for the stack in crash.log (#1867).
 			boost::asio::post(m_threads, [pack = m_pack, &entry, block = std::move(block)]() noexcept {
 				thread_local const bool named = [] {
 					core::thread::set_current_name("snk-pack");

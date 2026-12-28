@@ -729,9 +729,11 @@ jobs:
             written crash.log | grep -qF "  test_static_game_host build id $id" || fail "$kind: crash.log does not hold the build id $id"
             case "$kind" in
               throw*)
+                # Clang unwinds up to a noexcept function before it ends the process: the stack begins there.
+                [ "$kind" = throw_worker ] && place=throw_crash_test || place=throw_past_a_boundary
                 # Through a file: grep -q leaves early, and pipefail would take the broken pipe for a failure.
                 named_stack >game_out/crash_stack.txt 2>/dev/null
-                grep -q "throw_crash_test" game_out/crash_stack.txt || { cat game_out/crash_stack.txt; fail "$kind: the stack does not lead to the throw"; } ;;
+                grep -q "$place" game_out/crash_stack.txt || { cat game_out/crash_stack.txt; fail "$kind: the stack does not lead to $place"; } ;;
             esac
           done
 
