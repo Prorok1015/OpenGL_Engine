@@ -101,9 +101,6 @@ namespace edt
 		// no such items.
 		void set_asset_operations(asset_operation_ports ports);
 
-		// Callback fired on double-click on a file entry; the argument is relative to res:// (layer independent).
-		// "Create Variant" in the context menu of a `*.prefab.desc` file (#151): a window with the suggested name (Enter creates, Esc cancels);
-		// `on_created` gets the new file. Null: no item.
 		// "Set as Start Level" in the context menu of a level file, and the mark on the project's start level (#2173).
 		// `set` returns why nothing was written. Null: no item and no mark.
 		struct start_level_port
@@ -112,6 +109,9 @@ namespace edt
 			std::function<std::string(const std::string& tag)> set;
 		};
 		void set_start_level_port(start_level_port port) { m_start_level = std::move(port); }
+		// Callback fired on double-click on a file entry; the argument is relative to res:// (layer independent).
+		// "Create Variant" in the context menu of a `*.prefab.desc` file (#151): a window with the suggested name (Enter creates, Esc cancels);
+		// `on_created` gets the new file. Null: no item.
 		void set_variant_creator(std::shared_ptr<prefab_variant_creator> creator, std::function<void(const res::tag&)> on_created);
 		// "New Prefab..." in the menus of a folder (#1824): `check` says why a name cannot be taken, `create` makes and opens the file and
 		// returns why not. Null: no item.
