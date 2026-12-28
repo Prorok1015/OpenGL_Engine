@@ -114,7 +114,7 @@ std::string prj::migration::plan_text(const migration_plan& plan)
 	const manifest_state& manifest = plan.scan.manifest;
 	if (plan.manifest_outdated()) {
 		text += std::format("- project.snkproj: engine {}{}\n", manifest.engine_version,
-			plan.completes() ? " -> this engine" : " (kept: files of an unloaded module stay)");
+			plan.completes() ? " -> this engine" : " (kept: files not read or of an unloaded module stay)");
 	}
 	for (const planned_project_step& step : plan.project_steps) {
 		text += std::format("- step {} ({}): {}\n", step.id, step.phase, step.summary);
@@ -205,7 +205,7 @@ int prj::migration::run_migrate(const migrate_command& command, const command_co
 			}
 		}
 		if (!plan.empty()) return k_exit_migration_needed;
-		return skipped_by(plan).empty() ? k_exit_done : k_exit_partial;
+		return plan.completes() ? k_exit_done : k_exit_partial;
 	}
 
 	apply_context apply{ context.root, context.descs, context.resources, {}, {}, context.write, context.make_id, context.project_steps, {}, {} };

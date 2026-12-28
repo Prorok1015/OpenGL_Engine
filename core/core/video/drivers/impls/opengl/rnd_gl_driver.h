@@ -87,7 +87,7 @@ namespace rnd::driver::gl
 			std::optional<bool> blend;
 			struct blend_funcs
 			{
-				GLenum src, dst, equation;
+				GLenum src, dst, equation, src_alpha, dst_alpha;
 				friend bool operator==(const blend_funcs&, const blend_funcs&) = default;
 			};
 			std::array<std::optional<blend_funcs>, pipeline_desc::max_targets> target_blend;

@@ -9,6 +9,7 @@
 #include "edt_level_load_component.h"
 #include "edt_level_disk_banner.h"
 #include "edt_asset_component.h"
+#include "edt_reimport_impact.h"
 #include "edt_asset_open_component.h"
 #include "edt_asset_ops.h"
 #include "edt_asset_database.h"
@@ -449,6 +450,22 @@ void edt::editor_system::init(ds::app_data_storage& data)
 				for (auto it = first; it != last; ++it) out.paths.push_back(it->second);
 				return out;
 			};
+		},
+		.reimport_impact = [this](const res::tag& prefab, const std::vector<std::byte>& planned,
+			const std::vector<res::tag>& rewritten) -> std::string {
+			scn::ecs_assembler* assembler = m_services.assembler();
+			res::resource_system* writable = m_services.writable_resources();
+			if (!m_asset_component || !assembler || !writable) {
+				return "The project's other files were not checked for edits that lose their nodes.";
+			}
+			usage_index usages;
+			const reimport_impact::referrers referrers = reimport_impact::collect_referrers(prefab, [&](const res::tag& asset) {
+				return usages.find(m_asset_component->database(), m_services.descs(), { asset, std::nullopt });
+			});
+			reimport_impact::report found = reimport_impact::find_losses(*assembler, *writable,
+				{ prefab, planned, referrers.files, rewritten });
+			found.complete = found.complete && referrers.complete;
+			return reimport_impact::describe(found);
 		} });
 	m_context->dialogs().set_registrar([this](std::string_view id, std::function<bool()> draw) {
 		editor_layer->register_implicit(id, std::move(draw));

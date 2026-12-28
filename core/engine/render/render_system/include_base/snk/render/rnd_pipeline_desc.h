@@ -12,6 +12,7 @@
 #include <boost/describe.hpp>
 #include <boost/json/value.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -109,10 +110,15 @@ namespace rnd
 		view,
 		// A square of `resolution` pixels whatever the view is: a shadow map.
 		fixed,
+		// A part of the view, made for the view's rectangle alone and drawn whole.
+		scaled,
 	};
-	BOOST_DESCRIBE_ENUM(pipeline_target_size_mode, view, fixed)
+	BOOST_DESCRIBE_ENUM(pipeline_target_size_mode, view, fixed, scaled)
 
 	inline constexpr std::uint32_t k_max_target_resolution = 8192;
+	inline constexpr float k_min_target_scale = 1.f / 64.f;
+	// Targets a scaled one may go through by `of`.
+	inline constexpr std::size_t k_max_target_chain = 16;
 
 	enum class pipeline_camera_target_slot : std::uint8_t
 	{
@@ -177,10 +183,13 @@ namespace rnd
 		std::optional<pipeline_camera_target_slot> camera;
 		std::optional<pipeline_sampler_desc> sampler;
 		std::uint32_t resolution = 0;
+		// Of a scaled target: its part of the side of `of`, another scaled target, or of the view's rectangle when `of` is empty.
+		float scale = 0.f;
+		std::string of;
 
 		bool operator==(const pipeline_target_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pipeline_target_desc, (), (format, size, camera, sampler, resolution))
+	BOOST_DESCRIBE_STRUCT(pipeline_target_desc, (), (format, size, camera, sampler, resolution, scale, of))
 
 	struct pass_view_condition_desc
 	{
@@ -188,10 +197,11 @@ namespace rnd
 		std::optional<bool> editor_camera;
 		std::optional<bool> has_overlays;
 		std::optional<bool> main_view;
+		std::optional<bool> linear_output;
 
 		bool operator==(const pass_view_condition_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pass_view_condition_desc, (), (target_is_texture, editor_camera, has_overlays, main_view))
+	BOOST_DESCRIBE_STRUCT(pass_view_condition_desc, (), (target_is_texture, editor_camera, has_overlays, main_view, linear_output))
 
 	struct view_condition_field
 	{
@@ -205,6 +215,7 @@ namespace rnd
 		{ "editor_camera", &pass_view_condition_desc::editor_camera },
 		{ "has_overlays", &pass_view_condition_desc::has_overlays },
 		{ "main_view", &pass_view_condition_desc::main_view },
+		{ "linear_output", &pass_view_condition_desc::linear_output },
 	};
 
 	// What a setting is compared with: a boolean, a number or a string.
@@ -362,17 +373,20 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<rnd::pipeline_target_desc> = attrs(
 		f("format").tooltip("Render target pixel format"),
-		f("size").tooltip("Target extent policy: view, or fixed with a resolution"),
+		f("size").tooltip("Target extent policy: view, fixed with a resolution, or scaled with a scale"),
 		f("camera").tooltip("Optional camera_component target override slot (Step 1 compatibility)"),
 		f("sampler").ref("pipeline_sampler_desc").tooltip("Sampling parameters when read as a pass input"),
-		f("resolution").write_if_not_default().tooltip("The side of a fixed target in pixels"));
+		f("resolution").write_if_not_default().tooltip("The side of a fixed target in pixels"),
+		f("scale").write_if_not_default().tooltip("The side of a scaled target as a part of the view's, 1/64 to 1, rounded up to a pixel. Drawn and read whole"),
+		f("of").write_if_not_default().tooltip("Another scaled target: scale is a part of its side then, so one number resizes them all"));
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_view_condition_desc> = attrs(
 		f("target_is_texture").tooltip("Run only when the camera renders to a texture (true) or backbuffer (false)"),
 		f("editor_camera").tooltip("Run only for the editor's own cameras, as the Scene View (true), or only for the game's (false)"),
 		f("has_overlays").tooltip("Run only for the view the screen displays are laid over (true), or only for the others (false)"),
-		f("main_view").tooltip("Run only for the window's camera of the lowest layer (true), or only for the others (false)"));
+		f("main_view").tooltip("Run only for the window's camera of the lowest layer (true), or only for the others (false)"),
+		f("linear_output").tooltip("Run only for a view whose picture a material of a linear scene reads as light, a monitor (true), or only for the others (false)"));
 
 	template<>
 	struct json_codec<rnd::setting_value>

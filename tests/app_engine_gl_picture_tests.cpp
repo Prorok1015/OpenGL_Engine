@@ -762,6 +762,21 @@ struct linear_picture_fixture : gl_picture_fixture
 		world = kept;
 	}
 
+	void add_red_spark(const glm::vec3& place, float red = 0.2f)
+	{
+		auto& reg = world->state();
+		const entt::entity node = reg.create();
+		reg.emplace<scn::world_transform>(node).world[3] = glm::vec4{ place, 1.f };
+		auto& emitter = reg.emplace<scn::particle_emitter>(node);
+		emitter.rate = 0.f;
+		emitter.burst = 1;
+		emitter.speed = { 0.f, 0.f };
+		emitter.lifetime = { 100.f, 100.f };
+		emitter.size = { 0.8f, 0.8f };
+		emitter.color_start = emitter.color_end = glm::vec4{ red, 0.f, 0.f, 1.f };
+		emitter.blend = scn::particles::blend_mode::additive;
+	}
+
 	scn::material_desc unlit(float red, float green, float blue)
 	{
 		scn::material_desc out = material({}, "shaders/unlit.shader.desc");
@@ -901,6 +916,46 @@ BOOST_FIXTURE_TEST_CASE(TheCurveAndTheExposure_AreParamsOfThePass, linear_pictur
 			BOOST_TEST(pixel_at(glm::vec2{ k_bottom_right })[0] >= 250);
 		}
 	}
+}
+
+// #2040: an additive particle adds its light: 0.033 of red to the 0.523 of the quad, 197 on the screen.
+BOOST_FIXTURE_TEST_CASE(AnAdditiveParticle_AddsItsLightInALinearView, linear_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -0.5f }, res::tag::make("materials/unlit.mat.desc"));
+	add_red_spark(k_bottom_left);
+	draw();
+	check_point(glm::vec2{ k_bottom_left }, { 197, 191, 191 });
+}
+
+// The scene of the upper layer is empty under the particle: its light is added to the lower layer in screen numbers.
+BOOST_FIXTURE_TEST_CASE(AnAdditiveParticle_OfAnUpperLinearLayer_AddsOverItsEmptyBackground, linear_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	add_quad(k_bottom_left, unlit(0.75f, 0.75f, 0.75f));
+	in_world(add_layer(scn::camera_clear::depth, true), [&] { add_red_spark(k_bottom_left); });
+	draw();
+	check_point(glm::vec2{ k_bottom_left }, { 242, 191, 191 });
+}
+
+// Over an empty background the thin glass has an alpha near nothing: the spark's light is not divided by it.
+BOOST_FIXTURE_TEST_CASE(AnAdditiveParticle_InThinSmokeOfAnUpperLayer_StaysBright, linear_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	add_quad(k_bottom_left, unlit(0.75f, 0.75f, 0.75f));
+	in_world(add_layer(scn::camera_clear::depth, true), [&] {
+		scn::material_desc smoke = *storage.require<res::resource_system>()
+			.require_sync<scn::material_desc>(res::tag::make("materials/transparent.mat.desc")).get_sync();
+		smoke.set_uniform("albedo", json::array{ 0.75f, 0.75f, 0.75f, 0.02f });
+		face_the_camera(add_quad(k_bottom_left + glm::vec3{ 0.f, 0.f, -0.5f }, std::move(smoke)), 1.f, 1.f);
+		add_red_spark(k_bottom_left, 0.8f);
+	});
+	draw();
+	const auto pixel = pixel_at(glm::vec2{ k_bottom_left });
+	BOOST_TEST(pixel[0] >= 250);
+	// The smoke is black without a light: a fiftieth of the green behind it is gone.
+	BOOST_TEST(pixel[1] >= 184);
+	BOOST_TEST(pixel[1] <= 190);
 }
 
 // 0.5 is 0.214 of light, twice that by the intensity, and 174 on the screen.
@@ -1847,6 +1902,49 @@ BOOST_AUTO_TEST_CASE(PassParams_AsAFullscreenShaderReadsThem, * tt::disabled())
 	draw();
 	check_at({ 0.f, 0.f, 0.f }, { 0.f, 0.5f }, { 51, 102, 153 });
 	check_at({ 0.f, 0.f, 0.f }, { 1.f, 0.5f }, { 102, 76, 51 });
+}
+
+// #2045: the shader is told where the view ends in its input. The two halves of one texture are drawn by a view each; what
+// their shader finds left of its view is the end of the view, not the neighbour.
+BOOST_AUTO_TEST_CASE(TheRectangleOfTheInput_AsAFullscreenShaderReadsIt, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	BOOST_REQUIRE(rs.store(res::tag::make("shaders/__rect__.frag"), test_util::to_bytes(std::string{
+		"#version 450 core\nin vec2 texel;\nflat in vec4 inputRect;\nlayout (location = 0) out vec4 frag;\n"
+		"SNK_TEX(1, 0) uniform sampler2D source;\nvoid main()\n{\n"
+		"    vec2 place = (texel - inputRect.xy) / inputRect.zw;\n"
+		"    frag = vec4(place, inputRect.z == 64.0 && inputRect.w == 128.0 ? texelFetch(source, ivec2(inputRect.xy), 0).b : 0.0, 1.0);\n}\n" })));
+	const res::tag tag = res::tag::make("pipelines/__rect__.pipeline.desc");
+	BOOST_REQUIRE(rs.store(tag, test_util::to_bytes(std::string{
+		R"({"__type":"pipeline_desc","__version":1,"targets":{"ping":{"format":"RGBA8","size":"view"}},"passes":[)"
+		R"({"__type":"pass_desc","__version":1,"name":"source","primitive":"clear",)"
+		R"("targets":{"color":[{"name":"ping","load":"clear","clear_value":[0.0,0.0,1.0,1.0]}]}},)"
+		R"({"__type":"pass_desc","__version":1,"name":"placed","primitive":"fullscreen",)"
+		R"("shader":{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/__rect__.frag"},)"
+		R"("inputs":[{"name":"ping","slot":0}],"targets":{"color":[{"name":"view.color","load":"clear"}]}}]})" })));
+	const auto handle = rs.require_sync<rnd::pipeline_desc>(tag);
+	BOOST_REQUIRE(handle.get_sync());
+	const rnd::compiled_pipeline pipeline = rnd::compile_pipeline(rs, storage.require<desc::desc_system>(), handle);
+	BOOST_REQUIRE(pipeline.ok());
+	BOOST_TEST(storage.require<rnd::render_system>().set_pipeline(pipeline).empty());
+	const res::tag halves = res::tag::make("gl_picture/rects.desc");
+	BOOST_REQUIRE(rs.store(halves, test_util::to_bytes(std::string{
+		R"({"__type":"texture_2d_desc","name":"rects","header":{"usage":["color_target","sampled"],)"
+		R"("data":{"extent":{"width":128,"height":128},"format":"RGBA8"}}})" })));
+	auto& reg = world->state();
+	auto& left = reg.get<scn::camera_component>(reg.view<scn::camera_component>().front());
+	left.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, k_side / 2, k_side } };
+	left.color_targets[0] = halves;
+	add_shown_world("right", halves, { k_side / 2, 0, k_side / 2, k_side });
+
+	draw(halves);
+	for (const int start : { 0, k_side / 2 }) {
+		BOOST_TEST_CONTEXT("the half from " << start) {
+			check_pixel(start, k_side - 1, { 2, 1, 255, 255 });
+			check_pixel(start + k_side / 2 - 1, 0, { 253, 254, 255, 255 });
+			check_pixel(start + k_side / 4, k_side / 2, { 129, 127, 255, 255 });
+		}
+	}
 }
 
 // #1371: one texture at two bindings of one draw, as it is and as sRGB colours: linear at the second, its mips too, with the
