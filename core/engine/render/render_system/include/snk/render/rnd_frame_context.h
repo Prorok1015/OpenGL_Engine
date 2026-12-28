@@ -10,6 +10,8 @@ namespace rnd {
 	class material_instance_cache;
 	class shader_object_params;
 	class view_content;
+	class sky_lights;
+	class sky_mirrors;
 	struct compiled_pipeline;
 	struct material_compiler_interface;
 
@@ -47,5 +49,10 @@ namespace rnd {
 		// The pipeline that draws a camera which names `own` (its camera_pipeline) as far as it is built now: its own, else the
 		// project's, else the engine's; null while there is none. It builds nothing.
 		std::function<const compiled_pipeline*(const res::tag& own)> built_pipeline;
+
+		// The light each loaded sky gives (#2043); null gives none.
+		const sky_lights* skies = nullptr;
+		// What surfaces mirror of the skies that reflect (#2185); null mirrors none.
+		sky_mirrors* mirrors = nullptr;
 	};
 }

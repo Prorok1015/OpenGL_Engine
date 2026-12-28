@@ -148,7 +148,7 @@ Editor/
 
 code/model_import/                    # snk::model_import (#647): what reads a model and guards what it may read, no editor code; its decoder side is compiled again as snk_model_decoder_side for the decoder process, which links no engine (#1077)
     ├── edt_model_import_core.cpp/h   # import_source, scan_model_files, list_model_requests, import_model_into (mdl::import_model into an mdl::import_sink, prefab stamped by the caller): decoder side, no desc/resource system
-    ├── edt_model_import_settings.cpp/h # model_import_settings (#1195): normals smooth|flat, tangents; strict parse/JSON of the `settings` of importer "model", the rewrite that keeps a newer editor's keys; built without assimp too
+    ├── edt_model_import_settings.cpp/h # model_import_settings (#1195): normals smooth|flat, tangents, materials phong|metal_rough (#2044: a new import starts from k_new_model_settings, a missing key reads as phong); strict parse/JSON of the `settings` of importer "model", the rewrite that keeps a newer editor's keys; built without assimp too
     ├── edt_model_importer.cpp/h      # model_importer: import_model_into over the resource system with the prefab stamped (import_background), finalize_on_main
     ├── edt_process_decoder.cpp/h     # process_decoder, accept_import_answer (stamps the decoder's unstamped prefab with the editor's desc_system, #1077)
     ├── edt_decode_{bundle,codec,runner}.cpp/h  # the decoder process (#647): bundle file format, JSON of request/scan/import, decode_runner (scratch folder 0700, kill on deadline/cancel, stale-folder cleanup)

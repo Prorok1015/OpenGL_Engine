@@ -363,7 +363,7 @@ BOOST_AUTO_TEST_CASE(Batch2ResourceFreeComponentsRoundTripFieldByField)
 	offset[3] = glm::vec4{ 1.5f, -2.f, 0.25f, 1.f };
 	source.emplace<scn::geometry_component>(node, scn::geometry_component{ res::tag{ "memory://mesh.geom" } });
 	source.emplace<scn::skeleton_component>(node, scn::skeleton_component{ res::tag{ "memory://skin" }, 12, true });
-	source.emplace<scn::sky_component>(node, scn::sky_component{ { res::tag{ "memory://px" }, res::tag{ "memory://nx" } } });
+	source.emplace<scn::sky_component>(node, scn::sky_component{ { res::tag{ "memory://px" }, res::tag{ "memory://nx" } }, 0.5f, 0.75f });
 	source.emplace<scn::bone_component>(node, scn::bone_component{ offset, 7 });
 	source.emplace<scn::animated_node_component>(node, scn::animated_node_component{ "Spine" });
 	source.emplace<scn::skinning_component>(node, scn::skinning_component{ res::tag{ "memory://skin" }, entt::null });
@@ -401,6 +401,8 @@ BOOST_AUTO_TEST_CASE(Batch2ResourceFreeComponentsRoundTripFieldByField)
 	BOOST_TEST(skeleton.skinning_tag.view() == "memory://skin");
 	BOOST_TEST(skeleton.bone_count == 12);
 	BOOST_TEST(skeleton.show_skeleton);
+	BOOST_TEST(target.get<scn::sky_component>(restored).ambient == 0.5f);
+	BOOST_TEST(target.get<scn::sky_component>(restored).reflection == 0.75f);
 	const auto& sky = target.get<scn::sky_component>(restored).cube_map;
 	BOOST_REQUIRE_EQUAL(sky.size(), 2u);
 	BOOST_TEST(sky[1].view() == "memory://nx");

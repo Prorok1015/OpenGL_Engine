@@ -176,6 +176,36 @@ BOOST_AUTO_TEST_CASE(RenamedClips_RoundTripWithTheirCount_AndAListTheImporterNev
 	BOOST_CHECK(!edt::import_intermediate_from_json(negative).has_value());
 }
 
+BOOST_AUTO_TEST_CASE(MapWarnings_RoundTripWithTheirCount_AndAListTheImporterNeverMakesIsRefused)
+{
+	using fault = edt::import_intermediate::map_fault;
+	edt::import_intermediate imported;
+	imported.geom_tag = res::tag("memory://m/m.geom.desc");
+	imported.prefab_tag = res::tag("memory://m/m.prefab.desc");
+	imported.map_warnings = { { "Wood", "occlusion", fault::other_uv_set }, { "", "normal", fault::no_tangents } };
+	imported.map_warnings_not_listed = 3;
+	const auto back = edt::import_intermediate_from_json(edt::to_json(imported));
+	BOOST_REQUIRE(back.has_value());
+	BOOST_REQUIRE_EQUAL(back->map_warnings.size(), 2u);
+	BOOST_CHECK_EQUAL(back->map_warnings[0].material, "Wood");
+	BOOST_CHECK_EQUAL(back->map_warnings[0].map, "occlusion");
+	BOOST_CHECK(back->map_warnings[0].fault == fault::other_uv_set);
+	BOOST_CHECK(back->map_warnings[1].fault == fault::no_tangents);
+	BOOST_CHECK_EQUAL(back->map_warnings_not_listed, 3u);
+
+	const auto refused = [&imported](boost::json::value maps) {
+		boost::json::object object = edt::to_json(imported);
+		object["map_warnings"] = std::move(maps);
+		return !edt::import_intermediate_from_json(object).has_value();
+	};
+	const boost::json::object good{ { "material", "Wood" }, { "map", "normal" }, { "no_tangents", true } };
+	BOOST_CHECK(!refused(boost::json::array{ good }));
+	BOOST_CHECK(refused(boost::json::array(257, good)));
+	BOOST_CHECK(refused("Wood"));
+	BOOST_CHECK(refused(boost::json::array{ boost::json::object{ { "material", "Wood" }, { "map", "normal" } } }));
+	BOOST_CHECK(refused(boost::json::array{ boost::json::object{ { "material", "Wood" }, { "map", "" }, { "no_tangents", true } } }));
+}
+
 BOOST_AUTO_TEST_CASE(ADigest_RoundTripsThroughHex_AndRefusesBadText)
 {
 	const edt::referenced_file file = sample_file();

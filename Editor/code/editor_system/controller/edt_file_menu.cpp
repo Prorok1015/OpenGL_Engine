@@ -35,6 +35,12 @@ namespace {
 			{ "additionalProperties", false } };
 	}
 
+	json::object settings_args(const edt::model_import_settings& settings)
+	{
+		return { { "normals", edt::model_normals_name(settings.normals) }, { "tangents", settings.tangents },
+			{ "materials", edt::model_materials_name(settings.materials) } };
+	}
+
 	json::value discard_schema()
 	{
 		return json::object{
@@ -377,9 +383,7 @@ void edt::file_menu::import_model()
 		}
 		m_hooks.ask_model_settings(picked, [this, alive, picked](const model_import_settings& settings) {
 			if (!alive.lock()) return;
-			const json::object chosen{ { "normals", model_normals_name(settings.normals) },
-				{ "tangents", settings.tangents } };
-			invoke("file.import_model", json::object{ { "path", to_json_string(picked) }, { "settings", chosen } });
+			invoke("file.import_model", json::object{ { "path", to_json_string(picked) }, { "settings", settings_args(settings) } });
 		});
 	});
 }
@@ -406,7 +410,7 @@ void edt::file_menu::reimport_model(const res::tag& prefab)
 		}
 		m_hooks.ask_model_reimport_settings(prefab, picked, [alive, run](const model_import_settings& settings) {
 			if (!alive.lock()) return;
-			run(json::object{ { "normals", model_normals_name(settings.normals) }, { "tangents", settings.tangents } });
+			run(settings_args(settings));
 		});
 	});
 }
@@ -972,7 +976,8 @@ void edt::file_menu::register_actions()
 			// A person at the menu or a script of theirs with a path and maybe settings: the dialog flow.
 			if (!m_hooks.import_model) return action_result::failure("failed", "model import is not built in");
 			const json::value* settings = args.if_contains("settings");
-			const model_settings_parse parsed = parse_model_settings(settings != nullptr ? *settings : json::value{});
+			const model_settings_parse parsed = parse_model_settings(settings != nullptr ? *settings : json::value{},
+				unknown_settings_keys::refuse, k_new_model_settings);
 			if (!parsed.ok()) return action_result::failure(cmd::codes::invalid_args, parsed.error);
 			m_hooks.import_model(from_json_string(args.at("path").as_string()), parsed.settings);
 			return action_result::success();
@@ -1009,7 +1014,7 @@ void edt::file_menu::register_actions()
 					"needs_files_approval (the model refers to other files), call again with the same arguments "
 					"and this token; a person is shown those files and decides." } } },
 			{ "settings", json::object{ { "type", "object" },
-				{ "description", "How the meshes are made; recorded in the .resource of the prefab. A missing key "
+				{ "description", "How the model is made; recorded in the .resource of the prefab. A missing key "
 					"takes its default; unknown keys are refused. A files_token holds for the same settings only. "
 					"They do not decide between the dialog and the background import: name and folder do." },
 				{ "properties", json::object{
@@ -1017,7 +1022,10 @@ void edt::file_menu::register_actions()
 						{ "description", "smooth: averaged over the faces that share a vertex (default); flat: "
 							"each face's own normal." } } },
 					{ "tangents", json::object{ { "type", "boolean" },
-						{ "description", "Compute tangents for normal maps (default true)." } } } } },
+						{ "description", "Compute tangents for normal maps (default true)." } } },
+					{ "materials", json::object{ { "type", "string" }, { "enum", json::array{ "phong", "metal_rough" } },
+						{ "description", "metal_rough: the metal, roughness and maps of a glTF file (default); phong: "
+							"colour, specular and normal maps alone. Models of other formats are always phong." } } } } },
 				{ "additionalProperties", false } } } } },
 		{ "required", json::array{ "path" } },
 		{ "additionalProperties", false } };

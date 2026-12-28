@@ -47,6 +47,9 @@ SNK_UBO(0, 1) uniform GlobalLights
     PointLight       pointLights[MAX_LIGHT_COUNT];
     int              dirLightCount;
     int              pointLightCount;
+    // Read it with snk_incomingSky of lights_lib.glsl.
+    // Its w of the first: how strongly the sky is mirrored (snk_mirroredSky of pbr_lib.glsl).
+    vec4             snk_skyLight[6];
 };
 #endif
 

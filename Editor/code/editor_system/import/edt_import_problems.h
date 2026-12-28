@@ -17,7 +17,7 @@ namespace edt {
 	// The Problems source of the import a person starts (File > Import Model): what the import could not bring in.
 	inline constexpr std::string_view k_import_problem_source = "import";
 
-	// Rows of one import in Problems for its textures, and as many for its clips; those past them are one more row that counts them.
+	// Rows of one import in Problems for its textures, and as many for its maps and for its clips; those past them are one more row that counts them.
 	inline constexpr std::size_t k_import_problem_rows = 20;
 
 	// The row of one texture that was not loaded. The importer lists a skipped embedded texture as "*<index>: <why>" (#1206),
@@ -70,8 +70,20 @@ namespace edt {
 			? std::string_view{ name->as_string() } : std::string_view{};
 	}
 
+	inline std::string map_warning_message(std::string_view model_name, const import_intermediate::map_warning& warning)
+	{
+		const std::string map = text_escape::escaped_text(warning.map, 64);
+		const std::string material = text_escape::escaped_text(warning.material, 256);
+		if (warning.fault == import_intermediate::map_fault::no_tangents) {
+			return std::format("'{}': the {} map of the material '{}' is off: a mesh with it has no tangents (turn on Tangents in the import "
+				"settings; the mesh needs uv coordinates too)", model_name, map, material);
+		}
+		return std::format("'{}': the {} map of the material '{}' was left out: it lies by another uv set than the first, the only one the "
+			"meshes keep", model_name, map, material);
+	}
+
 	// One warning per texture the model names that was not loaded (#1108): its material has no sampler for it; then one per
-	// clip without a file, and one per clip that got another name (#1986). The names come from the model file, so they are shown escaped.
+	// map that does not show (#2044), one per clip without a file, and one per clip that got another name (#1986). The names come from the model file, so they are shown escaped.
 	inline std::vector<problem> import_problems(const import_intermediate& imported, std::string_view model_name)
 	{
 		std::vector<problem> out;
@@ -95,6 +107,19 @@ namespace edt {
 			problem item;
 			item.severity = problem_severity::warning;
 			item.message = std::format("'{}': and {} more texture(s) were not loaded", model_name, rest);
+			out.push_back(std::move(item));
+		}
+		const std::size_t shown_maps = std::min(imported.map_warnings.size(), k_import_problem_rows);
+		for (std::size_t i = 0; i < shown_maps; ++i) {
+			problem item;
+			item.severity = problem_severity::warning;
+			item.message = map_warning_message(model_name, imported.map_warnings[i]);
+			out.push_back(std::move(item));
+		}
+		if (const std::size_t more = imported.map_warnings.size() - shown_maps + imported.map_warnings_not_listed; more > 0) {
+			problem item;
+			item.severity = problem_severity::warning;
+			item.message = std::format("'{}': and {} more map(s) do not show", model_name, more);
 			out.push_back(std::move(item));
 		}
 		const std::vector<std::string_view> clips = clips_without_file(imported.prefab_json);

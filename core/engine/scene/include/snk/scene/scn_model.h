@@ -129,6 +129,10 @@ namespace scn {
     struct sky_component
     {
         std::vector<res::tag> cube_map;
+        // How bright the light of the sky on the things is.
+        float ambient = 0.f;
+        // How strongly metal/rough surfaces mirror it.
+        float reflection = 0.f;
     };
 
     struct directional_light

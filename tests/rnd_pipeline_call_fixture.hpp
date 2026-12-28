@@ -269,8 +269,12 @@ namespace test_util
 
 		void set_tag_resolver(tag_resolver resolver) { m_resolve_tag = std::move(resolver); }
 
+		// How strongly the sky is mirrored, at every write of the lights since clear_frames.
+		const std::vector<float>& sky_reflections() const { return m_sky_reflections; }
+
 		void clear_frames()
 		{
+			m_sky_reflections.clear();
 			m_frames.clear();
 			m_bound_state.reset();
 		}
@@ -411,6 +415,9 @@ namespace test_util
 			if (offset == 0 && data.size() == sizeof(rnd::lights_params)) {
 				std::memcpy(&m_directional_lights, data.data() + offsetof(rnd::lights_params, dir_light_count), sizeof(int));
 				std::memcpy(&m_point_lights, data.data() + offsetof(rnd::lights_params, point_light_count), sizeof(int));
+				glm::vec4 first_sky{ 0.f };
+				std::memcpy(&first_sky, data.data() + offsetof(rnd::lights_params, sky), sizeof(first_sky));
+				m_sky_reflections.push_back(first_sky.w);
 			}
 			m_inner->update_buffer(buffer, offset, data);
 		}
@@ -554,6 +561,7 @@ namespace test_util
 		tag_resolver m_resolve_tag;
 		int m_directional_lights = 0;
 		int m_point_lights = 0;
+		std::vector<float> m_sky_reflections;
 		glm::ivec4 m_viewport{ 0 };
 		std::optional<glm::ivec4> m_scissor;
 		std::optional<recorded_pipeline_state> m_bound_state;

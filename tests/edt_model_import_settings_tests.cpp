@@ -42,18 +42,23 @@ BOOST_AUTO_TEST_CASE(NullOrAnEmptyObject_IsTheImportAsBefore)
 		BOOST_CHECK(read.settings == edt::model_import_settings{});
 		BOOST_CHECK(read.settings.normals == edt::model_normals::smooth);
 		BOOST_CHECK(read.settings.tangents);
+		BOOST_CHECK(read.settings.materials == edt::model_materials::phong);
 		BOOST_CHECK(!read.source.has_value());
+		// What an agent leaves out of a new import.
+		BOOST_CHECK(edt::parse_model_settings(value, edt::unknown_settings_keys::refuse, edt::k_new_model_settings).settings.materials
+			== edt::model_materials::metal_rough);
 	}
 }
 
 BOOST_AUTO_TEST_CASE(EveryValue_IsReadBack_AndTheJsonRoundTrips)
 {
 	const std::string text = R"({"version":1,"source":{"name":"rock.glb","sha256":")" + std::string(k_sha)
-		+ R"("},"normals":"flat","tangents":false})";
+		+ R"("},"normals":"flat","tangents":false,"materials":"metal_rough"})";
 	const edt::model_settings_parse read = edt::parse_model_settings(parsed(text));
 	BOOST_REQUIRE_MESSAGE(read.ok(), read.error);
 	BOOST_CHECK(read.settings.normals == edt::model_normals::flat);
 	BOOST_CHECK(!read.settings.tangents);
+	BOOST_CHECK(read.settings.materials == edt::model_materials::metal_rough);
 	BOOST_REQUIRE(read.source.has_value());
 	BOOST_CHECK_EQUAL(read.source->name, "rock.glb");
 	BOOST_CHECK_EQUAL(read.source->sha256, k_sha);
@@ -65,8 +70,8 @@ BOOST_AUTO_TEST_CASE(EveryValue_IsReadBack_AndTheJsonRoundTrips)
 	BOOST_CHECK(again.settings == read.settings);
 	BOOST_CHECK(again.source == read.source);
 	BOOST_CHECK(!edt::model_settings_json(read.settings).contains("source"));
-	BOOST_CHECK_EQUAL(edt::model_settings_text(read.settings), "normals flat, tangents off");
-	BOOST_CHECK_EQUAL(edt::model_settings_text({}), "normals smooth, tangents on");
+	BOOST_CHECK_EQUAL(edt::model_settings_text(read.settings), "normals flat, tangents off, materials metal_rough");
+	BOOST_CHECK_EQUAL(edt::model_settings_text({}), "normals smooth, tangents on, materials phong");
 }
 
 BOOST_AUTO_TEST_CASE(AnUnknownKey_AWrongTypeOrValue_IsRefusedNamingTheKey)
@@ -80,6 +85,7 @@ BOOST_AUTO_TEST_CASE(AnUnknownKey_AWrongTypeOrValue_IsRefusedNamingTheKey)
 	BOOST_CHECK(mentions(refusal(R"({"normals":"round"})"), "settings.normals"));
 	BOOST_CHECK(mentions(refusal(R"({"normals":1})"), "settings.normals"));
 	BOOST_CHECK(mentions(refusal(R"({"tangents":"yes"})"), "settings.tangents"));
+	BOOST_CHECK(mentions(refusal(R"({"materials":"pbr"})"), "settings.materials"));
 	BOOST_CHECK(mentions(refusal(R"({"version":0})"), "settings.version"));
 	BOOST_CHECK(mentions(refusal(R"({"version":"1"})"), "settings.version"));
 	BOOST_CHECK(mentions(refusal("[1]"), "object"));
@@ -236,7 +242,7 @@ BOOST_AUTO_TEST_CASE(TheDecodersRequest_CarriesTheSettings_AndRefusesBadOnes)
 	edt::decode_request request;
 	request.mode = edt::decode_request::mode_kind::import;
 	request.source_path = "rock.glb";
-	request.settings = { edt::model_normals::flat, false };
+	request.settings = { edt::model_normals::flat, false, edt::model_materials::metal_rough };
 	const json::object written = edt::to_json(request);
 	const std::optional<edt::decode_request> read = edt::decode_request_from_json(written);
 	BOOST_REQUIRE(read.has_value());
@@ -262,12 +268,14 @@ BOOST_AUTO_TEST_CASE(TheDecodersRequest_CarriesTheSettings_AndRefusesBadOnes)
 #if SNK_HAS_ASSIMP
 BOOST_AUTO_TEST_CASE(TheSettings_AreWhatTheImportIsTold)
 {
-	const mdl::mesh_processing defaults = edt::mesh_processing_of({});
-	BOOST_CHECK(defaults.normals == mdl::normals_mode::smooth);
-	BOOST_CHECK(defaults.tangents);
-	const mdl::mesh_processing flat = edt::mesh_processing_of({ edt::model_normals::flat, false });
-	BOOST_CHECK(flat.normals == mdl::normals_mode::flat);
-	BOOST_CHECK(!flat.tangents);
+	const mdl::import_settings defaults = edt::import_settings_of({});
+	BOOST_CHECK(defaults.meshes.normals == mdl::normals_mode::smooth);
+	BOOST_CHECK(defaults.meshes.tangents);
+	BOOST_CHECK(defaults.materials == mdl::material_model::phong);
+	const mdl::import_settings other = edt::import_settings_of({ edt::model_normals::flat, false, edt::model_materials::metal_rough });
+	BOOST_CHECK(other.meshes.normals == mdl::normals_mode::flat);
+	BOOST_CHECK(!other.meshes.tangents);
+	BOOST_CHECK(other.materials == mdl::material_model::metal_rough);
 }
 
 BOOST_AUTO_TEST_CASE(TheDecodeCacheKey_DiffersByTheSettings)

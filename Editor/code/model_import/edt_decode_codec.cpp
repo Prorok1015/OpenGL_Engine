@@ -18,6 +18,8 @@ constexpr std::size_t k_max_missing_textures = 256;
 constexpr std::size_t k_max_missing_not_listed = 1u << 20;
 // mdl::k_max_renamed_clips; their names are within k_max_name_bytes.
 constexpr std::size_t k_max_renamed_clips = 256;
+// mdl::k_max_map_warnings.
+constexpr std::size_t k_max_map_warnings = 256;
 
 std::optional<std::uint64_t> u64_from(const json::value* value)
 {
@@ -282,6 +284,13 @@ json::object edt::to_json(const import_intermediate& imported)
 	}
 	out["renamed_clips"] = std::move(renamed);
 	out["renamed_clips_not_listed"] = imported.renamed_clips_not_listed;
+	json::array maps;
+	for (const import_intermediate::map_warning& warning : imported.map_warnings) {
+		maps.push_back(json::object{ { "material", warning.material }, { "map", warning.map },
+			{ "no_tangents", warning.fault == import_intermediate::map_fault::no_tangents } });
+	}
+	out["map_warnings"] = std::move(maps);
+	out["map_warnings_not_listed"] = imported.map_warnings_not_listed;
 	out["error"] = imported.error;
 	return out;
 }
@@ -343,6 +352,24 @@ std::optional<edt::import_intermediate> edt::import_intermediate_from_json(const
 		const std::optional<std::size_t> count = not_listed_from(*not_listed);
 		if (!count) return std::nullopt;
 		out.renamed_clips_not_listed = *count;
+	}
+	if (const json::value* maps = object.if_contains("map_warnings")) {
+		if (!maps->is_array() || maps->as_array().size() > k_max_map_warnings) return std::nullopt;
+		for (const json::value& warning : maps->as_array()) {
+			if (!warning.is_object()) return std::nullopt;
+			const auto material = string_from(warning.as_object().if_contains("material"));
+			const auto map = string_from(warning.as_object().if_contains("map"));
+			const json::value* no_tangents = warning.as_object().if_contains("no_tangents");
+			if (!material || !map || !fits_name(*material, 0) || !fits_name(*map, 1)) return std::nullopt;
+			if (!no_tangents || !no_tangents->is_bool()) return std::nullopt;
+			out.map_warnings.push_back({ *material, *map, no_tangents->as_bool() ? import_intermediate::map_fault::no_tangents
+				: import_intermediate::map_fault::other_uv_set });
+		}
+	}
+	if (const json::value* not_listed = object.if_contains("map_warnings_not_listed")) {
+		const std::optional<std::size_t> count = not_listed_from(*not_listed);
+		if (!count) return std::nullopt;
+		out.map_warnings_not_listed = *count;
 	}
 	for (const json::value& row : weights->as_array()) {
 		if (!row.is_array() || row.as_array().size() > k_max_items) return std::nullopt;
