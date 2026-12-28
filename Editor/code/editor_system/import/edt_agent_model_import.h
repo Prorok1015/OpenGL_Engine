@@ -37,7 +37,7 @@ namespace edt {
 		// From the result of a first call whose model refers to other files: the second call, which shows a person
 		// exactly those files, carries it. Empty: the first call.
 		std::string files_token;
-		// {normals?, tangents?} (parse_model_settings, #1195); null: the defaults. A files_token holds for the
+		// {normals?, tangents?, materials?} (parse_model_settings, #1195); null: the defaults. A files_token holds for the
 		// settings it was made with only.
 		boost::json::value settings{};
 	};

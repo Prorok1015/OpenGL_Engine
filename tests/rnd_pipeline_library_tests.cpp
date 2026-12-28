@@ -276,6 +276,35 @@ BOOST_AUTO_TEST_CASE(ABrokenChangeKeepsTheLastRuntime_AndAGoodOneReplacesIt)
 	BOOST_TEST(library.problems(tag).empty());
 }
 
+BOOST_AUTO_TEST_CASE(ADrawPassWithTwoInputs_IsNotAccepted_AndTheLastGoodPipelineStays)
+{
+	const auto reading = [](std::string_view inputs) {
+		return std::format(R"({{"__type":"pipeline_desc","__version":1,"targets":{{"accum":{{"format":"RGBA16F","size":"view"}},)"
+			R"("reveal":{{"format":"R8","size":"view"}}}},"passes":[)"
+			R"({{"__type":"pass_desc","__version":1,"name":"write","primitive":"draw",)"
+			R"("targets":{{"color":[{{"name":"accum","load":"clear"}},{{"name":"reveal","load":"clear"}}]}}}},)"
+			R"({{"__type":"pass_desc","__version":1,"name":"read","primitive":"draw","inputs":[{}],)"
+			R"("targets":{{"color":[{{"name":"view.color"}}]}}}}]}})", inputs);
+	};
+	put(reading(R"("accum")"));
+	rnd::pipeline_library library = make_library();
+	build(library);
+	rnd::pipeline_runtime* const first = library.find(tag);
+	BOOST_REQUIRE(first);
+	BOOST_REQUIRE(library.problems(tag).empty());
+
+	change(reading(R"("accum","reveal")"));
+	library.update();
+	test_util::pump(tasks);
+	library.update();
+	BOOST_TEST(library.find(tag) == first);
+	BOOST_REQUIRE_EQUAL(library.problems(tag).size(), 1u);
+	const rnd::pipeline_problem problem = library.problems(tag).front();
+	BOOST_TEST(problem.code == "pipeline/pass");
+	BOOST_TEST(problem.json_pointer.empty());
+	BOOST_TEST(problem.message.find("a draw pass reads one input, the shadow map") != std::string::npos, problem.message);
+}
+
 BOOST_AUTO_TEST_CASE(APipelineThatNeverBuilt_HasNoRuntime_UntilItsFileIsFixed)
 {
 	put("{ not json");
