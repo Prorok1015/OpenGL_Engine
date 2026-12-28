@@ -12,10 +12,10 @@ env:
   FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
 
 jobs:
-  editor:
-    name: Pack the editor
+  packed:
+    name: Packed game with particles (Clang Debug)
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,32 +24,39 @@ jobs:
       - name: Install Linux packages
         uses: ./.github/actions/apt-install
         with:
-          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri imagemagick
 
       - name: Set up compiler cache
         uses: ./.github/actions/compiler-cache
         with:
-          key: cc-ci-linux-gcc-release
+          key: cc-ci-linux-clang-debug
 
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
       - name: Configure
-        run: cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+        run: cmake --preset ci-linux-clang-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
 
       - name: Build
-        run: cmake --build build/ci-linux-gcc-release --target editor --parallel
+        run: cmake --build build/ci-linux-clang-debug --target game test_cook_project --parallel
 
-      - name: Pack the editor
+      - name: Pack and run
         run: |
-          cmake --install build/ci-linux-gcc-release --prefix "${RUNNER_TEMP}/editor_prefix" --component editor
-          cmake --install build/ci-linux-gcc-release --prefix "${RUNNER_TEMP}/editor_prefix" --component snake_sdk
-          tar -C "${RUNNER_TEMP}" -czf "${RUNNER_TEMP}/editor_prefix.tar.gz" editor_prefix
+          package="$RUNNER_TEMP/package"; cooked="$RUNNER_TEMP/cooked"
+          mkdir -p "$package" game_out
+          cp build/ci-linux-clang-debug/apps/game/game "$package/SandboxGame"
+          env -u DISPLAY timeout 120 build/ci-linux-clang-debug/tests/cook_project/test_cook_project --config apps/game/config/game.cfg --headless \
+            --project projects/sandbox --set test/cook_output "$cooked" >game_out/cook_stdout.txt 2>game_out/cook.log || { tail -40 game_out/cook.log; exit 1; }
+          mv "$cooked"/*.pak "$package/SandboxGame.pak"
+          script="$PWD/tools/ci/check_packed_particles.sh"; log="$PWD/game_out/packed_particles.log"
+          (cd "$RUNNER_TEMP" && LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -noreset -nolisten tcp" \
+            "$script" "$package/SandboxGame" "$RUNNER_TEMP/user" "$log")
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: particles-editor
-          path: ${{ runner.temp }}/editor_prefix.tar.gz
+          name: particles-packed
+          path: game_out
 
   gl:
     name: GL pictures and pipeline tests (Debug)
