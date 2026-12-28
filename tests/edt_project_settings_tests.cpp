@@ -38,6 +38,7 @@ namespace
 		std::set<std::string> files{ std::string(k_linear_pipeline), k_own };
 		std::vector<std::string> applied;
 		std::string drawn;
+		std::string started;
 		bool forced = false;
 		std::optional<std::string> blocker;
 
@@ -53,6 +54,8 @@ namespace
 				.drawn = [this] { return drawn; },
 				.forced = [this] { return forced; },
 				.write_blocker = [this] { return blocker; },
+				.apply_start_level = [this](const std::string& tag) { started = tag; },
+				.start_level = [this] { return started; },
 			};
 		}
 
@@ -124,6 +127,26 @@ BOOST_AUTO_TEST_CASE(ATextThatIsNoObject_IsRefused)
 BOOST_AUTO_TEST_SUITE_END()
 
 BOOST_FIXTURE_TEST_SUITE(EdtProjectSettings, settings_fixture)
+
+BOOST_AUTO_TEST_CASE(TheStartLevel_IsWrittenAndApplied_UnlessItIsBadOrTheFileChanged)
+{
+	files.insert("res://levels/menu.desc");
+	write(manifest());
+	model settings(make_ports());
+	settings.open();
+
+	BOOST_TEST(settings.set_start_level("res://levels/gone.desc") != "");
+	BOOST_TEST(read() == manifest());
+	BOOST_TEST(settings.set_start_level("res://levels/menu.desc") == "");
+	BOOST_TEST(read() == manifest(",\n\t\"start_scene\": \"res://levels/menu.desc\""));
+	BOOST_TEST(started == "res://levels/menu.desc");
+	BOOST_TEST(settings.view().start_level == "res://levels/menu.desc");
+
+	files.insert("res://levels/other.desc");
+	write(manifest());
+	BOOST_TEST(settings.set_start_level("res://levels/other.desc") != "");
+	BOOST_TEST(read() == manifest());
+}
 
 BOOST_AUTO_TEST_CASE(AChoiceIsWrittenAndApplied_AndRevertPutsTheFirstOneBack)
 {

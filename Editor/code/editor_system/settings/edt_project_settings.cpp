@@ -11,6 +11,7 @@ namespace edt::project_settings
 	namespace
 	{
 		constexpr std::string_view k_key = "default_pipeline";
+		constexpr std::string_view k_start_key = "start_scene";
 		constexpr std::string_view k_changed = "project.snkproj changed on disk; it was read again, choose once more";
 
 		std::string manifest_name()
@@ -55,6 +56,7 @@ namespace edt::project_settings
 				m_state.error = std::format("{}: {}", parsed.error->json_path, parsed.error->reason);
 			} else {
 				m_state.pipeline = parsed.default_pipeline;
+				m_state.start_level = parsed.data->start_scene;
 			}
 		}
 		refresh();
@@ -69,6 +71,9 @@ namespace edt::project_settings
 
 	void model::apply_outside_change()
 	{
+		if (m_state.error.empty() && m_ports.apply_start_level && m_ports.start_level && m_state.start_level != m_ports.start_level()) {
+			m_ports.apply_start_level(m_state.start_level);
+		}
 		if (m_state.error.empty() && !m_state.forced && m_state.pipeline != m_ports.drawn()) {
 			m_ports.apply(m_state.pipeline);
 		}
@@ -79,6 +84,7 @@ namespace edt::project_settings
 		m_state.linear_available = m_ports.exists(std::string(k_linear_pipeline));
 		m_state.forced = m_ports.forced();
 		m_state.missing = false;
+		m_state.start_level_missing = !m_state.start_level.empty() && !m_ports.exists(m_state.start_level);
 		if (m_state.pipeline.empty() || m_state.pipeline == k_engine_pipeline) {
 			m_state.choice = lighting::classic;
 		} else if (m_state.pipeline == k_linear_pipeline && m_state.linear_available) {
@@ -112,6 +118,28 @@ namespace edt::project_settings
 	{
 		if (!m_state.error.empty()) return m_state.error;
 		if (m_ports.forced()) return "render/default_pipeline was set at launch and wins over the project's setting";
+		if (std::string why = write_member(k_key, pipeline); !why.empty()) return why;
+		m_state.pipeline = pipeline;
+		refresh();
+		m_ports.apply(pipeline);
+		return {};
+	}
+
+	std::string model::set_start_level(const std::string& tag)
+	{
+		if (!tag.starts_with("res://") || tag.find("..") != std::string::npos) return "a level of a project is a res:// path";
+		if (!m_ports.exists(tag)) return std::format("{} does not exist", tag);
+		if (std::string why = write_member(k_start_key, tag); !why.empty()) return why;
+		m_state.start_level = tag;
+		refresh();
+		if (m_ports.apply_start_level) m_ports.apply_start_level(tag);
+		return {};
+	}
+
+	// An empty value takes the member out.
+	std::string model::write_member(std::string_view key, const std::string& value)
+	{
+		if (!m_state.error.empty()) return m_state.error;
 		if (std::optional<std::string> blocked = m_ports.write_blocker()) return std::move(*blocked);
 
 		const manifest_text now = read_manifest(m_ports);
@@ -122,8 +150,8 @@ namespace edt::project_settings
 			return std::string(k_changed);
 		}
 
-		manifest_patch_result patched = set_manifest_string(m_text, k_key,
-			pipeline.empty() ? std::nullopt : std::optional<std::string_view>(pipeline));
+		manifest_patch_result patched = set_manifest_string(m_text, key,
+			value.empty() ? std::nullopt : std::optional<std::string_view>(value));
 		if (!patched.error.empty()) return patched.error;
 		if (patched.text != m_text) {
 			if (std::optional<std::string> failed = prj::write_project_file(*m_ports.project_root(), manifest_name(), patched.text)) {
@@ -131,9 +159,6 @@ namespace edt::project_settings
 			}
 			m_text = std::move(patched.text);
 		}
-		m_state.pipeline = pipeline;
-		refresh();
-		m_ports.apply(pipeline);
 		return {};
 	}
 }

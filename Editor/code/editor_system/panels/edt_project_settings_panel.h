@@ -10,7 +10,7 @@ namespace edt
 {
 	namespace picker { class catalog; }
 
-	// "Project Settings" (View menu, closed by default, #2110): settings of the project's manifest; today only Lighting.
+	// "Project Settings" (View menu, closed by default, #2110): settings of the project's manifest; the start level and Lighting.
 	// Only draws `project_settings::model`, which does the checks and the writes.
 	class project_settings_panel : public panel_base
 	{
@@ -24,6 +24,7 @@ namespace edt
 		void on_render() override;
 
 	private:
+		void draw_start_level();
 		void draw_lighting();
 		void draw_custom_pipeline();
 
