@@ -502,6 +502,9 @@ BOOST_AUTO_TEST_CASE(AConditionNoViewMeets_IsAProblem)
 			R"({{"name":"n","primitive":"draw","when":{{"view":{{"editor_camera":true,"{}":true}}}},"targets":{{"color":[{{"name":"view.color"}}]}}}})", flag)),
 			"/passes/0/when/view", "pipeline/impossible_condition");
 	}
+	expect(pipeline("never_window.pipeline.desc",
+		R"({"name":"n","primitive":"draw","when":{"view":{"linear_output":true,"target_is_texture":false}},"targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0/when/view", "pipeline/impossible_condition");
 }
 
 // #2045: what a monitor of a linear scene gives as light is not the window's picture.
@@ -872,8 +875,21 @@ BOOST_AUTO_TEST_CASE(AScaledTarget_HasAScale_OfTheViewOrOfAnotherScaledOne)
 	expect(pipeline("kept.pipeline.desc", clears("half", "half2", "camera"),
 			std::format(R"({},"half2":{{"format":"RGBA16F",{}}})", targets(half, quarter), half)),
 		"/passes/0/targets/color/0/load", "pipeline/target_size");
-	BOOST_TEST(problems_of(pipeline("pair.pipeline.desc", clears("half", "half2"),
-		std::format(R"({},"half2":{{"format":"RGBA16F",{}}})", targets(half, quarter), half))).empty());
+	// The whole of another target is of its size.
+	for (const std::string_view same : { half, std::string_view{ R"("size":"scaled","scale":1,"of":"half")" } }) {
+		BOOST_TEST(problems_of(pipeline("pair.pipeline.desc", clears("half", "half2"),
+			std::format(R"({},"half2":{{"format":"RGBA16F",{}}})", targets(half, quarter), same))).empty());
+	}
+	const auto chain_of = [](std::size_t length) {
+		std::string out = R"("t0":{"format":"RGBA8","size":"scaled","scale":1})";
+		for (std::size_t i = 1; i <= length; ++i) {
+			out += std::format(R"(,"t{}":{{"format":"RGBA8","size":"scaled","scale":1,"of":"t{}"}})", i, i - 1);
+		}
+		return out;
+	};
+	BOOST_TEST(problems_of(pipeline("longest.pipeline.desc", "", chain_of(rnd::k_max_target_chain))).empty());
+	expect(pipeline("too_long.pipeline.desc", "", chain_of(rnd::k_max_target_chain + 1)),
+		std::format("/targets/t{}/of", rnd::k_max_target_chain + 1), "pipeline/target_size");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

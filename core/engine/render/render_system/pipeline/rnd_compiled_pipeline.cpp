@@ -91,17 +91,26 @@ namespace
 		return it == written.end() ? 0u : it->second;
 	}
 
-	// What decides the size of a target in a view: equal for targets of one size.
-	auto size_of(const rnd::pipeline_target_desc& target)
+	// The two are of one size in every view. The whole of another target is as large as that one.
+	bool are_of_one_size(const rnd::pipeline_desc& pipeline, const rnd::pipeline_target_desc& first, const rnd::pipeline_target_desc& second)
 	{
-		return std::tie(target.size, target.resolution, target.scale, target.of);
+		const auto size_of = [&pipeline](const rnd::pipeline_target_desc& target) {
+			const rnd::pipeline_target_desc* sized = &target;
+			for (std::size_t steps = 0; steps < rnd::k_max_target_chain && sized->scale == 1.f; ++steps) {
+				const auto next = pipeline.targets.find(sized->of);
+				if (next == pipeline.targets.end()) break;
+				sized = &next->second;
+			}
+			return std::tie(sized->size, sized->resolution, sized->scale, sized->of);
+		};
+		return size_of(first) == size_of(second);
 	}
 
-	// Whether `target` comes back to itself, or to another that does, by its `of`.
-	bool is_of_itself(const rnd::pipeline_desc& pipeline, const rnd::pipeline_target_desc& target)
+	// Whether the `of` of `target` leads through too many targets, which one that is a part of itself does.
+	bool has_long_chain(const rnd::pipeline_desc& pipeline, const rnd::pipeline_target_desc& target)
 	{
 		const rnd::pipeline_target_desc* base = &target;
-		for (std::size_t steps = 0; steps <= pipeline.targets.size(); ++steps) {
+		for (std::size_t steps = 0; steps <= rnd::k_max_target_chain; ++steps) {
 			const auto next = pipeline.targets.find(base->of);
 			if (base->of.empty() || next == pipeline.targets.end()) {
 				return false;
@@ -133,9 +142,9 @@ namespace
 		if (base == pipeline.targets.end() || base->second.size != rnd::pipeline_target_size_mode::scaled) {
 			problems.push_back(make_problem(scope, "pipeline/target_size", pointer + "/of",
 				std::format("target '{}' is a part of '{}', which is no scaled target of the pipeline", name, target.of)));
-		} else if (is_of_itself(pipeline, target)) {
+		} else if (has_long_chain(pipeline, target)) {
 			problems.push_back(make_problem(scope, "pipeline/target_size", pointer + "/of",
-				std::format("target '{}' is a part of itself by '{}'", name, target.of)));
+				std::format("target '{}' is a part of itself, or of a chain of more than {} targets, by '{}'", name, rnd::k_max_target_chain, target.of)));
 		}
 	}
 
@@ -157,7 +166,7 @@ namespace
 			return "a target bound to the camera cannot be swapped";
 		}
 		if (first->second.format != second->second.format || first->second.size != second->second.size
-			|| size_of(first->second) != size_of(second->second) || first->second.sampler != second->second.sampler) {
+			|| !are_of_one_size(pipeline, first->second, second->second) || first->second.sampler != second->second.sampler) {
 			return "swapped targets have one format, size and sampler";
 		}
 		return {};
@@ -332,7 +341,7 @@ namespace
 			const std::uint32_t combos = rnd::views_of(cpass);
 			if (combos == 0u) {
 				problems.push_back(make_problem(scope, "pipeline/impossible_condition", pass_ptr + "/when/view",
-					std::format("pass '{}' never runs: an editor's camera is neither the main view nor one with overlays", name)));
+					std::format("pass '{}' never runs: an editor's camera is neither the main view nor one with overlays, and the window takes no linear light", name)));
 				continue;
 			}
 
@@ -403,7 +412,7 @@ namespace
 			const auto check_side = [&](std::string_view target, const std::string& ptr) {
 				const auto found = pipeline.targets.find(target);
 				const rnd::pipeline_target_desc& sized = found != pipeline.targets.end() ? found->second : view_sized;
-				if (attached && size_of(*attached) != size_of(sized)) {
+				if (attached && !are_of_one_size(pipeline, *attached, sized)) {
 					problems.push_back(make_problem(scope, "pipeline/target_size", ptr,
 						std::format("pass '{}' attaches targets of different sizes", name)));
 				}

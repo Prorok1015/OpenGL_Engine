@@ -12,6 +12,7 @@
 #include <boost/describe.hpp>
 #include <boost/json/value.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -116,6 +117,8 @@ namespace rnd
 
 	inline constexpr std::uint32_t k_max_target_resolution = 8192;
 	inline constexpr float k_min_target_scale = 1.f / 64.f;
+	// Targets a scaled one may go through by `of`.
+	inline constexpr std::size_t k_max_target_chain = 16;
 
 	enum class pipeline_camera_target_slot : std::uint8_t
 	{

@@ -153,7 +153,7 @@ namespace
 		}
 
 	private:
-		// The view's rectangle in its inputs; they are all made at one size.
+		// The view's rectangle in its first input: another input may be of another size, the shader finds its place there.
 		static glm::vec4 input_rect(const rnd::view_context& view, const rnd::driver::driver_interface& drv, rnd::driver::texture_handle input)
 		{
 			const glm::ivec4& viewport = view.packet().camera.viewport;
