@@ -728,6 +728,28 @@ BOOST_AUTO_TEST_CASE(EveryShippedPassAndPipeline_SavesToItsOwnJson)
 	BOOST_TEST(count > 1u);
 }
 
+// #2045: the bloom is of the light of the scene, before the picture is encoded and anything is laid over it, and a monitor
+// leaves it to the camera that sees the monitor. It is off until its look is chosen.
+BOOST_AUTO_TEST_CASE(TheBloomOfTheLinearPipeline_IsMadeOnce_BeforeThePictureIsEncoded)
+{
+	const rnd::compiled_pipeline pipeline = compile(resources().engine_file("pipelines/linear.pipeline.desc"));
+	BOOST_TEST(pipeline.ok());
+	std::size_t bloom = 0;
+	bool encoded = false;
+	for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
+		encoded = encoded || pass.pass.encodes.value_or(false);
+		if (!pass.name.starts_with("bloom")) continue;
+		++bloom;
+		BOOST_TEST_CONTEXT(pass.name) {
+			BOOST_TEST(!encoded);
+			BOOST_TEST(!pass.enabled);
+			BOOST_REQUIRE((pass.when && pass.when->view));
+			BOOST_TEST((pass.when->view->linear_output == std::optional<bool>(false)));
+		}
+	}
+	BOOST_TEST(bloom == 10u);
+}
+
 // #2042: a pipeline that says nothing computes in the colours of the screen and is saved without the field.
 BOOST_AUTO_TEST_CASE(TheColorOfAPipeline_IsReadCompiledAndSaved)
 {

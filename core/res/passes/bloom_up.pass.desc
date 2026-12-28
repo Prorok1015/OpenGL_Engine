@@ -1,0 +1,38 @@
+{
+    "__type" : "pass_desc",
+    "__version" : 1,
+    "primitive" : "fullscreen",
+    "shader" : {
+        "vertex" : "engine://shaders/composition.vert",
+        "fragment" : "engine://shaders/bloom_up.frag"
+    },
+    "inputs" : [
+        {
+            "name" : "bloom2"
+        }
+    ],
+    "state" : {
+        "blend" : [
+            {
+                "src" : "src_alpha",
+                "dst" : "one_minus_src_alpha"
+            }
+        ],
+        "depth" : {
+            "test" : false,
+            "write" : false
+        },
+        "polygon" : "fill"
+    },
+    "targets" : {
+        "color" : [
+            {
+                "name" : "bloom1",
+                "load" : "load"
+            }
+        ]
+    },
+    "params" : {
+        "share" : 0.7
+    }
+}

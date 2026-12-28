@@ -12,6 +12,55 @@
                 "wrap" : "clamp_to_edge"
             }
         },
+        "bloom1" : {
+            "format" : "RGBA16F",
+            "size" : "scaled",
+            "sampler" : {
+                "filter" : "linear",
+                "wrap" : "clamp_to_edge"
+            },
+            "scale" : 0.5
+        },
+        "bloom2" : {
+            "format" : "RGBA16F",
+            "size" : "scaled",
+            "sampler" : {
+                "filter" : "linear",
+                "wrap" : "clamp_to_edge"
+            },
+            "scale" : 0.5,
+            "of" : "bloom1"
+        },
+        "bloom3" : {
+            "format" : "RGBA16F",
+            "size" : "scaled",
+            "sampler" : {
+                "filter" : "linear",
+                "wrap" : "clamp_to_edge"
+            },
+            "scale" : 0.5,
+            "of" : "bloom2"
+        },
+        "bloom4" : {
+            "format" : "RGBA16F",
+            "size" : "scaled",
+            "sampler" : {
+                "filter" : "linear",
+                "wrap" : "clamp_to_edge"
+            },
+            "scale" : 0.5,
+            "of" : "bloom3"
+        },
+        "bloom5" : {
+            "format" : "RGBA16F",
+            "size" : "scaled",
+            "sampler" : {
+                "filter" : "linear",
+                "wrap" : "clamp_to_edge"
+            },
+            "scale" : 0.5,
+            "of" : "bloom4"
+        },
         "depth" : {
             "format" : "D32",
             "size" : "view",
@@ -34,7 +83,7 @@
             "format" : "RGBA16F",
             "size" : "view",
             "sampler" : {
-                "filter" : "nearest",
+                "filter" : "linear",
                 "wrap" : "clamp_to_edge"
             }
         },
@@ -134,6 +183,273 @@
                         "load" : "load"
                     }
                 ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "bloom_down1",
+            "__parent" : "engine://passes/bloom_down.pass.desc",
+            "enabled" : false,
+            "when" : {
+                "view" : {
+                    "linear_output" : false
+                }
+            },
+            "inputs" : [
+                {
+                    "name" : "scene"
+                }
+            ],
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "bloom1",
+                        "load" : "clear"
+                    }
+                ]
+            },
+            "params" : {
+                "threshold" : 1,
+                "softness" : 0.5
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "bloom_down2",
+            "__parent" : "engine://passes/bloom_down.pass.desc",
+            "enabled" : false,
+            "when" : {
+                "view" : {
+                    "linear_output" : false
+                }
+            },
+            "inputs" : [
+                {
+                    "name" : "bloom1"
+                }
+            ],
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "bloom2",
+                        "load" : "clear"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "bloom_down3",
+            "__parent" : "engine://passes/bloom_down.pass.desc",
+            "enabled" : false,
+            "when" : {
+                "view" : {
+                    "linear_output" : false
+                }
+            },
+            "inputs" : [
+                {
+                    "name" : "bloom2"
+                }
+            ],
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "bloom3",
+                        "load" : "clear"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "bloom_down4",
+            "__parent" : "engine://passes/bloom_down.pass.desc",
+            "enabled" : false,
+            "when" : {
+                "view" : {
+                    "linear_output" : false
+                }
+            },
+            "inputs" : [
+                {
+                    "name" : "bloom3"
+                }
+            ],
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "bloom4",
+                        "load" : "clear"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "bloom_down5",
+            "__parent" : "engine://passes/bloom_down.pass.desc",
+            "enabled" : false,
+            "when" : {
+                "view" : {
+                    "linear_output" : false
+                }
+            },
+            "inputs" : [
+                {
+                    "name" : "bloom4"
+                }
+            ],
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "bloom5",
+                        "load" : "clear"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "bloom_up4",
+            "__parent" : "engine://passes/bloom_up.pass.desc",
+            "enabled" : false,
+            "when" : {
+                "view" : {
+                    "linear_output" : false
+                }
+            },
+            "inputs" : [
+                {
+                    "name" : "bloom5"
+                }
+            ],
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "bloom4",
+                        "load" : "load"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "bloom_up3",
+            "__parent" : "engine://passes/bloom_up.pass.desc",
+            "enabled" : false,
+            "when" : {
+                "view" : {
+                    "linear_output" : false
+                }
+            },
+            "inputs" : [
+                {
+                    "name" : "bloom4"
+                }
+            ],
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "bloom3",
+                        "load" : "load"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "bloom_up2",
+            "__parent" : "engine://passes/bloom_up.pass.desc",
+            "enabled" : false,
+            "when" : {
+                "view" : {
+                    "linear_output" : false
+                }
+            },
+            "inputs" : [
+                {
+                    "name" : "bloom3"
+                }
+            ],
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "bloom2",
+                        "load" : "load"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "bloom_up1",
+            "__parent" : "engine://passes/bloom_up.pass.desc",
+            "enabled" : false,
+            "when" : {
+                "view" : {
+                    "linear_output" : false
+                }
+            },
+            "inputs" : [
+                {
+                    "name" : "bloom2"
+                }
+            ],
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "bloom1",
+                        "load" : "load"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "bloom_add",
+            "__parent" : "engine://passes/bloom_up.pass.desc",
+            "enabled" : false,
+            "when" : {
+                "view" : {
+                    "linear_output" : false
+                }
+            },
+            "inputs" : [
+                {
+                    "name" : "bloom1"
+                }
+            ],
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "scene",
+                        "load" : "load"
+                    }
+                ]
+            },
+            "state" : {
+                "blend" : [
+                    {
+                        "src" : "one",
+                        "dst" : "one",
+                        "alpha_src" : "zero",
+                        "alpha_dst" : "one"
+                    }
+                ]
+            },
+            "params" : {
+                "strength" : 0.25
             }
         },
         {
