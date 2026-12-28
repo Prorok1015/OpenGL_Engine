@@ -6,17 +6,23 @@ inspectors, never shipped). Build both with Build > Build Game.
 ## What is in the start scene
 
 `res/levels/main.desc` has a camera ("Game Camera"), a light, a sky ("Sky"), a floor ("Floor") and a cube ("Spinner") above it with the material
-`res/materials/cube.mat.desc`; the cube's shadow falls on the floor. The light shines along its `direction` field, taken in the node's space (turning the node or its parents turns the light), and only a
+`res/materials/cube.mat.desc`; the cube's shadow falls on the floor. The sky lights the scene with its own colours (its `ambient`), so shadows are bluish. The light shines along its `direction` field, taken in the node's space (turning the node or its parents turns the light), and only a
 material with `LIGHTS_ENABLED` in `defines` is lit. The cube is drawn before the module is
 built; after Build > Build Game, Play turns it. To start your own scene, delete the cube (keep a camera, or Play shows
 nothing) and add your nodes in the Hierarchy, or give "Spinner" your own mesh.
 
-Two more nodes show what a scene can have besides lit meshes:
+Three more nodes show what else a scene can have:
 
 - **"Sparks"** on the cube is an effect of the engine (`+ New Entity > Effects` adds more). Play runs it; while you edit, an
   effect runs only when its node, or one above it, is selected. Its settings are in the Inspector.
 - **"Unlit Ball"** has the cube's colour in `res/materials/ball.mat.desc`, whose parent is the engine's unlit material: no
   light and no shadow changes it, which is what a lamp or a marker wants.
+- **"Metal Ball"** has `res/materials/metal_ball.mat.desc`, whose parent is the engine's metal / rough material. Open it and
+  try `metallic` (0 is plastic, 1 is metal) and `roughness` (0 is a mirror, 1 is dull). What the ball mirrors is the sky:
+  the strength is the sky's `reflection`. It does not mirror the cube or the floor.
+
+The project adds light as light adds up: `default_pipeline` of `project.snkproj` is the engine's linear one, and `bloom` lets
+what is brighter than white glow. Both are in View > Project Settings ("Linear light", Bloom).
 
 ## A component and its system
 
