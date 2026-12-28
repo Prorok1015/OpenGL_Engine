@@ -1,4 +1,5 @@
 #include "edt_placement.h"
+#include "edt_scene_document.h"
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/scn_geometry_holds.h>
@@ -62,6 +63,24 @@ std::optional<glm::vec3> edt::placement_position(entt::registry& world, const pi
 		distance = std::max(hit->distance - k_placement_clearance, 0.5f * hit->distance);
 	}
 	return line.origin + line.direction * distance;
+}
+
+std::optional<edt::node_fit> edt::fit_of(const scene_document& scene, std::uint64_t node_id)
+{
+	const scn::world_desc* world = scene.active_world_desc();
+	const std::string* name = scene.active_world_name();
+	if (!world || !name) return std::nullopt;
+	for (const auto& node : world->get_root().children) {
+		if (node.node_id == node_id) return node_fit{ node_id, *name, node.position };
+	}
+	return std::nullopt;
+}
+
+bool edt::fit_still_wanted(const node_fit& fit, const scene_document& scene)
+{
+	if (scene.edits_locked()) return false;
+	const std::optional<node_fit> now = fit_of(scene, fit.node_id);
+	return now && now->world == fit.world && now->position == fit.position;
 }
 
 std::optional<ds::aabb3> edt::node_bounds(const entt::registry& world, std::uint64_t node_id)

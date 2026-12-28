@@ -5,6 +5,7 @@
 #include <snk/common/eng_memory_report.h>
 #include <snk/editor/edt_registration.h>
 #include <entt/fwd.hpp>
+#include "edt_placement.h"
 #include <filesystem>
 #include <functional>
 #include <atomic>
@@ -152,7 +153,7 @@ namespace edt
 		std::shared_ptr<viewport_panel> m_viewport;
 		struct pending_fit
 		{
-			std::uint64_t node_id = 0;
+			node_fit node;
 			int frames = 0;
 		};
 		std::optional<pending_fit> m_fit;

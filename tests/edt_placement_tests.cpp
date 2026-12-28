@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_placement.h"
+#include "edt_scene_document.h"
 #include "test_quad_geometry.hpp"
 #include "test_scene_env.hpp"
 #include <snk/render/geom/rnd_geometry_desc.h>
@@ -92,6 +93,38 @@ BOOST_AUTO_TEST_CASE(AModelTooBigForTheView_IsMovedAwayAndASmallOneStays)
 	BOOST_TEST(moved->x == 0.f);
 	// The sphere around it, of radius 34.6, is seen whole by 60 degrees from at least twice as far.
 	BOOST_TEST(10.f - moved->z > 69.f);
+}
+
+BOOST_AUTO_TEST_CASE(AFit_IsDropped_OnceTheNodeOrTheWorldIsNotAsItWasLeft)
+{
+	edt::scene_document scene;
+	for (const char* name : { "w0", "w1" }) {
+		scene.world_descs.emplace_back();
+		scene.world_names.emplace_back(name);
+	}
+	scene.active_world_idx = 0;
+	scn::prefab_desc::prefab_node node;
+	node.node_id = 7;
+	node.position = { 1.f, 2.f, 3.f };
+	scene.world_descs[0].get_root().children.push_back(node);
+
+	BOOST_TEST(!edt::fit_of(scene, 8).has_value());
+	const auto fit = edt::fit_of(scene, 7);
+	BOOST_REQUIRE(fit);
+	BOOST_TEST(edt::fit_still_wanted(*fit, scene));
+
+	scene.set_edits_locked(true);
+	BOOST_TEST(!edt::fit_still_wanted(*fit, scene));
+	scene.set_edits_locked(false);
+
+	scene.active_world_idx = 1;
+	BOOST_TEST(!edt::fit_still_wanted(*fit, scene));
+	scene.active_world_idx = 0;
+
+	scene.world_descs[0].get_root().children[0].position.x = 4.f;
+	BOOST_TEST(!edt::fit_still_wanted(*fit, scene));
+	scene.world_descs[0].get_root().children.clear();
+	BOOST_TEST(!edt::fit_still_wanted(*fit, scene));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

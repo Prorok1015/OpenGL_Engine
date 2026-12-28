@@ -5,9 +5,25 @@
 #include <glm/glm.hpp>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace edt
 {
+	class scene_document;
+
+	// A node waiting for its meshes to be measured, and what the editor left it as.
+	struct node_fit
+	{
+		std::uint64_t node_id = 0;
+		std::string world;
+		glm::vec3 position{ 0.f };
+	};
+
+	// The fit of the node `node_id` of the active world's root, as it is now; nothing for a node that is not there.
+	[[nodiscard]] std::optional<node_fit> fit_of(const scene_document& scene, std::uint64_t node_id);
+	// False once the node was moved or taken away, another world is active or Play runs: the node is then left alone.
+	[[nodiscard]] bool fit_still_wanted(const node_fit& fit, const scene_document& scene);
+
 	// How far in front of the camera a new node goes when the ray meets no surface.
 	inline constexpr float k_placement_distance = 5.f;
 	// A surface further than this is not where a person means to put a thing.

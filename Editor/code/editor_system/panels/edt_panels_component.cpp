@@ -268,7 +268,10 @@ void edt::panels_component::wire_placement()
 		const std::optional<pick_point>& view = m_viewport->view_point();
 		return world && view ? placement_position(*world, *view) : std::nullopt;
 	};
-	m_ports.level_ctrl.on_asset_added = [this](std::uint64_t node_id) { m_fit = pending_fit{ node_id }; };
+	m_ports.level_ctrl.on_asset_added = [this](std::uint64_t node_id) {
+		m_fit.reset();
+		if (auto node = fit_of(m_ports.state, node_id)) m_fit = pending_fit{ std::move(*node) };
+	};
 	m_viewport->set_on_world_drawn([this](entt::registry& world, const pick_point& view) { fit_added_node(world, view); });
 }
 
@@ -277,18 +280,20 @@ void edt::panels_component::fit_added_node(const entt::registry& world, const pi
 	// The world matrices are written by the frames after the node was made; a geometry may take some more to load.
 	constexpr int first_frame = 2;
 	constexpr int last_frame = 600;
-	if (!m_fit || ++m_fit->frames < first_frame) return;
-	const std::optional<ds::aabb3> bounds = node_bounds(world, m_fit->node_id);
+	if (!m_fit) return;
+	if (!fit_still_wanted(m_fit->node, m_ports.state)) {
+		m_fit.reset();
+		return;
+	}
+	if (++m_fit->frames < first_frame) return;
+	const std::optional<ds::aabb3> bounds = node_bounds(world, m_fit->node.node_id);
 	if (!bounds) {
 		if (m_fit->frames >= last_frame) m_fit.reset();
 		return;
 	}
-	const std::uint64_t node_id = m_fit->node_id;
+	const node_fit fit = std::move(m_fit->node);
 	m_fit.reset();
-	auto* desc = m_ports.state.active_world_desc();
-	const auto* node = desc ? scene_editor::find_node_by_id(desc->get_root().children, node_id) : nullptr;
-	if (!node) return;
-	if (const auto moved = fitted_position(*bounds, node->position, view)) m_ports.scene.move_node(node_id, *moved);
+	if (const auto moved = fitted_position(*bounds, fit.position, view)) m_ports.scene.move_node(fit.node_id, *moved);
 }
 
 void edt::panels_component::wire_scene_callbacks()
