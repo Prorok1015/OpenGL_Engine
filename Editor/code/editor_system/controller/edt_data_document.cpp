@@ -1091,6 +1091,7 @@ void edt::data_document::commit_pending()
 		if (m_embedded) commit_to_own();
 		return;
 	}
+	follow_pending();
 	record_change(m_committed_own, m_own);
 	commit_to_own();
 }
@@ -1101,8 +1102,20 @@ void edt::data_document::commit_pending(std::string label)
 		if (m_embedded) commit_to_own();
 		return;
 	}
+	follow_pending();
 	record_change(m_committed_own, m_own, std::move(label));
 	commit_to_own();
+}
+
+void edt::data_document::follow_pending()
+{
+	const desc::type_schema* type_schema = schema();
+	const desc::desc_system* descs = m_services.descs();
+	if (!m_follower || !type_schema || !descs) {
+		return;
+	}
+	const json::value before = schema_ui::compose(*type_schema, descs->schemas(), { &m_shown_inherited, &m_committed_own });
+	edit([&](json::value& shown) { return m_follower(before, shown); });
 }
 
 void edt::data_document::record_change(const json::object& before, const json::object& after, std::string label,

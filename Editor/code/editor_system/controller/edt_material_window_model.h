@@ -184,6 +184,11 @@ namespace edt
 		bool preprocess(std::chrono::steady_clock::time_point now, const rnd::driver::binding_table& bindings);
 
 	private:
+		// The `shader` of a shown material; invalid: none.
+		res::tag shader_of(const boost::json::value& shown) const;
+		// Another shader reads the maps under its own defines: for every filled slot the old shader's define goes off and the
+		// new one's, when a stage tests it, goes on. The other defines stay.
+		bool follow_shader(const boost::json::value& before, boost::json::value& shown);
 		// The entries of the shown `defines`, as the compiler gets them (with the shader's), sorted.
 		const std::vector<std::string>& expected_defines();
 		bool write_defines(const std::function<void(boost::json::array& defines)>& change);
@@ -192,6 +197,8 @@ namespace edt
 
 		data_document& m_document;
 		editor_services& m_services;
+		// The document holds the follower and may outlive the window.
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		material_shader m_shader;
 		std::shared_ptr<const rnd::shader_desc> m_program;
 		// The stages and the files they include (not the shader desc).
