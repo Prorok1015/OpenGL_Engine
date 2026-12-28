@@ -95,6 +95,16 @@ BOOST_AUTO_TEST_CASE(AModelTooBigForTheView_IsMovedAwayAndASmallOneStays)
 	BOOST_TEST(10.f - moved->z > 69.f);
 }
 
+BOOST_AUTO_TEST_CASE(InAWideView_TheFitIsMadeForItsHeight)
+{
+	edt::pick_point wide = camera();
+	wide.projection = glm::perspective(glm::radians(60.f), 2.f, 0.1f, 1000.f);
+	const ds::aabb3 big{ { -20.f, -20.f, -20.f }, { 20.f, 20.f, 20.f } };
+	const auto moved = edt::fitted_position(big, glm::vec3{ 0.f }, wide);
+	BOOST_REQUIRE(moved);
+	BOOST_TEST(10.f - moved->z > 69.f);
+}
+
 BOOST_AUTO_TEST_CASE(AFit_IsDropped_OnceTheNodeOrTheWorldIsNotAsItWasLeft)
 {
 	edt::scene_document scene;

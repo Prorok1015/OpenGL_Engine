@@ -98,7 +98,7 @@ std::optional<ds::aabb3> edt::node_bounds(const entt::registry& world, std::uint
 
 std::optional<glm::vec3> edt::fitted_position(const ds::aabb3& bounds, const glm::vec3& position, const pick_point& camera)
 {
-	const float slope = std::min(std::abs(camera.projection[0][0]), std::abs(camera.projection[1][1]));
+	const float slope = std::max(std::abs(camera.projection[0][0]), std::abs(camera.projection[1][1]));
 	if (bounds.empty() || !(slope > 0.f) || !std::isfinite(slope)) return std::nullopt;
 	const glm::vec3 eye{ glm::inverse(camera.view)[3] };
 	const glm::vec3 middle = (bounds.min + bounds.max) * 0.5f;
