@@ -1,4 +1,5 @@
 #include "edt_level_controller.h"
+#include <snk/desc/desc_node_id.h>
 #include "edt_code_commands.h"
 #include "edt_desc_file_commands.h"
 #include "edt_document_parts.h"
@@ -442,8 +443,20 @@ void edt::level_controller::add_desc_to_scene(const res::res_handle<desc::desc_b
 	scn::prefab_desc::prefab_node node;
 	node.name = key;
 	node.components[key] = std::move(comp);
+	node.node_id = desc::new_node_id();
 
+	std::optional<glm::vec3> position;
+	if (m_drop && m_drop->first == handle.get_tag()) position = m_drop->second;
+	else if (m_scene_editor.placement) position = m_scene_editor.placement();
+	m_drop.reset();
+	if (position) {
+		const auto* prefab = dynamic_cast<const scn::prefab_desc*>(handle.get().get());
+		scene_editor::place_node(node, *position, prefab ? &prefab->get_root() : nullptr);
+	}
+
+	const std::uint64_t id = node.node_id;
 	m_scene_editor.create_entity_from_node(std::move(node));
+	if (on_asset_added) on_asset_added(id);
 	egLOG("Editor/Drop", "Added '{}' to scene", key);
 }
 

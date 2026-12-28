@@ -171,15 +171,53 @@ BOOST_AUTO_TEST_CASE(TheFactors_AreParameters_AndLinearColoursAreMadeDisplayed)
 	BOOST_TEST(!full.at("uniforms").as_object().contains("alpha_cutoff"));
 }
 
-BOOST_AUTO_TEST_CASE(AMaterialThatSaysNothing_IsAWhiteRoughMetal_AsGltfHasIt)
+BOOST_AUTO_TEST_CASE(AMaterialThatSaysNothing_IsWhiteRoughAndNoMetal)
 {
 	run();
 	const json::object bare = material("Bare");
 	check_color(bare, "albedo", { 1.0, 1.0, 1.0, 1.0 });
-	BOOST_TEST(number(bare, "metallic") == 1.0);
+	BOOST_TEST(number(bare, "metallic") == 0.0);
 	BOOST_TEST(number(bare, "roughness") == 1.0);
 	BOOST_TEST(!bare.contains("samplers"));
 	BOOST_TEST(bare.at("defines").as_array().empty());
+}
+
+// #2209
+BOOST_AUTO_TEST_CASE(OnlyAMaterialWithGltfsDefaultsOfMetal_IsTakenForNoMetal_AndNamed)
+{
+	files = memory_files{ "m.gltf", with_materials(R"({"name":"Painted","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},
+{"name":"Polished","pbrMetallicRoughness":{"metallicFactor":1,"roughnessFactor":0.3}},
+{"name":"Mapped","pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":1}}},
+{"name":"Plastic","pbrMetallicRoughness":{"metallicFactor":0}},
+{"name":"Written","pbrMetallicRoughness":{"metallicFactor":1,"roughnessFactor":1}},
+{"name":"Worn","pbrMetallicRoughness":{"metallicFactor":0.5}},
+{"name":"SecondUv","pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":1,"texCoord":1}}},
+{"name":"Satin","pbrMetallicRoughness":{"roughnessFactor":0.5}})") };
+	run();
+	const std::map<std::string, double> expected{ { "Painted", 0.0 }, { "Polished", 1.0 }, { "Mapped", 1.0 }, { "Plastic", 0.0 },
+		{ "Written", 0.0 }, { "Worn", 0.5 }, { "SecondUv", 1.0 }, { "Satin", 1.0 } };
+	for (const auto& [name, metallic] : expected) {
+		BOOST_TEST(number(material(name), "metallic") == metallic, name);
+	}
+	// The mesh without a material is no metal too, and nobody has to hear of it.
+	const std::vector<std::string> named{ "Painted", "Written" };
+	BOOST_TEST(result.unstated_metals == named, tt::per_element());
+	BOOST_TEST(result.unstated_metals_not_listed == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(ManyMaterialsWithDefaultMetal_AreNamedUpToALimit_AndPhongOnesAreNot)
+{
+	const std::string model = with_materials(R"({"name":"A"},{"name":"B"},{"name":"C"},{"name":"D"},{"name":"E"},{"name":"F"},{"name":"G"},{"name":"H"})");
+	files = memory_files{ "m.gltf", model };
+	run();
+	const std::vector<std::string> named{ "A", "B", "C" };
+	BOOST_TEST(result.unstated_metals == named, tt::per_element());
+	BOOST_TEST(result.unstated_metals_not_listed == 5u);
+
+	wanted.materials = mdl::material_model::phong;
+	run();
+	BOOST_TEST(result.unstated_metals.empty());
+	BOOST_TEST(result.unstated_metals_not_listed == 0u);
 }
 
 BOOST_AUTO_TEST_CASE(TheAlphaMode_PicksTheShader_AndTheCutoff)

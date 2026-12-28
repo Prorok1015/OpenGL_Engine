@@ -240,6 +240,8 @@ edt::import_intermediate edt::import_model_into(const import_source& source, mdl
 				: import_intermediate::map_fault::other_uv_set });
 	}
 	im.map_warnings_not_listed = imported.map_warnings_not_listed;
+	im.unstated_metals = std::move(imported.unstated_metals);
+	im.unstated_metals_not_listed = imported.unstated_metals_not_listed;
 
 	egLOG("edt/import", "Background import done: '{}' → {} memory resources", display_name_of(abs_path), im.all_tags.size());
 	for (const auto& t : im.all_tags) {

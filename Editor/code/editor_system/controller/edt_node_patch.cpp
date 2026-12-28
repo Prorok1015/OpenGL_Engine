@@ -325,6 +325,26 @@ bool edt::patch_live_nodes(const scn::world_desc& desc, entt::registry& reg, con
 	return true;
 }
 
+bool edt::instance_placement_preview::apply(entt::registry& reg, const scn::prefab_desc::prefab_node& node)
+{
+	const std::vector<std::uint64_t> path{ node.node_id };
+	const entt::entity entity = scn::node_index::get(reg).find(path);
+	if (!reg.valid(entity)) return false;
+	end_timeline_previews(reg);
+	auto& live = reg.get_or_emplace<scn::local_transform>(entity);
+	// A matrix this preview did not leave there is the entity's own: rebuilt, moved by the gizmo or another node's.
+	if (entity != m_entity || live.local != m_written) {
+		m_entity = entity;
+		m_origin = live.local;
+	}
+	m_written = node.has_transform ? node.get_local_transform() : m_origin;
+	live.local = m_written;
+	if (reg.ctx().contains<ecs::event<scn::transform_updated>>()) {
+		reg.ctx().get<ecs::event<scn::transform_updated>>().emit(entity);
+	}
+	return true;
+}
+
 void edt::end_timeline_previews(entt::registry& reg)
 {
 	std::vector<entt::entity> previewing;

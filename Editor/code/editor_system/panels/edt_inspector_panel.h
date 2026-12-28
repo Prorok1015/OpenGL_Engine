@@ -51,6 +51,9 @@ namespace edt
 		const std::vector<uint64_t>& override_target() const { return m_target; }
 		bool is_readonly() const { return m_readonly; }
 		void set_on_node_changed(std::function<void()> cb);
+		using node_preview = std::function<void(const scn::prefab_desc::prefab_node&, bool transform, std::vector<std::string> components)>;
+		// While a field of a node is dragged: what has changed so far, to be shown before it is committed (#2200).
+		void set_on_node_preview(node_preview cb) { m_on_node_preview = std::move(cb); }
 		void set_inspector_registry(inspector_registry* registry);
 		void set_desc_system(desc::desc_system* desc_system);
 		// The desc system asked for at each use: the game layer's, which changes when a game module loads or unloads.
@@ -140,6 +143,21 @@ namespace edt
 		std::function<void()>          m_on_node_changed;
 		// Desc was edited live but not yet pushed to ECS (a drag is still in progress).
 		bool                           m_pending_commit = false;
+		node_preview                   m_on_node_preview;
+		// What the node had when the mouse button went down: Esc during a drag puts it back.
+		struct node_fields
+		{
+			std::uint64_t node_id = 0;
+			glm::vec3 position{};
+			glm::vec3 rotation{};
+			glm::vec3 scale{};
+			bool has_transform = false;
+			std::unordered_map<std::string, scn::prefab_desc::prefab_comp_node> components;
+		};
+		std::optional<node_fields> m_before_drag;
+		bool m_dragged_transform = false;
+		std::vector<std::string> m_dragged_components;
+		void follow_drag(scn::prefab_desc::prefab_node& node, bool changed);
 		std::function<bool(uint64_t)>  m_agent_marked;
 		std::function<bool()>          m_edits_locked;
 		std::function<void(std::string_view component, std::string_view pointer)> m_field_menu;

@@ -7,6 +7,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -120,6 +121,46 @@ BOOST_AUTO_TEST_CASE(NoChange_NeverCommits)
 	for (int i = 0; i < 3; ++i)
 		imgui.frame([&] { panel.render(); });
 	BOOST_CHECK_EQUAL(commits, 0);
+}
+
+BOOST_AUTO_TEST_CASE(Escape_TakesBackTheEditThatWaits_AndLeavesTheCommittedOne)
+{
+	imgui_ctx imgui;
+	ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+	edt::inspector_registry registry;
+	double next_fov = 70.0;
+	bool hold = false;
+	auto reg = registry.add(std::string(scn::camera_desc::__type), [&](scn::prefab_desc::prefab_comp_node& comp) {
+		if (next_fov == 0.0) return false;
+		comp.overrides["fov"] = std::exchange(next_fov, 0.0);
+		if (hold) {
+			const ImGuiID id = ImGui::GetID("drag");
+			ImGui::SetActiveID(id, ImGui::GetCurrentWindow());
+			ImGui::KeepAliveID(id);
+		}
+		return true;
+	});
+
+	auto node = make_node_with_camera();
+	const auto fov = [&node] { return node.components.begin()->second.overrides.at("fov").to_number<double>(); };
+	edt::inspector_panel panel;
+	int commits = 0;
+	panel.set_selected_node(&node);
+	panel.set_inspector_registry(&registry);
+	panel.set_on_node_changed([&] { ++commits; });
+
+	imgui.frame([&] { panel.render(); });
+	BOOST_CHECK_EQUAL(commits, 1);
+
+	hold = true;
+	next_fov = 80.0;
+	imgui.frame([&] { panel.render(); });
+	BOOST_CHECK_EQUAL(fov(), 80.0);
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+	imgui.frame([&] { panel.render(); });
+	imgui.frame([&] { panel.render(); });
+	BOOST_CHECK_EQUAL(fov(), 70.0);
+	BOOST_CHECK_EQUAL(commits, 1);
 }
 
 // Several sections hang under the components at once, each called with the component's type; a removed one is not called

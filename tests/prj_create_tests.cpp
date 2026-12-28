@@ -65,6 +65,10 @@ BOOST_AUTO_TEST_CASE(Create_FromTheShippedTemplate_OpensWithItsNameAndThisEngine
 	BOOST_TEST(opened.context->data.name == "My Game");
 	BOOST_TEST((opened.context->data.engine == prj::current_engine_version()));
 	BOOST_TEST(opened.context->data.start_scene == "res://levels/main.desc");
+	// A file of the engine (#2042).
+	BOOST_TEST(opened.context->default_pipeline == "res://pipelines/linear.pipeline.desc");
+	BOOST_TEST(opened.context->bloom.value_or(0.f) == 0.25f);
+	BOOST_TEST(fs::is_regular_file(fs::path{ SNK_CORE_RES_DIR } / "pipelines" / "linear.pipeline.desc"));
 	BOOST_TEST(fs::is_regular_file(dir.path() / "games" / "my_game" / "res" / "levels" / "main.desc"));
 	// Indented for people, not one long line.
 	BOOST_TEST(read_text(created.manifest_file).find("\n    \"name\": \"My Game\"") != std::string::npos);

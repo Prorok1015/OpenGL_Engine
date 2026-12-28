@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_light_change.h"
+#include "edt_node_patch.h"
 #include <initializer_list>
 #include <string_view>
 #include "edt_scene_history.h"
@@ -39,6 +40,10 @@ namespace edt
 
 		void create_entity(const std::string& type_name);
 		void create_entity_from_node(prefab_node node);
+		// A node of the world's root, one step of undo.
+		void move_node(uint64_t node_id, const glm::vec3& position);
+		// Puts `node` at `position`. An instance keeps the turn and the size of the prefab's root, which its own transform replaces.
+		static void place_node(prefab_node& node, const glm::vec3& position, const prefab_node* prefab_root);
 		void delete_entity(uint64_t node_id);
 		void delete_entities(const std::vector<uint64_t>& node_ids);
 		void duplicate_entity(uint64_t node_id);
@@ -58,6 +63,7 @@ namespace edt
 		bool reload_world(std::size_t index);
 		// Field edits of the active world applied to its live entities (#1190); false: nothing applied, rebuild instead.
 		bool patch_nodes(std::span<const scene_node_edit> edits);
+		bool preview_placement(const prefab_node& node);
 		void sync_ecs_transforms_to_desc();
 		// What sync_ecs_transforms_to_desc writes, written into `worlds` (a copy of the document's world descs, same order)
 		// instead: the document is not touched (#1186). False when there is no live active world to read.
@@ -77,6 +83,8 @@ namespace edt
 
 		// Callbacks set by the coordinator
 		std::function<void()> on_before_modify;
+		// Where a new node goes in the active world (#2090); unset or nothing: the origin.
+		std::function<std::optional<glm::vec3>()> placement;
 		std::function<void(entt::registry&)> on_save_camera;
 		std::function<void(entt::registry&)> on_inject_camera;
 
@@ -89,5 +97,6 @@ namespace edt
 
 		scene_document& m_state;
 		editor_services& m_services;
+		instance_placement_preview m_placement_preview;
 	};
 }

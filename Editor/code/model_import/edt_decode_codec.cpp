@@ -20,6 +20,8 @@ constexpr std::size_t k_max_missing_not_listed = 1u << 20;
 constexpr std::size_t k_max_renamed_clips = 256;
 // mdl::k_max_map_warnings.
 constexpr std::size_t k_max_map_warnings = 256;
+// mdl::k_max_unstated_metals.
+constexpr std::size_t k_max_unstated_metals = 3;
 
 std::optional<std::uint64_t> u64_from(const json::value* value)
 {
@@ -291,6 +293,8 @@ json::object edt::to_json(const import_intermediate& imported)
 	}
 	out["map_warnings"] = std::move(maps);
 	out["map_warnings_not_listed"] = imported.map_warnings_not_listed;
+	out["unstated_metals"] = strings_to(imported.unstated_metals);
+	out["unstated_metals_not_listed"] = imported.unstated_metals_not_listed;
 	out["error"] = imported.error;
 	return out;
 }
@@ -370,6 +374,17 @@ std::optional<edt::import_intermediate> edt::import_intermediate_from_json(const
 		const std::optional<std::size_t> count = not_listed_from(*not_listed);
 		if (!count) return std::nullopt;
 		out.map_warnings_not_listed = *count;
+	}
+	if (const json::value* metals = object.if_contains("unstated_metals")) {
+		const auto names = strings_from(metals);
+		if (!names || names->size() > k_max_unstated_metals) return std::nullopt;
+		if (!std::ranges::all_of(*names, [](const std::string& name) { return fits_name(name, 0); })) return std::nullopt;
+		out.unstated_metals = *names;
+	}
+	if (const json::value* not_listed = object.if_contains("unstated_metals_not_listed")) {
+		const std::optional<std::size_t> count = not_listed_from(*not_listed);
+		if (!count) return std::nullopt;
+		out.unstated_metals_not_listed = *count;
 	}
 	for (const json::value& row : weights->as_array()) {
 		if (!row.is_array() || row.as_array().size() > k_max_items) return std::nullopt;

@@ -627,6 +627,51 @@ BOOST_AUTO_TEST_CASE(ATransformEditDuringAPreview_EndsThePreview_AndTheEditStays
 	node(BOX_ID).components.erase("player");
 }
 
+BOOST_AUTO_TEST_CASE(APreviewOfADraggedField_IsDrawn_AndCommitsNothing)
+{
+	scene.set_node_patcher([this](std::span<const edt::scene_node_edit> edits) {
+		++patches;
+		return edt::patch_live_nodes(scene.world_descs[0], reg, *assembler, edits);
+	});
+	const std::uint64_t generation = scene.desc_generation;
+
+	edit_fov(40.f);
+	BOOST_TEST(scene.preview(node(CAM_ID), false, { "camera_desc" }));
+	BOOST_TEST(reg.get<scn::camera_component>(live(reg, CAM_ID)).fov == 40.f);
+	BOOST_TEST(scene.desc_generation == generation);
+	BOOST_TEST(!scene.is_dirty());
+	BOOST_TEST(pushes == 0);
+
+	const prefab_node elsewhere = node(CAM_ID);
+	BOOST_TEST(!scene.preview(elsewhere, false, { "camera_desc" }));
+}
+
+BOOST_AUTO_TEST_CASE(ADraggedInstance_IsShownWhereItWillStand_AndGoesBack_WithTheTurnAndSizeOfItsPrefabsRoot)
+{
+	put("turned.prefab.desc", R"({ "__type": "prefab_desc", "__version": 5, "name": "turned",
+		"transform": { "rotation": [0.0, 90.0, 0.0], "scale": [4.0, 4.0, 4.0] }, "children": [] })");
+	add_instance_of(INST_ID, "turned.prefab.desc");
+	patch_deep_through_the_scene();
+	edt::instance_placement_preview preview;
+	scene.set_placement_previewer([&](const prefab_node& dragged) { return preview.apply(deep, dragged); });
+	const entt::entity holder = scn::node_index::get(deep).find(std::vector<std::uint64_t>{ INST_ID });
+	BOOST_REQUIRE(deep.valid(holder));
+	const glm::mat4 before = deep.get<scn::local_transform>(holder).local;
+
+	prefab_node& dragged = node(INST_ID);
+	dragged.position = { 1.f, 2.f, 3.f };
+	dragged.rotation = { 0.f, 90.f, 0.f };
+	dragged.scale = { 4.f, 4.f, 4.f };
+	dragged.has_transform = true;
+	BOOST_TEST(scene.preview(dragged, true, {}));
+	BOOST_TEST((deep.get<scn::local_transform>(holder).local == dragged.get_local_transform()));
+
+	dragged.position = { 0.f, 0.f, 0.f };
+	dragged.has_transform = false;
+	BOOST_TEST(scene.preview(dragged, true, {}));
+	BOOST_TEST((deep.get<scn::local_transform>(holder).local == before));
+}
+
 BOOST_AUTO_TEST_CASE(ASkyboxAnObjectAndAnAnchor_GiveWhatARebuildGives)
 {
 	for (const char* type : { "skybox_desc", "object_desc", "anchor_desc" }) {

@@ -74,6 +74,23 @@ BOOST_AUTO_TEST_CASE(AMapThatDoesNotShow_SaysWhy_AndTheRestAreCounted)
 	BOOST_TEST(many.back().message == "'m.glb': and 5 more map(s) do not show");
 }
 
+// #2209
+BOOST_AUTO_TEST_CASE(MaterialsTakenForNoMetals_AreOneNote)
+{
+	edt::import_intermediate imported;
+	imported.unstated_metals = { "Bo\ndy", "Head" };
+	const std::vector<edt::problem> two = edt::import_problems(imported, "m.glb");
+	BOOST_REQUIRE_EQUAL(two.size(), 1u);
+	BOOST_TEST((two[0].severity == edt::problem_severity::note));
+	BOOST_TEST(two[0].message.find('\n') == std::string::npos);
+	BOOST_TEST(two[0].message.find("dy', 'Head'. If one is, set its Metallic to 1") != std::string::npos, two[0].message);
+
+	imported.unstated_metals_not_listed = 4;
+	const std::vector<edt::problem> many = edt::import_problems(imported, "m.glb");
+	BOOST_REQUIRE_EQUAL(many.size(), 1u);
+	BOOST_TEST(many[0].message.find("'Head' and 4 more.") != std::string::npos, many[0].message);
+}
+
 BOOST_AUTO_TEST_CASE(ARenamedClip_IsNamedWithBothNames_AndTheRestAreCounted)
 {
 	edt::import_intermediate imported;

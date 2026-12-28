@@ -181,6 +181,35 @@ BOOST_FIXTURE_TEST_CASE(ANewNode_IsNamedInWords_AndNumberedFromTheSecond, light_
 	BOOST_TEST(children[3].components.contains("point_light_desc"));
 }
 
+BOOST_FIXTURE_TEST_CASE(ANewNode_GoesWhereTheViewSays_ButASunDoesNot, light_fixture)
+{
+	editor->placement = [] { return std::optional<glm::vec3>{ glm::vec3{ 1.f, 2.f, 3.f } }; };
+	editor->create_entity("point_light_desc");
+	editor->create_entity("directional_light_desc");
+	const auto& children = world().get_root().children;
+	BOOST_REQUIRE_EQUAL(children.size(), 4u);
+	BOOST_TEST(children[2].has_transform);
+	BOOST_TEST((children[2].position == glm::vec3{ 1.f, 2.f, 3.f }));
+	BOOST_TEST(!children[3].has_transform);
+
+	editor->move_node(children[2].node_id, { 4.f, 5.f, 6.f });
+	BOOST_TEST((world().get_root().children[2].position == glm::vec3{ 4.f, 5.f, 6.f }));
+}
+
+BOOST_AUTO_TEST_CASE(APlacedInstance_KeepsTheTurnAndTheSizeOfThePrefabsRoot)
+{
+	edt::scene_editor::prefab_node root;
+	root.position = { 9.f, 9.f, 9.f };
+	root.rotation = { 0.f, 1.f, 0.f };
+	root.scale = { 0.5f, 0.5f, 0.5f };
+	edt::scene_editor::prefab_node node;
+	edt::scene_editor::place_node(node, { 1.f, 0.f, -2.f }, &root);
+	BOOST_TEST(node.has_transform);
+	BOOST_TEST((node.position == glm::vec3{ 1.f, 0.f, -2.f }));
+	BOOST_TEST((node.rotation == root.rotation));
+	BOOST_TEST((node.scale == root.scale));
+}
+
 BOOST_FIXTURE_TEST_CASE(AClickOnTheIconOfALight_NamesItsNode, icon_fixture)
 {
 	const entt::entity point = add<scn::point_light>(0xa1, { -2, 0, 0 });

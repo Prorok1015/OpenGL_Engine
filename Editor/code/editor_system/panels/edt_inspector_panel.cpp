@@ -23,6 +23,7 @@
 #include <snk/gui/gui_theme.h>
 #include <snk/gui/gui_ui_font.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <boost/json.hpp>
 #include <glm/glm.hpp>
 #include <optional>
@@ -118,6 +119,7 @@ namespace edt
 	void inspector_panel::invalidate_view()
 	{
 		if (m_view_cache) m_view_cache->invalidate();
+		m_before_drag.reset();
 	}
 
 	void inspector_panel::rebuild_parent_cache()
@@ -311,6 +313,12 @@ namespace edt
 
 		auto& node = *m_selected_node;
 		bool changed = false;
+		// Taken while nothing waits for a commit, so it is what the history holds when the next edit begins.
+		if (!m_readonly && !m_pending_commit) {
+			m_before_drag = node_fields{ node.node_id, node.position, node.rotation, node.scale, node.has_transform, node.components };
+			m_dragged_transform = false;
+			m_dragged_components.clear();
+		}
 
 		// Header
 		if (m_readonly) {
@@ -337,6 +345,7 @@ namespace edt
 			if (transform_changed) {
 				node.has_transform = true; // typed values, even 0/0/0, are the user's placement
 				changed = true;
+				m_dragged_transform = true;
 			}
 		}
 
@@ -361,6 +370,8 @@ namespace edt
 				if (comp.parent_desc.is_valid() && comp.parent_desc.is_ready()) {
 					ImGui::TextDisabled("Source: %s", std::string(comp.parent_desc->get_tag().view()).c_str());
 				}
+
+				const bool changed_above = std::exchange(changed, false);
 
 				// Custom renderer from the registry, then the schema, then generic JSON.
 				const bool custom = m_inspectors && !effective_type.empty() && m_inspectors->contains(effective_type);
@@ -410,6 +421,8 @@ namespace edt
 				}
 				ImGui::PopID();
 				if (m_readonly) ImGui::EndDisabled();
+				if (changed && std::ranges::find(m_dragged_components, key) == m_dragged_components.end()) m_dragged_components.push_back(key);
+				changed |= changed_above;
 			}
 		}
 
@@ -428,7 +441,27 @@ namespace edt
 		// the frame that changed them, so they commit at once.
 		if (changed && !m_readonly)
 			note_edit();
+		if (!m_readonly) follow_drag(node, changed);
 		commit_if_idle();
+	}
+
+	void inspector_panel::follow_drag(scn::prefab_desc::prefab_node& node, bool changed)
+	{
+		if (!m_pending_commit) return;
+		// With keyboard navigation ImGui has let go of the widget on this Esc before the panel is drawn.
+		const bool cancelled = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && m_before_drag && m_before_drag->node_id == node.node_id;
+		if (!cancelled && !ImGui::IsAnyItemActive()) return;
+		if (cancelled) {
+			node.position = m_before_drag->position;
+			node.rotation = m_before_drag->rotation;
+			node.scale = m_before_drag->scale;
+			node.has_transform = m_before_drag->has_transform;
+			node.components = m_before_drag->components;
+			ImGui::ClearActiveID();
+			m_pending_commit = false;
+			invalidate_view();
+		}
+		if ((changed || cancelled) && m_on_node_preview) m_on_node_preview(node, m_dragged_transform, m_dragged_components);
 	}
 
 	void inspector_panel::render_override_target()
