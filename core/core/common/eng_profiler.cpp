@@ -1,6 +1,7 @@
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
 
+#include <atomic>
 #include <mutex>
 #include <algorithm>
 #include <unordered_map>
@@ -10,24 +11,58 @@ namespace ds
 {
 	namespace
 	{
-		std::mutex g_registry_mutex;
-		std::vector<profiler_thread_data*> g_thread_registry;
-
-		void register_thread_data(profiler_thread_data* td)
+		struct thread_registry
 		{
-			std::lock_guard lock(g_registry_mutex);
-			g_thread_registry.push_back(td);
+			std::mutex mutex;
+			std::vector<const profiler_thread_data*> threads;
+		};
+
+		// Never destroyed: a detached thread may end after the statics are gone.
+		thread_registry& registry()
+		{
+			static thread_registry& all = *new thread_registry;
+			return all;
+		}
+
+		std::atomic<uint64_t> g_frame{ 0 };
+
+		struct registered_thread_data : profiler_thread_data
+		{
+			registered_thread_data()
+			{
+				const std::lock_guard lock(registry().mutex);
+				registry().threads.push_back(this);
+			}
+
+			~registered_thread_data()
+			{
+				const std::lock_guard lock(registry().mutex);
+				std::erase(registry().threads, this);
+			}
+		};
+
+		template<typename Filter>
+		std::vector<profile_entry> collect(Filter&& wanted)
+		{
+			// Held to the end: a thread that finishes waits with its entries until they are read.
+			const std::lock_guard lock(registry().mutex);
+			std::vector<profile_entry> result;
+			for (const profiler_thread_data* thread : registry().threads) {
+				const std::lock_guard thread_lock(thread->mutex);
+				const uint32_t count = thread->entry_count();
+				const uint32_t oldest = thread->write_index - count;
+				for (uint32_t i = 0; i < count; ++i) {
+					const profile_entry& entry = thread->entries[(oldest + i) % PROFILER_RING_BUFFER_SIZE];
+					if (wanted(entry)) result.push_back(entry);
+				}
+			}
+			return result;
 		}
 	} // anonymous namespace
 
 	profiler_thread_data& profiler_get_thread_data()
 	{
-		thread_local profiler_thread_data tls_data;
-		thread_local bool registered = false;
-		if (!registered) {
-			register_thread_data(&tls_data);
-			registered = true;
-		}
+		thread_local registered_thread_data tls_data;
 		return tls_data;
 	}
 
@@ -37,54 +72,23 @@ namespace ds
 
 		// Frame boundary management only — no entry push.
 		// Frame timing should be captured via PROFILE_SCOPE at the call site.
-		++td.frame_number;
+		td.frame_number = ++g_frame;
 		td.current_depth = 0;
 	}
 
 	std::vector<profile_entry> profiler_snapshot()
 	{
-		std::lock_guard lock(g_registry_mutex);
-		std::vector<profile_entry> result;
-
-		for (auto* td : g_thread_registry) {
-			uint32_t count = td->entry_count();
-			uint32_t start = td->write_index >= PROFILER_RING_BUFFER_SIZE
-				? td->write_index % PROFILER_RING_BUFFER_SIZE
-				: 0;
-
-			for (uint32_t i = 0; i < count; ++i) {
-				result.push_back(td->entries[(start + i) % PROFILER_RING_BUFFER_SIZE]);
-			}
-		}
-
-		return result;
+		return collect([](const profile_entry&) { return true; });
 	}
 
 	std::vector<profile_entry> profiler_snapshot_frame(uint64_t frame_number)
 	{
-		std::lock_guard lock(g_registry_mutex);
-		std::vector<profile_entry> result;
-
-		for (auto* td : g_thread_registry) {
-			uint32_t count = td->entry_count();
-			uint32_t start = td->write_index >= PROFILER_RING_BUFFER_SIZE
-				? td->write_index % PROFILER_RING_BUFFER_SIZE
-				: 0;
-
-			for (uint32_t i = 0; i < count; ++i) {
-				auto& e = td->entries[(start + i) % PROFILER_RING_BUFFER_SIZE];
-				if (e.frame_number == frame_number) {
-					result.push_back(e);
-				}
-			}
-		}
-
-		return result;
+		return collect([frame_number](const profile_entry& entry) { return entry.frame_number == frame_number; });
 	}
 
 	uint64_t profiler_current_frame()
 	{
-		return profiler_get_thread_data().frame_number;
+		return g_frame;
 	}
 
 	std::vector<profile_entry> profiler_last_frame_entries()

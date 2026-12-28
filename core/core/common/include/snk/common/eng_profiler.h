@@ -3,6 +3,7 @@
 #include <chrono>
 #include <thread>
 #include <array>
+#include <mutex>
 #include <vector>
 #include <cstdint>
 #include <snk/common/snk_api.h>
@@ -29,21 +30,30 @@ namespace ds
 		std::thread::id thread_id{};
 	};
 
+	// The frame that runs now, the same for every thread: profiler_mark_frame begins the next one.
+	SNK_API uint64_t profiler_current_frame();
+
+	// The zones of one thread, written by it alone. The thread reads its own without the lock.
 	struct profiler_thread_data
 	{
 		std::array<profile_entry, PROFILER_RING_BUFFER_SIZE> entries{};
 		uint32_t write_index = 0;
 		uint8_t current_depth = 0;
+		// Of the last profiler_mark_frame this thread made.
 		uint64_t frame_number = 0;
+		// A snapshot of another thread reads the entries meanwhile.
+		mutable std::mutex mutex;
 
 		void push_entry(const char* name, float duration_us, profiler_timeline tl = profiler_timeline::cpu)
 		{
+			const uint64_t frame = profiler_current_frame();
+			const std::lock_guard lock(mutex);
 			auto& e = entries[write_index % PROFILER_RING_BUFFER_SIZE];
 			e.name = name;
 			e.duration_us = duration_us;
 			e.depth = current_depth;
 			e.timeline = tl;
-			e.frame_number = frame_number;
+			e.frame_number = frame;
 			e.thread_id = std::this_thread::get_id();
 			++write_index;
 		}
@@ -59,17 +69,14 @@ namespace ds
 	// Thread data access (lazy-registers thread on first call)
 	SNK_API profiler_thread_data& profiler_get_thread_data();
 
-	// Mark frame boundary - increments frame counter, records prev frame duration
+	// Begins the next frame, for all threads: the main thread calls it.
 	SNK_API void profiler_mark_frame(const char* name);
 
-	// Copy all entries from all registered threads
+	// Copy the entries of every thread that still runs
 	SNK_API std::vector<profile_entry> profiler_snapshot();
 
-	// Get entries for a specific frame number from all threads
+	// The zones that ended in this frame, thread by thread
 	std::vector<profile_entry> profiler_snapshot_frame(uint64_t frame_number);
-
-	// Get current frame number on calling thread
-	SNK_API uint64_t profiler_current_frame();
 
 	// Aggregate stats for a single zone across a frame
 	struct zone_stats

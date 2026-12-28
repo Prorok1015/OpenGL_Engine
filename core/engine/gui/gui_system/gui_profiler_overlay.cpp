@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cstring>
 #include <format>
+#include <iterator>
+#include <thread>
 
 namespace gui
 {
@@ -122,15 +124,23 @@ void profiler_overlay::build_hierarchy()
 
 	hierarchy_by_timeline_.clear();
 
-	// Group entries by timeline — each timeline builds its own tree independently.
-	std::unordered_map<uint8_t, std::vector<const ds::profile_entry*>> by_timeline;
+	// A tree for each timeline of each thread: a depth counts the open zones of one thread. The trees of a timeline stand
+	// one after another, in the order the threads come.
+	struct thread_entries {
+		uint8_t timeline;
+		std::thread::id thread;
+		std::vector<const ds::profile_entry*> entries;
+	};
+	std::vector<thread_entries> trees;
 	for (const auto& e : entries) {
 		if (!e.name) continue;
-		by_timeline[static_cast<uint8_t>(e.timeline)].push_back(&e);
+		const auto timeline = static_cast<uint8_t>(e.timeline);
+		auto it = std::ranges::find_if(trees, [&](const thread_entries& t) { return t.timeline == timeline && t.thread == e.thread_id; });
+		if (it == trees.end()) it = trees.insert(trees.end(), { timeline, e.thread_id, {} });
+		it->entries.push_back(&e);
 	}
 
-	// Build a tree per timeline
-	for (auto& [tl_id, tl_entries] : by_timeline) {
+	for (auto& [tl_id, thread, tl_entries] : trees) {
 		std::vector<hierarchy_node> stack;
 
 		for (const auto* e : tl_entries) {
@@ -148,13 +158,12 @@ void profiler_overlay::build_hierarchy()
 			stack.push_back(std::move(node));
 		}
 
-		auto& roots = hierarchy_by_timeline_[tl_id];
-		roots = std::move(stack);
-
 		// Merge duplicate siblings (e.g. FixedGraph executing twice per frame)
-		for (auto& root : roots) {
+		for (auto& root : stack) {
 			merge_duplicate_siblings(root.children);
 		}
+		auto& roots = hierarchy_by_timeline_[tl_id];
+		std::ranges::move(stack, std::back_inserter(roots));
 	}
 #endif
 }
