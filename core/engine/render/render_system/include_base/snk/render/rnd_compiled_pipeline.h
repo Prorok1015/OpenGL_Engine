@@ -60,6 +60,7 @@ namespace rnd
 	struct compiled_pipeline
 	{
 		res::tag source;
+		pipeline_color color = pipeline_color::display;
 		// The pipeline's own targets, by name, as the passes refer to them.
 		std::map<std::string, pipeline_target_desc, std::less<>> targets;
 		// One per pass link, in file order (an unresolved link keeps an empty pass).

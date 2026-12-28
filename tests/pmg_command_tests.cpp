@@ -71,6 +71,13 @@ struct command_fixture : test_util::scene_env
 		return pmg::run_migrate(command, context());
 	}
 
+	std::string engine_of_project() const
+	{
+		std::ifstream in(copy.root() / "project.snkproj", std::ios::binary);
+		const std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+		return std::string(boost::json::parse(text).at("engine_version").as_string());
+	}
+
 	// The fixture without its invalid file and the file of an unloaded module: what migrates whole.
 	void leave_only_what_migrates()
 	{
@@ -122,16 +129,24 @@ BOOST_AUTO_TEST_CASE(WithForce_WhatCannotMigrateIsLeft_Partial)
 	BOOST_TEST(fs::exists(copy.root() / ".snk/migrations/test-migration/report.json"));
 	BOOST_TEST(printed.find("Not migrated") != std::string::npos, printed);
 
-	// What is left still cannot migrate; nothing else is to do.
+	// What is left still cannot migrate; nothing else is to do. The file that was not read keeps the old engine_version.
 	printed.clear();
 	BOOST_TEST(migrate(true, true) == pmg::k_exit_partial, printed);
+	BOOST_TEST(engine_of_project() != prj::to_string(prj::current_engine_version()));
 }
 
 // A newer file alone is no reason to refuse (EPIC-58 4.3: code 4).
 BOOST_AUTO_TEST_CASE(ANewerFile_IsLeftAsItIs_WithoutForce)
 {
 	fs::remove(copy.res() / "broken.desc");
+	fs::remove(copy.res() / "module/unknown.desc");
 	BOOST_TEST(migrate(false, false) == pmg::k_exit_partial, printed);
+	BOOST_TEST(engine_of_project() == prj::to_string(prj::current_engine_version()));
+	// A newer file is named once: a later run has nothing to do with it (#2128).
+	const auto after = snapshot(copy.root());
+	BOOST_TEST(migrate(true, false) == pmg::k_exit_done, printed);
+	BOOST_TEST(migrate(false, false) == pmg::k_exit_done, printed);
+	BOOST_TEST((snapshot(copy.root()) == after));
 }
 
 BOOST_AUTO_TEST_CASE(AProjectThatMigratesWhole_IsDone_ThenHasNothingToDo)

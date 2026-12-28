@@ -1,0 +1,8 @@
+{
+    "__type" : "material_desc",
+    "__version" : 3,
+    "__parent" : "res://materials/unlit.mat.desc",
+    "uniforms" : {
+        "albedo" : [1.0, 0.55, 0.12, 1.0]
+    }
+}

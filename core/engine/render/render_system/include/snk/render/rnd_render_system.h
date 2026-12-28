@@ -46,6 +46,7 @@ namespace rnd
 	inline constexpr std::string_view k_mode_without_program_code = "pipeline/mode_without_program";
 	// A `when.settings` key no variable has: a warning, since a module registers its variables late.
 	inline constexpr std::string_view k_unknown_setting_code = "pipeline/unknown_setting";
+	inline constexpr std::string_view k_linear_not_encoded_code = "pipeline/linear_not_encoded";
 
 	class render_system
 	{

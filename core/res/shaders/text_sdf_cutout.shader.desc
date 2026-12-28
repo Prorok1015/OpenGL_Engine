@@ -10,7 +10,8 @@
         {
             "slot" : 0,
             "name" : "atlas",
-            "label" : "Glyph atlas"
+            "label" : "Glyph atlas",
+            "color" : false
         }
     ],
     "passes" : {

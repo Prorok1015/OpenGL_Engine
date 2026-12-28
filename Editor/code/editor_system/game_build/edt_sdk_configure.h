@@ -11,9 +11,10 @@ namespace edt
 	public:
 		sdk_configure(const std::filesystem::path& root, const std::string& preset, const std::filesystem::path& sdk_dir);
 
-		// --preset and -Dsnake_sdk_DIR; --fresh when `fresh` or when the preset's cache was made with another SDK.
+		// --preset and -Dsnake_sdk_DIR; --fresh when `fresh` or when the preset's cache was made with another SDK or in
+		// another folder.
 		std::vector<std::string> args(bool fresh = false) const;
-		// A line of the build output saying why the cache is dropped; empty when the SDK did not change.
+		// A line of the build output saying why the cache is dropped; empty when it is kept.
 		const std::string& notice() const { return m_notice; }
 		// After a configure that succeeded: the next one knows which SDK version made the cache.
 		void note_configured() const;

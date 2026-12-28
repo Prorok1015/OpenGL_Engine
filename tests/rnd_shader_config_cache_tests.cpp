@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/shader/rnd_shader_config_cache.h>
 
 BOOST_AUTO_TEST_SUITE(RndShaderConfigCacheTests)
@@ -98,6 +99,24 @@ BOOST_AUTO_TEST_CASE(Intern_SameConfigGivesSameId)
 	const auto b = cache.intern(make_cdata({ "B", "A" }));
 	BOOST_CHECK(a == b);
 	BOOST_TEST(cache.size() == 1u);
+}
+
+// #2042: whether a parameter is a colour is not in the GLSL.
+BOOST_AUTO_TEST_CASE(Intern_AParameterThatIsAColourIsNoOtherVariant)
+{
+	rnd::shader_config_cache cache;
+	auto plain = make_cdata();
+	plain.material = rnd::layout_material_block({ { "tint", rnd::param_type::vec4, 0 } });
+	auto colored = make_cdata();
+	colored.material = rnd::layout_material_block({ { "tint", rnd::param_type::vec4, 0, true } });
+	const auto first = cache.intern(plain);
+	const auto second = cache.intern(colored);
+	BOOST_TEST((first == second));
+	BOOST_TEST(cache.size() == 1u);
+	auto program = plain.program;
+	program.set_vertex_shader(res::tag::make("shaders/other.vert"));
+	BOOST_TEST((cache.with_program(first, program) == cache.with_program(second, program)));
+	BOOST_TEST(cache.size() == 2u);
 }
 
 BOOST_AUTO_TEST_CASE(Intern_DifferentDefinesGiveDifferentIds)

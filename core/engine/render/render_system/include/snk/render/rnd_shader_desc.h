@@ -99,6 +99,8 @@ namespace rnd
 		bool usable = true;
 		// "type" of the file, absent: texture_2d. Written only when it is not texture_2d, so a file without it is saved as it was.
 		sampler_type type = sampler_type::texture_2d;
+		// Whether the texture holds colours, which a linear view decodes, or data. Absent: colours, but for the normal map's slot.
+		std::optional<bool> color{};
 
 		bool operator==(const shader_sampler&) const = default;
 	};

@@ -70,6 +70,21 @@ BOOST_AUTO_TEST_CASE(Create_FromTheShippedTemplate_OpensWithItsNameAndThisEngine
 	BOOST_TEST(read_text(created.manifest_file).find("\n    \"name\": \"My Game\"") != std::string::npos);
 }
 
+// #2041: the start scene shows an effect of the engine and a node without light beside the lit ones.
+BOOST_AUTO_TEST_CASE(Create_FromTheShippedTemplate_ShowsAnEffectAndAnUnlitNode)
+{
+	test_util::temp_dir dir("prj_create_scene");
+
+	const auto created = prj::create_project(k_empty_template, dir.path() / "game", "Game");
+	BOOST_REQUIRE_MESSAGE(created.error.empty(), created.error);
+
+	const std::string level = read_text(dir.path() / "game" / "res" / "levels" / "main.desc");
+	BOOST_TEST(level.find("\"Sparks\" : \"engine://particles/sparks.prefab.desc\"") != std::string::npos);
+	BOOST_TEST(level.find("\"res://materials/ball.mat.desc\"") != std::string::npos);
+	const std::string ball = read_text(dir.path() / "game" / "res" / "materials" / "ball.mat.desc");
+	BOOST_TEST(ball.find("\"__parent\" : \"res://materials/unlit.mat.desc\"") != std::string::npos);
+}
+
 // The game module's CMake project comes along (#434); the module is optional, so the project opens before it is built.
 BOOST_AUTO_TEST_CASE(Create_FromTheShippedTemplate_HasTheGameModuleProject)
 {

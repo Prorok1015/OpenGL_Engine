@@ -11,6 +11,13 @@ material with `LIGHTS_ENABLED` in `defines` is lit. The cube is drawn before the
 built; after Build > Build Game, Play turns it. To start your own scene, delete the cube (keep a camera, or Play shows
 nothing) and add your nodes in the Hierarchy, or give "Spinner" your own mesh.
 
+Two more nodes show what a scene can have besides lit meshes:
+
+- **"Sparks"** on the cube is an effect of the engine (`+ New Entity > Effects` adds more). Play runs it; while you edit, an
+  effect runs only when its node, or one above it, is selected. Its settings are in the Inspector.
+- **"Unlit Ball"** has the cube's colour in `res/materials/ball.mat.desc`, whose parent is the engine's unlit material: no
+  light and no shadow changes it, which is what a lamp or a marker wants.
+
 ## A component and its system
 
 The node "Spinner" of `res/levels/main.desc` carries `game.spin_desc`. The module assembles it into `game::spin`, and the

@@ -43,6 +43,9 @@ namespace edt {
 		std::wstring container_name = L"snk.model_decoder";
 		// How long it waits for another process that makes the same profile (#2113).
 		std::chrono::milliseconds container_wait{ platform::app_container_setup::default_wait };
+		// How long a refusal is remembered: the profile, a repair of it that did not help, a copy that could not be made. It may be
+		// another one later (a policy, a full disk).
+		std::chrono::milliseconds ask_again{ std::chrono::minutes(1) };
 		std::shared_ptr<const platform::app_container> container;
 		// Tests only (#2113): false runs the confined child from the copy at once, as where a container cannot start it in place.
 		bool start_in_place = true;

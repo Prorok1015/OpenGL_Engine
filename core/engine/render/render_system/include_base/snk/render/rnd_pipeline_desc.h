@@ -92,6 +92,18 @@ namespace rnd
 		return !is_depth_target_format(fmt);
 	}
 
+	// In which numbers the views of a pipeline compute light (#2042).
+	enum class pipeline_color : std::uint8_t
+	{
+		// Those of the screen: a pass writes what is shown.
+		display,
+		// Linear ones: the colours of materials, textures, lights and clears are decoded, those of texts, tints and UI images by
+		// their shaders (viewColor of snk_common.glsl), and a pass of the pipeline has to encode the picture for `view.color`.
+		// Debug lines and overlays are drawn over that picture and keep theirs.
+		linear,
+	};
+	BOOST_DESCRIBE_ENUM(pipeline_color, display, linear)
+
 	enum class pipeline_target_size_mode : std::uint8_t
 	{
 		view,
@@ -293,6 +305,12 @@ namespace desc
 	};
 
 	template<>
+	struct enum_names<rnd::pipeline_color>
+	{
+		static constexpr std::string_view name = "pipeline_color";
+	};
+
+	template<>
 	struct enum_names<rnd::pipeline_target_size_mode>
 	{
 		static constexpr std::string_view name = "pipeline_target_size_mode";
@@ -384,6 +402,8 @@ namespace desc
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pipeline_desc> = attrs(
+		f("color").write_if_not_default()
+			.tooltip("display: light is computed in the numbers of the screen. linear: colours are decoded, and a pass has to encode the picture for view.color"),
 		f("targets").ref("pipeline_target_desc").write_if_not_default()
 			.tooltip("Temporary per-view render targets declared by this pipeline"),
 		f("passes").kind(field_kind::custom)
@@ -418,10 +438,11 @@ namespace rnd
 			copy_to_same(*this, other);
 		}
 
+		pipeline_color color = pipeline_color::display;
 		std::map<std::string, pipeline_target_desc, std::less<>> targets;
 		std::vector<pipeline_pass_link> passes;
 
-		BOOST_DESCRIBE_CLASS(pipeline_desc, (), (targets, passes), (), ())
+		BOOST_DESCRIBE_CLASS(pipeline_desc, (), (color, targets, passes), (), ())
 	};
 
 	// Problems of the raw file that the parsed pipeline_desc no longer shows (#1620): a root "__parent" (a pipeline has
