@@ -89,8 +89,9 @@ def check(ask, repo, sha):
         *(others or ['No night was started on this commit.']),
         'What to do:',
         '  1. If a night on the commit is red, find out why: a fix is a new commit, which needs its own night and tag.',
-        f'  2. Otherwise start {WORKFLOW} (Actions > Nightly > Run workflow) on the release branch, whose head must be this',
-        '     commit, with "force" on and "ref" empty.',
+        f'  2. Otherwise start {WORKFLOW} (Actions > Nightly > Run workflow) with "force" on and "ref" empty, where "Use',
+        '     workflow from" is the tag, or the release branch while its head is this commit.',
+        '     One night waits at a time: a newer one, the scheduled one too, cancels it. Start it again then.',
         '  3. When it is green, use "Re-run failed jobs" on this run. The tag stays where it is.',
     ])
 
