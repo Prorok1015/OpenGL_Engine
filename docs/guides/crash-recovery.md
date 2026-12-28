@@ -81,7 +81,7 @@ symbols:
 crash: std::terminate: vector subscript out of range
 ```
 
-- `crash` — причина: текст исключения, код Windows или сигнал. Строка может стоять и сразу после `game`.
+- `crash` — причина: текст исключения, код Windows или сигнал. Исключение фонового потока на Windows записано как `abort, uncaught exception: …`. Строка может стоять и сразу после `game`.
 - `thread` — поток, который упал. `main` — главный, `snk-compute-*` и `snk-io-*` — фоновые задачи.
 - `stack` — вызовы, последний сверху. Верхние строки — сам отчёт и библиотеки C++, место ошибки ниже.
 - `symbols` — какой файл символов нужен. Храните `.pdb` (Linux: `.debug`) каждой выпущенной сборки: файл другой сборки назовёт не те функции.
@@ -99,6 +99,8 @@ llvm-symbolizer --obj=MyGame.exe --relative-address 0x1A2B3C
 ```
 addr2line -Cfe MyGame.debug 0x1A2B3C
 ```
+
+Игру, собранную Clang, `addr2line` может читать с ошибками `DWARF error`; тогда берите `llvm-symbolizer --obj=MyGame.debug 0x1A2B3C`.
 
 Если причины нет, а стоит `the report hung…` или `the report broke…`, отчёт сам не смог закончиться: память процесса была испорчена. При порче кучи (`0xc0000374`) Windows завершает игру без нашего отчёта, причина тогда только в журнале событий Windows.
 
