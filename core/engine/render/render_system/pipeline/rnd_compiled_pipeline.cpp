@@ -102,7 +102,7 @@ namespace
 				if (next == pipeline.targets.end()) break;
 				sized = &next->second;
 			}
-			return std::tie(sized->size, sized->resolution, sized->scale, sized->of);
+			return std::tie(sized->size, sized->resolution, sized->scale, sized->of, sized->height);
 		};
 		return size_of(first) == size_of(second);
 	}
@@ -184,9 +184,10 @@ namespace
 			return;
 		}
 		const auto base = pipeline.targets.find(target.of);
-		if (base == pipeline.targets.end() || base->second.size != rnd::pipeline_target_size_mode::scaled) {
+		if (base == pipeline.targets.end() || (base->second.size != rnd::pipeline_target_size_mode::scaled
+				&& base->second.size != rnd::pipeline_target_size_mode::fixed_height)) {
 			problems.push_back(make_problem(scope, "pipeline/target_size", pointer + "/of",
-				std::format("target '{}' is a part of '{}', which is no scaled target of the pipeline", name, target.of)));
+				std::format("target '{}' is a part of '{}', which is no scaled or fixed_height target of the pipeline", name, target.of)));
 		} else if (has_long_chain(pipeline, target)) {
 			problems.push_back(make_problem(scope, "pipeline/target_size", pointer + "/of",
 				std::format("target '{}' is a part of itself, or of a chain of more than {} targets, by '{}'", name, rnd::k_max_target_chain, target.of)));
@@ -309,6 +310,14 @@ namespace
 			} else if (!fixed && tdesc.resolution != 0) {
 				problems.push_back(make_problem(scope, "pipeline/target_size", tptr + "/resolution",
 					std::format("target '{}' has a resolution and no fixed size: say \"size\": \"fixed\"", tname)));
+			}
+			const bool has_rows = tdesc.size == rnd::pipeline_target_size_mode::fixed_height;
+			if (has_rows && (tdesc.height < 1 || tdesc.height > rnd::k_max_target_resolution)) {
+				problems.push_back(make_problem(scope, "pipeline/target_size", tptr + "/height",
+					std::format("fixed_height target '{}' needs a height of 1 to {}", tname, rnd::k_max_target_resolution)));
+			} else if (!has_rows && tdesc.height != 0) {
+				problems.push_back(make_problem(scope, "pipeline/target_size", tptr + "/height",
+					std::format("target '{}' has a height and another size: say \"size\": \"fixed_height\"", tname)));
 			}
 			// A camera's own targets are as large as its view.
 			if (tdesc.size != rnd::pipeline_target_size_mode::view && tdesc.camera.has_value()) {

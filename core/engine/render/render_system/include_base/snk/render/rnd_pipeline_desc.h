@@ -11,7 +11,9 @@
 
 #include <boost/describe.hpp>
 #include <boost/json/value.hpp>
+#include <glm/vec2.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -112,10 +114,20 @@ namespace rnd
 		fixed,
 		// A part of the view, made for the view's rectangle alone and drawn whole.
 		scaled,
+		// The view in `height` rows, or in its own when it has fewer: what a blur makes of it takes the same share of any window.
+		fixed_height,
 	};
-	BOOST_DESCRIBE_ENUM(pipeline_target_size_mode, view, fixed, scaled)
+	BOOST_DESCRIBE_ENUM(pipeline_target_size_mode, view, fixed, scaled, fixed_height)
 
 	inline constexpr std::uint32_t k_max_target_resolution = 8192;
+	// The width keeps the shape of the view, rounded up to a pixel.
+	inline glm::ivec2 fixed_height_extent(const glm::ivec2& view, int height)
+	{
+		const std::int64_t view_rows = std::max(view.y, 1);
+		const std::int64_t rows = std::clamp<std::int64_t>(height, 1, view_rows);
+		return { static_cast<int>((std::max(view.x, 1) * rows + view_rows - 1) / view_rows), static_cast<int>(rows) };
+	}
+
 	inline constexpr float k_min_target_scale = 1.f / 64.f;
 	// Targets a scaled one may go through by `of`.
 	inline constexpr std::size_t k_max_target_chain = 16;
@@ -183,13 +195,15 @@ namespace rnd
 		std::optional<pipeline_camera_target_slot> camera;
 		std::optional<pipeline_sampler_desc> sampler;
 		std::uint32_t resolution = 0;
-		// Of a scaled target: its part of the side of `of`, another scaled target, or of the view's rectangle when `of` is empty.
+		// Of a scaled target: its part of the side of `of`, a scaled or a fixed_height one, or of the view's rectangle when `of` is empty.
 		float scale = 0.f;
 		std::string of;
+		// Of a fixed_height target, in pixels.
+		std::uint32_t height = 0;
 
 		bool operator==(const pipeline_target_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pipeline_target_desc, (), (format, size, camera, sampler, resolution, scale, of))
+	BOOST_DESCRIBE_STRUCT(pipeline_target_desc, (), (format, size, camera, sampler, resolution, scale, of, height))
 
 	// A number the passes of a pipeline take from the configuration, declared once in its "settings". Params and conditions name it.
 	struct pipeline_setting_desc
@@ -393,12 +407,13 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<rnd::pipeline_target_desc> = attrs(
 		f("format").tooltip("Render target pixel format"),
-		f("size").tooltip("Target extent policy: view, fixed with a resolution, or scaled with a scale"),
+		f("size").tooltip("Target extent policy: view, fixed with a resolution, scaled with a scale, or fixed_height with a height"),
 		f("camera").tooltip("Optional camera_component target override slot (Step 1 compatibility)"),
 		f("sampler").ref("pipeline_sampler_desc").tooltip("Sampling parameters when read as a pass input"),
 		f("resolution").write_if_not_default().tooltip("The side of a fixed target in pixels"),
 		f("scale").write_if_not_default().tooltip("The side of a scaled target as a part of the view's, 1/64 to 1, rounded up to a pixel. Drawn and read whole"),
-		f("of").write_if_not_default().tooltip("Another scaled target: scale is a part of its side then, so one number resizes them all"));
+		f("of").write_if_not_default().tooltip("Another scaled or fixed_height target: scale is a part of its side then, so one number resizes them all"),
+		f("height").write_if_not_default().tooltip("The rows of a fixed_height target, never more than the view has. The width keeps the view's shape. Drawn and read whole"));
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pipeline_setting_desc> = attrs(

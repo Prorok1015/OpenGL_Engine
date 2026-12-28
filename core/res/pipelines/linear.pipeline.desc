@@ -22,12 +22,12 @@
         },
         "bloom1" : {
             "format" : "RGBA16F",
-            "size" : "scaled",
+            "size" : "fixed_height",
             "sampler" : {
                 "filter" : "linear",
                 "wrap" : "clamp_to_edge"
             },
-            "scale" : 0.5
+            "height" : 540
         },
         "bloom2" : {
             "format" : "RGBA16F",
