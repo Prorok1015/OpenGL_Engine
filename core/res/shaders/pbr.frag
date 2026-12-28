@@ -53,6 +53,9 @@ vec3 shadingNormal()
 void main()
 {
     vec4 base = pbrBaseColor(PS.UV);
+    PbrSurface surface = pbrSurface(base.rgb, shadingNormal(), PS.UV);
+    vec3 color = pbrShade(surface, surfaceNormal(), PS.FragPos) + pbrEmissive(PS.UV);
+    // After every map and fwidth above: past a discard the derivatives of its neighbours are undefined.
 #if defined(PBR_TRANSPARENT)
     if (base.a >= 1.0) {
         discard;
@@ -66,8 +69,6 @@ void main()
         discard;
     }
 #endif
-    PbrSurface surface = pbrSurface(base.rgb, shadingNormal(), PS.UV);
-    vec3 color = pbrShade(surface, surfaceNormal(), PS.FragPos) + pbrEmissive(PS.UV);
 #if defined(PBR_TRANSPARENT)
     vec4 covered = vec4(color * base.a, base.a);
     fragColor = covered * snkOitWeight(covered, gl_FragCoord.z);

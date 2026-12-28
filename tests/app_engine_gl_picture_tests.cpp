@@ -2,6 +2,7 @@
 #include "null_engine_fixture.hpp"
 #include "ui_image_scene.hpp"
 #include "rnd_test_fonts.hpp"
+#include "text_golden.hpp"
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
 #include <snk/render/text/rnd_glyph_rasterizer.h>
@@ -40,6 +41,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <memory>
@@ -785,6 +788,73 @@ BOOST_AUTO_TEST_CASE(ACutoutMetalRoughMaterial_LetsWhatIsBehindItThrough_AndABle
 	BOOST_TEST_CONTEXT("the hole") { check_point(glm::vec2{ k_bottom_left } + glm::vec2{ -0.25f, 0.1f }, { 191, 191, 191 }); }
 	BOOST_TEST_CONTEXT("beside it") { check_point(glm::vec2{ k_bottom_left } + glm::vec2{ 0.25f, 0.1f }, { 0, 0, 0 }); }
 	BOOST_TEST_CONTEXT("half black") { check_point(glm::vec2{ k_bottom_right }, { 96, 96, 96 }); }
+}
+
+// A picture for a person to look at, uploaded by CI from ui_scene_review/: from the left phong, then the metal/rough material of
+// roughness 1 to 0.12; from the top white, red and gold metal.
+BOOST_AUTO_TEST_CASE(TheBallsOfTheMetalRoughMaterial_AreKeptForReview, * tt::disabled())
+{
+	auto& reg = world->state();
+	const glm::ivec2 size{ 1200, 720 };
+	auto& camera = use_linear(*world);
+	camera.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, size } };
+	camera.ortho_size = 4.5f;
+	camera.far_distance = 40.f;
+	// Far off, so that every ball is seen from nearly the same side.
+	constexpr float k_away = -30.f;
+	const auto add_ball = [&](const glm::vec2& at, scn::material_desc worn) {
+		const entt::entity ball = add_quad(glm::vec3{ at, k_away }, std::move(worn));
+		reg.get<scn::world_transform>(ball).world = glm::scale(glm::translate(glm::mat4{ 1.f }, glm::vec3{ at, k_away }), glm::vec3{ 1.12f });
+		reg.get<scn::geometry_component>(ball).geom_tag = res::tag::make("shapes/sphere.geom.desc");
+		reg.get<scn::mesh_component>(ball).mesh = scn::mesh_view{ 0, 323, 0, 1584 };
+	};
+	scn::material_desc grey = material({}, "shaders/unlit.shader.desc");
+	grey.set_uniform("albedo", json::array{ 0.24f, 0.24f, 0.25f, 1.f });
+	face_the_camera(add_quad({ 0.f, 0.f, k_away - 5.f }, grey), 8.f, 5.f);
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { -0.5f, -0.7f, -0.8f, 0.f },
+		.diffuse = { 0.95f, 0.95f, 0.95f, 1.f }, .ambient = { 0.5f, 0.5f, 0.5f, 1.f }, .specular = glm::vec4{ 0.f } });
+
+	struct row { json::array albedo; float metallic; };
+	const std::array rows{ row{ { 0.8f, 0.8f, 0.8f, 1.f }, 0.f }, row{ { 0.8f, 0.2f, 0.15f, 1.f }, 0.f }, row{ { 1.f, 0.77f, 0.34f, 1.f }, 1.f } };
+	std::vector<glm::vec2> places;
+	float y = 1.45f;
+	for (const row& each : rows) {
+		float x = -3.125f;
+		const auto place = [&](scn::material_desc worn) {
+			worn.set_uniform("albedo", each.albedo);
+			places.push_back({ x, y });
+			add_ball(places.back(), std::move(worn));
+			x += 1.25f;
+		};
+		place(material({ "LIGHTS_ENABLED" }));
+		for (const float roughness : { 1.f, 0.75f, 0.5f, 0.3f, 0.12f }) {
+			scn::material_desc worn = material({}, "shaders/pbr.shader.desc");
+			worn.set_uniform("metallic", json::value(each.metallic));
+			worn.set_uniform("roughness", json::value(roughness));
+			place(std::move(worn));
+		}
+		y -= 1.45f;
+	}
+
+	constexpr int frames = 8;
+	BOOST_REQUIRE_EQUAL(run_frames(frames), frames);
+	BOOST_TEST(validating_driver()->state().total() == 0u);
+	const rnd::driver::texture_handle drawn = textures().binding(textures().id_of(target)).handle;
+	BOOST_REQUIRE(static_cast<bool>(drawn));
+	const std::vector<std::byte> rows_up = storage.require<rnd::render_system>().get_driver()->read_texture(drawn, { 0, 0, size });
+	const std::size_t row_bytes = static_cast<std::size_t>(size.x) * 4;
+	BOOST_REQUIRE_EQUAL(rows_up.size(), row_bytes * size.y);
+	test_util::text_golden::picture shown{ .size = size, .rgba = std::vector<std::byte>(rows_up.size()) };
+	for (int line = 0; line < size.y; ++line) {
+		std::memcpy(shown.rgba.data() + row_bytes * line, rows_up.data() + row_bytes * (size.y - 1 - line), row_bytes);
+	}
+	test_util::text_golden::write_png(std::filesystem::path("ui_scene_review") / "material_balls.png", shown);
+
+	for (const glm::vec2& at : places) {
+		const glm::ivec2 pixel{ (at / glm::vec2{ 7.5f, -4.5f } + 0.5f) * glm::vec2{ size } };
+		const int red = std::to_integer<int>(shown.rgba[row_bytes * pixel.y + static_cast<std::size_t>(pixel.x) * 4]);
+		BOOST_TEST(red > 75, "no ball at " << at.x << ", " << at.y << ": red " << red);
+	}
 }
 
 // #2039, #2071: the engine's transparent material lets half of what is behind it through, and the light a face turns to
