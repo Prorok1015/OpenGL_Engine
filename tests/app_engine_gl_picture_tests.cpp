@@ -842,21 +842,26 @@ struct bloom_picture_fixture : linear_picture_fixture
 		face_the_camera(add_quad(place, std::move(fire)), 0.25f, 0.25f);
 	}
 
-	// The scene without bloom, with a weak one, and with a weak one that starts at 1.5, from left to right: for a person to look at,
-	// uploaded by CI from ui_scene_review/.
-	void keep_for_review(const std::string& name)
+	struct look
+	{
+		double strength;
+		double threshold;
+	};
+
+	// The scene with each of the looks, from left to right: for a person to look at, uploaded by CI from ui_scene_review/. As a rule
+	// without bloom, with a weak one, and with a weak one that starts at 1.5.
+	void keep_for_review(const std::string& name, const std::vector<look>& looks = { { 0.0, 1.0 }, { 0.25, 1.0 }, { 0.25, 1.5 } })
 	{
 		constexpr glm::ivec2 size{ 480, 360 };
 		auto& reg = world->state();
 		auto& camera = reg.get<scn::camera_component>(reg.view<scn::camera_component>().front());
 		camera.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, size } };
 		camera.ortho_size = 3.f;
-		test_util::text_golden::picture shown{ .size = { size.x * 3, size.y }, .rgba = {} };
+		test_util::text_golden::picture shown{ .size = { size.x * static_cast<int>(looks.size()), size.y }, .rgba = {} };
 		const std::size_t row = static_cast<std::size_t>(size.x) * 4;
-		shown.rgba.resize(row * 3 * size.y);
-		struct look { double strength; double threshold; };
+		shown.rgba.resize(row * looks.size() * size.y);
 		std::size_t column = 0;
-		for (const look& each : { look{ 0.0, 1.0 }, look{ 0.25, 1.0 }, look{ 0.25, 1.5 } }) {
+		for (const look& each : looks) {
 			use_edited(std::format("review{}", column), [&each](json::object& pipeline) {
 				pipeline.at("settings").at("bloom").as_object()["default"] = each.strength;
 				pass_of(pipeline, "bloom_down1").at("params").as_object()["threshold"] = each.threshold;
@@ -869,7 +874,7 @@ struct bloom_picture_fixture : linear_picture_fixture
 			const std::vector<std::byte> rows_up = storage.require<rnd::render_system>().get_driver()->read_texture(drawn, { 0, 0, size });
 			BOOST_REQUIRE_EQUAL(rows_up.size(), row * size.y);
 			for (int line = 0; line < size.y; ++line) {
-				std::memcpy(shown.rgba.data() + (row * 3 * line + row * column), rows_up.data() + row * (size.y - 1 - line), row);
+				std::memcpy(shown.rgba.data() + (row * looks.size() * line + row * column), rows_up.data() + row * (size.y - 1 - line), row);
 			}
 			++column;
 		}
@@ -888,6 +893,24 @@ struct bloom_picture_fixture : linear_picture_fixture
 		scn::material_desc look = lit ? material({ "LIGHTS_ENABLED" }) : unlit(0.f, 0.f, 0.f);
 		look.set_uniform("albedo", json::array{ colour.r, colour.g, colour.b, 1.f });
 		face_the_camera(add_quad(place, std::move(look)), size.x, size.y);
+	}
+
+	// An effect of the engine as it is a second after its start. The world's time has to stand.
+	void add_effect(std::string_view file, const glm::vec3& place, const std::function<void(scn::particle_emitter&)>& change = {})
+	{
+		auto& rs = storage.require<res::resource_system>();
+		const auto text = rs.require_sync<res::text_resource>(rs.engine_file(file)).get_sync();
+		BOOST_REQUIRE(text);
+		const json::value prefab = json::parse(std::string{ text->str() });
+		scn::particle_emitter_desc desc;
+		desc.deserialize(storage.require<desc::desc_system>(), prefab.at("components").at("particles").as_object());
+		auto& reg = world->state();
+		const entt::entity node = reg.create();
+		reg.emplace<scn::world_transform>(node).world[3] = glm::vec4{ place, 1.f };
+		scn::assemble_particle_emitter(reg, node, desc, "effect");
+		auto& emitter = reg.get<scn::particle_emitter>(node);
+		emitter.prewarm = 1.f;
+		if (change) change(emitter);
 	}
 
 	std::vector<color> grid() const
@@ -959,6 +982,30 @@ BOOST_FIXTURE_TEST_CASE(ACardTable_IsKeptForReview, bloom_picture_fixture, * tt:
 		add_plate({ x, 0.2f, -2.f }, { 0.65f, 0.7f }, { 0.25f, 0.45f, 0.6f }, true);
 	}
 	keep_for_review("bloom_card_table");
+}
+
+// The engine's sparks to the left, a fire made of them to the right, a card between them. Without bloom, 0.25, 0.5 and 1.
+BOOST_FIXTURE_TEST_CASE(AFireAndSparks_AreKeptForReview, bloom_picture_fixture, * tt::disabled())
+{
+	world->set_time_scale(0.f);
+	shine(0.9f, 0.25f);
+	add_plate({ 0.f, 0.f, -4.f }, { 4.f, 3.f }, { 0.13f, 0.14f, 0.2f }, false);
+	add_plate({ 0.f, -1.3f, -3.5f }, { 4.f, 0.4f }, { 0.35f, 0.22f, 0.14f }, true);
+	add_plate({ 0.f, -0.4f, -3.f }, { 0.8f, 1.3f }, { 0.95f, 0.93f, 0.88f }, true);
+	add_effect("particles/sparks.prefab.desc", { -1.2f, -1.1f, -2.f });
+	add_effect("particles/sparks.prefab.desc", { 1.2f, -1.1f, -2.f }, [](scn::particle_emitter& fire) {
+		fire.rate = 120.f;
+		fire.cone_angle = 12.f;
+		fire.speed = { 0.4f, 1.1f };
+		fire.lifetime = { 0.5f, 1.f };
+		fire.gravity = { 0.f, 1.5f, 0.f };
+		fire.size = { 0.35f, 0.05f };
+		fire.color_end = { 1.f, 0.15f, 0.02f, 0.f };
+	});
+	keep_for_review("bloom_fire", { { 0.0, 1.5 }, { 0.25, 1.5 }, { 0.5, 1.5 }, { 1.0, 1.5 } });
+	for (const auto [entity, runtime] : world->state().view<scn::particle_runtime>().each()) {
+		BOOST_TEST(runtime.emitter.living().size() > 50u);
+	}
 }
 
 // The number of the project reaches the shader of a pipeline that is already built.
