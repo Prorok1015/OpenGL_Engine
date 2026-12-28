@@ -252,13 +252,15 @@ jobs:
             esac
           done
 
-      # Before the unit tests: the check job below runs also when they fail.
+      # Before the unit tests: the check job below runs also when they fail. A re-run of the failed jobs uploads again
+      # under the same names, hence overwrite.
       - uses: actions/upload-artifact@v4
         with:
           name: snake-windows-x64-${{ matrix.config }}
           path: package_out/Snake-*.zip
           compression-level: 0
           if-no-files-found: error
+          overwrite: true
 
       # The configuration-independent targets files of the Debug build: the check job compares them with the Release
       # package's (the debug archive relies on those).
@@ -268,6 +270,7 @@ jobs:
           name: sdk-debug-targets
           path: package_out/debug-targets/
           if-no-files-found: error
+          overwrite: true
 
       # The unit tests on the shared Release engine (what the removed "Windows MSVC Shared Release" job ran).
       # Built in the package's shared tree (only the test sources and Boost.Test are left to compile), with no step
@@ -292,6 +295,7 @@ jobs:
           name: release-unit-tests-windows
           path: build/ci-windows-msvc-release/unit_tests.log
           if-no-files-found: warn
+          overwrite: true
 
       - name: Compiler cache statistics
         if: always()
