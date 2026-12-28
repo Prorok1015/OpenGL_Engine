@@ -1,4 +1,5 @@
 #include <snk/model_import/mdl_import.h>
+#include <snk/model_import/mdl_import_references.h>
 #include "mdl_assimp_io.h"
 
 #include <assimp/Importer.hpp>
@@ -660,7 +661,7 @@ private:
 		const res::tag desc_tag{ res::tag::memory, base + ".txm.desc" };
 		json::object desc;
 		desc["__type"] = "texture_2d_desc";
-		desc["__parent"] = "res://base_texture.desc";
+		desc["__parent"] = mdl::reference::base_texture;
 		desc["name"] = std::format("texture_{}", index);
 
 		std::vector<std::byte> bytes;
@@ -746,7 +747,7 @@ private:
 			}
 			json::object desc;
 			desc["__type"] = "texture_2d_desc";
-			desc["__parent"] = "res://base_texture.desc";
+			desc["__parent"] = mdl::reference::base_texture;
 			desc["name"] = name;
 			desc["data"] = json::value_from(*data_tag);
 			store_desc(desc_tag, desc);
@@ -774,7 +775,7 @@ private:
 		if (!m_sink.exists(desc_tag)) {
 			json::object desc;
 			desc["__type"] = "texture_2d_desc";
-			desc["__parent"] = "res://base_texture.desc";
+			desc["__parent"] = mdl::reference::base_texture;
 			desc["name"] = name;
 			desc["data"] = json::value_from(data_tag);
 			store_desc(desc_tag, desc);
@@ -853,7 +854,7 @@ private:
 		const std::string mat_name = material_name(index);
 		json::object jsmaterial;
 		jsmaterial["__type"] = "material_desc";
-		jsmaterial["__parent"] = "res://base_material.desc";
+		jsmaterial["__parent"] = mdl::reference::base_material;
 		jsmaterial["name"] = mat_name;
 		if (makes_metal_rough(index)) {
 			write_metal_rough(material, mat_name, drawn_with_tangents(index), jsmaterial);
@@ -944,7 +945,7 @@ private:
 
 		jsmaterial["defines"] = defines;
 		jsmaterial["queue"] = "mix";
-		jsmaterial["shader"] = "res://shaders/mix_opaque_trans_scene.shader.desc";
+		jsmaterial["shader"] = mdl::reference::phong_shader;
 	}
 
 	// The slots, defines and parameters of pbr.shader.desc.
@@ -994,7 +995,7 @@ private:
 		jsmaterial["uniforms"] = std::move(uniforms);
 		jsmaterial["defines"] = std::move(defines);
 		jsmaterial["queue"] = blended ? "mix" : "opaque";
-		jsmaterial["shader"] = blended ? "res://shaders/pbr_mix.shader.desc" : "res://shaders/pbr.shader.desc";
+		jsmaterial["shader"] = blended ? mdl::reference::pbr_blend_shader : mdl::reference::pbr_shader;
 	}
 
 	// Appends the vertices and the faces of the kept size of `mesh`; false (nothing appended) when it has none. The faces
@@ -1250,7 +1251,7 @@ private:
 	{
 		const res::tag& geom_tag = m_options.geometry_tag;
 		rnd::geometry_file_options geometry_options;
-		geometry_options.header["__parent"] = "res://base_geometry.desc";
+		geometry_options.header["__parent"] = mdl::reference::base_geometry;
 		geometry_options.bounds = !m_geometry.bounds.empty();
 		geometry_options.topology = m_topology;
 		const bool has_meshes = !m_geometry.vertices.empty();
@@ -1269,7 +1270,7 @@ private:
 		} else {
 			json::object jsgeometry;
 			jsgeometry["__type"] = "geometry_desc";
-			jsgeometry["__parent"] = "res://base_geometry.desc";
+			jsgeometry["__parent"] = mdl::reference::base_geometry;
 			if (has_meshes) {
 				egLOG_WARN(k_log, "model '{}': geometry '{}' stays in JSON arrays: not triangles ({})", logged(m_options.display_name),
 					geom_tag.view(), rnd::topology_name(m_topology));

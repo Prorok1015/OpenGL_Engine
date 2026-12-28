@@ -1,4 +1,5 @@
 #include <snk/render/shader/rnd_shader_config_cache.h>
+#include "rnd_program_stages.h"
 #include <algorithm>
 #include <atomic>
 #include <snk/common/engine_assert.h>
@@ -59,6 +60,9 @@ rnd::variant_id rnd::shader_config_cache::intern(const shader_config::constant_d
 
 rnd::variant_id rnd::shader_config_cache::with_program(variant_id source, const shader_config::shader_program_data& program)
 {
+	if (!has_stages(get(source).resolved)) {
+		return source;
+	}
 	const std::uint64_t memo_key = cdata_t::mix((get(source).key * cdata_t::fnv_prime) ^ program_hash(program));
 
 	if (auto it = m_program_memo.find(memo_key); it != m_program_memo.end()) {
