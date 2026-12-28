@@ -681,4 +681,37 @@ BOOST_AUTO_TEST_CASE(APendingFieldEdit_AndASlotClick_AreTwoRecords)
 	BOOST_TEST(!data.is_dirty());
 }
 
+// #2044: the metal/rough shader reads the base colour map under another name than phong.
+BOOST_AUTO_TEST_CASE(AChangedShader_ReadsTheMapsTheMaterialHolds_InTheSameRecord)
+{
+	use_engine_shaders();
+	edt::data_document& data = open(put("m.desc",
+		R"({"__type":"material_desc","__version":3,"shader":"res://shaders/scene.shader.desc","samplers":["res://d.txm.desc"],"defines":["USE_TXM_AS_DIFFUSE","USE_NORMAL_MAP"]})"));
+	edt::material_window_model window(data, services);
+	const auto use_shader = [&](const char* shader) {
+		BOOST_REQUIRE(data.edit([shader](json::value& shown) {
+			shown.as_object()["shader"] = shader;
+			return true;
+		}));
+		data.commit_pending();
+	};
+	const auto defines = [&] {
+		const json::value shown = data.shown();
+		std::vector<std::string> names;
+		for (const json::value& name : shown.as_object().at("defines").as_array()) names.emplace_back(name.as_string());
+		std::ranges::sort(names);
+		return names;
+	};
+
+	use_shader("res://shaders/pbr.shader.desc");
+	BOOST_TEST((defines() == std::vector<std::string>{ "USE_BASE_COLOR_MAP", "USE_NORMAL_MAP" }));
+	BOOST_REQUIRE(data.undo());
+	BOOST_TEST((defines() == std::vector<std::string>{ "USE_NORMAL_MAP", "USE_TXM_AS_DIFFUSE" }));
+	BOOST_TEST(!data.is_dirty());
+
+	BOOST_REQUIRE(data.redo());
+	use_shader("res://shaders/scene.shader.desc");
+	BOOST_TEST((defines() == std::vector<std::string>{ "USE_NORMAL_MAP", "USE_TXM_AS_DIFFUSE" }));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
