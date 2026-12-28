@@ -27,6 +27,7 @@ edt::scene_editor::scene_editor(scene_document& state, editor_services& services
 	m_state.set_pusher([this] { return serialize_and_push(); });
 	m_state.set_world_reloader([this](std::size_t index) { return reload_world(index); });
 	m_state.set_node_patcher([this](std::span<const scene_node_edit> edits) { return patch_nodes(edits); });
+	m_state.set_placement_previewer([this](const prefab_node& node) { return preview_placement(node); });
 }
 
 edt::scene_editor::~scene_editor()
@@ -34,6 +35,7 @@ edt::scene_editor::~scene_editor()
 	m_state.set_pusher(nullptr);
 	m_state.set_world_reloader(nullptr);
 	m_state.set_node_patcher(nullptr);
+	m_state.set_placement_previewer(nullptr);
 }
 
 namespace {
@@ -402,6 +404,15 @@ bool edt::scene_editor::patch_nodes(std::span<const scene_node_edit> edits)
 		if (edit.world != index) return false;
 	}
 	return patch_live_nodes(m_state.world_descs[index], lvl.get(*world_name).state(), *m_services.assembler(), edits);
+}
+
+bool edt::scene_editor::preview_placement(const prefab_node& node)
+{
+	const std::string* world_name = m_state.active_world_name();
+	auto ctx_mgr = m_services.ctx_manager.lock();
+	if (!world_name || !ctx_mgr) return false;
+	scn::context_set& lvl = ctx_mgr->level_set();
+	return lvl.has(*world_name) && m_placement_preview.apply(lvl.get(*world_name).state(), node);
 }
 
 void edt::scene_editor::sync_ecs_transforms_to_desc()

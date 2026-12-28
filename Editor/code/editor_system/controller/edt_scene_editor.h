@@ -1,5 +1,6 @@
 #pragma once
 #include "edt_light_change.h"
+#include "edt_node_patch.h"
 #include <initializer_list>
 #include <string_view>
 #include "edt_scene_history.h"
@@ -62,6 +63,7 @@ namespace edt
 		bool reload_world(std::size_t index);
 		// Field edits of the active world applied to its live entities (#1190); false: nothing applied, rebuild instead.
 		bool patch_nodes(std::span<const scene_node_edit> edits);
+		bool preview_placement(const prefab_node& node);
 		void sync_ecs_transforms_to_desc();
 		// What sync_ecs_transforms_to_desc writes, written into `worlds` (a copy of the document's world descs, same order)
 		// instead: the document is not touched (#1186). False when there is no live active world to read.
@@ -95,5 +97,6 @@ namespace edt
 
 		scene_document& m_state;
 		editor_services& m_services;
+		instance_placement_preview m_placement_preview;
 	};
 }

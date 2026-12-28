@@ -137,6 +137,8 @@ namespace edt
 
 		// Set by scene_editor, which knows how to reload a world from its desc. Returns false when it did nothing.
 		void set_pusher(std::function<bool()> pusher) { m_pusher = std::move(pusher); }
+		// Shows where a node the patcher refuses stands, while it is dragged.
+		void set_placement_previewer(std::function<bool(const scn::prefab_desc::prefab_node&)> previewer) { m_placement_previewer = std::move(previewer); }
 		// Applies the field edits of the last commit (edit of a node's transform, name or component data) to the live entities of
 		// the active world instead of rebuilding it; false: nothing was changed, the world is rebuilt as before. All or nothing.
 		void set_node_patcher(std::function<bool(std::span<const scene_node_edit>)> patcher) { m_node_patcher = std::move(patcher); }
@@ -204,6 +206,7 @@ namespace edt
 		editor_events* m_events = nullptr;
 		std::function<bool()> m_pusher;
 		std::function<bool(std::span<const scene_node_edit>)> m_node_patcher;
+		std::function<bool(const scn::prefab_desc::prefab_node&)> m_placement_previewer;
 		std::function<bool(std::size_t)> m_world_reloader;
 		std::function<autosave_snapshot()> m_autosave_capture;
 

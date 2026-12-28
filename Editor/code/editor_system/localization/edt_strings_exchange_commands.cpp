@@ -267,7 +267,9 @@ namespace
 			std::vector<std::string> languages = project.languages;
 			std::erase(languages, project.base);
 			if (languages.empty()) return tell_error("the project has no language but the base one");
-			m_deps.dialogs.choose("Export Translation CSV", "The language to translate:", languages,
+			std::vector<std::string> answers = languages;
+			answers.push_back("Cancel");
+			m_deps.dialogs.choose("Export Translation CSV", "The language to translate:", std::move(answers),
 				[self = shared_from_this(), languages](std::optional<std::size_t> index) {
 					if (index && *index < languages.size()) self->ask_export_path(languages[*index]);
 				});
