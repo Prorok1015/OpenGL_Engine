@@ -122,7 +122,8 @@ BOOST_AUTO_TEST_CASE(ANewProjectCooksWithoutAMigration)
 	for (const gck::problem& found : report.problems) problems += gck::to_text(found) + "\n";
 	BOOST_TEST((report.status == gck::cook_status::ok), problems);
 	// The start scene's effect and unlit node bring their files into the game (#2041).
-	for (const char* file : { "engine://particles/sparks.prefab.desc", "res://materials/ball.mat.desc", "engine://materials/unlit.mat.desc" }) {
+	for (const char* file : { "engine://particles/sparks.prefab.desc", "res://materials/ball.mat.desc", "engine://materials/unlit.mat.desc",
+			"res://materials/metal_ball.mat.desc", "engine://materials/default_pbr.mat.desc", "engine://pipelines/linear.pipeline.desc" }) {
 		BOOST_TEST((std::ranges::find(report.files, std::string_view{ file }, &gck::packed_file::path) != report.files.end()), file);
 	}
 }
