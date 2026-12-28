@@ -21,6 +21,7 @@
 #include <snk/render/rnd_engine_material.h>
 #include <snk/render/rnd_frame_stream.h>
 #include <snk/render/rnd_sky_light.h>
+#include <snk/render/rnd_sky_mirror.h>
 #include <snk/render/text/rnd_text_effects.h>
 #include <snk/render/text/rnd_text_geometry.h>
 #include <array>
@@ -569,19 +570,46 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         return context.skies->find(context.textures->binding(cubemap_of_sky(*context.textures, material)).handle);
     }
 
+    // Told of every world, drawn now or not: a view that keeps its picture keeps its mirror.
+    void keep_sky_mirrors(scn::context_manager& contexts, rnd::sky_mirrors& mirrors)
+    {
+        std::size_t skies = 0;
+        contexts.for_each([&skies](scn::world_context& world) { skies += world.state().view<const scn::sky_component>().size(); });
+        std::pmr::vector<res::tag> cubemaps(ds::frame_allocator());
+        cubemaps.reserve(skies);
+        contexts.for_each([&](scn::world_context& world) {
+            for (const auto [entity, sky, mat] : world.state().view<const scn::sky_component, const scn::material_desc_component>().each()) {
+                if (!(sky.reflection > 0.f)) continue;
+                const auto material = mat.mlt_desc.get();
+                if (material && !material->samplers_textures.empty() && material->samplers_textures.front().is_valid()) {
+                    cubemaps.push_back(material->samplers_textures.front());
+                }
+            }
+        });
+        mirrors.keep(cubemaps);
+    }
+
     // A sky that should light its world and has no cubemap that loaded to do it with.
     void report_dark_skies(const scn::world_context& world, const rnd::frame_context& context, std::vector<scn::detail::view_row>& rows)
     {
         for (const auto [entity, sky, mat] : world.state().view<const scn::sky_component, const scn::material_desc_component, const scn::renderable>().each()) {
-            if (!(sky.ambient > 0.f)) continue;
+            if (!(sky.ambient > 0.f) && !(sky.reflection > 0.f)) continue;
             const auto material = mat.mlt_desc.get();
-            if (!material || light_of_sky(context, *material)) continue;
+            if (!material) continue;
+            if (light_of_sky(context, *material)) {
+                if (sky.reflection > 0.f && context.mirrors && context.mirrors->has_failed(material->samplers_textures.front())) {
+                    rows.push_back({ &world, std::format("{}: its reflection shows nothing: the pictures of its cubemap did not load again",
+                        scn::detail::node_path_text(world.state(), entity)) });
+                }
+                continue;
+            }
             // Not loaded yet, or nobody has asked for it.
             const bool has_texture = !material->samplers_textures.empty() && material->samplers_textures.front().is_valid();
             const rnd::texture_id cubemap = cubemap_of_sky(*context.textures, *material);
             if (has_texture && !context.textures->is_ready(cubemap) && !context.textures->has_failed(cubemap)) continue;
-            rows.push_back({ &world, std::format("{}: its ambient gives no light: it is made of a cubemap in the first texture slot of the material, "
-                "and there is none", scn::detail::node_path_text(world.state(), entity)) });
+            rows.push_back({ &world, std::format("{}: its {}: it is made of a cubemap in the first texture slot of the material, "
+                "and there is none", scn::detail::node_path_text(world.state(), entity),
+                sky.ambient > 0.f ? "ambient gives no light" : "reflection shows nothing") });
         }
     }
 
@@ -847,6 +875,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     // Markers over objects (WORLD_MESSAGING 3): resolved here, after every update of the frame, from the
     // current transforms and cameras, so a marker never lags behind its target.
     scn::resolve_screen_anchors(m_contexts, context.backbuffer_size);
+
+    if (context.mirrors) keep_sky_mirrors(m_contexts, *context.mirrors);
 
     std::vector<detail::view_row> view_rows;
     const auto ui_materials_of_frame = [&] {
@@ -1285,6 +1315,13 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     const rnd::sky_light* light = sky.ambient > 0.f ? light_of_sky(context, *sky_desc) : nullptr;
                     packet.lights.sky = light ? light->colors : std::array<glm::vec3, 6>{};
                     packet.lights.sky_ambient = light ? sky.ambient : 0.f;
+                    packet.lights.sky_mirror = {};
+                    packet.lights.sky_reflection = sky.reflection;
+                    if (sky.reflection > 0.f && context.mirrors && context.textures && !sky_desc->samplers_textures.empty()) {
+                        const res::tag& cubemap = sky_desc->samplers_textures.front();
+                        packet.lights.sky_mirror = context.mirrors->find(cubemap, context.textures->binding(cubemap_of_sky(*context.textures, *sky_desc)).handle);
+                        waits = waits || context.mirrors->is_loading(cubemap);
+                    }
                 } else {
                     waits = waits || is_loading(mat.mlt_desc);
                 }
