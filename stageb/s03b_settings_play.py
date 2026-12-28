@@ -1,0 +1,28 @@
+"""#2173: the start level field of Project Settings; Play on a new level shows the scene."""
+from stageb import *
+FIRST_SHAPE = (214, 356)
+
+root = project('s03b')
+editor = Editor(root, 's03b-run')
+editor.click_item('menu', 'View')
+editor.shot('view_menu')
+editor.click_item('menu', 'Project Settings', wait=4)
+editor.shot('settings')
+editor.click(97, 147, wait=4)
+editor.shot('choose')
+editor.close()
+
+editor = Editor(root, 's03b-play')
+editor.click_item('menu', 'File')
+editor.click_item('menu', 'New Level', wait=5)
+editor.click_item('hierarchy_menu', '+ New Entity')
+editor.shot('entity_menu')
+editor.click(81, 356, wait=2)
+editor.shot('shapes')
+editor.click(*FIRST_SHAPE, wait=4)
+editor.shot('with_shape')
+print(editor.names())
+editor.call('play_start')
+time.sleep(8)
+editor.capture('scene', 'play')
+editor.close()

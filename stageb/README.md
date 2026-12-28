@@ -24,3 +24,5 @@ Tried on an editor of 28.12 before #2169/#2172/#2174:
 | 11 | s11 | upgrade, restart, trust, module build; refused by compiler | read MIGRATE_BUTTON from built.png |
 
 Coordinates of unprobed widgets are constants at the top of each script; a window that moved shows in its screenshot.
+
+Run on the shared build 143f95010e on 28.12: screenshots in `shots/`.

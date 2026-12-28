@@ -22,7 +22,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 two_clips()
 root = project('s10')
 editor = Editor(root, 's10-run')
-editor.confirmed('file_import_model', path=str(SOURCE), name='twin', folder='objects/twin')
+editor.confirmed('file_import_model', path=str(SOURCE), name='twin', folder='objects/twin', settings={'materials': 'phong'})
 time.sleep(20)
 clips = sorted(p.relative_to(root).as_posix() for p in (root / 'res/objects/twin').rglob('*.anim.desc'))
 check(len(clips) == 2, f'two clips were imported: {clips}')
@@ -43,7 +43,7 @@ editor.shot('imported_clip')
 # "Make my own copy" of the clip window (imported_clip.png).
 MAKE_COPY = (122, 215)
 # The buttons of the re-import, in order (reimport_dialog.png and the shots after it).
-REIMPORT_CLICKS = [(630, 595), (727, 668)]  # "Re-import" of the settings, "Export" of the export dialog
+REIMPORT_CLICKS = [(690, 638), (727, 668)]  # "Re-import" of the settings, "Export" of the export dialog
 if MAKE_COPY:
     editor.click(*MAKE_COPY, wait=8)
     editor.shot('copy_question')

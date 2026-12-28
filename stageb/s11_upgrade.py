@@ -6,7 +6,7 @@ from stageb import *
 
 UPGRADE_BUTTON = (901, 600)  # "Upgrade Project..." of the "Engine Version" question (question.png)
 TRUST_BUTTON = (905, 605)    # "Trust" of the restarted editor (trust.png)
-MIGRATE_BUTTON = None        # "Migrate" of the Project Migration window (built.png)
+MIGRATE_BUTTON = (94, 595)       # "Migrate" of the Project Migration window (built.png)
 
 root = project('s11', 'origin/release/0.3.0:projects/sandbox')
 before = tree_hashes(root)

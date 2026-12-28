@@ -2,8 +2,8 @@
 from stageb import *
 
 # Read from add_button.png and menu.png of a first run.
-ADD_BUTTON = (1275, 339)  # the skybox node selected
-FIRST_ROW = (1320, 376)  # under the search field; check menu.png
+ADD_BUTTON = (1283, 402)  # the skybox node selected
+FIRST_ROW = (1329, 445)  # under the search field; check menu.png
 
 root = project('s05')
 editor = Editor(root, 's05-run')

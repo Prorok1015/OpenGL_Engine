@@ -115,7 +115,9 @@ class Editor:
 
     def capture(self, viewport, name):
         result = self._request('tools/call', {'name': 'viewport_capture', 'arguments': {'viewport': viewport}})
-        image = next(part for part in result['content'] if part['type'] == 'image')
+        image = next((part for part in result['content'] if part['type'] == 'image'), None)
+        if image is None:
+            raise RuntimeError(f'no capture of {viewport}: {json.dumps(result)[:600]}')
         path = self.dir / f'{name}.png'
         path.write_bytes(base64.b64decode(image['data']))
         print('capture', path, flush=True)
@@ -166,7 +168,14 @@ class Editor:
         time.sleep(wait)
 
     def key(self, keys, wait=1.0):
-        self._x('key', keys)
+        if keys.startswith('ctrl+'):  # pressed in one go, the modifier is lost on a slow frame
+            self._x('keydown', 'ctrl')
+            time.sleep(0.5)
+            self._x('key', keys[5:])
+            time.sleep(0.5)
+            self._x('keyup', 'ctrl')
+        else:
+            self._x('key', keys)
         time.sleep(wait)
 
     def type(self, text, wait=1.0):
