@@ -206,6 +206,29 @@ BOOST_AUTO_TEST_CASE(MapWarnings_RoundTripWithTheirCount_AndAListTheImporterNeve
 	BOOST_CHECK(refused(boost::json::array{ boost::json::object{ { "material", "Wood" }, { "map", "" }, { "no_tangents", true } } }));
 }
 
+BOOST_AUTO_TEST_CASE(UnstatedMetals_RoundTripWithTheirCount_AndAListTheImporterNeverMakesIsRefused)
+{
+	edt::import_intermediate imported;
+	imported.geom_tag = res::tag("memory://m/m.geom.desc");
+	imported.prefab_tag = res::tag("memory://m/m.prefab.desc");
+	imported.unstated_metals = { "Wood", "" };
+	imported.unstated_metals_not_listed = 4;
+	const auto back = edt::import_intermediate_from_json(edt::to_json(imported));
+	BOOST_REQUIRE(back.has_value());
+	BOOST_CHECK(back->unstated_metals == imported.unstated_metals);
+	BOOST_CHECK_EQUAL(back->unstated_metals_not_listed, 4u);
+
+	const auto refused = [&imported](const char* key, boost::json::value value) {
+		boost::json::object object = edt::to_json(imported);
+		object[key] = std::move(value);
+		return !edt::import_intermediate_from_json(object).has_value();
+	};
+	BOOST_CHECK(refused("unstated_metals", boost::json::array(4, boost::json::value("Wood"))));
+	BOOST_CHECK(refused("unstated_metals", boost::json::array{ std::string(1025, 'x') }));
+	BOOST_CHECK(refused("unstated_metals", "Wood"));
+	BOOST_CHECK(refused("unstated_metals_not_listed", -1));
+}
+
 BOOST_AUTO_TEST_CASE(ADigest_RoundTripsThroughHex_AndRefusesBadText)
 {
 	const edt::referenced_file file = sample_file();

@@ -82,8 +82,19 @@ namespace edt {
 			"meshes keep", model_name, map, material);
 	}
 
+	inline std::string unstated_metals_message(std::string_view model_name, const import_intermediate& imported)
+	{
+		std::string names;
+		for (const std::string& name : imported.unstated_metals) {
+			names += std::format("{}'{}'", names.empty() ? "" : ", ", text_escape::escaped_text(name, 64));
+		}
+		if (imported.unstated_metals_not_listed > 0) names += std::format(" and {} more", imported.unstated_metals_not_listed);
+		return std::format("'{}': the file does not say whether these materials are metal, so they were imported as not metal: {}. "
+			"If one is, set its Metallic to 1", model_name, names);
+	}
+
 	// One warning per texture the model names that was not loaded (#1108): its material has no sampler for it; then one per
-	// map that does not show (#2044), one per clip without a file, and one per clip that got another name (#1986). The names come from the model file, so they are shown escaped.
+	// map that does not show (#2044), one note for the materials taken for no metals (#2209), one per clip without a file, and one per clip that got another name (#1986). The names come from the model file, so they are shown escaped.
 	inline std::vector<problem> import_problems(const import_intermediate& imported, std::string_view model_name)
 	{
 		std::vector<problem> out;
@@ -120,6 +131,12 @@ namespace edt {
 			problem item;
 			item.severity = problem_severity::warning;
 			item.message = std::format("'{}': and {} more map(s) do not show", model_name, more);
+			out.push_back(std::move(item));
+		}
+		if (!imported.unstated_metals.empty()) {
+			problem item;
+			item.severity = problem_severity::note;
+			item.message = unstated_metals_message(model_name, imported);
 			out.push_back(std::move(item));
 		}
 		const std::vector<std::string_view> clips = clips_without_file(imported.prefab_json);

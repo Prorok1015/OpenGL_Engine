@@ -54,6 +54,10 @@ namespace edt {
 		std::vector<map_warning>           map_warnings;
 		std::size_t                        map_warnings_not_listed = 0;
 
+		// mdl::import_result::unstated_metals (#2209).
+		std::vector<std::string>           unstated_metals;
+		std::size_t                        unstated_metals_not_listed = 0;
+
 		// Non-empty means failure.
 		std::string                        error;
 

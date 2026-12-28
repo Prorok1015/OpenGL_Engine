@@ -826,6 +826,26 @@ private:
 	// The glTF importer ends its list with the material of the meshes that name none.
 	bool given_by_importer(unsigned int index) const { return makes_metal_rough(index) && index + 1 == m_scene->mNumMaterials; }
 
+	// glTF takes a material that says nothing of metal for a rough metal, nearly black without a sky to reflect (#2209).
+	// assimp gives the defaults as if they were written, so a file that writes these very numbers is taken so too.
+	static bool has_default_metal(const aiMaterial& material)
+	{
+		float metallic = 0.f;
+		float roughness = 0.f;
+		return material.Get(AI_MATKEY_METALLIC_FACTOR, metallic) == AI_SUCCESS && metallic == 1.f
+			&& material.Get(AI_MATKEY_ROUGHNESS_FACTOR, roughness) == AI_SUCCESS && roughness == 1.f
+			&& material.GetTextureCount(aiTextureType_METALNESS) == 0;
+	}
+
+	void note_unstated_metal(std::string_view material)
+	{
+		if (m_out.unstated_metals.size() < mdl::k_max_unstated_metals) {
+			m_out.unstated_metals.push_back(cut_on_code_point(material, mdl::k_max_material_name_bytes));
+		} else {
+			++m_out.unstated_metals_not_listed;
+		}
+	}
+
 	std::string material_name(unsigned int index) const
 	{
 		const std::string name = m_scene->mMaterials[index]->GetName().C_Str();
@@ -858,8 +878,10 @@ private:
 		jsmaterial["name"] = mat_name;
 		if (makes_metal_rough(index)) {
 			write_metal_rough(material, mat_name, drawn_with_tangents(index), jsmaterial);
-			// glTF has it a metal, which is nearly black without a sky to reflect: nobody chose that for these meshes.
-			if (given_by_importer(index)) jsmaterial["uniforms"].as_object()["metallic"] = 0.f;
+			if (has_default_metal(*material)) {
+				jsmaterial["uniforms"].as_object()["metallic"] = 0.f;
+				if (!given_by_importer(index)) note_unstated_metal(mat_name);
+			}
 		} else {
 			write_phong(material, jsmaterial);
 		}
