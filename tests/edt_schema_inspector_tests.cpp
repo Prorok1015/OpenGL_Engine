@@ -12,6 +12,7 @@
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/scene/scn_directional_light_desc.h>
+#include <snk/scene/scn_particles.h>
 #include <snk/scene/scn_text_key.h>
 #include <glm/glm.hpp>
 #include <imgui.h>
@@ -1880,6 +1881,25 @@ BOOST_AUTO_TEST_CASE(AnInheritedArgumentIsTakenAwayByTheInstance_AndResetBringsI
 	BOOST_CHECK(driver.overrides.empty());
 	driver.frames(2);
 	BOOST_CHECK(driver.targets.contains("/args/name#value"));
+}
+
+// #569: a number typed into an emitter's field is what the emitter in the world gets.
+BOOST_AUTO_TEST_CASE(ANumberTypedIntoAnEmittersField_ReachesTheEmitter)
+{
+	const desc::type_schema* schema = descs->find_schema("particle_emitter_desc");
+	BOOST_REQUIRE(schema != nullptr);
+	mark_driver driver(*schema, descs->schemas(), {}, {});
+	driver.frames(3);
+	driver.type_into_number("/rate#value", "42");
+	BOOST_REQUIRE(driver.overrides.contains("rate"));
+	BOOST_TEST(driver.overrides.at("rate").to_number<double>() == 42.0);
+
+	scn::particle_emitter_desc emitter;
+	emitter.deserialize(*descs, driver.overrides);
+	entt::registry world;
+	const entt::entity node = world.create();
+	scn::assemble_particle_emitter(world, node, emitter, "emitter");
+	BOOST_TEST(world.get<scn::particle_emitter>(node).rate == 42.f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
