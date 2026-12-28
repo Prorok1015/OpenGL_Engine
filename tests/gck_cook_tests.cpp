@@ -9,6 +9,7 @@
 #include <snk/game_cook/gck_cook.h>
 #include <snk/gui/gui_gui_service_init.h>
 #include <snk/model_codec/res_reference.h>
+#include <snk/project/prj_packed_project.h>
 #include <snk/project/prj_version.h>
 #include <snk/project_migration/pmg_asset_steps.h>
 #include <snk/project_migration/pmg_command.h>
@@ -22,6 +23,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -246,6 +248,19 @@ BOOST_AUTO_TEST_CASE(WhatTheStartSceneReachesGoesInTheRestIsListed)
 	BOOST_REQUIRE(level);
 	BOOST_REQUIRE(level->dependencies.size() == 1u);
 	BOOST_TEST(pack->manifest().entries[level->dependencies.front()].paths.front() == "res://textures/a.png");
+}
+
+// #2045: what the project says of its picture, a packed game reads too.
+BOOST_AUTO_TEST_CASE(TheBloomOfTheProject_ReachesThePackedGame)
+{
+	manifest(R"(, "bloom": 0.25)");
+	check_ok(cook());
+
+	const auto pack = res::pack_file::open(output).file;
+	BOOST_REQUIRE(pack);
+	const prj::open_result game = prj::open_packed_project(pack->manifest().project, output);
+	BOOST_REQUIRE_MESSAGE(game.context, game.error);
+	BOOST_TEST((game.context->bloom == std::optional<float>(0.25f)));
 }
 
 BOOST_AUTO_TEST_CASE(TheStringTablesGoInByTheirManifest_AndWhatIsWrongWithThemIsAWarning)

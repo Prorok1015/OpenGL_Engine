@@ -50,6 +50,10 @@ namespace edt {
 		// Called on the main thread when an export starts (#1436): a lookup of the files that hold a guid, as the asset
 		// database has them then, that the export's job may call. Null: the guid of a lower layer's `.resource` is
 		// not checked.
+		// What a new prefab that moves the model's animated root breaks in other files; asked on the main thread.
+		using impact_check_fn = std::function<std::string(const res::tag& prefab, const std::vector<std::byte>& planned,
+			const std::vector<res::tag>& rewritten)>;
+		void set_impact_check(impact_check_fn check) { m_impact_check = std::move(check); }
 		void set_guid_paths(std::function<paths_of_guid_fn()> snapshot) { m_guid_paths = std::move(snapshot); }
 		// Tests only: the clock a held name's re-check waits by.
 		void set_clock_for_tests(std::function<std::chrono::steady_clock::time_point()> clock)
@@ -120,6 +124,7 @@ namespace edt {
 		std::unordered_set<res::tag> top_layer_holders(const std::unordered_map<res::tag, res::tag>& remap) const;
 		// Drops a new export's check, its answer and the tick: after another name or folder, or a failed export.
 		void forget_check();
+		void add_impact(const res::tag& prefab);
 		void start_check(const res::tag& prefab_target);
 		void start_check_job(std::uint64_t serial, std::unordered_map<res::tag, res::tag> remap,
 			const res::tag& prefab_target);
@@ -177,6 +182,7 @@ namespace edt {
 		std::unordered_set<res::tag> m_top_existing{};
 		std::function<std::string(const res::tag&)> m_open_with_unsaved_changes;
 		std::function<paths_of_guid_fn()> m_guid_paths;
+		impact_check_fn m_impact_check;
 		// held_name_problem lists folders and the form is drawn every frame: its answer is kept per name, folder and
 		// import (`m_import_serial` moves at open and after an export); a refusal is looked at again every
 		// `k_held_name_recheck`, so a leftover removed meanwhile frees Export.

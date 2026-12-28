@@ -45,15 +45,16 @@ BOOST_AUTO_TEST_CASE(Open_ResolvesRootAndContentRoots)
 	}
 }
 
-BOOST_AUTO_TEST_CASE(Open_CarriesTheDefaultPipeline)
+BOOST_AUTO_TEST_CASE(Open_CarriesTheDefaultPipelineAndTheBloom)
 {
 	test_util::temp_dir dir("prj_open_pipeline");
 	dir.write("project.snkproj", R"({ "format_version": 1, "name": "Sandbox", "engine_version": "0.2.0",
-		"default_pipeline": "res://pipelines/main.pipeline.desc" })");
+		"default_pipeline": "res://pipelines/main.pipeline.desc", "bloom": 0.5 })");
 	fs::create_directories(dir.path() / "res");
 	const auto opened = prj::open_project(dir.path());
 	BOOST_REQUIRE_MESSAGE(opened.context.has_value(), opened.error);
 	BOOST_TEST(opened.context->default_pipeline == "res://pipelines/main.pipeline.desc");
+	BOOST_TEST((opened.context->bloom == std::optional<float>(0.5f)));
 }
 
 BOOST_AUTO_TEST_CASE(Open_MissingManifestOrBadSchemaIsAnError)

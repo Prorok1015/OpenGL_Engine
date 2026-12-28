@@ -522,10 +522,15 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
             draw.sort_key = rnd::make_sort_key(rnd::draw_pass::transparent, draw.variant.value, draw.material.index, view_depth);
             if (places) draw.hierarchy_order = places->order(entity, rnd::hierarchy_place::image);
             draw.layers = *layers;
-            if (textured) {
+            const float glow = std::clamp(emitter.glow, 1.f, 20.f);
+            if (textured || glow != 1.f) {
                 rnd::per_draw_params own;
-                own.texture = textures.require(emitter.texture);
-                textures.use(own.texture);
+                if (textured) {
+                    own.texture = textures.require(emitter.texture);
+                    textures.use(own.texture);
+                }
+                // The vertex colour is eight bits a channel and stops at white: what is brighter goes beside it.
+                own.tint = glm::vec4{ glow, glow, glow, 1.f };
                 draw.per_draw.index = static_cast<uint32_t>(packet.per_draw.size());
                 packet.per_draw.push_back(own);
             }

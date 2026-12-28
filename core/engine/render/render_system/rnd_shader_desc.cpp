@@ -505,21 +505,42 @@ namespace
 		return out;
 	}
 
-	// A define called as a member of the block, the shader's or phong's, would replace the member's name.
-	void check_map_defines(std::vector<rnd::shader_sampler>& samplers, const rnd::material_block& block, const json::object& data)
+	// "NAME" of "NAME" or "NAME VALUE".
+	bool names_macro(const std::vector<std::string>& defines, std::string_view name)
 	{
-		const json::value* list = data.if_contains("samplers");
-		const json::array* file = list ? list->if_array() : nullptr;
-		const auto holds = [](const rnd::material_block& in, std::string_view name) {
+		return std::ranges::any_of(defines, [name](const std::string& define) { return std::string_view{ define }.substr(0, define.find(' ')) == name; });
+	}
+
+	// Why the define of a map cannot be `name` in this shader, or empty.
+	std::string map_define_clash(const rnd::shader_desc& shader, const rnd::material_block& block, std::string_view name)
+	{
+		const auto holds = [name](const rnd::material_block& in) {
 			return std::ranges::find(in.members, name, &rnd::material_block_member::name) != in.members.end();
 		};
-		for (std::size_t index = 0; index < samplers.size(); ++index) {
-			rnd::shader_sampler& sampler = samplers[index];
-			if (sampler.define.empty() || (!holds(block, sampler.define) && !holds(*rnd::shared_phong_block(), sampler.define))) {
+		// It would replace the member's name.
+		if (holds(block) || holds(*rnd::shared_phong_block())) return std::format("'{}' is a parameter of the material", name);
+		// It would be on without a map.
+		if (names_macro(shader.defines, name)) return std::format("'{}' is one of the shader's own \"defines\"", name);
+		// It would turn the code of the pass on in every pass.
+		for (const auto& [mode, entry] : shader.passes) {
+			if (names_macro(entry.defines, name)) return std::format("'{}' is a define of the pass '{}'", name, mode);
+		}
+		return {};
+	}
+
+	void check_map_defines(rnd::shader_desc& shader, const json::object& data)
+	{
+		const rnd::material_block block = shader.material();
+		const json::value* list = data.if_contains("samplers");
+		const json::array* file = list ? list->if_array() : nullptr;
+		for (std::size_t index = 0; index < shader.samplers.size(); ++index) {
+			rnd::shader_sampler& sampler = shader.samplers[index];
+			const std::string clash = sampler.define.empty() ? std::string{} : map_define_clash(shader, block, sampler.define);
+			if (clash.empty()) {
 				continue;
 			}
 			res::report_load_warning(res::diagnostic_kind::schema, std::format("/samplers/{}/define", index),
-				std::format("'{}' is a parameter of the material; it is not used and the entry is written back as it is", sampler.define));
+				clash + "; it is not used and the entry is written back as it is");
 			if (file && index < file->size()) {
 				sampler.written = (*file)[index];
 			} else if (sampler.written.is_null()) {
@@ -746,7 +767,7 @@ void rnd::shader_desc::deserialize(desc::desc_system& desc_system, const json::o
 	check_stage(geometry, "/geometry", "geometry", "geom", false);
 	check_override_keys(data);
 	check_pass_entry_keys(data);
-	check_map_defines(samplers, material(), data);
+	check_map_defines(*this, data);
 	for (const auto& [name, stages] : backends) {
 		const std::string pointer = "/backends/" + res::json_pointer_token(name);
 		if (std::ranges::find(k_shader_backends, std::string_view{ name }) == std::end(k_shader_backends)) {

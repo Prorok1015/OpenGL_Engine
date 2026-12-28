@@ -142,5 +142,13 @@ namespace scn
 		float m_time_scale = 1.0f;
 		int m_fixed_steps = 0;
 		world_time_scale m_time = world_time_scale::scaled;
+
+		struct phase_zone_names
+		{
+			const char* phase = nullptr;
+			std::vector<const char*> systems;
+		};
+		// For every m_slots position; the profiler shows a zone's name after the world is gone. Empty when it is off.
+		std::vector<phase_zone_names> m_zone_names;
 	};
 } // namespace scn

@@ -39,6 +39,8 @@ namespace
 		std::vector<std::string> applied;
 		std::string drawn;
 		bool forced = false;
+		std::vector<std::optional<float>> blooms;
+		bool bloom_forced = false;
 		std::optional<std::string> blocker;
 
 		ports make_ports()
@@ -52,6 +54,12 @@ namespace
 				},
 				.drawn = [this] { return drawn; },
 				.forced = [this] { return forced; },
+				.bloom_of = [](const std::string& tag) {
+					return tag == k_linear_pipeline ? std::optional(bloom_range{ 0.f, 1.f, 0.125f }) : std::nullopt;
+				},
+				.draw_bloom = [this](std::optional<float> strength) { blooms.push_back(strength); },
+				.drawn_bloom = [this] { return blooms.empty() ? std::nullopt : blooms.back(); },
+				.bloom_forced = [this] { return bloom_forced; },
 				.write_blocker = [this] { return blocker; },
 			};
 		}
@@ -113,6 +121,14 @@ BOOST_AUTO_TEST_CASE(OfADuplicatedKey_TheLastIsReplaced_AndAllAreRemoved)
 	const std::string before = "{\"default_pipeline\": \"a\", \"name\": \"x\", \"default_pipeline\": \"b\"}";
 	BOOST_TEST(patched(before, "c") == "{\"default_pipeline\": \"a\", \"name\": \"x\", \"default_pipeline\": \"c\"}");
 	BOOST_TEST(patched(before, std::nullopt) == "{\"name\": \"x\"}");
+}
+
+BOOST_AUTO_TEST_CASE(ANumberIsWrittenAsAPersonWritesIt)
+{
+	const edt::manifest_patch_result added = edt::set_manifest_number("{\"name\": \"x\"}", "bloom", 0.3f);
+	BOOST_TEST(added.text == "{\"name\": \"x\", \"bloom\": 0.3}");
+	BOOST_TEST(edt::set_manifest_number(added.text, "bloom", 0.f).text == "{\"name\": \"x\", \"bloom\": 0}");
+	BOOST_TEST(edt::set_manifest_number(added.text, "bloom", std::nullopt).text == "{\"name\": \"x\"}");
 }
 
 BOOST_AUTO_TEST_CASE(ATextThatIsNoObject_IsRefused)
@@ -242,6 +258,78 @@ BOOST_AUTO_TEST_CASE(NothingIsWritten_ForABadPath_ALaunchParameter_OrABlockedPro
 	BOOST_TEST(settings.choose(lighting::custom, k_own) != "");
 	BOOST_TEST(read() == manifest());
 	BOOST_TEST(applied.empty());
+}
+
+// #2045: dragging draws, letting go writes.
+BOOST_AUTO_TEST_CASE(TheBloom_IsPreviewedWithoutWriting_ThenWritten_AndReverted)
+{
+	const std::string linear = manifest(std::string(",\n\t\"default_pipeline\": \"") + std::string(k_linear_pipeline) + "\"");
+	write(linear);
+	drawn = std::string(k_linear_pipeline);
+	model settings(make_ports());
+	settings.open();
+	BOOST_REQUIRE(settings.view().takes_bloom.has_value());
+	BOOST_TEST(!settings.view().bloom.has_value());
+
+	settings.preview_bloom(0.5f);
+	BOOST_TEST(read() == linear);
+	BOOST_TEST(!settings.can_revert());
+	BOOST_TEST(settings.set_bloom(0.5f) == "");
+	BOOST_TEST(read().find("\"bloom\": 0.5") != std::string::npos);
+	BOOST_TEST((blooms.back() == std::optional<float>(0.5f)));
+	BOOST_TEST(applied.empty(), "the pipeline is the same");
+	BOOST_TEST(settings.can_revert());
+	BOOST_TEST(settings.revert() == "");
+	BOOST_TEST(read() == linear);
+	BOOST_TEST(!blooms.back().has_value());
+}
+
+BOOST_AUTO_TEST_CASE(ABloomAPersonWrote_StaysAsItIs_WhenTheLightingChanges)
+{
+	for (const char* written : { "0.50", "\"much\"" }) {
+		BOOST_TEST_CONTEXT(written) {
+			const std::string bloom = std::string(",\n\t\"bloom\": ") + written;
+			write(manifest(bloom));
+			model settings(make_ports());
+			settings.open();
+			BOOST_TEST(settings.choose(lighting::linear) == "");
+			BOOST_TEST(read() == manifest(bloom + ",\n\t\"default_pipeline\": \"" + std::string(k_linear_pipeline) + "\""));
+			BOOST_TEST(settings.revert() == "");
+			BOOST_TEST(read() == manifest(bloom));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheBloom_IsSetAndReverted_UnderAPipelineOfTheLaunch)
+{
+	write(manifest(std::string(",\n\t\"default_pipeline\": \"") + std::string(k_linear_pipeline) + "\""));
+	drawn = std::string(k_linear_pipeline);
+	forced = true;
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST(settings.set_bloom(0.5f) == "");
+	BOOST_TEST(settings.can_revert());
+	BOOST_TEST(settings.revert() == "");
+	BOOST_TEST(applied.empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheBloom_IsNotWritten_OutsideItsRange_WithoutAPipelineThatHasIt_OrOverALaunchParameter)
+{
+	write(manifest());
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST(settings.set_bloom(0.5f) != "");
+	BOOST_TEST(settings.choose(lighting::linear) == "");
+	const std::string linear = read();
+	BOOST_TEST(settings.set_bloom(2.f) != "");
+	bloom_forced = true;
+	BOOST_TEST(settings.set_bloom(0.5f) != "");
+	bloom_forced = false;
+	blocker = "migrating";
+	settings.preview_bloom(0.5f);
+	BOOST_TEST(settings.set_bloom(0.5f) == "migrating");
+	BOOST_TEST(!blooms.back().has_value(), "the preview is taken back");
+	BOOST_TEST(read() == linear);
 }
 
 BOOST_AUTO_TEST_CASE(ABrokenManifest_SaysWhy_AndIsNotTouched)

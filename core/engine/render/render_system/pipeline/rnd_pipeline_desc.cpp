@@ -53,8 +53,11 @@ namespace
 				const json::object* entry = item.if_object();
 				const json::value* key = entry ? entry->if_contains("key") : nullptr;
 				const json::value* equals = entry ? entry->if_contains("equals") : nullptr;
+				const json::value* setting = entry ? entry->if_contains("setting") : nullptr;
 				if (key && key->is_string() && equals) {
-					out.settings.push_back({ std::string{ std::string_view{ key->get_string() } }, rnd::setting_value{ *equals } });
+					out.settings.push_back({ std::string{ std::string_view{ key->get_string() } }, rnd::setting_value{ *equals }, {}, false });
+				} else if (setting && setting->is_string()) {
+					out.settings.push_back({ {}, {}, std::string{ std::string_view{ setting->get_string() } }, true });
 				}
 			}
 		}
@@ -108,7 +111,8 @@ namespace
 			if (!link.when->settings.empty()) {
 				json::array settings;
 				for (const rnd::pass_setting_condition_desc& condition : link.when->settings) {
-					settings.push_back(json::object{ { "key", condition.key }, { "equals", condition.equals.value } });
+					settings.push_back(condition.setting.empty() ? json::object{ { "key", condition.key }, { "equals", condition.equals.value } }
+						: json::object{ { "setting", condition.setting }, { "nonzero", true } });
 				}
 				when_obj["settings"] = std::move(settings);
 			}
@@ -132,7 +136,7 @@ namespace
 		}
 		const auto refuse = [&](std::string at) {
 			problems.push_back(make_problem(scope, "pipeline/invalid_when", std::move(at),
-				"'settings' is a list of {\"key\": name, \"equals\": boolean, number or string}"));
+				"'settings' is a list of {\"key\": name, \"equals\": boolean, number or string} and {\"setting\": name, \"nonzero\": true}"));
 		};
 		if (!settings->is_array()) {
 			refuse(pointer);
@@ -142,8 +146,12 @@ namespace
 			const json::object* entry = settings->get_array()[i].if_object();
 			const json::value* key = entry ? entry->if_contains("key") : nullptr;
 			const json::value* equals = entry ? entry->if_contains("equals") : nullptr;
-			if (!key || !key->is_string() || key->get_string().empty()
-				|| !equals || !(equals->is_bool() || equals->is_number() || equals->is_string())) {
+			const json::value* setting = entry ? entry->if_contains("setting") : nullptr;
+			const json::value* nonzero = entry ? entry->if_contains("nonzero") : nullptr;
+			const auto is_name = [](const json::value* name) { return name && name->is_string() && !name->get_string().empty(); };
+			const bool compares = is_name(key) && equals && (equals->is_bool() || equals->is_number() || equals->is_string()) && !setting && !nonzero;
+			const bool asks_nonzero = is_name(setting) && nonzero && nonzero->is_bool() && nonzero->get_bool() && !key && !equals;
+			if (!compares && !asks_nonzero) {
 				refuse(std::format("{}/{}", pointer, i));
 			}
 		}
@@ -350,6 +358,20 @@ std::vector<rnd::pipeline_problem> rnd::check_pipeline_json(const desc::desc_sys
 				problems.push_back(make_problem(scope, "pipeline/target_format",
 					"/targets/" + res::json_pointer_token(name) + "/format",
 					std::format("pipeline target '{}' must declare 'format'", name)));
+			}
+		}
+	}
+
+	// The schema gives the numbers of a setting values too.
+	if (const json::value* settings = data.if_contains("settings"); settings && settings->is_object()) {
+		for (const auto& kv : settings->as_object()) {
+			const json::object* setting = kv.value().if_object();
+			for (const std::string_view field : { "default", "min", "max" }) {
+				const json::value* number = setting ? setting->if_contains(field) : nullptr;
+				if (!setting || (number && !number->is_null())) continue;
+				const std::string_view name{ kv.key() };
+				problems.push_back(make_problem(scope, "pipeline/invalid_setting", std::format("/settings/{}/{}", res::json_pointer_token(name), field),
+					std::format("setting '{}' must declare '{}'", name, field)));
 			}
 		}
 	}

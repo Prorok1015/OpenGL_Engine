@@ -1,4 +1,5 @@
 #include <snk/application/app_module_source.h>
+#include <snk/common/eng_profiler.h>
 #include <snk/common/fs_paths.h>
 #include <snk/config/cfg_variables.h>
 #include <bit>
@@ -93,6 +94,8 @@ namespace {
 #else
 		::dlclose(handle);
 #endif
+		// After the unload: a static destructor of the library may still end a zone.
+		ds::profiler_forget_entries();
 	}
 
 	void resolve_entry(void* handle, app::modules::module_entry& entry)

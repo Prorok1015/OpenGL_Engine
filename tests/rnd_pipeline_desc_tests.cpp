@@ -8,6 +8,7 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_pipeline_desc.h>
+#include <snk/render/rnd_render_packet.hpp>
 #include <snk/resource/res_system.h>
 #include <boost/json/parse.hpp>
 #include <boost/json/serialize.hpp>
@@ -398,7 +399,7 @@ BOOST_AUTO_TEST_CASE(AParamOfAPassFile_IsJudgedByTheTypeOfItsParent)
 	};
 	const auto wide = child_of("wide.pass.desc", blur);
 	BOOST_REQUIRE(wide.has_error());
-	BOOST_TEST(wide.error_text().find("param 'radius' is a number or a list of 1 to 4 numbers") != std::string::npos, wide.error_text());
+	BOOST_TEST(wide.error_text().find("param 'radius' is a number, a list of 1 to 4 numbers or") != std::string::npos, wide.error_text());
 
 	const auto outline = child_of("wide_outline.pass.desc", put("outline.pass.desc", R"({"__type":"pass_desc","__version":1,"primitive":"game.outline"})"));
 	BOOST_TEST(!outline.has_error(), outline.error_text());
@@ -481,6 +482,10 @@ BOOST_AUTO_TEST_CASE(AReader_IsCheckedForEachFlagOfAView)
 		"/passes/1/inputs/0/name", "pipeline/reader_condition");
 	expect(pair("main.pipeline.desc", R"({"main_view":true})", R"({"has_overlays":true})"),
 		"/passes/1/inputs/0/name", "pipeline/reader_condition");
+	expect(pair("monitor.pipeline.desc", R"({"linear_output":false})", R"({"target_is_texture":true})"),
+		"/passes/1/inputs/0/name", "pipeline/reader_condition");
+	// The window takes no linear light.
+	BOOST_TEST(compile(pair("window.pipeline.desc", R"({"linear_output":false})", R"({"target_is_texture":false})")).ok());
 	expect(pair("editor.pipeline.desc", R"({"editor_camera":true})", R"({"target_is_texture":true})"),
 		"/passes/1/inputs/0/name", "pipeline/reader_condition");
 	BOOST_TEST(compile(pair("narrower.pipeline.desc", R"({"has_overlays":true})",
@@ -497,6 +502,27 @@ BOOST_AUTO_TEST_CASE(AConditionNoViewMeets_IsAProblem)
 			R"({{"name":"n","primitive":"draw","when":{{"view":{{"editor_camera":true,"{}":true}}}},"targets":{{"color":[{{"name":"view.color"}}]}}}})", flag)),
 			"/passes/0/when/view", "pipeline/impossible_condition");
 	}
+	expect(pipeline("never_window.pipeline.desc",
+		R"({"name":"n","primitive":"draw","when":{"view":{"linear_output":true,"target_is_texture":false}},"targets":{"color":[{"name":"view.color"}]}})"),
+		"/passes/0/when/view", "pipeline/impossible_condition");
+}
+
+// #2045: what a monitor of a linear scene gives as light is not the window's picture.
+BOOST_AUTO_TEST_CASE(AView_GivesLinearLightIntoATextureAlone)
+{
+	const auto runs_for = [&](const rnd::render_packet_t& packet) {
+		const rnd::compiled_pipeline compiled = compile(pipeline("light.pipeline.desc",
+			R"({"name":"n","primitive":"draw","when":{"view":{"linear_output":true}},"targets":{"color":[{"name":"view.color"}]}})"));
+		BOOST_REQUIRE(compiled.find_pass("n"));
+		return (rnd::views_of(*compiled.find_pass("n")) & rnd::view_of(packet)) != 0u;
+	};
+	rnd::render_packet_t packet;
+	packet.linear_output = true;
+	BOOST_TEST(!runs_for(packet));
+	packet.camera.color_targets.push_back(res::tag{ res::tag::memory, "monitor" });
+	BOOST_TEST(runs_for(packet));
+	packet.linear_output = false;
+	BOOST_TEST(!runs_for(packet));
 }
 
 BOOST_AUTO_TEST_CASE(TheFlagsOfAView_AreReadAndSaved)
@@ -702,6 +728,103 @@ BOOST_AUTO_TEST_CASE(EveryShippedPassAndPipeline_SavesToItsOwnJson)
 	BOOST_TEST(count > 1u);
 }
 
+// #2045: the bloom is of the light of the scene, before the picture is encoded and anything is laid over it, and a monitor
+// leaves it to the camera that sees the monitor. It is off unless the project sets it.
+BOOST_AUTO_TEST_CASE(TheBloomOfTheLinearPipeline_IsMadeOnce_BeforeThePictureIsEncoded)
+{
+	const rnd::compiled_pipeline pipeline = compile(resources().engine_file("pipelines/linear.pipeline.desc"));
+	BOOST_TEST(pipeline.ok());
+	std::size_t bloom = 0;
+	bool encoded = false;
+	const auto draws_the_scene = [](const rnd::compiled_pipeline_pass& pass) {
+		return pass.pass.targets && pass.pass.targets->color
+			&& std::ranges::find(*pass.pass.targets->color, "scene", &rnd::pass_color_target_desc::name) != pass.pass.targets->color->end();
+	};
+	for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
+		encoded = encoded || pass.pass.encodes.value_or(false);
+		if (!pass.name.starts_with("bloom")) {
+			BOOST_TEST((bloom == 0u || !draws_the_scene(pass)), pass.name << " draws into the scene after its bloom was made: it does not glow");
+			continue;
+		}
+		++bloom;
+		BOOST_TEST_CONTEXT(pass.name) {
+			BOOST_TEST(!encoded);
+			BOOST_TEST(!pass.enabled);
+			BOOST_TEST(!pass.off_in_file);
+			BOOST_REQUIRE((pass.when && pass.when->view));
+			BOOST_TEST((pass.when->view->linear_output == std::optional<bool>(false)));
+		}
+	}
+	BOOST_TEST(bloom == 10u);
+}
+
+namespace
+{
+	// `strength` and `condition` as JSON, in a pass that blurs nothing.
+	std::string with_number(std::string_view settings, std::string_view strength, std::string_view condition)
+	{
+		return std::format(R"({{"__type":"pipeline_desc","__version":1,"settings":{},"targets":{{"ping":{{"format":"RGBA8","size":"view"}}}},"passes":[
+			{{"__type":"pass_desc","__version":1,"name":"a","primitive":"fullscreen","when":{{"settings":[{}]}},
+			"shader":{{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"}},
+			"params":{{"strength":{}}},"targets":{{"color":[{{"name":"ping","load":"clear"}}]}}}}]}})", settings, condition, strength);
+	}
+
+	constexpr std::string_view k_glow = R"({"glow":{"key":"render/test_desc_number","default":0.5,"min":0,"max":2}})";
+	constexpr std::string_view k_glow_param = R"({"setting":"glow"})";
+	constexpr std::string_view k_glow_condition = R"({"setting":"glow","nonzero":true})";
+}
+
+// #2045: a number is declared once, and the params and conditions name it.
+BOOST_AUTO_TEST_CASE(ANumberOfThePipeline_IsNamedByAParamAndACondition_AndSaved)
+{
+	const res::tag tag = put("number.pipeline.desc", with_number(k_glow, k_glow_param, k_glow_condition));
+	const rnd::compiled_pipeline compiled = compile(tag);
+	for (const rnd::pipeline_problem& problem : compiled.problems) BOOST_ERROR(problem.json_pointer << ": " << problem.message);
+	BOOST_REQUIRE_EQUAL(compiled.numbers.size(), 1u);
+	BOOST_TEST(compiled.numbers[0].read.value == 0.5f);
+	BOOST_TEST((compiled.numbers[0].read.problem == rnd::setting_problem::no_variable));
+
+	const boost::json::value saved = saved_json<rnd::pipeline_desc>(tag);
+	const boost::json::object& glow = saved.at("settings").at("glow").as_object();
+	BOOST_TEST(std::string(glow.at("key").as_string()) == "render/test_desc_number");
+	BOOST_TEST(glow.at("default").to_number<double>() == 0.5);
+	const boost::json::object& pass = saved.at("passes").as_array().at(0).as_object();
+	BOOST_TEST((pass.at("params").at("strength") == boost::json::parse(k_glow_param)));
+	BOOST_TEST((pass.at("when").at("settings").as_array().at(0) == boost::json::parse(k_glow_condition)));
+}
+
+BOOST_AUTO_TEST_CASE(AWrongNumberOfThePipeline_IsAProblemWhereItIs)
+{
+	struct wrong { const char* name; std::string_view settings; std::string_view strength; std::string_view condition; const char* pointer; const char* code; };
+	for (const wrong& each : {
+			wrong{ "foreign", R"({"glow":{"key":"project/trust","default":0,"min":0,"max":1}})", k_glow_param, k_glow_condition,
+				"/settings/glow/key", "pipeline/invalid_setting" },
+			wrong{ "prefix_alone", R"({"glow":{"key":"render/","default":0,"min":0,"max":1}})", k_glow_param, k_glow_condition,
+				"/settings/glow/key", "pipeline/invalid_setting" },
+			wrong{ "empty_range", R"({"glow":{"key":"render/a","default":1,"min":1,"max":1}})", k_glow_param, k_glow_condition,
+				"/settings/glow/max", "pipeline/invalid_setting" },
+			wrong{ "outside", R"({"glow":{"key":"render/a","default":3,"min":0,"max":1}})", k_glow_param, k_glow_condition,
+				"/settings/glow/default", "pipeline/invalid_setting" },
+			wrong{ "no_default", R"({"glow":{"key":"render/a","min":0,"max":1}})", k_glow_param, k_glow_condition,
+				"/settings/glow/default", "pipeline/invalid_setting" },
+			wrong{ "null_default", R"({"glow":{"key":"render/a","default":null,"min":0,"max":1}})", k_glow_param, k_glow_condition,
+				"/settings/glow/default", "pipeline/invalid_setting" },
+			wrong{ "no_max", R"({"glow":{"key":"render/a","default":0,"min":0}})", k_glow_param, k_glow_condition,
+				"/settings/glow/max", "pipeline/invalid_setting" },
+			wrong{ "huge", R"({"glow":{"key":"render/a","default":0,"min":0,"max":3e38}})", k_glow_param, k_glow_condition,
+				"/settings/glow/max", "pipeline/invalid_setting" },
+			wrong{ "undeclared_param", k_glow, R"({"setting":"shine"})", k_glow_condition, "/passes/0/params/strength", "pipeline/undeclared_setting" },
+			wrong{ "undeclared_condition", k_glow, k_glow_param, R"({"setting":"shine","nonzero":true})",
+				"/passes/0/when/settings/0/setting", "pipeline/undeclared_setting" },
+			wrong{ "both", k_glow, k_glow_param, R"({"setting":"glow","nonzero":true,"key":"a","equals":1})", "/passes/0/when/settings/0", "pipeline/invalid_when" },
+			wrong{ "zero", k_glow, k_glow_param, R"({"setting":"glow","nonzero":false})", "/passes/0/when/settings/0", "pipeline/invalid_when" },
+			wrong{ "more", k_glow, R"({"setting":"glow","scale":2})", k_glow_condition, "/passes/0/params/strength", "pipeline/invalid_pass" } }) {
+		BOOST_TEST_CONTEXT(each.name) {
+			expect(put(std::format("{}.pipeline.desc", each.name), with_number(each.settings, each.strength, each.condition)), each.pointer, each.code);
+		}
+	}
+}
+
 // #2042: a pipeline that says nothing computes in the colours of the screen and is saved without the field.
 BOOST_AUTO_TEST_CASE(TheColorOfAPipeline_IsReadCompiledAndSaved)
 {
@@ -792,7 +915,7 @@ BOOST_AUTO_TEST_CASE(EveryNestedSchema_HasAFactory)
 {
 	static const char* const nested[] = { "pass_filter_desc", "pass_shader_desc", "pass_input_desc", "pass_blend_desc",
 		"pass_depth_desc", "pass_state_desc", "pass_color_target_desc", "pass_depth_target_desc", "pass_targets_desc",
-		"pipeline_sampler_desc", "pipeline_target_desc", "pass_view_condition_desc", "pass_when_desc" };
+		"pipeline_sampler_desc", "pipeline_target_desc", "pipeline_setting_desc", "pass_view_condition_desc", "pass_when_desc" };
 	for (std::size_t i = 0; i < sizeof(nested) / sizeof(nested[0]); ++i) {
 		const bool registered = descs().is_registered(nested[i]);
 		BOOST_CHECK_MESSAGE(registered, std::string{ "no factory for " } + nested[i]);
@@ -826,6 +949,64 @@ BOOST_AUTO_TEST_CASE(AFixedTarget_HasAResolution_AndItsPassHasOneSize)
 			R"({"name":"s","primitive":"draw","targets":{"color":[{"name":"accum","load":"clear"}],"depth":{"name":"shadow","load":"clear"}}})",
 			std::format("{},{}", shadow, k_accum)),
 		"/passes/0/targets/depth/name", "pipeline/target_size");
+}
+
+// #2045: a chain of targets, each a part of the one before; the scale of the first resizes them all.
+BOOST_AUTO_TEST_CASE(AScaledTarget_HasAScale_OfTheViewOrOfAnotherScaledOne)
+{
+	const auto targets = [](std::string_view half, std::string_view quarter) {
+		return std::format(R"({},"half":{{"format":"RGBA16F",{}}},"quarter":{{"format":"RGBA16F",{}}})", k_accum, half, quarter);
+	};
+	const std::string_view half = R"("size":"scaled","scale":0.5)";
+	const std::string_view quarter = R"("size":"scaled","scale":0.5,"of":"half")";
+	const auto clears = [](std::string_view first, std::string_view second, std::string_view load = "clear") {
+		return std::format(R"({{"name":"c","primitive":"clear","targets":{{"color":[{{"name":"{}","load":"{}"}},{{"name":"{}","load":"{}"}}]}}}})",
+			first, load, second, load);
+	};
+	const res::tag good = pipeline("ok.pipeline.desc", "", targets(half, quarter));
+	BOOST_TEST(problems_of(good).empty());
+	const boost::json::value saved = saved_json<rnd::pipeline_desc>(good);
+	const boost::json::object& kept = saved.as_object().at("targets").as_object().at("quarter").as_object();
+	BOOST_TEST(std::string(kept.at("size").as_string()) == "scaled");
+	BOOST_TEST(kept.at("scale").to_number<double>() == 0.5);
+	BOOST_TEST(std::string(kept.at("of").as_string()) == "half");
+	BOOST_TEST(!saved.as_object().at("targets").as_object().at("half").as_object().contains("of"));
+
+	struct wrong { const char* name; std::string_view half; std::string_view quarter; const char* pointer; };
+	for (const wrong& each : {
+			wrong{ "none", R"("size":"scaled")", quarter, "/targets/half/scale" },
+			wrong{ "large", R"("size":"scaled","scale":1.5)", quarter, "/targets/half/scale" },
+			wrong{ "tiny", R"("size":"scaled","scale":0.001)", quarter, "/targets/half/scale" },
+			wrong{ "view", R"("scale":0.5)", half, "/targets/half/scale" },
+			wrong{ "camera", R"("size":"scaled","scale":0.5,"camera":"tp_accum_target")", quarter, "/targets/half/camera" },
+			wrong{ "unknown", half, R"("size":"scaled","scale":0.5,"of":"nobody")", "/targets/quarter/of" },
+			wrong{ "of_the_view", half, R"("size":"scaled","scale":0.5,"of":"accum")", "/targets/quarter/of" },
+			wrong{ "own", half, R"("size":"scaled","scale":0.5,"of":"quarter")", "/targets/quarter/of" },
+			wrong{ "circle", R"("size":"scaled","scale":0.5,"of":"quarter")", quarter, "/targets/quarter/of" } }) {
+		BOOST_TEST_CONTEXT(each.name) {
+			expect(pipeline(std::format("{}.pipeline.desc", each.name), "", targets(each.half, each.quarter)), each.pointer, "pipeline/target_size");
+		}
+	}
+	expect(pipeline("mixed.pipeline.desc", clears("half", "quarter"), targets(half, quarter)), "/passes/0/targets/color/1/name", "pipeline/target_size");
+	expect(pipeline("viewed.pipeline.desc", clears("accum", "half"), targets(half, quarter)), "/passes/0/targets/color/1/name", "pipeline/target_size");
+	expect(pipeline("kept.pipeline.desc", clears("half", "half2", "camera"),
+			std::format(R"({},"half2":{{"format":"RGBA16F",{}}})", targets(half, quarter), half)),
+		"/passes/0/targets/color/0/load", "pipeline/target_size");
+	// The whole of another target is of its size.
+	for (const std::string_view same : { half, std::string_view{ R"("size":"scaled","scale":1,"of":"half")" } }) {
+		BOOST_TEST(problems_of(pipeline("pair.pipeline.desc", clears("half", "half2"),
+			std::format(R"({},"half2":{{"format":"RGBA16F",{}}})", targets(half, quarter), same))).empty());
+	}
+	const auto chain_of = [](std::size_t length) {
+		std::string out = R"("t0":{"format":"RGBA8","size":"scaled","scale":1})";
+		for (std::size_t i = 1; i <= length; ++i) {
+			out += std::format(R"(,"t{}":{{"format":"RGBA8","size":"scaled","scale":1,"of":"t{}"}})", i, i - 1);
+		}
+		return out;
+	};
+	BOOST_TEST(problems_of(pipeline("longest.pipeline.desc", "", chain_of(rnd::k_max_target_chain))).empty());
+	expect(pipeline("too_long.pipeline.desc", "", chain_of(rnd::k_max_target_chain + 1)),
+		std::format("/targets/t{}/of", rnd::k_max_target_chain + 1), "pipeline/target_size");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

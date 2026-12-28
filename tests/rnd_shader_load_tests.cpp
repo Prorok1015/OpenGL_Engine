@@ -616,6 +616,9 @@ BOOST_AUTO_TEST_CASE(ABlockAtTheEnginesSlotOfSet2_IsAWarningThatNamesIt)
 	BOOST_TEST(taken[0].file.view().ends_with("taken.frag"));
 	BOOST_TEST(taken[0].message.find("'Mine'") != std::string::npos);
 	BOOST_TEST(rows_of("engine.frag", "SNK_UBO(2, 1) uniform MaterialUv { vec4 samplerUvRects[6]; };").empty());
+	const auto old_copy = rows_of("old_copy.frag", "SNK_UBO(2, 1) uniform MaterialUv\n{\n    vec4 samplerUvRects[ 3 ];\n};");
+	BOOST_REQUIRE_EQUAL(old_copy.size(), 1u);
+	BOOST_TEST(old_copy[0].message.find("samplerUvRects has 3 rects") != std::string::npos, old_copy[0].message);
 	BOOST_TEST(rows_of("other.frag", "SNK_UBO(1, 1) uniform Mine { vec4 a; };").empty());
 	BOOST_TEST(rows_of("comment.frag", "// SNK_UBO(2, 1) uniform Mine { vec4 a; };").empty());
 }

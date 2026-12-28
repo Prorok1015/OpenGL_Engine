@@ -84,11 +84,18 @@ build/dev-debug/Editor/editor --config Editor/config/editor.cfg --project projec
 
 ### Guides for game authors (in Russian)
 
+- [Your first project](docs/guides/first-project.md): from a new project to a packaged game
 - [How to build the game](docs/guides/build-game.md): what to install, configurations, common errors
+- [Animation](docs/guides/animation.md): model clips, your own clips and keys, events, code
+- [Shadows](docs/guides/shadows.md): which light casts them and its settings
+- [Particles](docs/guides/particles.md): sparks, smoke, fire and fireworks, glow
 - [Sound in a game](docs/guides/sound.md): import, sounds in levels and from code, music, volumes, what to do when it is silent
+- [How to translate a game](docs/guides/localization.md): string tables, preview, translation through CSV
+- [Your own shaders](docs/guides/shaders.md): parameters, linear light, full-screen passes
 - [How to package a game](docs/guides/package-game.md): the command, what a package holds, forgotten resources
 - [How to upgrade a project](docs/guides/upgrade-project.md): a newer editor, the backup, the rollback
 - [How to find a bug in the game](docs/guides/find-bugs.md): pauses, debug drawing, a recording of the input
+- [How to record and replay a bug](docs/guides/record-input.md): input recordings
 - [After a crash](docs/guides/crash-recovery.md): autosaves, player saves, logs
 
 ---
