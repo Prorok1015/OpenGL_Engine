@@ -2406,10 +2406,11 @@ BOOST_AUTO_TEST_CASE(NewMaterial_IsAMatDescHoldingTheTypeTheVersionAndTheBaseMat
 	BOOST_REQUIRE_MESSAGE(made.ok(), made.error);
 	BOOST_TEST(made.tag.string() == "res://Rock.mat.desc");
 	const json::object content = parsed("Rock.mat.desc");
-	BOOST_TEST(content.size() == 3u);
+	BOOST_TEST(content.size() == 4u);
 	std::vector<std::string> keys;
 	for (const auto& field : content) keys.emplace_back(field.key());
-	BOOST_TEST((keys == std::vector<std::string>{ "__type", "__version", "__parent" }));
+	BOOST_TEST((keys == std::vector<std::string>{ "__type", "__version", "__parent", "defines" }));
+	BOOST_TEST((content.at("defines") == json::value(json::array{ "LIGHTS_ENABLED" })));
 	BOOST_TEST(std::string(content.at("__type").as_string()) == "material_desc");
 	BOOST_TEST(content.at("__version").to_number<int>() == descs->current_version("material_desc"));
 	BOOST_TEST(std::string(content.at("__parent").as_string()) == "res://base_material.desc");
@@ -2430,7 +2431,7 @@ BOOST_AUTO_TEST_CASE(NewMaterial_WithOptions_WritesTheShader_AndTheParentInPlace
 	const edt::document_creation shaded = wiring.creator.create("", "Sky", options);
 	BOOST_REQUIRE_MESSAGE(shaded.ok(), shaded.error);
 	const json::object sky = parsed("Sky.mat.desc");
-	BOOST_TEST(sky.size() == 4u);
+	BOOST_TEST(sky.size() == 5u);
 	BOOST_TEST(std::string(sky.at("__parent").as_string()) == "res://base_material.desc");
 	BOOST_TEST(std::string(sky.at("shader").as_string()) == "res://shaders/sky.shader.desc");
 
@@ -2728,7 +2729,7 @@ BOOST_AUTO_TEST_CASE(NewMaterial_FromAShader_HoldsTheBaseMaterialAsParent_AndThe
 	BOOST_TEST(made->string() == "res://fx/toon.mat.desc");
 
 	const json::object content = parsed("fx/toon.mat.desc");
-	BOOST_TEST((keys_of(content) == std::vector<std::string>{ "__type", "__version", "__parent", "shader" }));
+	BOOST_TEST((keys_of(content) == std::vector<std::string>{ "__type", "__version", "__parent", "shader", "defines" }));
 	BOOST_TEST(std::string(content.at("__type").as_string()) == "material_desc");
 	BOOST_TEST(content.at("__version").to_number<int>() == descs->current_version("material_desc"));
 	BOOST_TEST(std::string(content.at("__parent").as_string()) == "res://base_material.desc");

@@ -30,6 +30,10 @@ json::object edt::material_fields(const material_options& options)
 	if (!options.shader.view().empty()) {
 		out["shader"] = std::string(options.shader.view());
 	}
+	// The base material has no defines and draws unlit; a variant takes its parent's.
+	if (options.parent.view().empty()) {
+		out["defines"] = json::array{ "LIGHTS_ENABLED" };
+	}
 	return out;
 }
 
@@ -39,7 +43,9 @@ void edt::add_material_defaults(json::object& desc)
 	if (!type || !type->is_string() || std::string_view(type->as_string()) != k_material_type || desc.contains("__parent")) {
 		return;
 	}
-	desc["__parent"] = material_fields().at("__parent");
+	const json::object fields = material_fields();
+	desc["__parent"] = fields.at("__parent");
+	if (!desc.contains("defines")) desc["defines"] = fields.at("defines");
 }
 
 edt::material_menu_item edt::material_menu_item_of(std::string_view type)
