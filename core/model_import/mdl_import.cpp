@@ -204,6 +204,11 @@ unsigned int kept_face_size(rnd::geometry_topology topology)
 	}
 }
 
+bool keeps_a_face(const aiMesh& mesh, unsigned int face_size)
+{
+	return std::any_of(mesh.mFaces, mesh.mFaces + mesh.mNumFaces, [face_size](const aiFace& face) { return face.mNumIndices == face_size; });
+}
+
 // The vertex attributes of the geometry (#1100): the union over the meshes that keep a face of `face_size`; a mesh
 // whose faces are all dropped writes no vertex and adds nothing.
 scn::import_layout::vertex_attributes kept_attributes_of(const aiScene* scene, unsigned int face_size)
@@ -211,11 +216,7 @@ scn::import_layout::vertex_attributes kept_attributes_of(const aiScene* scene, u
 	scn::import_layout::vertex_attributes out;
 	for (unsigned int m = 0; m < scene->mNumMeshes; ++m) {
 		const aiMesh* mesh = scene->mMeshes[m];
-		bool keeps = false;
-		for (unsigned int f = 0; f < mesh->mNumFaces && !keeps; ++f) {
-			keeps = mesh->mFaces[f].mNumIndices == face_size;
-		}
-		if (keeps) {
+		if (keeps_a_face(*mesh, face_size)) {
 			out |= scn::import_layout::vertex_attributes{ mesh->HasNormals(), mesh->HasTextureCoords(0), mesh->HasTangentsAndBitangents(), false };
 		}
 	}
@@ -810,7 +811,7 @@ private:
 	{
 		for (unsigned int m = 0; m < m_scene->mNumMeshes; ++m) {
 			const aiMesh* mesh = m_scene->mMeshes[m];
-			if (mesh->mMaterialIndex == material_index && !mesh->HasTangentsAndBitangents()) return false;
+			if (mesh->mMaterialIndex == material_index && !mesh->HasTangentsAndBitangents() && keeps_a_face(*mesh, m_face_size)) return false;
 		}
 		return true;
 	}

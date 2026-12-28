@@ -48,7 +48,8 @@ struct memory_sink final : mdl::import_sink
 	std::map<std::string, std::vector<std::byte>> stored;
 };
 
-// A triangle for each material, the last of which has no name, and one without a material.
+// A triangle for each material, the last of which has no name, and one without a material;
+// the points of the first material are dropped by the import.
 constexpr std::string_view k_model = R"GLTF({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Root","mesh":0}],
 "extensionsUsed":["KHR_materials_unlit","KHR_materials_pbrSpecularGlossiness","KHR_materials_emissive_strength"],
 "buffers":[{"byteLength":60,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/"}],
@@ -70,7 +71,7 @@ constexpr std::string_view k_model = R"GLTF({"asset":{"version":"2.0"},"scene":0
 {"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":2},{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":3},
 {"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":4},{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":5},
 {"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":6},{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":7},
-{"attributes":{"POSITION":0,"TEXCOORD_0":1}}]}]})GLTF";
+{"attributes":{"POSITION":0,"TEXCOORD_0":1}},{"attributes":{"POSITION":0},"mode":0,"material":0}]}]})GLTF";
 
 constexpr std::string_view k_phong_shader = "res://shaders/mix_opaque_trans_scene.shader.desc";
 constexpr std::string_view k_metal_rough_shader = "res://shaders/pbr.shader.desc";
