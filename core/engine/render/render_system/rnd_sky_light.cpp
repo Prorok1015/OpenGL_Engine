@@ -81,5 +81,5 @@ const rnd::sky_light* rnd::sky_lights::find(driver::texture_handle cubemap) cons
 void rnd::sky_lights::add(const driver::driver_interface& drv, driver::texture_handle cubemap, const sky_light& light)
 {
 	std::erase_if(m_lights, [&drv](const entry& each) { return !drv.is_alive(each.cubemap); });
-	m_lights.push_back({ cubemap, light });
+	if (cubemap) m_lights.push_back({ cubemap, light });
 }
