@@ -12,14 +12,16 @@ namespace scn {
 	class skybox_desc;
 }
 
-// The schema of the skybox: the key and the hints of its field. Declared before the class so that the serializer generated
+// The schema of the skybox: the keys and the hints of its fields. Declared before the class so that the serializer generated
 // for schema_desc sees the attributes.
 namespace desc {
 	// A material tag, or a material object written inline (read through the desc_system of schema_desc::deserialize). An
 	// inline one is written back inline, a tag as a tag; no key at all while the skybox has no material.
 	template<>
 	inline constexpr auto field_attrs<scn::skybox_desc> = attrs(
-		f("material").kind(field_kind::desc_ref).ref("material_desc").write_if_valid().tooltip("Material of the sky: a material desc tag, or an inline material"));
+		f("material").kind(field_kind::desc_ref).ref("material_desc").write_if_valid().tooltip("Material of the sky: a material desc tag, or an inline material"),
+		f("ambient").range(0, 10, 0.01).write_if_not_default()
+			.tooltip("How strongly the sky lights the things with its own colours, also under a roof; 0 is not at all"));
 }
 
 namespace scn {
@@ -42,8 +44,9 @@ namespace scn {
 		}
 
 		res::res_handle<scn::material_desc> material;
+		float ambient = 0.f;
 
-		BOOST_DESCRIBE_CLASS(skybox_desc, (), (material), (), ())
+		BOOST_DESCRIBE_CLASS(skybox_desc, (), (material, ambient), (), ())
 	};
 
 	SNK_API void assemble_skybox(entt::registry& reg, entt::entity e, const skybox_desc& desc, const std::string_view name);

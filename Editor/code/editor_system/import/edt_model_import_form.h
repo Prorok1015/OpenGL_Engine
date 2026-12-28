@@ -15,7 +15,7 @@ namespace edt {
 	public:
 		using import_fn = std::function<void(const std::filesystem::path&, const model_import_settings&)>;
 
-		// Shows `source` with the default settings; Import calls `on_import` once. False (nothing changes) while the
+		// Shows `source` with the settings of a new import; Import calls `on_import` once. False (nothing changes) while the
 		// window is open with another model.
 		bool open(std::filesystem::path source, import_fn on_import);
 		// Re-import mode (#1194): over `target` (the prefab's res:// tag), starting from the `settings` its `.resource`
@@ -39,6 +39,9 @@ namespace edt {
 		const model_import_settings& settings() const { return m_settings; }
 		void set_normals(model_normals normals) { m_settings.normals = normals; }
 		void set_tangents(bool tangents) { m_settings.tangents = tangents; }
+		void set_materials(model_materials materials) { m_settings.materials = materials; }
+		// Whether the file's format has materials of metal and roughness at all (glTF).
+		bool offers_metal_rough() const;
 
 		// Closes the window and imports with the settings shown.
 		void submit();

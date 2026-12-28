@@ -14,15 +14,27 @@
 namespace edt {
 
 	enum class model_normals : std::uint8_t { smooth, flat };
+	// metal_rough: a glTF material of metal and roughness gets pbr.shader.desc (#2044), any other one phong.
+	enum class model_materials : std::uint8_t { phong, metal_rough };
 
-	// How the meshes are made, version 1. The defaults are the import as it was before #1195.
+	// How the model is made, version 1. The defaults are the import as it was before #1195: a `.resource` without a key
+	// recorded such an import, and a model a level names without importing it is made so too.
 	struct model_import_settings
 	{
 		model_normals normals = model_normals::smooth;
 		bool tangents = true;
+		model_materials materials = model_materials::phong;
 
 		bool operator==(const model_import_settings&) const = default;
 	};
+
+	// What a new import starts from.
+	inline constexpr model_import_settings k_new_model_settings{ .materials = model_materials::metal_rough };
+
+	// Whether models of this file's format have materials of metal and roughness at all (glTF).
+	bool has_metal_rough(std::string_view file_name);
+	// What an import of `file_name` does with `asked`: phong for a format without metal and roughness, so that is recorded.
+	model_import_settings settings_of_model(std::string_view file_name, model_import_settings asked);
 
 	// The model a prefab was imported from: its file name and SHA-256, never its path (it lies outside the project).
 	struct model_source_record
@@ -42,6 +54,7 @@ namespace edt {
 	using made_files = std::map<std::string, std::string>;
 
 	std::string_view model_normals_name(model_normals normals);
+	std::string_view model_materials_name(model_materials materials);
 
 	struct model_settings_parse
 	{
@@ -59,15 +72,15 @@ namespace edt {
 	enum class unknown_settings_keys : std::uint8_t { refuse, ignore };
 
 	// An object; a wrong type or value is an error naming the key, a key of `source` it does not know too; a missing key
-	// takes its default; `version`, when given, must be 1 (a higher one was written by a newer editor). A null value is
-	// all defaults. `made` is the editor's own record: refused in `refuse` mode, checked (made_problem) in `ignore`.
+	// takes its value of `missing`; `version`, when given, must be 1 (a higher one was written by a newer editor). A null
+	// value is all of `missing`. `made` is the editor's own record: refused in `refuse` mode, checked (made_problem) in `ignore`.
 	model_settings_parse parse_model_settings(const boost::json::value& value,
-		unknown_settings_keys unknown = unknown_settings_keys::refuse);
+		unknown_settings_keys unknown = unknown_settings_keys::refuse, const model_import_settings& missing = {});
 	// The record of a source file named `file_name`: the name as parse_model_settings takes it, every '/', '\\', ':',
 	// control character and DEL made '_', cut to k_max_model_source_name_bytes on a UTF-8 boundary, "model" for an
 	// empty, "." or ".." name. A model's file name may hold any of them ("scan:v2.glb" on Linux).
 	model_source_record model_source_of(std::string_view file_name, std::string sha256);
-	// What the `.resource` holds: {"version", "source"?, "normals", "tangents"}.
+	// What the `.resource` holds: {"version", "source"?, "normals", "tangents", "materials"}.
 	boost::json::object model_settings_json(const model_import_settings& settings,
 		const std::optional<model_source_record>& source = std::nullopt);
 	// The settings of an existing `.resource` of importer "model" with `settings` and `source` put in: the keys this
@@ -80,7 +93,7 @@ namespace edt {
 	// segment, no '\\', no control character, at most k_max_made_path_bytes) to 64 lowercase hex digits; else why not.
 	std::string made_problem(const boost::json::value& made);
 	boost::json::object made_json(const made_files& made);
-	// One line for a person: "normals smooth, tangents on".
+	// One line for a person: "normals smooth, tangents on, materials metal_rough".
 	std::string model_settings_text(const model_import_settings& settings);
 
 } // namespace edt

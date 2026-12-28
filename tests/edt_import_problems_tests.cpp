@@ -55,6 +55,25 @@ BOOST_AUTO_TEST_CASE(AnAnimatedRootThatKeepsItsPose_IsNamed)
 	BOOST_TEST(edt::import_problems(imported, "m.glb").empty());
 }
 
+BOOST_AUTO_TEST_CASE(AMapThatDoesNotShow_SaysWhy_AndTheRestAreCounted)
+{
+	using fault = edt::import_intermediate::map_fault;
+	edt::import_intermediate imported;
+	imported.map_warnings = { { "Wo\nod", "occlusion", fault::other_uv_set }, { "Steel", "normal", fault::no_tangents } };
+	const std::vector<edt::problem> two = edt::import_problems(imported, "m.glb");
+	BOOST_REQUIRE_EQUAL(two.size(), 2u);
+	BOOST_TEST(two[0].message.starts_with("'m.glb': the occlusion map of the material 'Wo"), two[0].message);
+	BOOST_TEST(two[0].message.find("another uv set") != std::string::npos, two[0].message);
+	BOOST_TEST(two[0].message.find('\n') == std::string::npos);
+	BOOST_TEST(two[1].message.starts_with("'m.glb': the normal map of the material 'Steel' is off"), two[1].message);
+
+	imported.map_warnings.assign(edt::k_import_problem_rows + 1, { "Steel", "normal", fault::no_tangents });
+	imported.map_warnings_not_listed = 4;
+	const std::vector<edt::problem> many = edt::import_problems(imported, "m.glb");
+	BOOST_REQUIRE_EQUAL(many.size(), edt::k_import_problem_rows + 1);
+	BOOST_TEST(many.back().message == "'m.glb': and 5 more map(s) do not show");
+}
+
 BOOST_AUTO_TEST_CASE(ARenamedClip_IsNamedWithBothNames_AndTheRestAreCounted)
 {
 	edt::import_intermediate imported;

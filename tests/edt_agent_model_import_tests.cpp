@@ -800,17 +800,35 @@ BOOST_AUTO_TEST_CASE(TheSettings_AreShown_ReachTheImport_AndAreRecordedInThePref
 	BOOST_CHECK(sidecar.find(dir.path().filename().string()) == std::string::npos);
 }
 
-BOOST_AUTO_TEST_CASE(WithoutSettings_TheImportIsAsBefore_AndTheSidecarHoldsTheDefaults)
+BOOST_AUTO_TEST_CASE(WithoutSettings_TheImportAndTheSidecar_TakeThoseOfANewImport)
 {
 	const auto started = approved_start(request("hero", "models"), agent);
 	BOOST_REQUIRE_MESSAGE(started.ok(), started.error);
 	finished(started.job);
-	BOOST_CHECK(seen_settings == edt::model_import_settings{});
+	BOOST_CHECK(seen_settings == edt::k_new_model_settings);
 	const fs::path sidecar = res_root / "models" / "hero.prefab.desc.resource";
 	const res::asset_meta_result meta = res::read_asset_meta(read_file(sidecar));
 	BOOST_REQUIRE(meta.meta.has_value());
 	BOOST_CHECK(edt::parse_model_settings(meta.meta->settings, edt::unknown_settings_keys::ignore).settings
-		== edt::model_import_settings{});
+		== edt::k_new_model_settings);
+}
+
+// #2044: metal and roughness are of glTF alone, whatever was asked for.
+BOOST_AUTO_TEST_CASE(AModelOfAnotherFormat_IsShownAndRecordedAsPhong)
+{
+	source = fs::weakly_canonical(dir.write("outside/robot.obj", "obj text of the robot"));
+	edt::agent_import_request wanted = request("hero", "models");
+	wanted.settings = json::parse(R"({"materials":"metal_rough"})");
+	const std::optional<std::string> text = service->describe(wanted, agent);
+	BOOST_REQUIRE(text.has_value());
+	BOOST_CHECK_MESSAGE(text->find("materials phong") != std::string::npos, *text);
+	const auto started = service->start(wanted, agent);
+	BOOST_REQUIRE_MESSAGE(started.ok(), started.error);
+	finished(started.job);
+	BOOST_CHECK(seen_settings.materials == edt::model_materials::phong);
+	const res::asset_meta_result meta = res::read_asset_meta(read_file(res_root / "models" / "hero.prefab.desc.resource"));
+	BOOST_REQUIRE(meta.meta.has_value());
+	BOOST_CHECK(edt::parse_model_settings(meta.meta->settings, edt::unknown_settings_keys::ignore).settings.materials == edt::model_materials::phong);
 }
 
 BOOST_AUTO_TEST_CASE(BadSettings_AreRefusedBeforeAnythingIsLookedAt)
@@ -1417,12 +1435,12 @@ BOOST_AUTO_TEST_CASE(TheCommandAsksAPersonAndStartsAJob)
 	}
 }
 
-BOOST_AUTO_TEST_CASE(APerson_WithOnlyAPath_GetsTheDialogAsBefore)
+BOOST_AUTO_TEST_CASE(APerson_WithOnlyAPath_GetsTheDialog_WithTheSettingsOfANewImport)
 {
 	const cmd::result result = call(cmd::origin::ui(), R"({"path":"/models/m.glb"})");
 	BOOST_CHECK(result.ok);
 	BOOST_TEST((dialog_imports == std::vector<std::string>{ "/models/m.glb" }));
-	BOOST_CHECK((dialog_settings == std::vector<edt::model_import_settings>{ {} }));
+	BOOST_CHECK((dialog_settings == std::vector<edt::model_import_settings>{ edt::k_new_model_settings }));
 	BOOST_CHECK_EQUAL(imports, 0);
 }
 

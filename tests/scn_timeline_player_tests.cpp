@@ -19,6 +19,10 @@
 #include <snk/scene/scn_timeline_desc.h>
 #include <snk/scene/scn_timeline_fields.h>
 #include <snk/scene/scn_timeline_player.h>
+#include <snk/scene/scn_animation.h>
+#include <snk/common/deprecated_use.h>
+#include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/level/scn_world_snapshot.h>
 #include <snk/scene/scn_tween.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
@@ -2209,6 +2213,43 @@ BOOST_AUTO_TEST_CASE(APlayerRemovedOrItsEntityDestroyedDuringABlend_LeavesNothin
 	BOOST_TEST(reg.get<player_test::flag>(removed).level == 1.0f);
 	step(0.25f, true);
 	BOOST_TEST(reg.get<gauge>(removed).value == 3.0f);
+}
+
+// 0.3.0 kept what a model played in scn.animation_controller and its clips in the collection; a game may hold such a capture in
+// its saves. Nothing of it plays by itself: the game asks with play_timeline.
+BOOST_AUTO_TEST_CASE(AModelOfAWorldCapturedByEngine030_StandsStillUntilPlayTimeline)
+{
+	scn::world_context source{ 1, "main" };
+	const entt::entity model = node(source.state(), { 1 });
+	source.state().get<gauge>(model).value = 3.0f;
+	scn::snapshot_report report;
+	json::object snapshot = scn::capture_world(source, catalog, *descs, report);
+	json::object& components = snapshot.at("entities").as_array().at(0).as_object().at("components").as_object();
+	components["scn.animation_controller"] = json::parse(R"({"current_animation":"Run","current_time":0.5,"speed":1.0,
+		"playing":true,"loop":true,"duration":1.0,"ticks_per_second":1.0})");
+	components["scn.animation_collection"] = json::parse(R"({"clips":["res://models/robot.run.anim_clip.desc"]})");
+
+	scn::world_context target{ 1, "main" };
+	entt::registry& world = target.state();
+	desc::read_context context;
+	context.system = descs.get();
+	scn::snapshot_report restored;
+	BOOST_REQUIRE(scn::restore_world(target, snapshot, catalog, context, restored));
+	prepare(world);
+	const auto view = world.view<gauge>();
+	BOOST_REQUIRE(view.size() == 1u);
+	const entt::entity again = view.front();
+	for (int frame = 0; frame < 3; ++frame) step(world, 0.25f);
+	BOOST_TEST(world.get<gauge>(again).value == 3.0f);
+	BOOST_TEST(!world.all_of<scn::timeline_player>(again));
+	BOOST_TEST(restored.unknown.contains("scn.animation_controller"));
+	SNK_DEPRECATED_USE_BEGIN
+	BOOST_TEST(!scn::play_animation(world, again, "Run"));
+	SNK_DEPRECATED_USE_END
+
+	BOOST_REQUIRE(scn::play_timeline(world, again, once));
+	step(world, 0.25f);
+	BOOST_TEST(world.get<gauge>(again).value == 2.5f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

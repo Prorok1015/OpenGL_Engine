@@ -1,5 +1,7 @@
 #pragma once
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <memory_resource>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
@@ -41,6 +43,11 @@ namespace rnd {
 		// Those that light what the packet's camera sees.
 		std::pmr::vector<point_light_t> points{ds::frame_allocator()};
 
+		// The sky's light on surfaces turned to +X, -X, +Y, -Y, +Z and -Z of the world.
+		std::array<glm::vec3, 6> sky{};
+		// Apart from the colours, as the intensity of a lamp. 0: the sky gives no light.
+		float sky_ambient = 0.f;
+
 		// Convert to GPU-ready lights_params for render_context::write_lights().
 		// Respects lights_params::MAX_LIGHT_COUNT limit.
 		// `linear`: the colours decoded, for a view of a linear pipeline (render_packet_t::linear_color).
@@ -63,6 +70,9 @@ namespace rnd {
 				result.point_lights[i] = { light.position, light.range, shown(light.color) * light.intensity, light.cone_offset, light.direction, light.cone_scale };
 			}
 			result.point_light_count = static_cast<int>(point_count);
+			for (std::size_t i = 0; i < sky.size(); ++i) {
+				result.sky[i] = glm::vec4{ shown(sky[i]) * sky_ambient, 0.f };
+			}
 			return result;
 		}
 	};

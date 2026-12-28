@@ -16,6 +16,19 @@ vec3 snk_incomingLight(PointLight light, vec3 fragPos, out vec3 lightDir)
 }
 
 #ifdef LIGHTS_ENABLED
+// The light of the sky on a matte surface whose normal is `direction`, a unit vector.
+vec3 snk_incomingSky(vec3 direction)
+{
+    // A mesh without normals has NaN here, and NaN times no light is NaN.
+    if (!(dot(direction, direction) > 0.0)) {
+        return vec3(0.0);
+    }
+    vec3 share = direction * direction;
+    return share.x * snk_skyLight[direction.x < 0.0 ? 1 : 0].rgb
+        + share.y * snk_skyLight[direction.y < 0.0 ? 3 : 2].rgb
+        + share.z * snk_skyLight[direction.z < 0.0 ? 5 : 4].rgb;
+}
+
 SNK_UBO(0, 2) uniform Shadows
 {
     // From the world relative to the camera to the clip space of the light: orthographic.
