@@ -1,4 +1,5 @@
 #include "rnd_pipeline_primitives.h"
+#include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_render_context.h>
@@ -10,6 +11,7 @@
 #include <snk/common/eng_profiler.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
+#include "pipeline/rnd_number_setting.h"
 #include "pipeline/rnd_pipeline_desc_adapter.h"
 #include "pipeline/rnd_view_rect.h"
 #include "rnd_gpu_profiler.h"
@@ -23,6 +25,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -68,7 +71,10 @@ namespace
 				const std::size_t slot = m_defines.size();
 				if (slot >= rnd::k_max_pass_params) break;
 				m_defines.push_back(std::format("PASS_PARAM_{} {}", name, slot));
-				// The pipeline is checked: every param of a fullscreen pass is numbers.
+				if (std::optional<rnd::pipeline_setting_desc> declared = rnd::setting_of(value.json)) {
+					m_settings.push_back({ slot, std::move(*declared) });
+				}
+				// The pipeline is checked: every other param of a fullscreen pass is numbers.
 				const std::array<float, 4> numbers = value.numbers().value_or(std::array<float, 4>{});
 				m_params[slot] = glm::vec4{ numbers[0], numbers[1], numbers[2], numbers[3] };
 			}
@@ -108,7 +114,7 @@ namespace
 			state.set_layouts = context.layouts().composite();
 			const rnd::driver::bind_group_layout_handle inputs_layout = layout_of_inputs(drv, context);
 			state.set_layouts[rnd::driver::pass_set] = inputs_layout;
-			if (!m_defines.empty()) ensure_params(drv);
+			if (!m_defines.empty()) write_params(drv);
 			rnd::pass_pipelines pipelines(drv, context, state);
 			drv.set_viewport(view.render_area());
 
@@ -188,14 +194,23 @@ namespace
 			return m_layout;
 		}
 
-		// The block's values, written once.
-		void ensure_params(rnd::driver::driver_interface& drv)
+		// The block's values: written once, and again when a setting gives another number.
+		void write_params(rnd::driver::driver_interface& drv)
 		{
-			if (m_drv) return;
+			bool changed = false;
+			for (const setting_param& param : m_settings) {
+				const float now = rnd::read_number_setting(param.declared).value;
+				changed = changed || m_params[param.slot].x != now;
+				m_params[param.slot].x = now;
+			}
+			if (m_drv) {
+				if (changed) drv.update_buffer(m_param_buffer, 0, std::as_bytes(std::span(m_params)));
+				return;
+			}
 			rnd::driver::buffer_desc buffer;
 			buffer.size = sizeof(m_params);
 			buffer.usage = rnd::driver::buffer_usage::uniform;
-			buffer.update = rnd::driver::buffer_update::static_data;
+			buffer.update = m_settings.empty() ? rnd::driver::buffer_update::static_data : rnd::driver::buffer_update::dynamic;
 			buffer.debug_name = "PassParams";
 			m_param_buffer = drv.create_buffer(buffer);
 			drv.update_buffer(m_param_buffer, 0, std::as_bytes(std::span(m_params)));
@@ -221,7 +236,14 @@ namespace
 		// SNK_UBO(1, 0): `vec4 pass_params[16]`.
 		static constexpr std::uint32_t k_params_slot = 0;
 
+		struct setting_param
+		{
+			std::size_t slot = 0;
+			rnd::pipeline_setting_desc declared;
+		};
+
 		std::vector<std::string> m_defines;
+		std::vector<setting_param> m_settings;
 		std::array<glm::vec4, rnd::k_max_pass_params> m_params{};
 		rnd::driver::driver_interface* m_drv = nullptr;
 		std::shared_ptr<input_layouts> m_layouts;

@@ -2,6 +2,14 @@
     "__type" : "pipeline_desc",
     "__version" : 1,
     "color" : "linear",
+    "settings" : {
+        "bloom" : {
+            "key" : "render/bloom",
+            "default" : 0.0,
+            "min" : 0.0,
+            "max" : 1.0
+        }
+    },
     "targets" : {
         "accum" : {
             "format" : "RGBA16F",
@@ -214,11 +222,16 @@
             "__version" : 1,
             "name" : "bloom_down1",
             "__parent" : "engine://passes/bloom_down.pass.desc",
-            "enabled" : false,
             "when" : {
                 "view" : {
                     "linear_output" : false
-                }
+                },
+                "settings" : [
+                    {
+                        "setting" : "bloom",
+                        "nonzero" : true
+                    }
+                ]
             },
             "inputs" : [
                 {
@@ -243,11 +256,16 @@
             "__version" : 1,
             "name" : "bloom_down2",
             "__parent" : "engine://passes/bloom_down.pass.desc",
-            "enabled" : false,
             "when" : {
                 "view" : {
                     "linear_output" : false
-                }
+                },
+                "settings" : [
+                    {
+                        "setting" : "bloom",
+                        "nonzero" : true
+                    }
+                ]
             },
             "inputs" : [
                 {
@@ -268,11 +286,16 @@
             "__version" : 1,
             "name" : "bloom_down3",
             "__parent" : "engine://passes/bloom_down.pass.desc",
-            "enabled" : false,
             "when" : {
                 "view" : {
                     "linear_output" : false
-                }
+                },
+                "settings" : [
+                    {
+                        "setting" : "bloom",
+                        "nonzero" : true
+                    }
+                ]
             },
             "inputs" : [
                 {
@@ -293,11 +316,16 @@
             "__version" : 1,
             "name" : "bloom_down4",
             "__parent" : "engine://passes/bloom_down.pass.desc",
-            "enabled" : false,
             "when" : {
                 "view" : {
                     "linear_output" : false
-                }
+                },
+                "settings" : [
+                    {
+                        "setting" : "bloom",
+                        "nonzero" : true
+                    }
+                ]
             },
             "inputs" : [
                 {
@@ -318,11 +346,16 @@
             "__version" : 1,
             "name" : "bloom_down5",
             "__parent" : "engine://passes/bloom_down.pass.desc",
-            "enabled" : false,
             "when" : {
                 "view" : {
                     "linear_output" : false
-                }
+                },
+                "settings" : [
+                    {
+                        "setting" : "bloom",
+                        "nonzero" : true
+                    }
+                ]
             },
             "inputs" : [
                 {
@@ -343,11 +376,16 @@
             "__version" : 1,
             "name" : "bloom_up4",
             "__parent" : "engine://passes/bloom_up.pass.desc",
-            "enabled" : false,
             "when" : {
                 "view" : {
                     "linear_output" : false
-                }
+                },
+                "settings" : [
+                    {
+                        "setting" : "bloom",
+                        "nonzero" : true
+                    }
+                ]
             },
             "inputs" : [
                 {
@@ -368,11 +406,16 @@
             "__version" : 1,
             "name" : "bloom_up3",
             "__parent" : "engine://passes/bloom_up.pass.desc",
-            "enabled" : false,
             "when" : {
                 "view" : {
                     "linear_output" : false
-                }
+                },
+                "settings" : [
+                    {
+                        "setting" : "bloom",
+                        "nonzero" : true
+                    }
+                ]
             },
             "inputs" : [
                 {
@@ -393,11 +436,16 @@
             "__version" : 1,
             "name" : "bloom_up2",
             "__parent" : "engine://passes/bloom_up.pass.desc",
-            "enabled" : false,
             "when" : {
                 "view" : {
                     "linear_output" : false
-                }
+                },
+                "settings" : [
+                    {
+                        "setting" : "bloom",
+                        "nonzero" : true
+                    }
+                ]
             },
             "inputs" : [
                 {
@@ -418,11 +466,16 @@
             "__version" : 1,
             "name" : "bloom_up1",
             "__parent" : "engine://passes/bloom_up.pass.desc",
-            "enabled" : false,
             "when" : {
                 "view" : {
                     "linear_output" : false
-                }
+                },
+                "settings" : [
+                    {
+                        "setting" : "bloom",
+                        "nonzero" : true
+                    }
+                ]
             },
             "inputs" : [
                 {
@@ -443,11 +496,16 @@
             "__version" : 1,
             "name" : "bloom_add",
             "__parent" : "engine://passes/bloom_up.pass.desc",
-            "enabled" : false,
             "when" : {
                 "view" : {
                     "linear_output" : false
-                }
+                },
+                "settings" : [
+                    {
+                        "setting" : "bloom",
+                        "nonzero" : true
+                    }
+                ]
             },
             "inputs" : [
                 {
@@ -473,7 +531,9 @@
                 ]
             },
             "params" : {
-                "strength" : 0.25
+                "strength" : {
+                    "setting" : "bloom"
+                }
             }
         },
         {

@@ -36,6 +36,7 @@
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_pipeline_desc.h>
+#include "pipeline/rnd_number_setting.h"
 #include "pipeline/rnd_pipeline_desc_adapter.h"
 #include "pipeline/rnd_pipeline_library.h"
 #include <snk/render/text/rnd_font_desc.h>
@@ -281,6 +282,7 @@ void engine::render::register_render_descs(desc::desc_system& desc_sys)
 
 	register_structure<rnd::pipeline_sampler_desc>(desc_sys, "pipeline_sampler_desc");
 	register_structure<rnd::pipeline_target_desc>(desc_sys, "pipeline_target_desc");
+	register_structure<rnd::pipeline_setting_desc>(desc_sys, "pipeline_setting_desc");
 	register_structure<rnd::pass_view_condition_desc>(desc_sys, "pass_view_condition_desc");
 	register_structure<rnd::pass_setting_condition_desc>(desc_sys, "pass_setting_condition_desc");
 	register_structure<rnd::pass_when_desc>(desc_sys, "pass_when_desc");
@@ -296,6 +298,7 @@ void engine::render::unregister_render_descs(desc::desc_system& desc_sys)
 	desc_sys.unregister_desc("pass_when_desc");
 	desc_sys.unregister_desc("pass_setting_condition_desc");
 	desc_sys.unregister_desc("pass_view_condition_desc");
+	desc_sys.unregister_desc("pipeline_setting_desc");
 	desc_sys.unregister_desc("pipeline_target_desc");
 	desc_sys.unregister_desc("pipeline_sampler_desc");
 
@@ -397,6 +400,7 @@ void init_render(ds::app_data_storage& data, std::unique_ptr<rnd::driver::swapch
 		std::ref(desc_sys));
 	res_sys.registrate_adapter<rnd::pipeline_desc_adapter>(rnd::pipeline_desc_adapter::INFO, std::ref(res_sys),
 		std::ref(desc_sys));
+	rnd::set_project_bloom(data.has_value<prj::project_context>() ? data.require<prj::project_context>().bloom : std::nullopt);
 	// The frame is the default pipeline's (EPIC-85, #1620); it and its passes are engine files, read once here.
 	const auto pipeline = res_sys.require_sync<rnd::pipeline_desc>(res_sys.engine_file("pipelines/default.pipeline.desc"));
 	(void)pipeline.get_sync();

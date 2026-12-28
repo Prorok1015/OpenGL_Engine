@@ -2,6 +2,7 @@
 
 #include <boost/json.hpp>
 
+#include <format>
 #include <vector>
 
 namespace json = boost::json;
@@ -127,8 +128,10 @@ namespace
 	}
 }
 
-edt::manifest_patch_result edt::set_manifest_string(std::string_view text, std::string_view key,
-	std::optional<std::string_view> value)
+namespace
+{
+// `value`: the JSON text of the member.
+edt::manifest_patch_result set_member(std::string_view text, std::string_view key, const std::optional<std::string>& value)
 {
 	const std::string_view body = text.starts_with(k_bom) ? text.substr(k_bom.size()) : text;
 	boost::system::error_code failed;
@@ -149,7 +152,7 @@ edt::manifest_patch_result edt::set_manifest_string(std::string_view text, std::
 			out = erased(out, layout, found);
 			continue;
 		}
-		const std::string written = json::serialize(json::value(json::string_view(value->data(), value->size())));
+		const std::string& written = *value;
 		if (found != layout.members.size()) {
 			const member& old = layout.members[found];
 			out.replace(old.value_begin, old.value_end - old.value_begin, written);
@@ -163,7 +166,7 @@ edt::manifest_patch_result edt::set_manifest_string(std::string_view text, std::
 	json::object expected = parsed.get_object();
 	const json::string_view member_key(key.data(), key.size());
 	if (value) {
-		expected[member_key] = json::string_view(value->data(), value->size());
+		expected[member_key] = json::parse(json::string_view(value->data(), value->size()));
 	} else {
 		expected.erase(member_key);
 	}
@@ -173,4 +176,16 @@ edt::manifest_patch_result edt::set_manifest_string(std::string_view text, std::
 		return { {}, "the manifest could not be changed without damaging it" };
 	}
 	return { std::move(out), {} };
+}
+}
+
+edt::manifest_patch_result edt::set_manifest_string(std::string_view text, std::string_view key,
+	std::optional<std::string_view> value)
+{
+	return set_member(text, key, value ? std::optional(json::serialize(json::value(json::string_view(value->data(), value->size())))) : std::nullopt);
+}
+
+edt::manifest_patch_result edt::set_manifest_number(std::string_view text, std::string_view key, std::optional<float> value)
+{
+	return set_member(text, key, value ? std::optional(std::format("{}", *value)) : std::nullopt);
 }
