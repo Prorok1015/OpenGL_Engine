@@ -196,6 +196,30 @@
         {
             "__type" : "pass_desc",
             "__version" : 1,
+            "name" : "additive",
+            "__parent" : "engine://passes/additive_texture.pass.desc",
+            "state" : {
+                "blend" : [
+                    {
+                        "src" : "one",
+                        "dst" : "one",
+                        "alpha_src" : "zero",
+                        "alpha_dst" : "one"
+                    }
+                ]
+            },
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "scene",
+                        "load" : "load"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
             "name" : "bloom_down1",
             "__parent" : "engine://passes/bloom_down.pass.desc",
             "when" : {

@@ -232,8 +232,14 @@ namespace rnd
 		std::optional<pass_blend_factor> src;
 		std::optional<pass_blend_factor> dst;
 		std::optional<pass_blend_eq> eq;
+		// The alpha's own factors; either one unset is that of the colour.
+		std::optional<pass_blend_factor> alpha_src;
+		std::optional<pass_blend_factor> alpha_dst;
 
-		constexpr bool is_enabled() const noexcept { return src.has_value() || dst.has_value(); }
+		constexpr bool is_enabled() const noexcept
+		{
+			return src.has_value() || dst.has_value() || alpha_src.has_value() || alpha_dst.has_value();
+		}
 
 		constexpr driver::blend_state to_driver() const noexcept
 		{
@@ -245,12 +251,17 @@ namespace rnd
 			out.src_factor = to_driver_blend_factor(src.value_or(pass_blend_factor::one));
 			out.dst_factor = to_driver_blend_factor(dst.value_or(pass_blend_factor::zero));
 			out.blend_eq = to_driver_blend_equation(eq.value_or(pass_blend_eq::add));
+			out.separate_alpha = alpha_src.has_value() || alpha_dst.has_value();
+			if (out.separate_alpha) {
+				out.src_alpha_factor = alpha_src ? to_driver_blend_factor(*alpha_src) : out.src_factor;
+				out.dst_alpha_factor = alpha_dst ? to_driver_blend_factor(*alpha_dst) : out.dst_factor;
+			}
 			return out;
 		}
 
 		bool operator==(const pass_blend_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pass_blend_desc, (), (src, dst, eq))
+	BOOST_DESCRIBE_STRUCT(pass_blend_desc, (), (src, dst, eq, alpha_src, alpha_dst))
 
 	struct pass_depth_desc
 	{
