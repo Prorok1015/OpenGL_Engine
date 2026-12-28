@@ -6,6 +6,8 @@ root = project('s16b')
 editor = Editor(root, 's16b-run')
 editor.confirmed('file_import_model', path=str(REPO / 'projects/sandbox/res/objects/robot/gen_robot.glb'), name='bot', folder='objects/bot')
 time.sleep(30)
+print(editor.call('problems_list'))
+editor.shot('imported')
 editor.close()
 level = root / 'res/levels/editor_level.desc'
 scene = json.loads(level.read_text())

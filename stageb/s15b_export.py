@@ -1,5 +1,5 @@
 from stageb import *
-LANGUAGE_CANCEL = (800, 560)  # read language.png of a first run
+LANGUAGE_CANCEL = (878, 530)
 root = project('s15b')
 (root / 'ru.csv').write_text('mine')
 editor = Editor(root, 's15b-run')
