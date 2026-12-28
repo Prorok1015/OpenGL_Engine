@@ -1466,7 +1466,7 @@ std::vector<edt::registration> edt::register_desc_file_commands(cmd::command_reg
 			"A reference is a res:// string or a {\"guid\", \"path\"} object (desc.read may show one); a string is enough. "
 			"Content with a guid is answered `busy` while the editor's asset index is still being built. "
 			"A material_desc is named <name>.mat.desc (another name is refused, naming the one to use) and gets `__parent` res://base_material.desc "
-			"when the content names no `__parent`, as the editor's New Material makes it. "
+			"when the content names no `__parent`, and then `defines` [\"LIGHTS_ENABLED\"] unless it names its own, as the editor's New Material makes it. "
 			"*.geom.desc and *.poly.desc files (and content whose `__type` is geometry_desc or poly_mesh_desc) are refused: mesh data is written only by the editor, "
 			"a geometry's vertices living in a binary file next to the desc (EPIC-79); a geometry comes from a model import (file.import_model), "
 			"an editable mesh from the editor's mesh editing (no tool)",
