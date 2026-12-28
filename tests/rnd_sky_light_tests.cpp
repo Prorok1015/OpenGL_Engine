@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <map>
 #include <memory>
@@ -66,6 +67,51 @@ void check_color(const glm::vec3& found, const glm::vec3& expected)
 	const glm::vec3 off = glm::abs(found - expected);
 	BOOST_TEST(std::max({ off.x, off.y, off.z }) < 0.004f, found.x << ' ' << found.y << ' ' << found.z << ", expected " << expected.x << ' '
 		<< expected.y << ' ' << expected.z);
+}
+
+struct cubemap_point
+{
+	std::size_t face;
+	glm::vec2 st;
+};
+
+// Where the GL specification reads a cubemap for a direction (table 8.19 of 4.5); s and t from -1 to 1.
+cubemap_point read_at(const glm::vec3& way)
+{
+	const glm::vec3 size = glm::abs(way);
+	if (size.x >= size.y && size.x >= size.z) return { way.x > 0.f ? 0u : 1u, glm::vec2{ way.x > 0.f ? -way.z : way.z, -way.y } / size.x };
+	if (size.y >= size.z) return { way.y > 0.f ? 2u : 3u, glm::vec2{ way.x, way.y > 0.f ? way.z : -way.z } / size.y };
+	return { way.z > 0.f ? 4u : 5u, glm::vec2{ way.z > 0.f ? way.x : -way.x, -way.y } / size.z };
+}
+
+constexpr unsigned char k_dark = 30;
+constexpr unsigned char k_bright = 230;
+
+// The light of a sky that is dark but for the half of `face` where s (axis 0) or t (axis 1) is below 0, summed over directions.
+std::array<glm::vec3, 6> summed_light(std::size_t face, int axis)
+{
+	constexpr int k_directions = 50000;
+	const float dark = rnd::linear_of(glm::vec3{ k_dark / 255.f }).x;
+	const float bright = rnd::linear_of(glm::vec3{ k_bright / 255.f }).x;
+	std::array<double, 6> sums{};
+	std::array<double, 6> weights{};
+	for (int i = 0; i < k_directions; ++i) {
+		const float z = 1.f - (2.f * static_cast<float>(i) + 1.f) / k_directions;
+		const float turn = static_cast<float>(std::fmod(i * 2.399963229728653, 6.283185307179586));
+		const float around = std::sqrt(1.f - z * z);
+		const glm::vec3 seen_at{ around * std::cos(turn), around * std::sin(turn), z };
+		const cubemap_point read = read_at(-seen_at);
+		const float light = read.face == face && read.st[axis] < 0.f ? bright : dark;
+		for (std::size_t side = 0; side < 6; ++side) {
+			const float along = seen_at[static_cast<glm::length_t>(side / 2)] * (side % 2 == 0 ? 1.f : -1.f);
+			if (along <= 0.f) continue;
+			sums[side] += static_cast<double>(light) * along;
+			weights[side] += along;
+		}
+	}
+	std::array<glm::vec3, 6> out;
+	for (std::size_t side = 0; side < 6; ++side) out[side] = glm::convertLinearToSRGB(glm::vec3{ static_cast<float>(sums[side] / weights[side]) });
+	return out;
 }
 
 constexpr test_util::sky_colors k_six{ { { 200, 40, 40 }, { 40, 200, 40 }, { 40, 40, 200 }, { 200, 200, 40 }, { 40, 200, 200 }, { 200, 40, 200 } } };
@@ -153,6 +199,33 @@ BOOST_AUTO_TEST_CASE(EverySide_IsLitMostByWhatOneSeesThere)
 				if (face / 2 != before / 2) expected += rnd::linear_of(screen(k_six[face])) * 0.1115f;
 			}
 			check_color(light.colors[side], glm::convertLinearToSRGB(expected));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AHalfOfAFace_LightsTheSidesOnItsOwnSide)
+{
+	for (std::size_t lit = 0; lit < 6; ++lit) {
+		for (const int axis : { 0, 1 }) {
+			const std::array<glm::vec3, 6> expected = summed_light(lit, axis);
+			for (const int size : { 2, 64, 300 }) {
+				const std::size_t row = static_cast<std::size_t>(size);
+				const std::vector<unsigned char> dark(row * row, k_dark);
+				std::vector<unsigned char> half = dark;
+				for (std::size_t y = 0; y < row; ++y) {
+					for (std::size_t x = 0; x < row; ++x) {
+						if ((axis == 0 ? x : y) < row / 2) half[y * row + x] = k_bright;
+					}
+				}
+				std::array<rnd::sky_face, 6> faces;
+				for (std::size_t face = 0; face < faces.size(); ++face) faces[face] = { face == lit ? half.data() : dark.data(), size, 1 };
+				const rnd::sky_light light = rnd::sky_light_of(faces);
+				for (std::size_t side = 0; side < 6; ++side) {
+					BOOST_TEST_CONTEXT("face " << lit << ", axis " << axis << ", size " << size << ", side " << side) {
+						check_color(light.colors[side], expected[side]);
+					}
+				}
+			}
 		}
 	}
 }

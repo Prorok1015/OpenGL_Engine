@@ -79,7 +79,7 @@ PbrSurface pbrSurface(vec3 baseColor, vec3 normal, vec2 uv)
 vec3 pbrDirect(PbrSurface surface, vec3 viewDir, vec3 lightDir, vec3 light)
 {
     float toLight = dot(surface.normal, lightDir);
-    if (toLight <= 0.0) {
+    if (!(toLight > 0.0)) {
         return vec3(0.0);
     }
     float toView = max(dot(surface.normal, viewDir), 1e-4);
@@ -96,11 +96,16 @@ vec3 pbrDirect(PbrSurface surface, vec3 viewDir, vec3 lightDir, vec3 light)
     return light * toLight * ((1.0 - fresnel) * surface.diffuse + reflected);
 }
 
-// What it sends of the light from everywhere: `around` is that on its normal, `mirrored` that from where it mirrors the eye. The share it reflects is Karis' fit of the integral of the above
-// ("Physically Based Shading on Mobile"): without it a metal would be black away from the highlights.
+// What it sends of the light from everywhere: `around` is that on its normal, `mirrored` that from where it mirrors the eye.
+// The share it reflects is Karis' fit of the integral of the above ("Physically Based Shading on Mobile"): without it a metal
+// would be black away from the highlights.
 vec3 pbrAmbient(PbrSurface surface, vec3 viewDir, vec3 around, vec3 mirrored)
 {
-    float toView = max(dot(surface.normal, viewDir), 0.0);
+    // Not max(): a mesh without normals has NaN here, which the bloom would spread.
+    float toView = dot(surface.normal, viewDir);
+    if (!(toView > 0.0)) {
+        toView = 0.0;
+    }
     vec4 r = surface.perceptualRoughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
     float grazing = min(r.x * r.x, exp2(-9.28 * toView)) * r.x + r.y;
     vec2 scaleBias = vec2(-1.04, 1.04) * grazing + r.zw;
