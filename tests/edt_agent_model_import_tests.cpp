@@ -813,6 +813,24 @@ BOOST_AUTO_TEST_CASE(WithoutSettings_TheImportAndTheSidecar_TakeThoseOfANewImpor
 		== edt::k_new_model_settings);
 }
 
+// #2044: metal and roughness are of glTF alone, whatever was asked for.
+BOOST_AUTO_TEST_CASE(AModelOfAnotherFormat_IsShownAndRecordedAsPhong)
+{
+	source = fs::weakly_canonical(dir.write("outside/robot.obj", "obj text of the robot"));
+	edt::agent_import_request wanted = request("hero", "models");
+	wanted.settings = json::parse(R"({"materials":"metal_rough"})");
+	const std::optional<std::string> text = service->describe(wanted, agent);
+	BOOST_REQUIRE(text.has_value());
+	BOOST_CHECK_MESSAGE(text->find("materials phong") != std::string::npos, *text);
+	const auto started = service->start(wanted, agent);
+	BOOST_REQUIRE_MESSAGE(started.ok(), started.error);
+	finished(started.job);
+	BOOST_CHECK(seen_settings.materials == edt::model_materials::phong);
+	const res::asset_meta_result meta = res::read_asset_meta(read_file(res_root / "models" / "hero.prefab.desc.resource"));
+	BOOST_REQUIRE(meta.meta.has_value());
+	BOOST_CHECK(edt::parse_model_settings(meta.meta->settings, edt::unknown_settings_keys::ignore).settings.materials == edt::model_materials::phong);
+}
+
 BOOST_AUTO_TEST_CASE(BadSettings_AreRefusedBeforeAnythingIsLookedAt)
 {
 	const std::string with_source = R"({"source":{"name":"x.glb","sha256":")" + std::string(64, 'a') + R"("}})";

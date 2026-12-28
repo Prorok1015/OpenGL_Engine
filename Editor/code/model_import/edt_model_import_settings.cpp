@@ -112,6 +112,19 @@ std::string_view edt::model_normals_name(model_normals normals)
 	return k_normals_names[static_cast<std::size_t>(normals)];
 }
 
+bool edt::has_metal_rough(std::string_view file_name)
+{
+	std::string folded(file_name);
+	std::ranges::transform(folded, folded.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	return folded.ends_with(".glb") || folded.ends_with(".gltf");
+}
+
+edt::model_import_settings edt::settings_of_model(std::string_view file_name, model_import_settings asked)
+{
+	if (!has_metal_rough(file_name)) asked.materials = model_materials::phong;
+	return asked;
+}
+
 std::string_view edt::model_materials_name(model_materials materials)
 {
 	return k_materials_names[static_cast<std::size_t>(materials)];
