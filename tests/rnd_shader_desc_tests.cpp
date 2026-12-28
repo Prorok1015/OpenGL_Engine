@@ -254,6 +254,36 @@ BOOST_AUTO_TEST_CASE(ShippedProgramsLoadAndSaveToTheirOwnBytes)
 	BOOST_TEST(mix->fragment.string() == "res://shaders/mix_opaque_trans_scene.frag");
 }
 
+// #2044.
+BOOST_AUTO_TEST_CASE(TheMetalRoughPrograms_NameTheirNumbersAndMaps_AndSaveToTheirOwnBytes)
+{
+	rs->unregistrate_resolver(res::tag::default_protocol());
+	auto& ram_res = rs->registrate_resolver<test_util::ram_resolver>(res::tag::default_protocol());
+	for (const char* name : { "pbr", "pbr_mix" }) {
+		BOOST_TEST_CONTEXT(name) {
+			const std::string file = std::string{ "shaders/" } + name + ".shader.desc";
+			const res::tag tag = res::tag::make(file);
+			ram_res.files[tag] = read_bytes(fs::path{ SNK_CORE_RES_DIR } / file);
+			BOOST_TEST(diagnostics_of(tag).empty());
+			const auto shader = load<rnd::shader_desc>(tag);
+			BOOST_REQUIRE(shader);
+			BOOST_TEST(shader->transparent == (std::string_view{ name } == "pbr_mix"));
+			BOOST_TEST(shader->pass("depth_only"));
+			// The numbers a file of glTF leaves out are 1.
+			for (const char* number : { "metallic", "roughness" }) {
+				const auto declared = std::ranges::find(shader->parameters, number, &rnd::shader_parameter::name);
+				BOOST_REQUIRE((declared != shader->parameters.end()));
+				BOOST_TEST((declared->default_value == std::vector<float>{ 1.f }));
+			}
+			BOOST_TEST(rnd::map_define(shader.get(), rnd::bindings::diffuse_slot) == "USE_BASE_COLOR_MAP");
+			BOOST_TEST(rnd::map_define(shader.get(), rnd::bindings::metallic_roughness_slot) == "USE_METALLIC_ROUGHNESS_MAP");
+			BOOST_TEST(rnd::map_define(shader.get(), rnd::bindings::emissive_slot) == "USE_EMISSIVE_MAP");
+			BOOST_TEST(rnd::map_define(shader.get(), rnd::bindings::occlusion_slot) == "USE_OCCLUSION_MAP");
+			BOOST_CHECK_MESSAGE(adapter.serialize(tag, shader) == ram_res.files.at(tag), "run tools/desc_resave on core/res");
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE(ARewrittenFileReloadsIntoANewConfig)
 {
 	const res::tag tag = put("hot.shader.desc", R"({"__type":"shader_desc","__version":1,

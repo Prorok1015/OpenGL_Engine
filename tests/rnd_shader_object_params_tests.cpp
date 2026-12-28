@@ -195,6 +195,10 @@ BOOST_AUTO_TEST_CASE(AProgramsSource_TellsTheTableWhatItReads)
 	render.check_shader_program(own);
 	BOOST_TEST(problem_of(own, { "USE_TXM_AS_DIFFUSE" }).value().find("USE_BASE_MAP") != std::string::npos);
 	BOOST_TEST(problem_of(own, { "USE_BASE_MAP" }).value().empty());
+	const res::tag pbr = res::tag::make("shaders/pbr.shader.desc");
+	render.check_shader_program(pbr);
+	BOOST_TEST(problem_of(pbr, {}).value().find("USE_BASE_COLOR_MAP") != std::string::npos);
+	BOOST_TEST(problem_of(pbr, { "USE_BASE_COLOR_MAP" }).value().empty());
 
 	const auto plain_desc = resources.require_sync<rnd::shader_desc>(plain).get_sync();
 	const auto scene_desc = resources.require_sync<rnd::shader_desc>(scene).get_sync();

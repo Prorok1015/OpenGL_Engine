@@ -1,0 +1,103 @@
+{
+    "__type" : "shader_desc",
+    "__version" : 1,
+    "vertex" : "res://shaders/scene.vert",
+    "fragment" : "res://shaders/pbr.frag",
+    "defines" : ["LIGHTS_ENABLED", "ALPHA_SPLIT"],
+    "transparent" : true,
+    "parameters" : [
+        {
+            "name" : "albedo",
+            "type" : "color",
+            "default" : [1.0, 1.0, 1.0, 1.0],
+            "label" : "Base color"
+        },
+        {
+            "name" : "emissive",
+            "type" : "color",
+            "default" : [0.0, 0.0, 0.0, 0.0],
+            "label" : "Emissive"
+        },
+        {
+            "name" : "metallic",
+            "type" : "float",
+            "default" : 1.0,
+            "range" : [0.0, 1.0, 0.01],
+            "label" : "Metallic"
+        },
+        {
+            "name" : "roughness",
+            "type" : "float",
+            "default" : 1.0,
+            "range" : [0.0, 1.0, 0.01],
+            "label" : "Roughness"
+        },
+        {
+            "name" : "emissive_strength",
+            "type" : "float",
+            "default" : 1.0,
+            "range" : [0.0, 100.0, 0.1],
+            "label" : "Emissive strength"
+        },
+        {
+            "name" : "normal_scale",
+            "type" : "float",
+            "default" : 1.0,
+            "range" : [0.0, 2.0, 0.01],
+            "label" : "Normal scale"
+        },
+        {
+            "name" : "occlusion_strength",
+            "type" : "float",
+            "default" : 1.0,
+            "range" : [0.0, 1.0, 0.01],
+            "label" : "Occlusion strength"
+        },
+        {
+            "name" : "alpha_cutoff",
+            "type" : "float",
+            "default" : 0.0,
+            "range" : [0.0, 1.0, 0.01],
+            "label" : "Alpha cutoff"
+        }
+    ],
+    "name" : "Metal / rough (opaque + transparent)",
+    "samplers" : [
+        {
+            "slot" : 0,
+            "name" : "base_color",
+            "label" : "Base color",
+            "define" : "USE_BASE_COLOR_MAP"
+        },
+        {
+            "slot" : 2,
+            "name" : "normal",
+            "label" : "Normal"
+        },
+        {
+            "slot" : 3,
+            "name" : "metallic_roughness",
+            "label" : "Metallic (B) / roughness (G)",
+            "define" : "USE_METALLIC_ROUGHNESS_MAP"
+        },
+        {
+            "slot" : 4,
+            "name" : "emissive",
+            "label" : "Emissive",
+            "color" : true,
+            "define" : "USE_EMISSIVE_MAP"
+        },
+        {
+            "slot" : 5,
+            "name" : "occlusion",
+            "label" : "Occlusion (R)",
+            "define" : "USE_OCCLUSION_MAP"
+        }
+    ],
+    "passes" : {
+        "depth_only" : {
+            "defines" : ["DEPTH_ONLY"]
+        }
+    },
+    "culling" : "bounds"
+}

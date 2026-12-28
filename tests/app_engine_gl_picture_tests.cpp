@@ -686,6 +686,107 @@ BOOST_AUTO_TEST_CASE(AParticle_IsARoundDotOfItsColour, * tt::disabled())
 	BOOST_TEST(pixel_at(glm::vec2{ k_bottom_left } + glm::vec2{ 0.36f, 0.36f })[0] < 128);
 }
 
+// #2044: the numbers are of the formulas of glTF 2.0, computed apart from the shader. The eye is at (0.5, 0.5, 2) from the quad.
+BOOST_AUTO_TEST_CASE(AMetalRoughSurface_IsLitAsAPhongOne_AndItsHighlightIsAsWideAsItIsRough, * tt::disabled())
+{
+	auto& reg = world->state();
+	const entt::entity quad = add_quad(k_bottom_left, material({}, "shaders/pbr.shader.desc"));
+	face_the_camera(quad, 1.f, 1.f);
+	const auto wear = [&](json::array albedo, float metallic, float roughness) {
+		scn::material_desc made = material({}, "shaders/pbr.shader.desc");
+		made.set_uniform("albedo", std::move(albedo));
+		made.set_uniform("metallic", json::value(metallic));
+		made.set_uniform("roughness", json::value(roughness));
+		reg.replace<scn::material_desc_component>(quad, scn::material_desc_component{
+			storage.require<res::resource_system>().require<scn::material_desc>(pin_material(std::move(made))), true });
+	};
+	const entt::entity sun = reg.create();
+	const auto shine = [&](const glm::vec3& from, float diffuse, float ambient) {
+		reg.emplace_or_replace<scn::directional_light>(sun, scn::directional_light{ .direction = glm::vec4{ -from, 0.f },
+			.diffuse = { diffuse, diffuse, diffuse, 1.f }, .ambient = { ambient, ambient, ambient, 1.f }, .specular = glm::vec4{ 0.f } });
+	};
+	const json::array gold{ 1.f, 0.6f, 0.2f, 1.f };
+	const glm::vec2 middle{ k_bottom_left };
+
+	wear({ 1.f, 1.f, 1.f, 1.f }, 0.f, 1.f);
+	shine({ 0.f, 0.f, 1.f }, 0.8f, 0.f);
+	draw();
+	BOOST_TEST_CONTEXT("matte white, 204 with phong") { check_point(middle, { 198, 198, 198 }); }
+
+	for (const auto& [roughness, expected] : { std::pair{ 0.5f, color{ 92, 56, 19 } }, std::pair{ 1.f, color{ 57, 34, 11 } } }) {
+		BOOST_TEST_CONTEXT("a metal of roughness " << roughness << " in an ambient light alone") {
+			wear(gold, 1.f, roughness);
+			shine({ 0.f, 0.f, 1.f }, 0.f, 0.5f);
+			draw();
+			check_point(middle, expected);
+		}
+	}
+
+	struct lobe { float roughness; color mirrored; color beside; };
+	for (const lobe& each : { lobe{ 0.7f, { 139, 83, 28 }, { 101, 61, 20 } }, lobe{ 1.f, { 32, 19, 6 }, { 29, 17, 6 } } }) {
+		BOOST_TEST_CONTEXT("a metal of roughness " << each.roughness) {
+			wear(gold, 1.f, each.roughness);
+			shine({ -0.5f, -0.5f, 2.f }, 0.5f, 0.f);
+			draw();
+			BOOST_TEST_CONTEXT("mirrored") { check_point(middle, each.mirrored); }
+			shine({ -1.6f, -0.5f, 2.f }, 0.5f, 0.f);
+			draw();
+			BOOST_TEST_CONTEXT("beside the mirror") { check_point(middle, each.beside); }
+		}
+	}
+
+	reg.remove<scn::directional_light>(sun);
+	reg.emplace<scn::world_transform>(sun, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, k_bottom_left + glm::vec3{ 0.f, 0.f, 1.f }) });
+	reg.emplace<scn::point_light>(sun, scn::point_light{ .color = { 0.8f, 0.8f, 0.8f, 1.f }, .range = 4.f });
+	wear({ 1.f, 1.f, 1.f, 1.f }, 0.f, 1.f);
+	draw();
+	BOOST_TEST_CONTEXT("matte white by a lamp, 202 with phong") { check_point(middle, { 196, 196, 196 }); }
+}
+
+// Every map at once, each in its slot and channel: rough in G and metal in B (the other way round the red would be 39),
+// occlusion in R, which halves the ambient light.
+BOOST_AUTO_TEST_CASE(TheMapsOfAMetalRoughMaterial_MultiplyItsNumbers, * tt::disabled())
+{
+	auto& reg = world->state();
+	const auto map = [&](const char* name, std::vector<unsigned char> texel) {
+		const res::tag tag{ res::tag::memory, std::string{ "gl_picture/pbr_" } + name };
+		BOOST_REQUIRE(textures().generate(tag, { 1, 1 }, rnd::driver::texture_header::TYPE::RGBA8, std::move(texel)).is_valid());
+		return tag;
+	};
+	scn::material_desc mapped = material({ "USE_BASE_COLOR_MAP", "USE_METALLIC_ROUGHNESS_MAP", "USE_EMISSIVE_MAP", "USE_OCCLUSION_MAP" },
+		"shaders/pbr.shader.desc");
+	mapped.samplers_textures = { map("base", { 255, 153, 51, 255 }), {}, {}, map("metal_rough", { 0, 128, 255, 255 }), map("emissive", { 0, 0, 255, 255 }),
+		map("occlusion", { 128, 0, 0, 255 }) };
+	mapped.set_uniform("emissive", json::array{ 1.f, 1.f, 0.4f, 1.f });
+	face_the_camera(add_quad(k_bottom_left, mapped), 1.f, 1.f);
+	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { 0.f, 0.f, -1.f, 0.f },
+		.diffuse = glm::vec4{ 0.f }, .ambient = { 0.5f, 0.5f, 0.5f, 1.f }, .specular = glm::vec4{ 0.f } });
+
+	draw();
+	check_point(glm::vec2{ k_bottom_left }, { 46, 28, 111 });
+}
+
+// The alpha of the material cuts, whatever light falls on it, and the prepass cuts the same: here no light at all.
+BOOST_AUTO_TEST_CASE(ACutoutMetalRoughMaterial_LetsWhatIsBehindItThrough_AndABlendedOneHalfOfIt, * tt::disabled())
+{
+	scn::material_desc holed = material({ "USE_BASE_COLOR_MAP" }, "shaders/pbr.shader.desc");
+	holed.samplers_textures.push_back(atlas("gl_picture/pbr_holed", 120, [](int column, int) { return column < 2 ? 0 : 255; }));
+	holed.set_uniform("alpha_cutoff", json::value(0.5f));
+	face_the_camera(add_quad(k_bottom_left, holed), 1.f, 1.f);
+	scn::material_desc glass = material({}, "shaders/pbr_mix.shader.desc");
+	glass.queue = scn::pass_queue::MIX;
+	glass.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, 0.5f });
+	face_the_camera(add_quad(k_bottom_right, glass), 1.f, 1.f);
+	for (const glm::vec3& place : { k_bottom_left, k_bottom_right }) {
+		add_quad(place + glm::vec3{ 0.f, 0.f, -0.5f }, res::tag::make("materials/unlit.mat.desc"));
+	}
+
+	draw();
+	BOOST_TEST_CONTEXT("the hole") { check_point(glm::vec2{ k_bottom_left } + glm::vec2{ -0.25f, 0.1f }, { 191, 191, 191 }); }
+	BOOST_TEST_CONTEXT("beside it") { check_point(glm::vec2{ k_bottom_left } + glm::vec2{ 0.25f, 0.1f }, { 0, 0, 0 }); }
+	BOOST_TEST_CONTEXT("half black") { check_point(glm::vec2{ k_bottom_right }, { 96, 96, 96 }); }
+}
+
 // #2039, #2071: the engine's transparent material lets half of what is behind it through, and the light a face turns to
 // changes its colour, not how much it lets through.
 BOOST_AUTO_TEST_CASE(TheTransparentMaterial_IsDrawnHalfOverWhatIsBehindIt, * tt::disabled())
