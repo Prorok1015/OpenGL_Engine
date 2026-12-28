@@ -379,6 +379,8 @@ bool edt::scene_document::preview(const scn::prefab_desc::prefab_node& node, boo
 {
 	const scn::world_desc* world = active_world_desc();
 	if (edits_locked() || !m_node_patcher || !world || !holds(world->get_root().children, node)) return false;
+	const bool placement_only = transform && components.empty();
 	const scene_node_edit edit{ static_cast<std::size_t>(active_world_idx), node.node_id, transform, false, std::move(components) };
-	return m_node_patcher(std::span(&edit, 1));
+	if (m_node_patcher(std::span(&edit, 1))) return true;
+	return placement_only && m_placement_previewer && m_placement_previewer(node);
 }
