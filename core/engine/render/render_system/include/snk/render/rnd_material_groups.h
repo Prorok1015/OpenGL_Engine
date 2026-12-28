@@ -27,7 +27,7 @@ namespace rnd
 	// A group is built the first time a material with its contents is drawn: the params bytes go into a buffer
 	// once, the textures the material resolved (a placeholder for a map it does not have, or one that is still
 	// loading) into the group. Nothing is written after that. The cache key is the contents (the params bytes,
-	// the uv rects and the three texture slots, each as (texture_id, generation of the slot), placeholders included),
+	// the uv rects and the texture slots, each as (texture_id, generation of the slot), placeholders included),
 	// compared in full: materials that are equal share one buffer and group however many entities have them,
 	// and a compiled_material rebuilt with the same contents allocates nothing. A change of params, or a slot
 	// whose texture changed (it finished loading, was reloaded, a render target was resized: the generation of the

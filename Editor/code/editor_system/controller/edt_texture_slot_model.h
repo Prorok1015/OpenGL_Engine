@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <functional>
 #include <map>
-#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -28,12 +27,12 @@ namespace edt
 		bool declared = true;
 		// What the shader's sampler reads (#1553): the textures the slot offers follow it.
 		rnd::sampler_type type = rnd::sampler_type::texture_2d;
+		// What a texture set into the slot turns on (rnd::map_define); empty: nothing.
+		std::string define{};
 	};
 
-	// Diffuse, Specular, Normal: /samplers/0..2, the slots the scene shaders sample.
-	std::span<const texture_slot> material_texture_slots();
 	// The slots the window shows for a material of `shader` whose (merged) `/samplers` is `samplers` (#1461 PR 3), by index: the
-	// shader's usable "samplers" (label, else name) when it declares any, else Diffuse/Specular/Normal; a slot the shader does
+	// shader's usable "samplers" (label, else name) when it declares any, else rnd::phong_samplers(); a slot the shader does
 	// not declare but the material fills is a row "Slot N" with `declared` false, so its texture is never hidden.
 	std::vector<texture_slot> material_texture_slots(const rnd::shader_desc* shader, const boost::json::value& samplers);
 
@@ -80,9 +79,8 @@ namespace edt
 	// ("Set Diffuse texture", "Clear Normal texture"). A list the parents have already is no own list: the edit drops it.
 	// `/sampler_uv_rects` is parallel to the list: clearing a slot clears its rect in the same record, another texture
 	// in a slot keeps it.
-	// The engine's scene shaders read a map only where the material sets its define. When the shader tests it, a texture set
-	// into Diffuse or Specular turns the define on and Clear turns it off, in the same record (#1441). Not for Normal: a mesh
-	// without tangents has no normal at all under USE_NORMAL_MAP, so a person turns that one on.
+	// A shader reads a map only where the material sets its define. When the shader tests it, a texture set into the slot turns
+	// the slot's define on and Clear turns it off, in the same record (#1441).
 	class texture_slot_model
 	{
 	public:

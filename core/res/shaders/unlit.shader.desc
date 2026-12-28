@@ -30,7 +30,8 @@
         {
             "slot" : 0,
             "name" : "diffuse",
-            "label" : "Diffuse"
+            "label" : "Diffuse",
+            "define" : "USE_TXM_AS_DIFFUSE"
         }
     ],
     "culling" : "bounds"

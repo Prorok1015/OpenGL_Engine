@@ -99,11 +99,21 @@ namespace rnd
 		bool usable = true;
 		// "type" of the file, absent: texture_2d. Written only when it is not texture_2d, so a file without it is saved as it was.
 		sampler_type type = sampler_type::texture_2d;
-		// Whether the texture holds colours, which a linear view decodes, or data. Absent: colours, but for the normal map's slot.
+		// Whether the texture holds colours, which a linear view decodes, or data. Absent: colours in slots 0 and 1, data in the
+		// others.
 		std::optional<bool> color{};
+		// The macro of the shader that reads the map (#2044): the editor turns it on in a material whose slot is filled and off
+		// when it is emptied. Empty: map_define() has what it is then.
+		std::string define{};
 
 		bool operator==(const shader_sampler&) const = default;
 	};
+
+	// What the texture slots are to a shader that declares no "samplers": Diffuse, Specular and Normal.
+	SNK_API const std::vector<shader_sampler>& phong_samplers();
+	// The define a texture in `slot` goes with; `sampler`: what the shader declares there, null for nothing. A 2D one that names
+	// none has that of phong_samplers(), so a shader from before the key works as it did. Empty: none.
+	SNK_API std::string_view map_define(std::uint32_t slot, const shader_sampler* sampler);
 
 	// The JSON of "samplers" both ways; a read keeps every entry and reports the problems at their pointer.
 	SNK_API json::value shader_samplers_to_json(const std::vector<shader_sampler>& samplers);
@@ -193,7 +203,7 @@ namespace desc
 			.tooltip("The MaterialParams block: name, type (float, vec2, vec3, vec4, color), default, range, label"),
 		f("name").write_if_valid().tooltip("What the editor calls the shader; empty: its file name"),
 		f("samplers").kind(field_kind::custom).write_if_valid()
-			.tooltip("What the material's texture slots are to this shader: slot, name, label"),
+			.tooltip("What the material's texture slots are to this shader: slot, name, label, type, color, define"),
 		f("passes").ref("shader_pass_entry").write_if_not_default()
 			.tooltip("Named pass modes (depth_only, shadow, ...) and their preprocessor defines (#1620)"),
 		f("culling").write_if_not_default()

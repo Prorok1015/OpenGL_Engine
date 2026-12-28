@@ -32,10 +32,14 @@ rnd::material_groups::material_groups(driver::driver_interface& drv, const textu
 	, m_textures(textures)
 	, m_layout(drv.create_bind_group_layout(material_layout_desc()))
 {
-	// What a map the material lacks reads as: white colour, no specular, a normal straight out of the surface.
+	// What a map the material lacks reads as: white colour, no specular, a normal straight out of the surface; white for the
+	// maps that multiply a number of the material.
 	m_placeholders[bindings::diffuse_slot] = make_placeholder(drv, "material diffuse placeholder", { 255, 255, 255, 255 });
 	m_placeholders[bindings::specular_slot] = make_placeholder(drv, "material specular placeholder", { 0, 0, 0, 255 });
 	m_placeholders[bindings::normal_slot] = make_placeholder(drv, "material normal placeholder", { 128, 128, 255, 255 });
+	m_placeholders[bindings::metallic_roughness_slot] = make_placeholder(drv, "material metal/rough placeholder", { 255, 255, 255, 255 });
+	m_placeholders[bindings::emissive_slot] = make_placeholder(drv, "material emissive placeholder", { 255, 255, 255, 255 });
+	m_placeholders[bindings::occlusion_slot] = make_placeholder(drv, "material occlusion placeholder", { 255, 255, 255, 255 });
 	m_whole_uv = make_uv_buffer(material_uv{});
 }
 

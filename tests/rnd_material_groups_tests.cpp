@@ -102,30 +102,34 @@ struct material_fixture
 	rnd::material_groups groups{ driver, textures };
 };
 
+// The params block, the maps by slot, the uv rects.
+constexpr std::size_t k_uv_entry = 1 + rnd::bindings::material_texture_count;
+
 }
 
 BOOST_FIXTURE_TEST_SUITE(RndMaterialGroupsTests, material_fixture)
 
-BOOST_AUTO_TEST_CASE(TheLayoutHoldsTheTwoBlocksAndThreeMaps)
+BOOST_AUTO_TEST_CASE(TheLayoutHoldsTheTwoBlocksAndTheMaps)
 {
 	const auto* layout = driver.layout_info(groups.layout());
 	BOOST_REQUIRE(layout);
-	BOOST_REQUIRE(layout->entries.size() == 5u);
+	BOOST_REQUIRE(layout->entries.size() == k_uv_entry + 1u);
 	BOOST_TEST((layout->entries[0].type == binding_type::ubo));
 	BOOST_TEST(layout->entries[0].slot == rnd::bindings::material_params_slot);
-	for (std::uint32_t slot = 0; slot < 3; ++slot) {
+	for (std::uint32_t slot = 0; slot < rnd::bindings::material_texture_count; ++slot) {
 		BOOST_TEST((layout->entries[1 + slot].type == binding_type::texture));
 		BOOST_TEST(layout->entries[1 + slot].slot == slot);
 		BOOST_TEST(!layout->entries[1 + slot].dynamic);
 	}
-	BOOST_TEST((layout->entries[4].type == binding_type::ubo));
-	BOOST_TEST(layout->entries[4].slot == rnd::bindings::material_uv_slot);
+	BOOST_TEST((layout->entries[k_uv_entry].type == binding_type::ubo));
+	BOOST_TEST(layout->entries[k_uv_entry].slot == rnd::bindings::material_uv_slot);
 	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::material_uv_slot, binding_type::ubo) == 5u);
-	// The engine's shaders read them where the table of the backend puts set 2: the block at 4, the maps at units 4-6.
+	// The engine's shaders read them where the table of the backend puts set 2: the block at 4, the maps at units 4-9.
 	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::material_params_slot, binding_type::ubo) == 4u);
 	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::diffuse_slot, binding_type::texture) == 4u);
 	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::specular_slot, binding_type::texture) == 5u);
 	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::normal_slot, binding_type::texture) == 6u);
+	BOOST_TEST(*per_type_binding_table.resolve(material_set, rnd::bindings::occlusion_slot, binding_type::texture) == 9u);
 }
 
 // #1623: the part of a map a slot reads is in the group, so materials that differ only in it do not share one. The rect of
@@ -141,7 +145,7 @@ BOOST_AUTO_TEST_CASE(MaterialsWithOtherUvRectsAreOtherGroups_SaveForSlot0)
 	const glm::vec4 right{ 0.5f, 0.f, 0.5f, 1.f };
 	const auto stored_uv = [&](bind_group_handle group) {
 		rnd::material_uv uv;
-		const auto* bytes = driver.buffer_bytes(driver.group_info(group)->entries[4].buffer);
+		const auto* bytes = driver.buffer_bytes(driver.group_info(group)->entries[k_uv_entry].buffer);
 		BOOST_REQUIRE(bytes);
 		BOOST_REQUIRE(bytes->size() == sizeof(uv));
 		std::memcpy(&uv, bytes->data(), sizeof(uv));
@@ -163,7 +167,7 @@ BOOST_AUTO_TEST_CASE(MaterialsWithOtherUvRectsAreOtherGroups_SaveForSlot0)
 	BOOST_TEST((stored_uv(one).rects[2] == rnd::whole_uv_rect));
 	BOOST_TEST((stored_uv(whole).rects[1] == rnd::whole_uv_rect));
 	const auto third = bind(*material(params_of(8.f)));
-	BOOST_TEST((driver.group_info(third)->entries[4].buffer == driver.group_info(whole)->entries[4].buffer));
+	BOOST_TEST((driver.group_info(third)->entries[k_uv_entry].buffer == driver.group_info(whole)->entries[k_uv_entry].buffer));
 }
 
 // #1623: a draw may take another texture in slot 0 (per_draw_params::texture).
@@ -240,7 +244,7 @@ BOOST_AUTO_TEST_CASE(TheGroupHoldsTheParamsAndTheTexturesOfTheMaterial)
 
 	const auto* info = driver.group_info(bind(*m));
 	BOOST_REQUIRE(info);
-	BOOST_REQUIRE(info->entries.size() == 5u);
+	BOOST_REQUIRE(info->entries.size() == k_uv_entry + 1u);
 	BOOST_TEST((info->layout == groups.layout()));
 
 	const auto* bytes = driver.buffer_bytes(info->entries[0].buffer);
@@ -257,8 +261,38 @@ BOOST_AUTO_TEST_CASE(TheGroupHoldsTheParamsAndTheTexturesOfTheMaterial)
 	BOOST_TEST((info->entries[2].texture != diffuse.handle()));
 	BOOST_TEST((info->entries[2].texture != normal.handle()));
 
-	BOOST_TEST(info->entries[4].slot == rnd::bindings::material_uv_slot);
-	BOOST_TEST(info->entries[4].size == sizeof(rnd::material_uv));
+	BOOST_TEST(info->entries[k_uv_entry].slot == rnd::bindings::material_uv_slot);
+	BOOST_TEST(info->entries[k_uv_entry].size == sizeof(rnd::material_uv));
+}
+
+// #2044: each slot has its own map and rect, up to the last one; the slots a material leaves empty read as a texture of the renderer's.
+BOOST_AUTO_TEST_CASE(EverySlotHasItsOwnMapAndRect)
+{
+	auto own = make_texture(driver, small_texture());
+	const auto own_id = textures.add(own.handle());
+	for (std::uint32_t slot = 0; slot < rnd::bindings::material_texture_count; ++slot) {
+		BOOST_TEST_CONTEXT("slot " << slot) {
+			std::vector<rnd::texture_id> maps(slot + 1);
+			maps[slot] = own_id;
+			auto m = material(params_of(12.f), maps);
+			const glm::vec4 half{ 0.f, 0.f, 0.5f, 0.5f };
+			m->runtime.sampler_uv_rects.assign(slot + 1, rnd::whole_uv_rect);
+			m->runtime.sampler_uv_rects[slot] = half;
+			const auto* info = driver.group_info(bind(*m));
+			BOOST_REQUIRE(info);
+			rnd::material_uv uv;
+			const auto* bytes = driver.buffer_bytes(info->entries[k_uv_entry].buffer);
+			BOOST_REQUIRE(bytes);
+			BOOST_REQUIRE(bytes->size() == sizeof(uv));
+			std::memcpy(&uv, bytes->data(), sizeof(uv));
+			for (std::uint32_t other = 0; other < rnd::bindings::material_texture_count; ++other) {
+				BOOST_TEST(static_cast<bool>(info->entries[1 + other].texture));
+				BOOST_TEST((info->entries[1 + other].texture == own.handle()) == (other == slot));
+				// The rect of slot 0 is the object's.
+				BOOST_TEST((uv.rects[other] == (other == slot && slot != 0 ? half : rnd::whole_uv_rect)));
+			}
+		}
+	}
 }
 
 // #2042: one material drawn by a view of each kind has a group for each, and a linear view reads the colours decoded.
@@ -283,7 +317,7 @@ BOOST_AUTO_TEST_CASE(ALinearView_BindsAGroupOfItsOwn_WithTheColoursDecoded)
 	const auto check = [&](bind_group_handle group, const std::vector<std::byte>& params, bool decoded) {
 		const auto* info = driver.group_info(group);
 		BOOST_REQUIRE(info);
-		BOOST_REQUIRE(info->entries.size() == 5u);
+		BOOST_REQUIRE(info->entries.size() == k_uv_entry + 1u);
 		const auto* bytes = driver.buffer_bytes(info->entries[0].buffer);
 		BOOST_REQUIRE(bytes);
 		BOOST_TEST((*bytes == params));
@@ -342,7 +376,7 @@ BOOST_AUTO_TEST_CASE(AMaterialWithoutMapsGetsPlaceholdersForAllThree)
 {
 	const auto* info = driver.group_info(bind(*material(params_of(8.f))));
 	BOOST_REQUIRE(info);
-	BOOST_REQUIRE(info->entries.size() == 5u);
+	BOOST_REQUIRE(info->entries.size() == k_uv_entry + 1u);
 	for (std::size_t i = 1; i < 4; ++i) {
 		BOOST_TEST(static_cast<bool>(info->entries[i].texture));
 		for (std::size_t j = i + 1; j < 4; ++j) {

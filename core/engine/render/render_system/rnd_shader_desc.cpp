@@ -222,14 +222,11 @@ namespace
 		return text.size() >= prefix.size() && equal_ignoring_case(text.substr(0, prefix.size()), prefix);
 	}
 
-	// Why `name` cannot be a member of the block, or empty.
-	std::string reserved_name_reason(std::string_view name)
+	// Why neither a member of the block nor a macro may be called `name`, or empty.
+	std::string taken_name_reason(std::string_view name)
 	{
 		if (starts_with_ignoring_case(name, "snk_")) {
 			return std::format("'{}': names that start with snk_ are the engine's", name);
-		}
-		if (name.starts_with('_')) {
-			return std::format("'{}' starts with _: param_{} would hold __, which GLSL keeps for itself", name, name);
 		}
 		if (name.starts_with(rnd::param_reader_prefix) || name.starts_with(rnd::own_param_reader_prefix)) {
 			return std::format("'{}': names that start with param_ and own_param_ are the engine's functions", name);
@@ -243,10 +240,37 @@ namespace
 		if (std::ranges::find(engine_shader_names, name) != std::end(engine_shader_names)) {
 			return std::format("'{}' is a name the engine's shaders already declare", name);
 		}
-		if (std::ranges::find(engine_define_names, name) != std::end(engine_define_names) || name.starts_with("USE_")) {
+		if (std::ranges::find(engine_define_names, name) != std::end(engine_define_names)) {
 			return std::format("'{}' is a macro the engine or a material defines", name);
 		}
 		return {};
+	}
+
+	// Why `name` cannot be a member of the block, or empty.
+	std::string reserved_name_reason(std::string_view name)
+	{
+		if (name.starts_with('_')) {
+			return std::format("'{}' starts with _: param_{} would hold __, which GLSL keeps for itself", name, name);
+		}
+		if (name.starts_with("USE_")) {
+			return std::format("'{}' is a macro the engine or a material defines", name);
+		}
+		return taken_name_reason(name);
+	}
+
+	// The macros the engine sets by itself, beside engine_define_names: a map must not turn them on.
+	constexpr std::string_view engine_switches[] = { "LINEAR_OUTPUT", "PREMULTIPLIED_TEXTURE", "USE_ANIMATION" };
+
+	// Why `name` cannot be the define of a map, or empty.
+	std::string map_define_reason(std::string_view name)
+	{
+		if (!is_glsl_identifier(name)) {
+			return "the define of a sampler is an identifier: letters, digits and _, no gl_ prefix, no __";
+		}
+		if (std::ranges::find(engine_switches, name) != std::end(engine_switches) || name.starts_with("PASS_PARAM_")) {
+			return std::format("'{}' is a macro the engine sets itself", name);
+		}
+		return taken_name_reason(name);
 	}
 
 	// The value of a float as the file shows it: the double of its shortest text, so 0.01f is written 0.01.
@@ -392,11 +416,11 @@ namespace
 		return out;
 	}
 
-	constexpr std::string_view sampler_keys[] = { "slot", "name", "label", "type", "color" };
+	constexpr std::string_view sampler_keys[] = { "slot", "name", "label", "type", "color", "define" };
 
-	// One entry of "samplers"; `slots` and `names` hold those of the usable entries before it.
+	// One entry of "samplers"; `slots`, `names` and `defines` hold those of the usable entries before it.
 	rnd::shader_sampler read_sampler(const json::value& in, const std::string& pointer, const std::vector<std::uint32_t>& slots,
-		const std::vector<std::string>& names)
+		const std::vector<std::string>& names, const std::vector<std::string>& defines)
 	{
 		rnd::shader_sampler out;
 		const auto warn = [&](std::string_view where, std::string message) {
@@ -409,7 +433,7 @@ namespace
 			return out;
 		};
 		if (!in.is_object()) {
-			return unusable("", "a sampler is an object: {\"slot\", \"name\", \"label\", \"type\", \"color\"}");
+			return unusable("", "a sampler is an object: {\"slot\", \"name\", \"label\", \"type\", \"color\", \"define\"}");
 		}
 		const json::object& object = in.as_object();
 		for (const auto& entry : object) {
@@ -463,7 +487,38 @@ namespace
 				out.written = in;
 			}
 		}
+		if (const json::value* define = object.if_contains("define")) {
+			const json::string* text = define->if_string();
+			std::string reason = text ? map_define_reason(text_of(*text)) : std::string{ "the define of a sampler is a string" };
+			if (reason.empty() && std::ranges::find(defines, text_of(*text)) != defines.end()) {
+				reason = std::format("the define '{}' is that of another sampler", text_of(*text));
+			}
+			if (reason.empty()) {
+				out.define = std::string(text_of(*text));
+			} else {
+				warn("/define", reason + "; it is not used and the entry is written back as it is");
+				out.written = in;
+			}
+		}
 		return out;
+	}
+
+	// A define called as a member of the block, the shader's or phong's, would replace the member's name.
+	void check_map_defines(std::vector<rnd::shader_sampler>& samplers, const rnd::material_block& block)
+	{
+		const auto holds = [](const rnd::material_block& in, std::string_view name) {
+			return std::ranges::find(in.members, name, &rnd::material_block_member::name) != in.members.end();
+		};
+		for (std::size_t index = 0; index < samplers.size(); ++index) {
+			rnd::shader_sampler& sampler = samplers[index];
+			if (sampler.define.empty() || (!holds(block, sampler.define) && !holds(*rnd::shared_phong_block(), sampler.define))) {
+				continue;
+			}
+			res::report_load_warning(res::diagnostic_kind::schema, std::format("/samplers/{}/define", index),
+				std::format("'{}' is a parameter of the material; it is not used and the entry is written back as it is", sampler.define));
+			if (sampler.written.is_null()) sampler.written = rnd::shader_samplers_to_json({ sampler }).as_array().front();
+			sampler.define.clear();
+		}
 	}
 
 	void check_stage(const res::tag& stage, const std::string& pointer, std::string_view key, std::string_view extension, bool required)
@@ -550,6 +605,9 @@ json::value rnd::shader_samplers_to_json(const std::vector<shader_sampler>& samp
 		if (sampler.color) {
 			object["color"] = *sampler.color;
 		}
+		if (!sampler.define.empty()) {
+			object["define"] = sampler.define;
+		}
 		array.push_back(json::value(std::move(object)));
 	}
 	return json::value(std::move(array));
@@ -563,17 +621,44 @@ bool rnd::shader_samplers_from_json(std::vector<shader_sampler>& samplers, const
 	std::vector<shader_sampler> read;
 	std::vector<std::uint32_t> slots;
 	std::vector<std::string> names;
+	std::vector<std::string> defines;
 	read.reserve(in.as_array().size());
 	for (std::size_t index = 0; index < in.as_array().size(); ++index) {
-		shader_sampler sampler = read_sampler(in.as_array()[index], std::format("{}/{}", pointer, index), slots, names);
+		shader_sampler sampler = read_sampler(in.as_array()[index], std::format("{}/{}", pointer, index), slots, names, defines);
 		if (sampler.usable) {
 			slots.push_back(sampler.slot);
 			names.push_back(sampler.name);
+			if (!sampler.define.empty()) defines.push_back(sampler.define);
 		}
 		read.push_back(std::move(sampler));
 	}
 	samplers = std::move(read);
 	return true;
+}
+
+const std::vector<rnd::shader_sampler>& rnd::phong_samplers()
+{
+	// The normal map has no define here: a mesh without tangents has no normal at all under USE_NORMAL_MAP, so a person turns
+	// that one on.
+	static const std::vector<shader_sampler> samplers{
+		{ .slot = bindings::diffuse_slot, .name = "diffuse", .label = "Diffuse", .define = "USE_TXM_AS_DIFFUSE" },
+		{ .slot = bindings::specular_slot, .name = "specular", .label = "Specular", .define = "USE_SPECULAR_MAP" },
+		{ .slot = bindings::normal_slot, .name = "normal", .label = "Normal" },
+	};
+	return samplers;
+}
+
+std::string_view rnd::map_define(std::uint32_t slot, const shader_sampler* sampler)
+{
+	if (sampler && !sampler->define.empty()) {
+		return sampler->define;
+	}
+	if (sampler && sampler->type != sampler_type::texture_2d) {
+		return {};
+	}
+	const auto& phong = phong_samplers();
+	const auto found = std::ranges::find(phong, slot, &shader_sampler::slot);
+	return found != phong.end() ? std::string_view{ found->define } : std::string_view{};
 }
 
 std::string rnd::shader_desc::display_name() const
@@ -650,6 +735,7 @@ void rnd::shader_desc::deserialize(desc::desc_system& desc_system, const json::o
 	check_stage(geometry, "/geometry", "geometry", "geom", false);
 	check_override_keys(data);
 	check_pass_entry_keys(data);
+	check_map_defines(samplers, material());
 	for (const auto& [name, stages] : backends) {
 		const std::string pointer = "/backends/" + res::json_pointer_token(name);
 		if (std::ranges::find(k_shader_backends, std::string_view{ name }) == std::end(k_shader_backends)) {

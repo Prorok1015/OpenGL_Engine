@@ -4,7 +4,7 @@
 // One rect a texture slot, {offset.xy, scale.xy}: rnd::material_uv (rnd_bindings.h).
 SNK_UBO(2, 1) uniform MaterialUv
 {
-    vec4 samplerUvRects[3];
+    vec4 samplerUvRects[6];
 };
 
 // The rect of slot 0 comes with the object: a draw may take another texture there (rnd::per_draw_params), and the engine

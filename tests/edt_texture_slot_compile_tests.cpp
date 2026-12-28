@@ -110,7 +110,7 @@ BOOST_AUTO_TEST_CASE(ATextureSetInTheWindow_IsReadByTheCompiledMaterial_AndAClea
 	BOOST_REQUIRE_MESSAGE(opened.opened, opened.error);
 	edt::material_window_model window(data, services);
 	edt::texture_slot_model slots(data, [&](std::string_view define) { return window.shader_tests(define); });
-	const edt::texture_slot diffuse = edt::material_texture_slots()[0];
+	const edt::texture_slot diffuse = edt::material_texture_slots(nullptr, boost::json::value{})[0];
 
 	BOOST_REQUIRE(slots.set(diffuse, json::string("res://red.txm.desc")));
 	const edt::save_result set = data.save();
