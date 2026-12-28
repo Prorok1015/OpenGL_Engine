@@ -736,9 +736,16 @@ BOOST_AUTO_TEST_CASE(TheBloomOfTheLinearPipeline_IsMadeOnce_BeforeThePictureIsEn
 	BOOST_TEST(pipeline.ok());
 	std::size_t bloom = 0;
 	bool encoded = false;
+	const auto draws_the_scene = [](const rnd::compiled_pipeline_pass& pass) {
+		return pass.pass.targets && pass.pass.targets->color
+			&& std::ranges::find(*pass.pass.targets->color, "scene", &rnd::pass_color_target_desc::name) != pass.pass.targets->color->end();
+	};
 	for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
 		encoded = encoded || pass.pass.encodes.value_or(false);
-		if (!pass.name.starts_with("bloom")) continue;
+		if (!pass.name.starts_with("bloom")) {
+			BOOST_TEST((bloom == 0u || !draws_the_scene(pass)), pass.name << " draws into the scene after its bloom was made: it does not glow");
+			continue;
+		}
 		++bloom;
 		BOOST_TEST_CONTEXT(pass.name) {
 			BOOST_TEST(!encoded);
