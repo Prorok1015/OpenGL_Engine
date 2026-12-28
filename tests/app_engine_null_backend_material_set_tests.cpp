@@ -12,6 +12,8 @@
 #include <snk/scene/level/scn_world.h>
 #include <snk/scene/scn_material_desc.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_timeline_player.h>
+#include <snk/resource/res_system.h>
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -142,6 +144,63 @@ BOOST_AUTO_TEST_CASE(EveryDrawOfAMaterialHasItsGroupBound)
 	const vl::validator& state = validating_driver()->state();
 	BOOST_TEST(state.count(vl::rule::draw_missing_bind_group) == 0u);
 	BOOST_TEST(state.count(vl::rule::bind_group_layout_mismatch) == 0u);
+	expect_no_violations();
+}
+
+// #1676: a track of a material parameter changes what the object's draw carries, not a buffer of its own.
+BOOST_AUTO_TEST_CASE(ATrackOfAMaterialParameter_MakesNoGpuBufferInAWarmFrame)
+{
+	const res::tag clip{ res::tag::memory, "fixture_clips/pulse.anim.desc" };
+	const std::string_view text = R"({"__type":"timeline_desc","__version":1,"duration":1.0,"wrap":"loop","tracks":[)"
+		R"({"target":[],"component":"material","path":"/uniforms/emissive","type":"color","times":[0.0,1.0],)"
+		R"("values":[0.0,0.0,0.0,1.0,1.0,0.5,0.0,1.0],"interp":"linear"}]})";
+	const auto* bytes = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(clip, { bytes, bytes + text.size() }));
+	load_warm_level("levels/smoke_quads.desc");
+
+	auto& levels = storage.require<scn::context_manager>();
+	scn::world_context* world = nullptr;
+	levels.level_set().for_each([&world](scn::world_context& w) {
+		if (!world) world = &w;
+	});
+	BOOST_REQUIRE(world);
+	levels.level_set().add_systems(*world, { "inp::update_input_state", "inp::update_actions", "scn::timeline", "scn::timeline_trs",
+		"scn::depth_system", "scn::transform_system", "scn::update_camera_matrix_system" }, storage.require<ecs::system_factory>());
+	entt::registry& reg = world->state();
+	entt::entity card = entt::null;
+	for (auto [ent, name] : reg.view<scn::name_component>().each()) {
+		if (name.name == "quad_00_01") card = ent;
+	}
+	BOOST_REQUIRE(card != entt::null);
+	BOOST_REQUIRE(scn::play_timeline(reg, card, clip));
+	test_util::pump(tasks);
+	BOOST_REQUIRE(run_frames(4) == 4);
+
+	std::vector<std::size_t> buffers;
+	std::set<std::string> written;
+	int frame = 0;
+	auto& stages = storage.require<app::frame_stage_registry>();
+	stages.add_stage("param_track_seek", app::builtin_stage::extract, app::stage_side::before, [&](app::stage_context&) {
+		scn::seek_timeline(reg, card, 0.15 * ++frame);
+	});
+	stages.add_stage("param_track_probe", app::builtin_stage::extract, app::stage_side::after, [&](app::stage_context&) {
+		buffers.push_back(driver()->calls().buffers_created);
+		for (const auto& packet : packets()) {
+			for (const auto& dc : packet.opaque_draws) {
+				if (const rnd::object_params* own = packet.params_of(dc)) {
+					written.emplace(reinterpret_cast<const char*>(own->values), sizeof(own->values));
+				}
+			}
+		}
+	});
+	BOOST_REQUIRE(run_frames(5) == 5);
+	stages.remove_stage("param_track_seek");
+	stages.remove_stage("param_track_probe");
+
+	BOOST_REQUIRE(buffers.size() == 5u);
+	BOOST_TEST(std::ranges::count(buffers, buffers.front()) == 5);
+	// The track does write: the object's own parameters differ from frame to frame.
+	BOOST_TEST(written.size() > 1u);
 	expect_no_violations();
 }
 
