@@ -1,0 +1,28 @@
+{
+    "format_version": 2,
+    "name": "after_metal",
+    "engine_version": "0.4.0",
+    "start_scene": "res://levels/main.desc",
+    "input_actions": "res://input/actions.desc",
+    "default_pipeline": "res://pipelines/linear.pipeline.desc",
+    "bloom": 2.5E-1,
+    "content_roots": [
+        "res"
+    ],
+    "modules": [
+        {
+            "name": "game",
+            "kind": "runtime",
+            "optional": true
+        },
+        {
+            "name": "game_editor",
+            "kind": "editor",
+            "optional": true
+        }
+    ],
+    "migrated_with": "0.4.0",
+    "applied_steps": [
+        "assets.ids"
+    ]
+}

@@ -1,0 +1,240 @@
+{
+    "__type": "level_desc",
+    "__version": 2,
+    "name": "main",
+    "worlds": [
+        {
+            "__type": "world_desc",
+            "__version": 6,
+            "name": "3d_scene",
+            "systems": [
+                "inp::update_input_state",
+                "inp::update_actions",
+                "game::spin",
+                "scn::timeline",
+                "scn::timeline_trs",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::localize_text",
+                "scn::animation_system_matrix",
+                "scn::update_camera_matrix_system"
+            ],
+            "__id": "cbf29ce484222325",
+            "components": {
+                "anchor": {
+                    "__type": "anchor_desc",
+                    "__version": 1
+                }
+            },
+            "children": [
+                {
+                    "__id": "7b2e4d91c6a8035f",
+                    "name": "Game Camera",
+                    "transform": {
+                        "position": [
+                            1.375,
+                            1.5,
+                            -0.625
+                        ],
+                        "rotation": [
+                            -28.25,
+                            30.25,
+                            0.0
+                        ]
+                    },
+                    "components": {
+                        "camera": {
+                            "__type": "camera_desc",
+                            "__version": 2,
+                            "fov": 45.0
+                        }
+                    }
+                },
+                {
+                    "__id": "93d77f8c2348f13e",
+                    "name": "Directional Light",
+                    "components": {
+                        "Directional Light": {
+                            "__type": "directional_light_desc",
+                            "__version": 1,
+                            "direction": [
+                                -0.5,
+                                -0.8,
+                                -0.2,
+                                0.0
+                            ],
+                            "diffuse": [
+                                1.06,
+                                1.06,
+                                1.06,
+                                1.0
+                            ],
+                            "ambient": [
+                                0.0,
+                                0.0,
+                                0.0,
+                                1.0
+                            ],
+                            "cast_shadows": true
+                        }
+                    }
+                },
+                {
+                    "__id": "c3a85f1d6e274b90",
+                    "name": "Sky",
+                    "components": {
+                        "skybox_desc": {
+                            "__type": "skybox_desc",
+                            "__version": 1,
+                            "material": {
+                                "guid": "ef0eb176-c36e-4b82-b6df-4e2c8dca625c",
+                                "path": "res://skybox/sky_material.desc"
+                            },
+                            "ambient": 0.2,
+                            "reflection": 1.0
+                        }
+                    }
+                },
+                {
+                    "__id": "e1f0a6b84c3d5297",
+                    "name": "Floor",
+                    "transform": {
+                        "position": [
+                            0.0,
+                            -1.125,
+                            -3.0
+                        ],
+                        "scale": [
+                            6.0,
+                            1.0,
+                            6.0
+                        ]
+                    },
+                    "components": {
+                        "mesh": {
+                            "__type": "mesh_node_desc",
+                            "__version": 1,
+                            "geometry": {
+                                "guid": "ae286fd4-2800-4b75-87d8-7c95402635e4",
+                                "path": "res://shapes/plane.geom.desc"
+                            },
+                            "vx_begin": 0,
+                            "vx_end": 4,
+                            "ind_begin": 0,
+                            "ind_end": 6,
+                            "material": {
+                                "guid": "9b1a5158-cf94-4c11-aed8-9b39da9a980d",
+                                "path": "res://materials/default_lit.mat.desc"
+                            }
+                        }
+                    }
+                },
+                {
+                    "__id": "5a1c9e0b7d2f4a63",
+                    "name": "Spinner",
+                    "transform": {
+                        "position": [
+                            0.0,
+                            0.0,
+                            -3.0
+                        ]
+                    },
+                    "components": {
+                        "mesh": {
+                            "__type": "mesh_node_desc",
+                            "__version": 1,
+                            "geometry": {
+                                "guid": "c270e032-0805-4fbe-82b5-de2c7322f86c",
+                                "path": "res://shapes/box.geom.desc"
+                            },
+                            "vx_begin": 0,
+                            "vx_end": 24,
+                            "ind_begin": 0,
+                            "ind_end": 36,
+                            "material": {
+                                "guid": "057a1108-e8a2-4b68-8891-3bf80a9e1e00",
+                                "path": "res://materials/cube.mat.desc"
+                            }
+                        },
+                        "spin": {
+                            "__type": "game.spin_desc",
+                            "__version": 1,
+                            "speed": 90.0
+                        }
+                    }
+                },
+                {
+                    "__id": "9d4b7a1e3c60f852",
+                    "name": "Sparks",
+                    "transform": {
+                        "position": [
+                            0.0,
+                            0.5,
+                            -3.0
+                        ]
+                    },
+                    "components": {
+                        "Sparks": "engine://particles/sparks.prefab.desc"
+                    }
+                },
+                {
+                    "__id": "2a8f05c9b4e7136d",
+                    "name": "Unlit Ball",
+                    "transform": {
+                        "position": [
+                            -0.6875,
+                            -0.9375,
+                            -2.375
+                        ],
+                        "scale": [
+                            0.375,
+                            0.375,
+                            0.375
+                        ]
+                    },
+                    "components": {
+                        "mesh": {
+                            "__type": "mesh_node_desc",
+                            "__version": 1,
+                            "geometry": {
+                                "guid": "308b132c-38cf-43fe-8567-fd4883969bf4",
+                                "path": "res://shapes/sphere.geom.desc"
+                            },
+                            "vx_begin": 0,
+                            "vx_end": 323,
+                            "ind_begin": 0,
+                            "ind_end": 1584,
+                            "material": {
+                                "guid": "62e1ceb1-2c68-4f0e-8bcb-588eb902dfec",
+                                "path": "res://materials/ball.mat.desc"
+                            }
+                        }
+                    }
+                },
+                {
+                    "__id": "4f2a9c81d3b7e605",
+                    "name": "Metal Ball",
+                    "transform": {
+                        "position": [
+                            1.05,
+                            -0.625,
+                            -3.6
+                        ]
+                    },
+                    "components": {
+                        "mesh": {
+                            "__type": "mesh_node_desc",
+                            "__version": 1,
+                            "geometry": "res://shapes/sphere.geom.desc",
+                            "vx_begin": 0,
+                            "vx_end": 323,
+                            "ind_begin": 0,
+                            "ind_end": 1584,
+                            "material": "res://materials/metal_ball.mat.desc"
+                        }
+                    }
+                }
+            ]
+        }
+    ]
+}

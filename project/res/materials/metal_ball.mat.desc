@@ -1,0 +1,7 @@
+{
+    "__type" : "material_desc",
+    "__version" : 3,
+    "__parent" : "res://materials/default_pbr.mat.desc",
+    "name" : "metal_ball",
+    "uniforms" : { "metallic" : 1.0, "roughness" : 0.1 }
+}
