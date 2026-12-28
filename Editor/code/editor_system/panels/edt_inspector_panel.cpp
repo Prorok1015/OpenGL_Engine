@@ -119,6 +119,7 @@ namespace edt
 	void inspector_panel::invalidate_view()
 	{
 		if (m_view_cache) m_view_cache->invalidate();
+		m_before_drag.reset();
 	}
 
 	void inspector_panel::rebuild_parent_cache()
@@ -312,7 +313,8 @@ namespace edt
 
 		auto& node = *m_selected_node;
 		bool changed = false;
-		if (!m_readonly && !m_pending_commit && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+		// Taken while nothing waits for a commit, so it is what the history holds when the next edit begins.
+		if (!m_readonly && !m_pending_commit) {
 			m_before_drag = node_fields{ node.node_id, node.position, node.rotation, node.scale, node.has_transform, node.components };
 			m_dragged_transform = false;
 			m_dragged_components.clear();
@@ -445,8 +447,10 @@ namespace edt
 
 	void inspector_panel::follow_drag(scn::prefab_desc::prefab_node& node, bool changed)
 	{
-		if (!m_pending_commit || !ImGui::IsAnyItemActive()) return;
+		if (!m_pending_commit) return;
+		// With keyboard navigation ImGui has let go of the widget on this Esc before the panel is drawn.
 		const bool cancelled = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && m_before_drag && m_before_drag->node_id == node.node_id;
+		if (!cancelled && !ImGui::IsAnyItemActive()) return;
 		if (cancelled) {
 			node.position = m_before_drag->position;
 			node.rotation = m_before_drag->rotation;
