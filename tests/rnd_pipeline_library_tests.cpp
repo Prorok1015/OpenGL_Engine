@@ -694,6 +694,40 @@ BOOST_AUTO_TEST_CASE(AnEditedPassFileNamedOnlyInARepeatGroup_RebuildsThePipeline
 	BOOST_TEST(library.generation() > built);
 }
 
+// #2045: a slider moves the number every frame: only coming to 0 or leaving it, or a value that does not fit, builds the passes again.
+BOOST_AUTO_TEST_CASE(ANumberSetting_RebuildsThePipelineOnlyWhenItSwitchesPasses)
+{
+	CFG_VAR_DEF_FLOAT(cfg_number, "render/test_library_number", 0.5f);
+	put(R"({"__type":"pipeline_desc","__version":1,"settings":{"depth":{"key":"render/test_library_number","default":1,"min":0,"max":1}},
+		"targets":{"depth":{"format":"D32","size":"view"}},"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear",
+		"targets":{"depth":{"name":"depth","load":"clear"}},"when":{"settings":[{"setting":"depth","nonzero":true}]}}]})");
+	rnd::pipeline_library library = make_library();
+	build(library);
+	const auto wipes = [&] {
+		const rnd::pipeline_runtime* built = library.find(tag);
+		BOOST_REQUIRE(built);
+		return built->pipeline().passes.at(0).enabled;
+	};
+	BOOST_TEST(wipes());
+
+	std::uint64_t built = library.generation();
+	for (const float value : { 0.25f, 0.001f, 1.f }) {
+		*cfg_number = value;
+		library.update();
+		BOOST_TEST(library.generation() == built);
+	}
+	*cfg_number = 0.f;
+	library.update();
+	BOOST_TEST(library.generation() == built + 1);
+	BOOST_TEST(!wipes());
+
+	built = library.generation();
+	*cfg_number = 7.f;
+	library.update();
+	BOOST_TEST(library.generation() == built + 1);
+	BOOST_TEST_CONTEXT("the default stands for a value outside the range") { BOOST_TEST(wipes()); }
+}
+
 BOOST_AUTO_TEST_CASE(AMalformedSettingsConditionIsAProblem_AtItsPointer)
 {
 	for (const std::string_view settings : { R"({"key":"a"})", R"([{"equals":true}])", R"([{"key":"a","equals":null}])" }) {
@@ -1038,6 +1072,55 @@ BOOST_AUTO_TEST_CASE(ASettingNobodyHasIsAWarning_UntilAVariableOfThatNameAppears
 	CFG_VAR_DEF_BOOL(cfg_late, "test/late_pipeline_setting", true);
 	BOOST_TEST(passes_of_a_frame() == 1u);
 	BOOST_TEST(!warned());
+}
+
+// #2045
+BOOST_AUTO_TEST_CASE(ANumberThatDoesNotFit_IsAWarning_WhileItsDefaultStands)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag numbered{ res::tag::memory, "numbered.pipeline.desc" };
+	const std::string_view text = R"({"__type":"pipeline_desc","__version":1,
+		"settings":{"n":{"key":"render/test_text_number","default":1,"min":0,"max":2}},"targets":{"depth":{"format":"D32","size":"view"}},
+		"passes":[{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear",
+		"targets":{"depth":{"name":"depth","load":"clear"}},"when":{"settings":[{"setting":"n","nonzero":true}]}}]})";
+	const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+	BOOST_REQUIRE(memory_files->store(numbered, std::vector<std::byte>(data, data + text.size())));
+	name_pipeline(numbered);
+	const auto warned = [&renderer](std::string_view code) {
+		return std::ranges::any_of(renderer.pipeline_problems(), [code](const rnd::pipeline_problem& p) {
+			return p.code == code && p.json_pointer == "/settings/n/key";
+		});
+	};
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(warned(rnd::k_unknown_setting_code));
+
+	CFG_VAR_DEF_STRING(cfg_text, "render/test_text_number", "much");
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(warned(rnd::k_setting_value_code));
+	*cfg_text = "3";
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(warned(rnd::k_setting_value_code));
+	*cfg_text = "2";
+	BOOST_TEST(passes_of_a_frame() == 1u);
+	BOOST_TEST(!warned(rnd::k_setting_value_code));
+	*cfg_text = "0";
+	BOOST_TEST(passes_of_a_frame() == 0u);
+}
+
+// The project's bloom is under what the launch says, and none of both leaves it to the pipeline.
+BOOST_AUTO_TEST_CASE(TheBloomOfTheProject_IsReadUnderTheVariable)
+{
+	const rnd::pipeline_setting_desc bloom{ "render/bloom", 0.125f, 0.f, 1.f };
+	rnd::set_project_bloom(std::nullopt);
+	BOOST_TEST(rnd::read_number_setting(bloom).value == 0.125f);
+	BOOST_TEST((rnd::read_number_setting(bloom).problem == rnd::setting_problem::none));
+	rnd::set_project_bloom(0.75f);
+	BOOST_TEST(rnd::read_number_setting(bloom).value == 0.75f);
+	cfg::set_variable("render/bloom", "0.5");
+	BOOST_TEST(rnd::read_number_setting(bloom).value == 0.5f);
+	cfg::set_variable("render/bloom", "");
+	BOOST_TEST(rnd::read_number_setting(bloom).value == 0.75f);
+	rnd::set_project_bloom(std::nullopt);
 }
 
 namespace

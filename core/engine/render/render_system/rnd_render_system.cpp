@@ -13,6 +13,7 @@
 #include <snk/render/rnd_pipeline_pass_registry.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/resource/res_diagnostics.h>
 #include <snk/resource/res_system.h>
 #include "rnd_frame_stream_buffer.h"
 #include "geom/rnd_geom_manager.h"
@@ -910,6 +911,7 @@ namespace
 			if (!pass.when) continue;
 			for (std::size_t m = 0; m < pass.when->settings.size(); ++m) {
 				const rnd::pass_setting_condition_desc& condition = pass.when->settings[m];
+				if (condition.key.empty()) continue;
 				const bool known = std::ranges::any_of(pipeline.settings, [&condition](const rnd::setting_condition& read) {
 					return read.key == condition.key && read.matched.has_value();
 				});
@@ -924,6 +926,22 @@ namespace
 					out.push_back(std::move(warning));
 				}
 			}
+		}
+	}
+
+	void append_number_warnings(const res::tag& tag, const rnd::compiled_pipeline& pipeline, std::vector<rnd::pipeline_problem>& out)
+	{
+		for (const rnd::number_condition& number : pipeline.numbers) {
+			if (number.read.problem == rnd::setting_problem::none) continue;
+			rnd::pipeline_problem warning;
+			warning.scope = tag;
+			const bool unknown = number.read.problem == rnd::setting_problem::no_variable;
+			warning.code = std::string(unknown ? rnd::k_unknown_setting_code : rnd::k_setting_value_code);
+			warning.json_pointer = std::format("/settings/{}/key", res::json_pointer_token(number.name));
+			warning.message = unknown ? std::format("there is no setting '{}': {} is used", number.declared.key, number.declared.default_value)
+				: std::format("the value of '{}' is no number from {} to {}: {} is used", number.declared.key, number.declared.min,
+					number.declared.max, number.declared.default_value);
+			out.push_back(std::move(warning));
 		}
 	}
 
@@ -979,6 +997,7 @@ std::vector<rnd::pipeline_problem> rnd::render_system::pipeline_problems() const
 		if (built && problems == built->left_out()) {
 			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
 			append_setting_warnings(tag, built->pipeline(), out);
+			append_number_warnings(tag, built->pipeline(), out);
 			append_color_warnings(tag, built->pipeline(), out);
 		}
 	});
@@ -1034,6 +1053,7 @@ std::vector<rnd::pipeline_problem> rnd::render_system::live_pipeline_problems(co
 		if (built && problems == built->left_out()) {
 			m_pipeline->append_mode_warnings(tag, built->pipeline(), out);
 			append_setting_warnings(tag, built->pipeline(), out);
+			append_number_warnings(tag, built->pipeline(), out);
 			append_color_warnings(tag, built->pipeline(), out);
 		}
 	});

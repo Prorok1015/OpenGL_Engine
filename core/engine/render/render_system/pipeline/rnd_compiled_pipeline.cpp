@@ -10,6 +10,7 @@
 #include <snk/model_codec/res_reference.h>
 #include <snk/resource/res_diagnostics.h>
 #include <snk/resource/res_system.h>
+#include "rnd_number_setting.h"
 #include "rnd_pipeline_desc_adapter.h"
 
 #include <algorithm>
@@ -120,6 +121,50 @@ namespace
 		return true;
 	}
 
+	void check_settings(const rnd::pipeline_desc& pipeline, std::vector<rnd::pipeline_problem>& problems)
+	{
+		for (const auto& [name, setting] : pipeline.settings) {
+			const std::string pointer = "/settings/" + res::json_pointer_token(name);
+			const auto refuse = [&](std::string_view field, std::string message) {
+				problems.push_back(make_problem(pipeline.get_tag(), "pipeline/invalid_setting", pointer + std::string{ field }, std::move(message)));
+			};
+			if (name.empty()) {
+				refuse("", "a setting has a name");
+			}
+			// A project's pipeline reads nothing of the configuration but what is the renderer's.
+			if (!setting.key.starts_with(rnd::k_setting_key_prefix) || setting.key.size() == rnd::k_setting_key_prefix.size()) {
+				refuse("/key", std::format("setting '{}' reads '{}': the key of a setting starts with {}", name, setting.key, rnd::k_setting_key_prefix));
+			}
+			if (!(setting.min >= -rnd::k_max_setting_value && setting.max <= rnd::k_max_setting_value && setting.min < setting.max)) {
+				refuse("/max", std::format("setting '{}' needs a min below its max, both from {} to {}", name, -rnd::k_max_setting_value, rnd::k_max_setting_value));
+			} else if (!(setting.default_value >= setting.min && setting.default_value <= setting.max)) {
+				refuse("/default", std::format("the default of setting '{}' is not from {} to {}", name, setting.min, setting.max));
+			}
+		}
+	}
+
+	// The names a pass takes from the pipeline's settings, by its params and its conditions.
+	void check_setting_names(const rnd::pipeline_desc& pipeline, const rnd::compiled_pipeline_pass& pass, std::vector<rnd::pipeline_problem>& problems)
+	{
+		const auto check = [&](std::string_view name, const std::string& pointer) {
+			if (pipeline.settings.contains(name)) return;
+			problems.push_back(make_problem(pipeline.get_tag(), "pipeline/undeclared_setting", pointer,
+				std::format("pass '{}' takes '{}', which the \"settings\" of the pipeline do not declare", pass.link_name, name)));
+		};
+		if (!rnd::is_module_pass_type(pass.pass.primitive.value_or(std::string{}))) {
+			for (const auto& [param, value] : pass.pass.params) {
+				if (const std::string_view name = value.setting(); !name.empty()) {
+					check(name, pass.pointer + "/params/" + res::json_pointer_token(param));
+				}
+			}
+		}
+		for (std::size_t i = 0; pass.when && i < pass.when->settings.size(); ++i) {
+			if (const std::string& name = pass.when->settings[i].setting; !name.empty()) {
+				check(name, std::format("{}/when/settings/{}/setting", pass.pointer, i));
+			}
+		}
+	}
+
 	void check_scale(const rnd::pipeline_desc& pipeline, const std::string& name, const rnd::pipeline_target_desc& target, const std::string& pointer,
 		std::vector<rnd::pipeline_problem>& problems)
 	{
@@ -195,9 +240,9 @@ namespace
 					problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params/" + res::json_pointer_token(param),
 						std::format("pass '{}': '{}' is no GLSL identifier", name, param)));
 				}
-				if (!value.numbers()) {
+				if (!value.numbers() && value.setting().empty()) {
 					problems.push_back(make_problem(scope, "pipeline/invalid_param", pass_ptr + "/params/" + res::json_pointer_token(param),
-						std::format("pass '{}': param '{}' is a number or a list of 1 to 4 numbers", name, param)));
+						std::format("pass '{}': param '{}' is a number, a list of 1 to 4 numbers or {{\"setting\": name}}", name, param)));
 				}
 			}
 			if (!pass.params.empty() && pass.primitive != "fullscreen") {
@@ -248,6 +293,7 @@ namespace
 		const std::vector<bool>& resolved, std::vector<rnd::pipeline_problem>& problems)
 	{
 		const res::tag& scope = pipeline.get_tag();
+		check_settings(pipeline, problems);
 
 		for (const auto& [tname, tdesc] : pipeline.targets) {
 			const std::string tptr = "/targets/" + res::json_pointer_token(tname);
@@ -334,6 +380,7 @@ namespace
 						*pass.filter->layers)));
 			}
 			check_pass_limits(pass, pass_ptr, name, scope, problems);
+			check_setting_names(pipeline, cpass, problems);
 			if (!cpass.enabled) {
 				continue;
 			}
@@ -603,6 +650,11 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 	out.source = pipeline.get_tag();
 	out.color = pipeline.color;
 	out.targets = pipeline.targets;
+	out.numbers.reserve(pipeline.settings.size());
+	for (const auto& [name, declared] : pipeline.settings) {
+		// The configuration is the main thread's, and a load checks the pipeline on another one.
+		out.numbers.push_back({ name, declared, setting ? read_number_setting(declared) : setting_reading{ declared.default_value } });
+	}
 	std::vector<bool> resolved;
 
 	const res::tag& scope = out.source;
@@ -626,6 +678,11 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 		// Without a lookup every condition holds: a load checks the pipeline with all its passes.
 		if (setting && link.when) {
 			for (const pass_setting_condition_desc& condition : link.when->settings) {
+				if (!condition.setting.empty()) {
+					const auto number = std::ranges::find(out.numbers, condition.setting, &number_condition::name);
+					pass.enabled = pass.enabled && number != out.numbers.end() && number->read.value != 0.f;
+					continue;
+				}
 				auto known = std::ranges::find_if(out.settings, [&condition](const setting_condition& other) {
 					return other.key == condition.key && other.wanted == condition.equals.value;
 				});
@@ -768,6 +825,15 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 	}
 
 	validate(pipeline, out.passes, resolved, out.problems);
+	for (compiled_pipeline_pass& pass : out.passes) {
+		if (is_module_pass_type(pass.pass.primitive.value_or(std::string{}))) continue;
+		for (auto& [param, value] : pass.pass.params) {
+			const std::string name{ value.setting() };
+			if (const auto declared = pipeline.settings.find(name); declared != pipeline.settings.end()) {
+				value.json = bound_setting(name, declared->second);
+			}
+		}
+	}
 	// The runs of a repeated pass say the same thing of one place in the file.
 	std::set<std::tuple<std::string, std::string, std::string>> told;
 	std::erase_if(out.problems, [&told](const pipeline_problem& problem) {

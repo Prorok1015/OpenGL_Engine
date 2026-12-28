@@ -167,6 +167,7 @@
 #include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_problem_list.h>
 #include <snk/render/rnd_capture_service.h>
+#include <snk/render/rnd_pipeline_desc.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/render/texture/rnd_texture_manager.h>
@@ -1839,6 +1840,11 @@ std::vector<std::string> edt::editor_system::unloaded_runtime_modules(ds::app_da
 	return out;
 }
 
+namespace
+{
+	constexpr std::string_view k_bloom_variable = "render/bloom";
+}
+
 edt::project_settings::ports edt::editor_system::project_settings_ports(ds::app_data_storage& data)
 {
 	return {
@@ -1856,6 +1862,26 @@ edt::project_settings::ports edt::editor_system::project_settings_ports(ds::app_
 		},
 		.forced = [] {
 			const cfg::variable_base* launch = cfg::find_variable("render/default_pipeline");
+			return launch && !launch->text().empty();
+		},
+		.bloom_of = [this](const std::string& pipeline) -> std::optional<project_settings::bloom_range> {
+			if (pipeline.empty()) return std::nullopt;
+			const auto read = m_res.require_sync<rnd::pipeline_desc>(res::tag{ pipeline }).get_sync();
+			if (!read) return std::nullopt;
+			for (const auto& [name, setting] : read->settings) {
+				if (setting.key == k_bloom_variable) return project_settings::bloom_range{ setting.min, setting.max, setting.default_value };
+			}
+			return std::nullopt;
+		},
+		.draw_bloom = [&data](std::optional<float> strength) {
+			if (data.has_value<prj::project_context>()) data.require<prj::project_context>().bloom = strength;
+			rnd::set_project_bloom(strength);
+		},
+		.drawn_bloom = [&data] {
+			return data.has_value<prj::project_context>() ? data.require<prj::project_context>().bloom : std::nullopt;
+		},
+		.bloom_forced = [] {
+			const cfg::variable_base* launch = cfg::find_variable(std::string(k_bloom_variable));
 			return launch && !launch->text().empty();
 		},
 		.write_blocker = [this] { return project_write_blocker(); },

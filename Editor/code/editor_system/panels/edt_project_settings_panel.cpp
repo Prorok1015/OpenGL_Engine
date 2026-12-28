@@ -42,6 +42,7 @@ void edt::project_settings_panel::on_render()
 
 	const project_settings::state& state = m_model.view();
 	if (!state.error.empty()) {
+		drop_dragged_bloom();
 		ImGui::TextWrapped("%s", state.error.c_str());
 		return;
 	}
@@ -49,6 +50,19 @@ void edt::project_settings_panel::on_render()
 	if (!m_message.empty()) {
 		ImGui::TextColored(colors().warning, "%s", m_message.c_str());
 	}
+}
+
+void edt::project_settings_panel::on_hidden()
+{
+	drop_dragged_bloom();
+}
+
+// The slider went while it was held: nothing was let go, so nothing is written.
+void edt::project_settings_panel::drop_dragged_bloom()
+{
+	if (!m_dragged_bloom) return;
+	m_dragged_bloom.reset();
+	m_model.end_preview();
 }
 
 void edt::project_settings_panel::draw_lighting()
@@ -84,9 +98,10 @@ void edt::project_settings_panel::draw_lighting()
 	if (shown == lighting::custom) {
 		draw_custom_pipeline();
 	}
+	draw_bloom();
 
 	ImGui::Spacing();
-	ImGui::BeginDisabled(state.forced || !m_model.can_revert());
+	ImGui::BeginDisabled(!m_model.can_revert());
 	if (ImGui::Button("Revert")) {
 		m_custom_wanted = false;
 		m_message = m_model.revert();
@@ -94,6 +109,30 @@ void edt::project_settings_panel::draw_lighting()
 	ImGui::EndDisabled();
 	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
 		ImGui::SetTooltip("Put back the lighting of when this window was opened");
+	}
+}
+
+void edt::project_settings_panel::draw_bloom()
+{
+	const project_settings::state& state = m_model.view();
+	if (state.choice == project_settings::lighting::classic) return drop_dragged_bloom();
+	const project_settings::bloom_range takes = state.takes_bloom.value_or(project_settings::bloom_range{});
+	float strength = m_dragged_bloom.value_or(state.bloom.value_or(takes.usual));
+
+	ImGui::Spacing();
+	ImGui::BeginDisabled(!state.takes_bloom || state.bloom_forced);
+	if (ImGui::SliderFloat("Bloom", &strength, takes.min, takes.max, strength == 0.f ? "off" : "%.2f", ImGuiSliderFlags_AlwaysClamp)) {
+		m_dragged_bloom = strength;
+		m_model.preview_bloom(strength);
+	}
+	if (ImGui::IsItemDeactivated() && m_dragged_bloom) {
+		m_message = m_model.set_bloom(*m_dragged_bloom);
+		m_dragged_bloom.reset();
+	}
+	ImGui::EndDisabled();
+	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+		ImGui::SetTooltip("%s", state.bloom_forced ? "Set by the launch parameter render/bloom"
+			: state.takes_bloom ? "A soft glow around what is brighter than white. 0 is off and costs nothing" : "This pipeline declares no bloom");
 	}
 }
 

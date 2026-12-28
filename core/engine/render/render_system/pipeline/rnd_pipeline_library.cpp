@@ -133,6 +133,7 @@ void rnd::pipeline_library::update()
 		for (const setting_condition& condition : pipeline.settings) {
 			pipeline.pending = pipeline.pending || setting_matches(condition.key, condition.wanted) != condition.matched;
 		}
+		pipeline.pending = pipeline.pending || std::ranges::any_of(pipeline.numbers, &switches_passes);
 		if (pipeline.pending) {
 			build(pipeline);
 		}
@@ -176,6 +177,7 @@ void rnd::pipeline_library::build(entry& pipeline)
 
 	compiled_pipeline compiled = compile_pipeline(m_resources, m_descs, pipeline.handle);
 	pipeline.settings = compiled.settings;
+	pipeline.numbers = compiled.numbers;
 	watch_overrides(pipeline, compiled);
 	pipeline.problems = compiled.problems;
 	bool built = false;
