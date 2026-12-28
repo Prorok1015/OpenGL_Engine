@@ -138,6 +138,7 @@ edt::panels_component::panels_component(ports from)
 
 edt::panels_component::~panels_component()
 {
+	if (m_inspector) m_inspector->set_on_node_preview(nullptr);
 	if (m_asset_browser)
 		m_asset_browser->set_thumbnails(nullptr);
 }
@@ -289,6 +290,10 @@ void edt::panels_component::wire_scene_callbacks()
 	});
 	m_hierarchy->set_on_reparent_node([this](uint64_t node_id, uint64_t new_parent_id, int insert_index) {
 		m_ports.scene.reparent_entity(node_id, new_parent_id, insert_index);
+	});
+
+	m_inspector->set_on_node_preview([this](const scn::prefab_desc::prefab_node& node, bool transform, std::vector<std::string> components) {
+		m_ports.state.preview(node, transform, std::move(components));
 	});
 
 	m_viewport->set_on_pick([this](const viewport_pick& pick) {
