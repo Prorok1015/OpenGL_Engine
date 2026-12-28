@@ -96,16 +96,16 @@ vec3 pbrDirect(PbrSurface surface, vec3 viewDir, vec3 lightDir, vec3 light)
     return light * toLight * ((1.0 - fresnel) * surface.diffuse + reflected);
 }
 
-// What it sends of a light that is the same from everywhere. The share it reflects is Karis' fit of the integral of the above
+// What it sends of the light from everywhere: `around` is that on its normal, `mirrored` that from where it mirrors the eye. The share it reflects is Karis' fit of the integral of the above
 // ("Physically Based Shading on Mobile"): without it a metal would be black away from the highlights.
-vec3 pbrAmbient(PbrSurface surface, vec3 viewDir, vec3 light)
+vec3 pbrAmbient(PbrSurface surface, vec3 viewDir, vec3 around, vec3 mirrored)
 {
     float toView = max(dot(surface.normal, viewDir), 0.0);
     vec4 r = surface.perceptualRoughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
     float grazing = min(r.x * r.x, exp2(-9.28 * toView)) * r.x + r.y;
     vec2 scaleBias = vec2(-1.04, 1.04) * grazing + r.zw;
     vec3 reflected = clamp(surface.reflectance * scaleBias.x + scaleBias.y, 0.0, 1.0);
-    return light * surface.occlusion * ((1.0 - reflected) * surface.diffuse + reflected);
+    return surface.occlusion * (around * (1.0 - reflected) * surface.diffuse + mirrored * reflected);
 }
 
 // surfaceNorm: the normal of the mesh, on which the shadow is laid.
@@ -113,10 +113,11 @@ vec3 pbrShade(PbrSurface surface, vec3 surfaceNorm, vec3 fragPos)
 {
     vec3 viewDir = normalize(cameraPosition - fragPos);
     vec3 result = vec3(0.0);
+    vec3 ambient = vec3(0.0);
     float visibility = shadowVisibility(fragPos, surfaceNorm);
     for (int i = 0; i < min(dirLightCount, MAX_LIGHT_COUNT); i++) {
         float reaches = i == int(shadowValues.z) ? visibility : 1.0;
-        result += pbrAmbient(surface, viewDir, dirlights[i].ambient.rgb);
+        ambient += dirlights[i].ambient.rgb;
         result += pbrDirect(surface, viewDir, normalize(-dirlights[i].direction.xyz), dirlights[i].diffuse.rgb * reaches);
     }
     for (int i = 0; i < min(pointLightCount, MAX_LIGHT_COUNT); i++) {
@@ -124,5 +125,9 @@ vec3 pbrShade(PbrSurface surface, vec3 surfaceNorm, vec3 fragPos)
         vec3 incoming = snk_incomingLight(pointLights[i], fragPos, lightDir);
         result += pbrDirect(surface, viewDir, lightDir, incoming);
     }
+    // The rougher, the wider what it mirrors, around the normal in the end.
+    vec3 mirrorDir = mix(reflect(-viewDir, surface.normal), surface.normal, surface.perceptualRoughness * surface.perceptualRoughness);
+    mirrorDir /= sqrt(max(dot(mirrorDir, mirrorDir), 1e-8));
+    result += pbrAmbient(surface, viewDir, ambient + snk_incomingSky(surface.normal), ambient + snk_incomingSky(mirrorDir));
     return result;
 }

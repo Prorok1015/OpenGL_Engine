@@ -2,6 +2,7 @@
 #include "null_engine_fixture.hpp"
 #include "ui_image_scene.hpp"
 #include "rnd_test_fonts.hpp"
+#include "sky_scene.hpp"
 #include "text_golden.hpp"
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/render/text/rnd_glyph_atlas_feeder.h>
@@ -15,6 +16,7 @@
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/driver/rnd_driver_interface.h>
+#include <snk/render/rnd_color_space.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
@@ -34,6 +36,7 @@
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
+#include <glm/gtc/color_space.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
@@ -790,71 +793,170 @@ BOOST_AUTO_TEST_CASE(ACutoutMetalRoughMaterial_LetsWhatIsBehindItThrough_AndABle
 	BOOST_TEST_CONTEXT("half black") { check_point(glm::vec2{ k_bottom_right }, { 96, 96, 96 }); }
 }
 
-// A picture for a person to look at, uploaded by CI from ui_scene_review/: from the left phong, then the metal/rough material of
-// roughness 1 to 0.12; from the top white, red and gold metal.
-BOOST_AUTO_TEST_CASE(TheBallsOfTheMetalRoughMaterial_AreKeptForReview, * tt::disabled())
+// Pictures for a person to look at, uploaded by CI from ui_scene_review/.
+struct review_fixture : gl_picture_fixture
 {
-	auto& reg = world->state();
+	entt::entity add_shape(std::string_view geometry, const scn::mesh_view& mesh, const glm::mat4& at, scn::material_desc worn)
+	{
+		auto& reg = world->state();
+		const entt::entity shape = add_quad(glm::vec3{ at[3] }, std::move(worn));
+		reg.get<scn::world_transform>(shape).world = at;
+		reg.get<scn::geometry_component>(shape).geom_tag = res::tag::make(geometry);
+		reg.get<scn::mesh_component>(shape).mesh = mesh;
+		return shape;
+	}
+
+	scn::material_desc painted(json::array albedo, scn::material_desc worn)
+	{
+		worn.set_uniform("albedo", std::move(albedo));
+		return worn;
+	}
+
+	// Before a grey wall, from the left phong, then the metal/rough material of roughness 1 to 0.12; from the top white, red and
+	// gold metal. Returns where they are on a picture of 7.5 by 4.5.
+	std::vector<glm::vec2> place_balls()
+	{
+		// Far off, so that every ball is seen from nearly the same side.
+		constexpr float k_away = -30.f;
+		face_the_camera(add_quad({ 0.f, 0.f, k_away - 5.f }, painted({ 0.24f, 0.24f, 0.25f, 1.f }, material({}, "shaders/unlit.shader.desc"))), 8.f, 5.f);
+		struct row { json::array albedo; float metallic; };
+		const std::array rows{ row{ { 0.8f, 0.8f, 0.8f, 1.f }, 0.f }, row{ { 0.8f, 0.2f, 0.15f, 1.f }, 0.f }, row{ { 1.f, 0.77f, 0.34f, 1.f }, 1.f } };
+		std::vector<glm::vec2> places;
+		float y = 1.45f;
+		for (const row& each : rows) {
+			float x = -3.125f;
+			const auto place = [&](scn::material_desc worn) {
+				places.push_back({ x, y });
+				add_shape("shapes/sphere.geom.desc", scn::mesh_view{ 0, 323, 0, 1584 },
+					glm::scale(glm::translate(glm::mat4{ 1.f }, glm::vec3{ x, y, k_away }), glm::vec3{ 1.12f }), painted(each.albedo, std::move(worn)));
+				x += 1.25f;
+			};
+			place(material({ "LIGHTS_ENABLED" }));
+			for (const float roughness : { 1.f, 0.75f, 0.5f, 0.3f, 0.12f }) {
+				scn::material_desc worn = material({}, "shaders/pbr.shader.desc");
+				worn.set_uniform("metallic", json::value(each.metallic));
+				worn.set_uniform("roughness", json::value(roughness));
+				place(std::move(worn));
+			}
+			y -= 1.45f;
+		}
+		return places;
+	}
+
+	scn::camera_component& balls_camera(const glm::ivec2& size)
+	{
+		auto& reg = world->state();
+		auto& camera = reg.get<scn::camera_component>(reg.view<scn::camera_component>().front());
+		camera.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, size } };
+		camera.ortho_size = 4.5f;
+		camera.far_distance = 40.f;
+		return camera;
+	}
+
+	// The top row first.
+	test_util::text_golden::picture snap(const glm::ivec2& size)
+	{
+		constexpr int frames = 8;
+		BOOST_REQUIRE_EQUAL(run_frames(frames), frames);
+		BOOST_TEST(validating_driver()->state().total() == 0u);
+		const rnd::driver::texture_handle drawn = textures().binding(textures().id_of(target)).handle;
+		BOOST_REQUIRE(static_cast<bool>(drawn));
+		const std::vector<std::byte> rows_up = storage.require<rnd::render_system>().get_driver()->read_texture(drawn, { 0, 0, size });
+		const std::size_t row_bytes = static_cast<std::size_t>(size.x) * 4;
+		BOOST_REQUIRE_EQUAL(rows_up.size(), row_bytes * size.y);
+		test_util::text_golden::picture shown{ .size = size, .rgba = std::vector<std::byte>(rows_up.size()) };
+		for (int line = 0; line < size.y; ++line) {
+			std::memcpy(shown.rgba.data() + row_bytes * line, rows_up.data() + row_bytes * (size.y - 1 - line), row_bytes);
+		}
+		return shown;
+	}
+
+	// The scene lit as the first scene of a new project is (left) and by its sky in place of the ambient of the sun (right); in the
+	// display pipeline (top) and in the linear one.
+	void keep_both_lights(const char* name, const glm::ivec2& size)
+	{
+		auto& reg = world->state();
+		const entt::entity camera = reg.view<scn::camera_component>().front();
+		const entt::entity sky = test_util::add_sky(*world, storage.require<res::resource_system>(), res::tag::make("skybox/sky_material.desc"), 0.f);
+		const entt::entity sun = reg.create();
+		test_util::text_golden::picture sheet{ .size = size * 2, .rgba = std::vector<std::byte>(static_cast<std::size_t>(size.x) * size.y * 16) };
+		for (const bool linear : { false, true }) {
+			if (linear) {
+				reg.emplace<scn::camera_pipeline>(camera).pipeline = storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc");
+			}
+			for (const bool by_sky : { false, true }) {
+				const float ambient = by_sky ? 0.f : 0.25f;
+				reg.emplace_or_replace<scn::directional_light>(sun, scn::directional_light{ .direction = { -0.5f, -0.8f, -0.2f, 0.f },
+					.diffuse = { 0.9f, 0.9f, 0.9f, 1.f }, .ambient = { ambient, ambient, ambient, 1.f }, .specular = glm::vec4{ 0.f }, .cast_shadows = true });
+				reg.patch<scn::sky_component>(sky, [&](scn::sky_component& changed) { changed.ambient = by_sky ? 0.2f : 0.f; });
+				const auto shown = snap(size);
+				const std::size_t row_bytes = static_cast<std::size_t>(size.x) * 4;
+				for (int line = 0; line < size.y; ++line) {
+					const std::size_t to = (static_cast<std::size_t>(line + (linear ? size.y : 0)) * 2 + (by_sky ? 1 : 0)) * row_bytes;
+					std::memcpy(sheet.rgba.data() + to, shown.rgba.data() + row_bytes * line, row_bytes);
+				}
+				const std::size_t middle = (static_cast<std::size_t>(size.y / 2) * size.x + size.x / 2) * 4;
+				BOOST_TEST(std::to_integer<int>(shown.rgba[middle]) > 20, "nothing in the middle");
+			}
+		}
+		test_util::text_golden::write_png(std::filesystem::path("ui_scene_review") / name, sheet);
+	}
+};
+
+BOOST_FIXTURE_TEST_CASE(TheBallsOfTheMetalRoughMaterial_AreKeptForReview, review_fixture, * tt::disabled())
+{
 	const glm::ivec2 size{ 1200, 720 };
-	auto& camera = use_linear(*world);
-	camera.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, size } };
-	camera.ortho_size = 4.5f;
-	camera.far_distance = 40.f;
-	// Far off, so that every ball is seen from nearly the same side.
-	constexpr float k_away = -30.f;
-	const auto add_ball = [&](const glm::vec2& at, scn::material_desc worn) {
-		const entt::entity ball = add_quad(glm::vec3{ at, k_away }, std::move(worn));
-		reg.get<scn::world_transform>(ball).world = glm::scale(glm::translate(glm::mat4{ 1.f }, glm::vec3{ at, k_away }), glm::vec3{ 1.12f });
-		reg.get<scn::geometry_component>(ball).geom_tag = res::tag::make("shapes/sphere.geom.desc");
-		reg.get<scn::mesh_component>(ball).mesh = scn::mesh_view{ 0, 323, 0, 1584 };
-	};
-	scn::material_desc grey = material({}, "shaders/unlit.shader.desc");
-	grey.set_uniform("albedo", json::array{ 0.24f, 0.24f, 0.25f, 1.f });
-	face_the_camera(add_quad({ 0.f, 0.f, k_away - 5.f }, grey), 8.f, 5.f);
+	use_linear(*world);
+	balls_camera(size);
+	const std::vector<glm::vec2> places = place_balls();
+	auto& reg = world->state();
 	reg.emplace<scn::directional_light>(reg.create(), scn::directional_light{ .direction = { -0.5f, -0.7f, -0.8f, 0.f },
 		.diffuse = { 0.95f, 0.95f, 0.95f, 1.f }, .ambient = { 0.5f, 0.5f, 0.5f, 1.f }, .specular = glm::vec4{ 0.f } });
-
-	struct row { json::array albedo; float metallic; };
-	const std::array rows{ row{ { 0.8f, 0.8f, 0.8f, 1.f }, 0.f }, row{ { 0.8f, 0.2f, 0.15f, 1.f }, 0.f }, row{ { 1.f, 0.77f, 0.34f, 1.f }, 1.f } };
-	std::vector<glm::vec2> places;
-	float y = 1.45f;
-	for (const row& each : rows) {
-		float x = -3.125f;
-		const auto place = [&](scn::material_desc worn) {
-			worn.set_uniform("albedo", each.albedo);
-			places.push_back({ x, y });
-			add_ball(places.back(), std::move(worn));
-			x += 1.25f;
-		};
-		place(material({ "LIGHTS_ENABLED" }));
-		for (const float roughness : { 1.f, 0.75f, 0.5f, 0.3f, 0.12f }) {
-			scn::material_desc worn = material({}, "shaders/pbr.shader.desc");
-			worn.set_uniform("metallic", json::value(each.metallic));
-			worn.set_uniform("roughness", json::value(roughness));
-			place(std::move(worn));
-		}
-		y -= 1.45f;
-	}
-
-	constexpr int frames = 8;
-	BOOST_REQUIRE_EQUAL(run_frames(frames), frames);
-	BOOST_TEST(validating_driver()->state().total() == 0u);
-	const rnd::driver::texture_handle drawn = textures().binding(textures().id_of(target)).handle;
-	BOOST_REQUIRE(static_cast<bool>(drawn));
-	const std::vector<std::byte> rows_up = storage.require<rnd::render_system>().get_driver()->read_texture(drawn, { 0, 0, size });
-	const std::size_t row_bytes = static_cast<std::size_t>(size.x) * 4;
-	BOOST_REQUIRE_EQUAL(rows_up.size(), row_bytes * size.y);
-	test_util::text_golden::picture shown{ .size = size, .rgba = std::vector<std::byte>(rows_up.size()) };
-	for (int line = 0; line < size.y; ++line) {
-		std::memcpy(shown.rgba.data() + row_bytes * line, rows_up.data() + row_bytes * (size.y - 1 - line), row_bytes);
-	}
+	const auto shown = snap(size);
 	test_util::text_golden::write_png(std::filesystem::path("ui_scene_review") / "material_balls.png", shown);
 
 	for (const glm::vec2& at : places) {
 		const glm::ivec2 pixel{ (at / glm::vec2{ 7.5f, -4.5f } + 0.5f) * glm::vec2{ size } };
-		const int red = std::to_integer<int>(shown.rgba[row_bytes * pixel.y + static_cast<std::size_t>(pixel.x) * 4]);
+		const int red = std::to_integer<int>(shown.rgba[(static_cast<std::size_t>(pixel.y) * size.x + pixel.x) * 4]);
 		BOOST_TEST(red > 75, "no ball at " << at.x << ", " << at.y << ": red " << red);
 	}
+}
+
+// #2043: for the owner's choice of the light of a new project.
+BOOST_FIXTURE_TEST_CASE(TheBallsUnderTheSky_AreKeptForReview, review_fixture, * tt::disabled())
+{
+	const glm::ivec2 size{ 800, 480 };
+	balls_camera(size);
+	place_balls();
+	keep_both_lights("sky_balls.png", size);
+}
+
+// The first scene of a new project without its sparks: the numbers are those of its level.
+BOOST_FIXTURE_TEST_CASE(TheFirstSceneUnderTheSky_IsKeptForReview, review_fixture, * tt::disabled())
+{
+	const glm::ivec2 size{ 800, 480 };
+	auto& reg = world->state();
+	const entt::entity eye = reg.view<scn::camera_component>().front();
+	auto& camera = reg.get<scn::camera_component>(eye);
+	camera.projection = scn::camera_projection::perspective;
+	camera.fov = 45.f;
+	camera.far_distance = 100.f;
+	camera.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, size } };
+	const glm::mat4 one{ 1.f };
+	const auto turned = [&one](const glm::vec3& at, float yaw) {
+		return glm::rotate(glm::translate(one, at), glm::radians(yaw), glm::vec3{ 0.f, 1.f, 0.f });
+	};
+	reg.get<scn::world_transform>(eye).world = glm::rotate(turned({ 1.375f, 1.5f, -0.625f }, 30.25f), glm::radians(-28.25f), glm::vec3{ 1.f, 0.f, 0.f });
+
+	scn::material_desc grey = *storage.require<res::resource_system>()
+		.require_sync<scn::material_desc>(res::tag::make("materials/default_lit.mat.desc")).get_sync();
+	add_shape("shapes/plane.geom.desc", scn::mesh_view{ 0, 4, 0, 6 },
+		glm::scale(glm::translate(one, glm::vec3{ 0.f, -1.125f, -3.f }), glm::vec3{ 6.f, 1.f, 6.f }), std::move(grey));
+	const json::array orange{ 1.f, 0.55f, 0.12f, 1.f };
+	add_shape("shapes/box.geom.desc", scn::mesh_view{ 0, 24, 0, 36 }, turned({ 0.f, 0.f, -3.f }, 20.f), painted(orange, material({ "LIGHTS_ENABLED" })));
+	add_shape("shapes/sphere.geom.desc", scn::mesh_view{ 0, 323, 0, 1584 },
+		glm::scale(glm::translate(one, glm::vec3{ -0.6875f, -0.9375f, -2.375f }), glm::vec3{ 0.375f }), painted(orange, material({}, "shaders/unlit.shader.desc")));
+	keep_both_lights("sky_first_scene.png", size);
 }
 
 // #2039, #2071: the engine's transparent material lets half of what is behind it through, and the light a face turns to
@@ -1087,6 +1189,185 @@ BOOST_FIXTURE_TEST_CASE(TheCurveAndTheExposure_AreParamsOfThePass, linear_pictur
 			BOOST_TEST(pixel_at(glm::vec2{ k_bottom_right })[0] >= 250);
 		}
 	}
+}
+
+struct sky_picture_fixture : linear_picture_fixture
+{
+	entt::entity add_sky(std::string_view name, const test_util::sky_colors& colors, float ambient)
+	{
+		auto& rs = storage.require<res::resource_system>();
+		const res::tag sky = test_util::store_sky(rs, name, colors);
+		BOOST_REQUIRE(sky.is_valid());
+		return test_util::add_sky(*world, rs, sky, ambient);
+	}
+
+	scn::material_desc white(scn::material_desc worn, float alpha = 1.f)
+	{
+		worn.set_uniform("albedo", json::array{ 1.f, 1.f, 1.f, alpha });
+		return worn;
+	}
+
+	scn::material_desc metal(float roughness)
+	{
+		scn::material_desc worn = white(material({}, "shaders/pbr.shader.desc"));
+		worn.set_uniform("metallic", json::value(1.f));
+		worn.set_uniform("roughness", json::value(roughness));
+		return worn;
+	}
+};
+
+// #2043: the light of a sky is measured as any other: a white matte surface under a sky of one colour has it.
+BOOST_FIXTURE_TEST_CASE(AWhiteSurfaceUnderASkyOfOneColour_HasThatColour, sky_picture_fixture, * tt::disabled())
+{
+	face_the_camera(add_quad(k_bottom_left, white(material({ "LIGHTS_ENABLED" }))), 1.f, 1.f);
+	scn::material_desc rough = white(material({}, "shaders/pbr.shader.desc"));
+	rough.set_uniform("metallic", json::value(0.f));
+	rough.set_uniform("roughness", json::value(1.f));
+	face_the_camera(add_quad(k_bottom_right, std::move(rough)), 1.f, 1.f);
+	const color sky{ 102, 153, 204 };
+	add_sky("plain", test_util::sky_of({ 102, 153, 204 }), 1.f);
+
+	draw();
+	BOOST_TEST_CONTEXT("the sky") { check_point({ 0.5f, 0.5f }, sky); }
+	BOOST_TEST_CONTEXT("phong") { check_point(glm::vec2{ k_bottom_left }, sky); }
+	BOOST_TEST_CONTEXT("metal/rough") { check_point(glm::vec2{ k_bottom_right }, sky); }
+	use_linear(*world);
+	draw();
+	BOOST_TEST_CONTEXT("phong, linear") { check_point(glm::vec2{ k_bottom_left }, sky); }
+	BOOST_TEST_CONTEXT("metal/rough, linear") { check_point(glm::vec2{ k_bottom_right }, sky); }
+}
+
+// The camera goes round with a quad before it and sees the sky beside it: what a side is lit with is compared with what is seen there.
+BOOST_FIXTURE_TEST_CASE(EverySideOfAThing_IsLitByTheSkySeenThere, sky_picture_fixture, * tt::disabled())
+{
+	add_sky("six", { { { 204, 51, 51 }, { 51, 204, 51 }, { 51, 51, 204 }, { 204, 204, 51 }, { 51, 204, 204 }, { 204, 51, 204 } } }, 1.f);
+	const entt::entity quad = add_quad(k_bottom_left, white(material({ "LIGHTS_ENABLED" })));
+	face_the_camera(quad, 1.f, 1.f);
+	auto& reg = world->state();
+	const glm::mat4 before_the_camera = reg.get<scn::world_transform>(quad).world;
+	const entt::entity eye = reg.view<scn::camera_component>().front();
+	auto& camera = reg.get<scn::camera_component>(eye);
+	camera.projection = scn::camera_projection::perspective;
+	camera.fov = 90.f;
+
+	std::array<color, 6> lit{};
+	std::array<color, 6> seen{};
+	for (std::size_t side = 0; side < 6; ++side) {
+		glm::vec3 normal{ 0.f };
+		normal[static_cast<glm::length_t>(side / 2)] = side % 2 == 0 ? 1.f : -1.f;
+		const glm::vec3 up = side / 2 == 1 ? glm::vec3{ 0.f, 0.f, 1.f } : glm::vec3{ 0.f, 1.f, 0.f };
+		const glm::mat4 turn{ glm::vec4{ glm::cross(up, normal), 0.f }, glm::vec4{ up, 0.f }, glm::vec4{ normal, 0.f }, glm::vec4{ 0.f, 0.f, 0.f, 1.f } };
+		reg.get<scn::world_transform>(eye).world = turn;
+		reg.get<scn::world_transform>(quad).world = turn * before_the_camera;
+		draw();
+		lit[side] = pixel_at({ -0.25f, -0.25f });
+		// The camera looks away from where the quad does.
+		seen[side ^ 1u] = pixel_at({ 0.5f, 0.5f });
+	}
+	const auto light_of = [](const color& shown) { return rnd::linear_of(glm::vec3{ shown[0], shown[1], shown[2] } / 255.f); };
+	for (std::size_t side = 0; side < 6; ++side) {
+		BOOST_TEST_CONTEXT("side " << side) {
+			// The form factors of a cube: the face before the surface and each of the four beside it.
+			glm::vec3 expected = light_of(seen[side]) * 0.5541f;
+			for (std::size_t other = 0; other < 6; ++other) {
+				if (other / 2 != side / 2) expected += light_of(seen[other]) * 0.1115f;
+			}
+			expected = glm::convertLinearToSRGB(expected) * 255.f;
+			for (std::size_t channel = 0; channel < 3; ++channel) {
+				const float wanted = expected[static_cast<glm::length_t>(channel)];
+				BOOST_TEST(std::abs(static_cast<float>(lit[side][channel]) - wanted) <= 3.f, "channel " << channel << ": " << lit[side][channel] << ", expected " << wanted);
+			}
+		}
+	}
+}
+
+// Seen from the +X side a surface turned to +Z mirrors what is at -X, which is red here; it is turned to green.
+BOOST_FIXTURE_TEST_CASE(ASmoothMetal_ShowsTheSkyItMirrors_AndARoughOneThatOfItsNormal, sky_picture_fixture, * tt::disabled())
+{
+	add_sky("two", { { { 220, 0, 0 }, {}, {}, {}, {}, { 0, 220, 0 } } }, 1.f);
+	auto& reg = world->state();
+	const entt::entity eye = reg.view<scn::camera_component>().front();
+	auto& camera = reg.get<scn::camera_component>(eye);
+	camera.projection = scn::camera_projection::perspective;
+	camera.fov = 45.f;
+	reg.get<scn::world_transform>(eye).world = glm::translate(
+		glm::rotate(glm::mat4{ 1.f }, glm::radians(60.f), glm::vec3{ 0.f, 1.f, 0.f }), glm::vec3{ 0.f, 0.f, 2.f });
+	const auto shown = [&](float roughness) {
+		const entt::entity quad = add_quad(glm::vec3{ 0.f }, metal(roughness));
+		face_the_camera(quad, 1.f, 1.f);
+		draw();
+		reg.destroy(quad);
+		return pixel_at({ 0.f, 0.f });
+	};
+	const color smooth = shown(0.1f);
+	const color rough = shown(1.f);
+	BOOST_TEST(smooth[0] > smooth[1] + 20, "smooth: " << smooth[0] << ' ' << smooth[1]);
+	BOOST_TEST(rough[1] > rough[0] + 20, "rough: " << rough[0] << ' ' << rough[1]);
+}
+
+// The sky lights what is seen through as it does the rest, and does not change what is seen through or cut out.
+BOOST_FIXTURE_TEST_CASE(GlassAndACutout_AreLitByTheSky_AndLetThroughAsMuchAsBefore, sky_picture_fixture, * tt::disabled())
+{
+	auto& reg = world->state();
+	const entt::entity sky = add_sky("white", test_util::sky_of({ 255, 255, 255 }), 0.f);
+	for (const glm::vec3& place : { k_bottom_left, k_bottom_right }) {
+		add_quad(place + glm::vec3{ 0.f, 0.f, -0.5f }, res::tag::make("materials/unlit.mat.desc"));
+	}
+	face_the_camera(add_quad(k_bottom_left, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
+	scn::material_desc glass = white(material({}, "shaders/pbr_mix.shader.desc"), 0.5f);
+	glass.queue = scn::pass_queue::MIX;
+	glass.set_uniform("metallic", json::value(0.f));
+	glass.set_uniform("roughness", json::value(1.f));
+	face_the_camera(add_quad(k_bottom_right, std::move(glass)), 1.f, 1.f);
+	scn::material_desc holed = material({ "LIGHTS_ENABLED", "USE_TXM_AS_DIFFUSE" });
+	holed.samplers_textures.push_back(atlas("gl_picture/sky_holed", 120, [](int column, int) { return column < 2 ? 0 : 255; }));
+	face_the_camera(add_quad(k_top_left, holed), 1.f, 1.f);
+	add_quad(k_top_left + glm::vec3{ 0.f, 0.f, -1.f }, unlit(0.f, 1.f, 0.f));
+
+	const auto check = [&](const color& phong, const color& pbr) {
+		draw();
+		BOOST_TEST_CONTEXT("phong glass") { check_point(glm::vec2{ k_bottom_left }, phong); }
+		BOOST_TEST_CONTEXT("metal/rough glass") { check_point(glm::vec2{ k_bottom_right }, pbr); }
+		const auto is_green = [this](float x) { return pixel_at(glm::vec2{ k_top_left } + glm::vec2{ x, 0.1f }) == color{ 0, 255, 0 }; };
+		BOOST_TEST(is_green(-0.25f));
+		BOOST_TEST(!is_green(0.25f));
+	};
+	check({ 96, 96, 96 }, { 96, 96, 96 });
+	reg.patch<scn::sky_component>(sky, [](scn::sky_component& changed) { changed.ambient = 0.5f; });
+	check({ 143, 143, 143 }, { 159, 159, 159 });
+}
+
+// Two worlds on one texture, as on two monitors, and a third over the first with an empty background: it has no sky of its own.
+BOOST_FIXTURE_TEST_CASE(EveryWorldOfAPicture_IsLitByItsOwnSky, sky_picture_fixture, * tt::disabled())
+{
+	const res::tag halves = res::tag::make("gl_picture/sky_halves.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(halves, test_util::to_bytes(std::string{
+		R"({"__type":"texture_2d_desc","name":"sky_halves","header":{"usage":["color_target","sampled"],)"
+		R"("data":{"extent":{"width":128,"height":128},"format":"RGBA8"}}})" })));
+	const glm::ivec4 left_half{ 0, 0, k_side / 2, k_side };
+	const auto add_white = [&](const glm::vec3& place, float height) {
+		face_the_camera(add_quad(place, white(material({ "LIGHTS_ENABLED" }))), 0.6f, height);
+	};
+	auto& left = world->state().get<scn::camera_component>(world->state().view<scn::camera_component>().front());
+	left.m_viewport = scn::viewport{ left_half };
+	left.color_targets[0] = halves;
+	add_white({ 0.f, 0.f, -2.f }, 0.6f);
+	add_sky("left", test_util::sky_of({ 200, 0, 0 }), 0.5f);
+	in_world(add_shown_world("right", halves, { k_side / 2, 0, k_side / 2, k_side }), [&] {
+		add_white({ 0.f, 0.f, -2.f }, 0.6f);
+		add_sky("right", test_util::sky_of({ 0, 0, 200 }), 0.5f);
+	});
+	auto& above = add_shown_world("above", halves, left_half);
+	auto& upper = above.state().get<scn::camera_component>(above.state().view<scn::camera_component>().front());
+	upper.layer = 1;
+	upper.clear = scn::camera_clear::depth;
+	in_world(above, [&] { add_white({ 0.f, -0.75f, -2.f }, 0.3f); });
+
+	draw(halves);
+	check_pixel(k_side / 4, k_side / 2, { 100, 0, 0, 255 });
+	check_pixel(k_side * 3 / 4, k_side / 2, { 0, 0, 100, 255 });
+	BOOST_TEST_CONTEXT("the sky of the left world") { check_pixel(k_side / 4, 8, { 200, 0, 0, 255 }); }
+	BOOST_TEST_CONTEXT("the layer over it") { check_pixel(k_side / 4, k_side * 7 / 8, { 0, 0, 0, 255 }); }
 }
 
 // #2040: an additive particle adds its light: 0.033 of red to the 0.523 of the quad, 197 on the screen.

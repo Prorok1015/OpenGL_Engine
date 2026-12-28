@@ -20,6 +20,7 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_engine_material.h>
 #include <snk/render/rnd_frame_stream.h>
+#include <snk/render/rnd_sky_light.h>
 #include <snk/render/text/rnd_text_effects.h>
 #include <snk/render/text/rnd_text_geometry.h>
 #include <array>
@@ -552,6 +553,28 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
     }
 
     // One row a world, at the first emitter that a limit cut short.
+    // The cubemap is the first texture of a sky's material, as the sky pass reads it.
+    const rnd::sky_light* light_of_sky(const rnd::frame_context& context, const scn::material_desc& material)
+    {
+        return context.skies && !material.samplers_textures.empty() ? context.skies->find(material.samplers_textures.front()) : nullptr;
+    }
+
+    // A sky that should light its world and has no cubemap that loaded to do it with.
+    void report_dark_skies(const scn::world_context& world, const rnd::frame_context& context, std::vector<scn::detail::view_row>& rows)
+    {
+        for (const auto [entity, sky, mat] : world.state().view<const scn::sky_component, const scn::material_desc_component, const scn::renderable>().each()) {
+            if (!(sky.ambient > 0.f)) continue;
+            const auto material = mat.mlt_desc.get();
+            if (!material || light_of_sky(context, *material)) continue;
+            if (!material->samplers_textures.empty()) {
+                const rnd::texture_id cubemap = context.textures->id_of(material->samplers_textures.front());
+                if (!context.textures->is_ready(cubemap) && !context.textures->has_failed(cubemap)) continue;
+            }
+            rows.push_back({ &world, std::format("{}: its ambient gives no light: it is made of a cubemap in the first texture slot of the material, "
+                "and there is none", scn::detail::node_path_text(world.state(), entity)) });
+        }
+    }
+
     void report_particle_limits(const entt::registry& reg, const scn::world_context& world, std::vector<scn::detail::view_row>& rows)
     {
         for (const auto [entity, runtime] : reg.view<const scn::particle_runtime>().each()) {
@@ -1247,6 +1270,10 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                     mat.dirty = false;
                     sky_draw.variant = context.materials->get(sky_draw.material).base;
                     packet.skybox_material = std::move(sky_draw);
+                    // After acquire: it is what loads the cubemap.
+                    const rnd::sky_light* light = sky.ambient > 0.f ? light_of_sky(context, *sky_desc) : nullptr;
+                    packet.lights.sky = light ? light->colors : std::array<glm::vec3, 6>{};
+                    packet.lights.sky_ambient = light ? sky.ambient : 0.f;
                 } else {
                     waits = waits || is_loading(mat.mlt_desc);
                 }
@@ -1291,6 +1318,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     });
     m_contexts.for_each([&](scn::world_context& w) {
         if (!w.extract()) return;
+        if (context.textures) report_dark_skies(w, context, view_rows);
         for (const entt::entity camera : w.state().view<scn::camera_component>()) {
             const bool drawn_so = std::ranges::find(lights_left_out, std::pair{ static_cast<const scn::world_context*>(&w), camera }) != lights_left_out.end();
             if (drawn_so || m_view_refresh->keeps_lights_left_out(w, camera)) {

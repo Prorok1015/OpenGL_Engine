@@ -1,0 +1,245 @@
+#include <boost/test/unit_test.hpp>
+#include "rnd_pipeline_call_fixture.hpp"
+#include "sky_scene.hpp"
+#include <snk/render/rnd_color_space.h>
+#include <snk/render/rnd_extractor_interface.h>
+#include <snk/render/rnd_frame_assembler.h>
+#include <snk/render/rnd_gpu_blocks.h>
+#include <snk/render/rnd_light_data.hpp>
+#include <snk/render/rnd_render_packet.hpp>
+#include <snk/render/rnd_sky_light.h>
+#include <snk/scene/level/scn_view_problems.h>
+
+#include <glm/gtc/color_space.hpp>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstddef>
+#include <map>
+#include <memory>
+#include <memory_resource>
+#include <string>
+#include <utility>
+#include <vector>
+
+// The light a sky gives (#2043): the colours made of its faces, and which packets get them. The picture is in the GL tests.
+
+namespace {
+
+using test_util::sky_color;
+
+struct drawn_face
+{
+	drawn_face(int side, int channels, const sky_color& color) : side(side), channels(channels)
+	{
+		pixels.reserve(static_cast<std::size_t>(side) * side * channels);
+		for (int i = 0; i < side * side; ++i) {
+			for (int channel = 0; channel < channels; ++channel) pixels.push_back(channel < 3 ? color[static_cast<std::size_t>(channel)] : 7);
+		}
+	}
+
+	std::vector<unsigned char> pixels;
+	int side;
+	int channels;
+};
+
+rnd::sky_light light_of(const test_util::sky_colors& colors, int side, int channels = 3)
+{
+	std::vector<drawn_face> drawn;
+	std::array<rnd::sky_face, 6> faces;
+	drawn.reserve(faces.size());
+	for (std::size_t i = 0; i < faces.size(); ++i) {
+		drawn.emplace_back(side, channels, colors[i]);
+		faces[i] = { drawn.back().pixels.data(), side, channels };
+	}
+	return rnd::sky_light_of(faces);
+}
+
+glm::vec3 screen(const sky_color& color)
+{
+	return glm::vec3{ color[0], color[1], color[2] } / 255.f;
+}
+
+void check_color(const glm::vec3& found, const glm::vec3& expected)
+{
+	const glm::vec3 off = glm::abs(found - expected);
+	BOOST_TEST(std::max({ off.x, off.y, off.z }) < 0.004f, found.x << ' ' << found.y << ' ' << found.z << ", expected " << expected.x << ' '
+		<< expected.y << ' ' << expected.z);
+}
+
+constexpr test_util::sky_colors k_six{ { { 200, 40, 40 }, { 40, 200, 40 }, { 40, 40, 200 }, { 200, 200, 40 }, { 40, 200, 200 }, { 200, 40, 200 } } };
+
+struct sky_scene_fixture : test_util::pipeline_call_fixture
+{
+	struct light_reader final : rnd::extractor_interface
+	{
+		struct sky_of_packet
+		{
+			std::array<glm::vec3, 6> sky{};
+			float sky_ambient = 0.f;
+		};
+		std::map<int, sky_of_packet> by_layer;
+
+		void extract(rnd::frame_context& context) override
+		{
+			by_layer.clear();
+			for (const rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+				by_layer[packet.camera.render_priority] = { packet.lights.sky, packet.lights.sky_ambient };
+			}
+		}
+	};
+
+	sky_scene_fixture() { storage.require<rnd::frame_assembler>().add_extractor(reader); }
+
+	res::resource_system& resources() { return storage.require<res::resource_system>(); }
+
+	scn::world_context& add_view(std::string_view name, int layer)
+	{
+		scn::world_context& world = add_world(name);
+		add_camera(world, layer, { 0, 0, 64, 64 });
+		return world;
+	}
+
+	entt::entity add_sky(scn::world_context& world, std::string_view name, const test_util::sky_colors& colors, float ambient)
+	{
+		const res::tag material = test_util::store_sky(resources(), name, colors);
+		BOOST_REQUIRE(material.is_valid());
+		return test_util::add_sky(world, resources(), material, ambient);
+	}
+
+	void settle()
+	{
+		constexpr int frames = 8;
+		BOOST_REQUIRE_EQUAL(run_frames(frames), frames);
+	}
+
+	std::shared_ptr<light_reader> reader = std::make_shared<light_reader>();
+};
+
+std::size_t dark_sky_rows(const scn::world_context& world)
+{
+	const auto* problems = world.state().ctx().find<scn::view_problems>();
+	if (!problems) return 0;
+	return static_cast<std::size_t>(std::ranges::count_if(problems->rows, [](const std::string& row) {
+		return row.find("its ambient gives no light") != std::string::npos;
+	}));
+}
+
+}
+
+BOOST_AUTO_TEST_SUITE(RndSkyLightTests)
+
+BOOST_AUTO_TEST_CASE(ASkyOfOneColour_LightsEverySideWithIt)
+{
+	const sky_color color{ 102, 153, 204 };
+	for (const int channels : { 3, 4 }) {
+		for (const glm::vec3& side : light_of(test_util::sky_of(color), 5, channels).colors) check_color(side, screen(color));
+	}
+	for (const glm::vec3& side : light_of(test_util::sky_of(color), 5, 1).colors) check_color(side, glm::vec3{ 0.4f });
+}
+
+// One looks at the opposite of where the cubemap is read, so what is over the head is the face "top", the -Y one of the cubemap. A
+// face right before a surface gives 0.554 of its light, each of the four beside it 0.111 (the form factors of a cube).
+BOOST_AUTO_TEST_CASE(EverySide_IsLitMostByWhatOneSeesThere)
+{
+	constexpr std::array<std::size_t, 6> k_seen_face{ 1, 0, 3, 2, 5, 4 };
+	const rnd::sky_light light = light_of(k_six, 64);
+	for (std::size_t side = 0; side < 6; ++side) {
+		BOOST_TEST_CONTEXT("side " << side) {
+			const std::size_t before = k_seen_face[side];
+			glm::vec3 expected = rnd::linear_of(screen(k_six[before])) * 0.5541f;
+			for (std::size_t face = 0; face < 6; ++face) {
+				if (face / 2 != before / 2) expected += rnd::linear_of(screen(k_six[face])) * 0.1115f;
+			}
+			check_color(light.colors[side], glm::convertLinearToSRGB(expected));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheSizeOfTheFaces_ChangesNeitherTheLightNorItsCost)
+{
+	const rnd::sky_light small = light_of(k_six, 1);
+	std::vector<drawn_face> drawn;
+	std::array<rnd::sky_face, 6> faces;
+	drawn.reserve(faces.size());
+	for (std::size_t i = 0; i < faces.size(); ++i) {
+		drawn.emplace_back(2048, 3, k_six[i]);
+		faces[i] = { drawn.back().pixels.data(), 2048, 3 };
+	}
+	const auto start = std::chrono::steady_clock::now();
+	const rnd::sky_light large = rnd::sky_light_of(faces);
+	const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
+	BOOST_TEST_MESSAGE("the light of six faces of 2048x2048 took " << took.count() << " ms");
+	for (std::size_t side = 0; side < 6; ++side) check_color(large.colors[side], small.colors[side]);
+}
+
+BOOST_AUTO_TEST_CASE(TheStrength_IsApartFromTheColour)
+{
+	rnd::scene_lights_t lights;
+	lights.sky.fill(glm::vec3{ 0.5f });
+	BOOST_TEST(lights.to_gpu_params().sky[3].x == 0.f);
+	lights.sky_ambient = 2.f;
+	BOOST_TEST(lights.to_gpu_params().sky[3].x == 1.f);
+	BOOST_TEST(lights.to_gpu_params(true).sky[3].x == rnd::linear_of(glm::vec3{ 0.5f }).x * 2.f);
+}
+
+BOOST_FIXTURE_TEST_CASE(EveryWorld_IsLitByItsOwnSky, sky_scene_fixture)
+{
+	const sky_color red{ 200, 0, 0 };
+	const sky_color blue{ 0, 0, 200 };
+	add_sky(add_view("red", 1), "red", test_util::sky_of(red), 0.5f);
+	add_sky(add_view("blue", 2), "blue", test_util::sky_of(blue), 1.f);
+	add_view("none", 3);
+	scn::world_context& off = add_view("off", 4);
+	const entt::entity unlit = add_sky(off, "off", test_util::sky_of(red), 0.f);
+	settle();
+
+	const auto check = [this](int layer, const glm::vec3& color, float ambient) {
+		BOOST_TEST_CONTEXT("layer " << layer) {
+			BOOST_REQUIRE(reader->by_layer.contains(layer));
+			BOOST_TEST(reader->by_layer.at(layer).sky_ambient == ambient);
+			for (const glm::vec3& side : reader->by_layer.at(layer).sky) check_color(side, color);
+		}
+	};
+	check(1, screen(red), 0.5f);
+	check(2, screen(blue), 1.f);
+	check(3, glm::vec3{ 0.f }, 0.f);
+	check(4, glm::vec3{ 0.f }, 0.f);
+
+	off.state().patch<scn::sky_component>(unlit, [](scn::sky_component& sky) { sky.ambient = 0.25f; });
+	settle();
+	check(4, screen(red), 0.25f);
+}
+
+BOOST_FIXTURE_TEST_CASE(APictureOfTheSkyThatChanges_ChangesItsLight, sky_scene_fixture)
+{
+	add_sky(add_view("sky", 1), "changing", test_util::sky_of({ 100, 100, 100 }), 1.f);
+	settle();
+	check_color(reader->by_layer.at(1).sky[2], glm::vec3{ 100.f / 255.f });
+
+	for (std::size_t face = 0; face < 6; ++face) {
+		BOOST_REQUIRE(test_util::store_sky_face(resources(), "changing", face, { 200, 200, 200 }));
+		resources().signal_changed(test_util::sky_face_tag("changing", face));
+	}
+	settle();
+	check_color(reader->by_layer.at(1).sky[2], glm::vec3{ 200.f / 255.f });
+}
+
+BOOST_FIXTURE_TEST_CASE(ASkyWithoutACubemap_SaysThatItsAmbientGivesNoLight, sky_scene_fixture)
+{
+	scn::world_context& world = add_view("sky", 1);
+	const res::tag material{ "memory://sky/plain.mat.desc" };
+	BOOST_REQUIRE(test_util::store_text(resources(), material,
+		R"({"__type":"material_desc","__version":3,"shader":"res://shaders/sky.shader.desc","queue":"opaque"})"));
+	const entt::entity sky = test_util::add_sky(world, resources(), material, 0.f);
+	settle();
+	BOOST_TEST(dark_sky_rows(world) == 0u);
+
+	world.state().patch<scn::sky_component>(sky, [](scn::sky_component& changed) { changed.ambient = 1.f; });
+	settle();
+	BOOST_TEST(dark_sky_rows(world) == 1u);
+	BOOST_TEST(reader->by_layer.at(1).sky_ambient == 0.f);
+}
+
+BOOST_AUTO_TEST_SUITE_END()

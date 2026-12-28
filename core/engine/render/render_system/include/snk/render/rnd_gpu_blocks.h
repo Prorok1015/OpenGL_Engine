@@ -65,6 +65,8 @@ namespace rnd
 		int dir_light_count = 0;
 		int point_light_count = 0;
 		int pad0[2]{};
+		// The light of the sky on surfaces turned to +X, -X, +Y, -Y, +Z and -Z of the world.
+		glm::vec4 sky[6]{};
 	};
 
 	// matches std140 layout of block GlobalLights in core/res/shaders/snk_common.glsl
@@ -84,5 +86,6 @@ namespace rnd
 	static_assert(offsetof(lights_params, point_lights) == 768);
 	static_assert(offsetof(lights_params, dir_light_count) == 1344);
 	static_assert(offsetof(lights_params, point_light_count) == 1348);
-	static_assert(sizeof(lights_params) == 1360);
+	static_assert(offsetof(lights_params, sky) == 1360);
+	static_assert(sizeof(lights_params) == 1456);
 }
