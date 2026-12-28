@@ -340,8 +340,11 @@ rc=0
 tail -30 "${work}/acceptance_open.stderr"
 if [[ $rc -ne 0 ]]; then echo "::error::the acceptance project does not open: ${rc}"; exit 1; fi
 rm -rf "${acceptance}/Acceptance/"{build,.cache,.snk,logs}
+# #2129: a save leaves every node where it stands.
+mkdir -p "${work}/save_check"
+python acceptance/save_check.py --editor "$(cygpath -m "$root")/bin/editor.exe" --work "$(cygpath -m "${work}/save_check")"
 mkdir -p "${work}/acceptance_out"
-cp acceptance/STEPS.md "$acceptance/"
-(cd "$acceptance" && 7z a "${work}/acceptance_out/Snake-acceptance-0.3.0.zip" STEPS.md Acceptance "Acceptance game" > /dev/null)
+cp acceptance/STEPS.md acceptance/WINDOWS.md "$acceptance/"
+(cd "$acceptance" && 7z a "${work}/acceptance_out/Snake-acceptance-0.3.0.zip" WINDOWS.md STEPS.md Acceptance "Acceptance game" > /dev/null)
 ls -l "${work}/acceptance_out"
 echo "the package is complete"
