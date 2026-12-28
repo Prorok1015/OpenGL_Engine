@@ -57,7 +57,7 @@ cp -r "$repo/Editor/data/templates/projects/empty" "$project"
 rm -rf "$project/res/config"
 cp -r "$repo/tests/package_game/." "$project/"
 
-# New Project stamps the engine's version and the editor gives the files their IDs; a copy of the template gets both from the
+# New Project stamps the engine's version; a copy of the template gets it, and the files above their IDs, from the
 # migration, which reads the types of the built module.
 build_module() {
 	(cd "$1/code" && export SNAKE_SDK_DIR="$sdk_cmake" && cmake --preset debuggame && cmake --build --preset debuggame)
