@@ -23,6 +23,8 @@ endif()
 list(TRANSFORM SE_MODEL_IMPORT_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 target_sources(${PROJECT_NAME} PRIVATE ${SE_MODEL_DECODER_SIDE_SOURCES} ${SE_MODEL_IMPORT_SOURCES})
 target_include_directories(${PROJECT_NAME} PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>")
+# Without assimp the library is not configured, and the check of the decoder's answer still reads its references.
+target_include_directories(${PROJECT_NAME} PRIVATE "${ENGINE_CORE_PATH}/model_import/include")
 
 # As editor_system: the engine and its headers. The model is read by the model import library (#1108), which owns
 # assimp; nothing here includes an assimp header.
