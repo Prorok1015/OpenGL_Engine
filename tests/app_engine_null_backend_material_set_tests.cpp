@@ -170,7 +170,8 @@ BOOST_AUTO_TEST_CASE(TheGroupHoldsWhatTheCompilerProducedForTheMaterial, * boost
 			}
 			const auto* info = driver()->group_info(bind.group);
 			BOOST_REQUIRE(info);
-			BOOST_REQUIRE(info->entries.size() == 5u);
+			// The parameters, the maps and which part of each is read.
+			BOOST_REQUIRE(info->entries.size() == 2u + rnd::bindings::material_texture_count);
 			const auto* bytes = driver()->buffer_bytes(info->entries[0].buffer);
 			BOOST_REQUIRE(bytes);
 			BOOST_REQUIRE(bytes->size() == sizeof(rnd::material_params));
