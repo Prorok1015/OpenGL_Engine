@@ -295,6 +295,57 @@ edt::material_window_model::material_window_model(data_document& document, edito
 	: m_document(document)
 	, m_services(services)
 {
+	m_document.set_commit_follower([this, alive = std::weak_ptr<bool>(m_alive)](const json::value& before, json::value& shown) {
+		return !alive.expired() && follow_shader(before, shown);
+	});
+}
+
+res::tag edt::material_window_model::shader_of(const json::value& shown) const
+{
+	const json::value* field = shown.is_object() ? shown.as_object().if_contains("shader") : nullptr;
+	if (!field) return {};
+	desc::read_context context;
+	context.system = m_services.descs();
+	return desc::reference_tag(*field, context).value_or(res::tag{});
+}
+
+bool edt::material_window_model::follow_shader(const json::value& before, json::value& shown)
+{
+	const res::tag from = shader_of(before);
+	const res::tag to = shader_of(shown);
+	res::resource_system* resources = m_services.resources();
+	if (from == to || !to.is_valid() || !resources) return false;
+	const json::value* samplers = shown.as_object().if_contains("samplers");
+	if (!samplers || !samplers->is_array()) return false;
+	std::shared_ptr<const rnd::shader_desc> old_program;
+	if (from.is_valid()) {
+		const auto handle = resources->require_sync<rnd::shader_desc>(from);
+		handle.wait();
+		old_program = handle.get();
+	}
+	// Read now: scan() keeps the old shader while an edit is pending.
+	m_scanned = false;
+	m_has_scan = false;
+	scan();
+	if (m_shader.shader != to || !m_program) return false;
+
+	std::vector<std::string> off;
+	std::vector<std::string> on;
+	const json::array& slots = samplers->as_array();
+	for (std::size_t slot = 0; slot < slots.size(); ++slot) {
+		if (slots[slot].is_null()) continue;
+		const auto index = static_cast<std::uint32_t>(slot);
+		if (const std::string_view name = rnd::map_define(old_program.get(), index); !name.empty()) add_unique(off, std::string(name));
+		if (const std::string_view name = rnd::map_define(m_program.get(), index); !name.empty() && holds(m_shader_names, name)) {
+			add_unique(on, std::string(name));
+		}
+	}
+	bool changed = false;
+	for (const std::string& name : off) {
+		if (!holds(on, name)) changed = switch_define(m_document, shown, name, false) || changed;
+	}
+	for (const std::string& name : on) changed = switch_define(m_document, shown, name, true) || changed;
+	return changed;
 }
 
 edt::material_window_model::~material_window_model()
@@ -568,12 +619,7 @@ void edt::material_window_model::scan()
 	res::tag tag = m_shader.shader;
 	if (!m_has_scan || !m_scan_pending) {
 		const json::value shown = m_document.shown();
-		tag = res::tag{};
-		if (const json::value* field = shown.is_object() ? shown.as_object().if_contains("shader") : nullptr) {
-			desc::read_context context;
-			context.system = m_services.descs();
-			tag = desc::reference_tag(*field, context).value_or(res::tag{});
-		}
+		tag = shader_of(shown);
 	}
 	if (m_scanned && tag == m_shader.shader) return;
 	m_scanned = true;

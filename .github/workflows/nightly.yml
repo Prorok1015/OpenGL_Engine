@@ -139,7 +139,7 @@ jobs:
         run: cmake --preset ${{ matrix.preset }} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
 
       - name: Build unit_tests
-        run: cmake --build build/${{ matrix.preset }} --target unit_tests --parallel
+        run: cmake --build build/${{ matrix.preset }} --target unit_tests --parallel -- -k 0
 
       - name: Compiler cache statistics
         if: always()
@@ -204,7 +204,7 @@ jobs:
         run: cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
 
       - name: Build unit_tests
-        run: cmake --build build/ci-linux-gcc-release --target unit_tests --parallel
+        run: cmake --build build/ci-linux-gcc-release --target unit_tests --parallel -- -k 0
 
       - name: Compiler cache statistics
         if: always()
@@ -279,7 +279,7 @@ jobs:
           fi
 
       - name: Build editor and unit_tests
-        run: cmake --build build/ci-linux-no-assimp --target editor unit_tests --parallel
+        run: cmake --build build/ci-linux-no-assimp --target editor unit_tests --parallel -- -k 0
 
       - name: Compiler cache statistics
         if: always()

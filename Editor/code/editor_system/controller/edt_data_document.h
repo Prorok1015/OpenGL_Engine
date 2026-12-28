@@ -249,6 +249,10 @@ namespace edt
 		bool redo() override;
 		std::optional<history_entry> next_undo_entry() const override;
 		std::optional<history_entry> next_redo_entry() const override;
+		// What an edit of one field means for others (a material's shader and the defines of its maps): called before the
+		// pending edit is recorded, with what was shown before it; what it changes in `shown` goes into the same record.
+		using commit_follower = std::function<bool(const boost::json::value& before, boost::json::value& shown)>;
+		void set_commit_follower(commit_follower follower) { m_follower = std::move(follower); }
 		// Writes the edits made since the last record as one record; nothing when there are none.
 		void commit_pending();
 		// The same under `label` ("Set Diffuse texture") instead of the one made from the changed fields.
@@ -360,6 +364,8 @@ namespace edt
 		std::vector<boost::json::object> m_shown_layers;
 		std::vector<res::tag> m_unsaved_parents;
 		std::function<const boost::json::object*(const res::tag&)> m_open_parents;
+		commit_follower m_follower;
+		void follow_pending();
 		editor_events* m_events = nullptr;
 		struct embedded_state
 		{

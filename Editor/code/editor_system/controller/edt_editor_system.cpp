@@ -1885,6 +1885,12 @@ edt::project_settings::ports edt::editor_system::project_settings_ports(ds::app_
 			return launch && !launch->text().empty();
 		},
 		.write_blocker = [this] { return project_write_blocker(); },
+		.apply_start_level = [&data](const std::string& tag) {
+			if (data.has_value<prj::project_context>()) data.require<prj::project_context>().data.start_scene = tag;
+		},
+		.start_level = [&data] {
+			return data.has_value<prj::project_context>() ? data.require<prj::project_context>().data.start_scene : std::string{};
+		},
 	};
 }
 
