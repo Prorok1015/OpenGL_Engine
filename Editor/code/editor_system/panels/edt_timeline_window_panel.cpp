@@ -25,6 +25,7 @@ namespace
 	constexpr float k_lane_pad_px = 8.0f;
 	// Right of the end after a fit: room for its key and its ruler label.
 	constexpr float k_end_room_px = 44.0f;
+	constexpr float k_min_tracks_px = 110.0f;
 	// A version makes the player bind again: during a drag at most this often.
 	constexpr double k_drag_publish_period = 1.0 / 15.0;
 
@@ -192,8 +193,8 @@ void edt::timeline_window_panel::draw_body()
 	refresh_model();
 	if (m_snap.get) m_model.set_snap(m_snap.get());
 	// Not while an edge is held, nor in the frame it is let go in: what was dragged is stored only when the edge is drawn.
-	if (m_widths.get && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-		std::tie(m_columns_width.names_width, m_columns_width.panel_width) = m_widths.get();
+	if (m_sizes_port.get && !ImGui::IsMouseDown(ImGuiMouseButton_Left) && !ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+		m_sizes = m_sizes_port.get();
 	}
 	filter_tracks();
 	if (drag_is_stale()) m_drag.reset();
@@ -225,13 +226,18 @@ void edt::timeline_window_panel::draw_body()
 	draw_extend_and_paste();
 
 	const float available = ImGui::GetContentRegionAvail().x;
+	const float available_height = ImGui::GetContentRegionAvail().y;
+	const float gap = ImGui::GetStyle().ItemSpacing.y;
 	const bool side = available >= em(600.0f);
-	const float panel_width = side ? std::min(em(m_columns_width.panel_width), available * 0.6f) : 0.0f;
-	const float panel_height = side ? 0.0f : ImGui::GetFrameHeightWithSpacing() * 6.0f;
-	const ImVec2 size{ side ? available - panel_width - ImGui::GetStyle().ItemSpacing.x : 0.0f, side ? 0.0f : -panel_height };
+	const float panel_width = side ? std::min(em(m_sizes.panel_width), available * 0.6f) : 0.0f;
+	// The ruler and a few rows stay, however high the panel was dragged in a larger window.
+	const float least_height = em(k_timeline_min_panel_height);
+	const float panel_height = side ? 0.0f
+		: std::clamp(em(m_sizes.panel_height), least_height, std::max(least_height, available_height - em(k_min_tracks_px)));
+	const ImVec2 size{ side ? available - panel_width - ImGui::GetStyle().ItemSpacing.x : 0.0f, side ? 0.0f : -(panel_height + gap) };
 	if (ImGui::BeginChild("##timeline", size, ImGuiChildFlags_Borders,
 			ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoNavInputs)) {
-		const float names_width = std::min(em(m_columns_width.names_width), ImGui::GetContentRegionAvail().x * 0.7f);
+		const float names_width = std::min(em(m_sizes.names_width), ImGui::GetContentRegionAvail().x * 0.7f);
 		const float width = std::max(1.0f, ImGui::GetContentRegionAvail().x - names_width);
 		const float lanes = width - em(k_lane_pad_px);
 		if (m_fit) m_view_moved = false;
@@ -246,14 +252,22 @@ void edt::timeline_window_panel::draw_body()
 	ImGui::EndChild();
 	handle_keys(read_only);
 	follow_preview();
-	m_panel_edge.reset();
 	if (side) {
 		ImGui::SameLine(0.0f, 0.0f);
-		m_panel_edge = draw_edge("##panel_edge", ImGui::GetStyle().ItemSpacing.x, ImGui::GetItemRectSize().y,
-			m_columns_width.panel_width, -1.0f, k_timeline_min_panel_width);
+		m_panel_edge = draw_edge("##panel_edge", ImGui::GetStyle().ItemSpacing.x, ImGui::GetItemRectSize().y, true,
+			{ m_sizes.panel_width, panel_width, -1.0f, k_timeline_min_panel_width, k_timeline_max_column_width });
 		ImGui::SameLine(0.0f, 0.0f);
+	} else {
+		const float below = ImGui::GetCursorPosY();
+		ImGui::SetCursorPosY(below - gap);
+		m_panel_edge = draw_edge("##panel_edge", ImGui::GetContentRegionAvail().x, gap, false,
+			{ m_sizes.panel_height, panel_height, -1.0f, k_timeline_min_panel_height, k_timeline_max_panel_height });
+		ImGui::SetCursorPosY(below);
 	}
-	if (ImGui::BeginChild("##key", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNavInputs)) draw_key_panel(read_only);
+	if (ImGui::BeginChild("##key", ImVec2(0.0f, 0.0f), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoNavInputs)) {
+		draw_key_panel(read_only);
+		m_key_panel_hidden = ImGui::GetScrollMaxY();
+	}
 	ImGui::EndChild();
 }
 
@@ -506,16 +520,22 @@ void edt::timeline_window_panel::filter_tracks()
 }
 
 std::optional<edt::timeline_window_panel::point> edt::timeline_window_panel::draw_edge(const char* id, float width, float height,
-	float& column, float sign, float least)
+	bool across, const edge_size& size)
 {
 	const ImVec2 at = ImGui::GetCursorScreenPos();
-	ImGui::InvisibleButton(id, { std::max(width, dpi_px(4.0f)), std::max(height, 1.0f) });
-	if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-	if (ImGui::IsItemActive()) {
-		column = std::clamp(column + sign * ImGui::GetIO().MouseDelta.x / em(1.0f), least, k_timeline_max_column_width);
+	const ImVec2 button{ std::max(width, across ? dpi_px(4.0f) : 1.0f), std::max(height, across ? 1.0f : dpi_px(4.0f)) };
+	ImGui::InvisibleButton(id, button);
+	if (ImGui::IsItemHovered() || ImGui::IsItemActive()) {
+		ImGui::SetMouseCursor(across ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_ResizeNS);
 	}
-	if (ImGui::IsItemDeactivated() && m_widths.set) refuse(m_widths.set(m_columns_width.names_width, m_columns_width.panel_width));
-	return point{ at.x + width * 0.5f, at.y + std::min(height, ImGui::GetFrameHeight()) * 0.5f };
+	const float moved = across ? ImGui::GetIO().MouseDelta.x : ImGui::GetIO().MouseDelta.y;
+	if (ImGui::IsItemActive() && moved != 0.0f) {
+		// From what is shown: a small window may show less than what is stored.
+		size.stored = std::clamp(std::min(size.stored, size.shown / em(1.0f)) + size.sign * moved / em(1.0f), size.least, size.most);
+	}
+	if (ImGui::IsItemDeactivated() && m_sizes_port.set) refuse(m_sizes_port.set(m_sizes));
+	return across ? point{ at.x + button.x * 0.5f, at.y + std::min(height, ImGui::GetFrameHeight()) * 0.5f }
+		: point{ at.x + button.x * 0.5f, at.y + button.y * 0.5f };
 }
 
 void edt::timeline_window_panel::draw_ruler(float names_width, float width)
@@ -689,7 +709,8 @@ void edt::timeline_window_panel::draw_rows(float names_width, bool read_only)
 			list.AddLine({ cursor, origin.y }, { cursor, std::max(y, bottom_edge) }, ImGui::ColorConvertFloat4ToU32(colors().info));
 		}
 		ImGui::SetCursorScreenPos({ origin.x + names_width - edge, origin.y });
-		m_names_edge = draw_edge("##names_edge", edge, bottom - origin.y, m_columns_width.names_width, 1.0f, k_timeline_min_names_width);
+		m_names_edge = draw_edge("##names_edge", edge, bottom - origin.y, true,
+			{ m_sizes.names_width, names_width, 1.0f, k_timeline_min_names_width, k_timeline_max_column_width });
 		ImGui::SetCursorScreenPos({ lanes_from, origin.y });
 		ImGui::InvisibleButton("##canvas", { m_lanes_width + pad, std::max(row, bottom - origin.y) },
 			ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle);
