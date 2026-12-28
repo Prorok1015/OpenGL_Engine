@@ -14,6 +14,11 @@ edt::play_breaks_panel::play_breaks_panel(std::function<play_session*()> play)
 {
 }
 
+void edt::play_breaks_panel::on_before_begin()
+{
+	ImGui::SetNextWindowSize(ImVec2(edt::em(560.f), edt::em(260.f)), ImGuiCond_FirstUseEver);
+}
+
 void edt::play_breaks_panel::on_render()
 {
 	play_session* play = m_play ? m_play() : nullptr;
