@@ -22,7 +22,8 @@
 #    level's model with the shipped decoder in its container, where it is installed, without a copy (#1099). A last
 #    run, without --config and from another working directory, takes config/editor.cfg next to bin/ (#160).
 # 7. A project made from the template plays and saves in the unpacked editor, with its module (tools/ci/check_two_editors.py).
-# 8. The unpacked editor migrates and packages a project of the template; the packaged game runs from a clean folder.
+# 8. The unpacked editor migrates and packages a project of the template; the packaged game runs from a clean folder. It
+#    packages the sandbox too, and that game plays the sandbox's sound level (#2212).
 # Run from the repository root in an MSVC developer shell (cl, ninja, dumpbin, 7z on PATH).
 set -euo pipefail
 
@@ -336,6 +337,17 @@ rc=0
 (cd "$packaged" && unset SNAKE_SDK_DIR && timeout 180 "./Empty Project.exe" --headless \
 	--set game/exit_after_level_loaded true resource/user_path "${work}/clean/user") || rc=$?
 if [[ $rc -ne 0 ]]; then echo "::error::the packaged game exited with ${rc} from a clean folder"; exit 1; fi
+# The sandbox of the archive, as a person packages it (#2212).
+sandbox_project="${work}/package_sandbox"
+cp -r "${root}/projects/sandbox" "$sandbox_project"
+rc=0
+(cd "$elsewhere" && as_a_person /usr/bin/timeout 1800 "${root}/bin/editor.exe" --headless --project "$sandbox_project" \
+	--trust-project --package > "${work}/package_sandbox.stdout" 2> "${work}/package_sandbox.stderr") || rc=$?
+tail -60 "${work}/package_sandbox.stderr"
+if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --package exited with ${rc} on the sandbox"; exit 1; fi
+sandbox_log="${work}/package_sandbox_sound.log"
+bash tools/ci/check_packed_sound.sh "${sandbox_project}/build/package/Sandbox/Sandbox.exe" "${work}/clean/sandbox_user" "$sandbox_log"
+if ! grep -q "module 'sandbox_ui_scene' loaded" "$sandbox_log"; then echo "::error::the packaged sandbox runs without its module"; exit 1; fi
 # ---- 9. Cyrillic names (#2023) ----
 bash tools/ci/check_windows_utf8.sh "$root" "$work" projects/sandbox "$packaged" "Empty Project"
 echo "the package is complete"

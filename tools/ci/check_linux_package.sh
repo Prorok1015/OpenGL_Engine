@@ -7,14 +7,15 @@
 # must not exist; logs and pictures go to <out dir>. The game is the project template with tests/package_game laid over it.
 #
 # 0. The modules of the template and of the sandbox, built in the default configuration (DebugGame), load into that editor (#1920).
-# 1. `editor --headless --package` makes the package, finding the SDK by itself.
-# 2. The folder holds the executable, its pack and the notices, nothing else, and needs no library but the system's.
-# 3. A copy of it runs from an empty folder with an environment of its own, while the project, the prefix and the folders to
+# 1. The same editor packages the sandbox as it ships, and the game plays the sandbox's sound level (#2212).
+# 2. `editor --headless --package` makes the package, finding the SDK by itself.
+# 3. The folder holds the executable, its pack and the notices, nothing else, and needs no library but the system's.
+# 4. A copy of it runs from an empty folder with an environment of its own, while the project, the prefix and the folders to
 #    hide have other names: a path built into the executable leads nowhere. Headless, then with OpenGL (Xvfb, Mesa).
-# 4. The two pictures the game shows have the cube on the left and the text on the right, and both differ between them: the
+# 5. The two pictures the game shows have the cube on the left and the text on the right, and both differ between them: the
 #    game's code runs, and a file only the code names is in the pack.
-# 5. A pack with a changed byte is refused, with a line that says why.
-# 6. The runs changed no file of the package.
+# 6. A pack with a changed byte is refused, with a line that says why.
+# 7. The runs changed no file of the package.
 # Needs Xvfb, xdotool, ImageMagick and jq. Every run has a time limit.
 set -euo pipefail
 
@@ -89,6 +90,10 @@ sandbox="$work/sandbox"
 cp -r "$prefix/projects/sandbox" "$sandbox"
 build_module "$sandbox"
 opens_with_module "$sandbox" sandbox_ui_scene levels/ui_scene.desc
+
+run_editor_on "$sandbox" package_sandbox 1800 --package
+"$repo/tools/ci/check_packed_sound.sh" "$sandbox/build/package/Sandbox/Sandbox" "$work/user_sandbox" "$out/sandbox_sound.log"
+grep -q "module 'sandbox_ui_scene' loaded" "$out/sandbox_sound.log" || fail "the packaged sandbox runs without its module"
 
 run_editor package 1800 --package
 
