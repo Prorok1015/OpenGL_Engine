@@ -1,0 +1,9 @@
+name: Windows package check of a fix (temporary)
+on:
+  push:
+    branches: [wip/2212-windows-package-check]
+permissions:
+  contents: read
+jobs:
+  package:
+    uses: ./.github/workflows/windows-package.yml
