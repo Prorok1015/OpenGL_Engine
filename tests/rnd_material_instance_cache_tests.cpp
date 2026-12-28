@@ -429,6 +429,51 @@ BOOST_AUTO_TEST_CASE(AMaterialWithoutAShaderIsNotDrawn)
 	const auto built = rnd::build_compiled_material(*compiler(), variants, textures(), desc, false);
 	BOOST_TEST(built->complete);
 	BOOST_TEST(has_no_stage(variants.resolve(built->base)));
+
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+	next_frame(cache);
+	cache.acquire(desc, false, false);
+	const auto problems = cache.problems();
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].code == "shader/load");
+	BOOST_TEST(problems[0].message == "the material has no shader");
+
+	desc->shader = make_desc()->shader;
+	next_frame(cache);
+	cache.acquire(desc, false, true);
+	BOOST_TEST(cache.problems().empty());
+}
+
+// #2189: a shader on its way is no problem; one that has loaded and names no stage is, by its name and once.
+BOOST_AUTO_TEST_CASE(AShaderWithoutStages_IsAProblemOnlyOnceItHasLoaded)
+{
+	const res::tag pending{ res::tag::memory, "t/no_problem_yet.shader.desc" };
+	write_shader(pending, "[]");
+	const auto waiting = make_desc();
+	waiting->shader = resources().require<rnd::shader_desc>(pending);
+	BOOST_REQUIRE(!waiting->shader.is_ready());
+
+	const res::tag empty{ res::tag::memory, "t/no_stages.shader.desc" };
+	resources().pin_resource(empty, rnd::shader_desc{});
+	const auto stageless = make_desc();
+	stageless->shader = resources().require<rnd::shader_desc>(empty);
+	BOOST_REQUIRE(stageless->shader.is_ready());
+
+	error_count errors("the shader '" + std::string(empty.view()) + "'");
+	error_count all_errors("");
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures(), &resources());
+	for (int frame = 0; frame < 3; ++frame) {
+		next_frame(cache);
+		cache.acquire(waiting, false, false);
+		cache.acquire(stageless, false, true);
+	}
+	const auto problems = cache.problems();
+	BOOST_REQUIRE_EQUAL(problems.size(), 1u);
+	BOOST_TEST(problems[0].file == empty);
+	BOOST_TEST(problems[0].message == "its program has no stage");
+	BOOST_TEST(errors.count.load() == 1);
+	BOOST_TEST(all_errors.count.load() == 1);
 }
 
 // #1272: a .shader.desc that changed on disk reaches the instances of the materials that use it, though the desc still
