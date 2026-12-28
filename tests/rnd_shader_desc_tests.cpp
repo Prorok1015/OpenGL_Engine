@@ -927,7 +927,7 @@ BOOST_AUTO_TEST_CASE(TheDefineOfASampler_ThatTheShaderSetsItself_IsAWarningAndNo
 	const char* samplers = R"([{"slot":3,"name":"wear","define":"DEPTH_ONLY"},{"slot":4,"name":"dust","define":"DUSTY"},
 		{"slot":5,"name":"moss","define":"USE_MOSS_MAP"}])";
 	put("own_defines.shader.desc", std::string{ R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
-		"defines":["DUSTY 2"],"passes":{"depth_only":{"defines":["DEPTH_ONLY"]}},"samplers":)" } + samplers + "}");
+		"defines":["DUSTY 2"],"passes":{"depth_only":{"defines":["DEPTH_ONLY\t1"]}},"samplers":)" } + samplers + "}");
 	const auto items = diagnostics_of(tag_of("own_defines.shader.desc"));
 	BOOST_TEST(items.size() == 2u);
 	BOOST_TEST(at(items, "/samplers/0/define"));

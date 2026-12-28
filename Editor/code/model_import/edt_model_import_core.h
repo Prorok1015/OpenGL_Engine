@@ -46,7 +46,7 @@ namespace edt {
 		model_read_rule may_read;
 		// Set for an agent's import (#1412): reads a side file from the handle that was checked (model_file_access).
 		model_file_reader read_file;
-		// How the meshes are made (#1195); a scan does not use them.
+		// How the model is made (#1195); a scan lists the textures these materials read.
 		model_import_settings settings{};
 	};
 
@@ -71,7 +71,7 @@ namespace edt {
 		const std::function<void(boost::json::object&)>& stamp = {});
 
 	// What mdl::import_model is told of `settings`.
-	mdl::mesh_processing mesh_processing_of(const model_import_settings& settings);
+	mdl::import_settings import_settings_of(const model_import_settings& settings);
 #endif
 
 } // namespace edt

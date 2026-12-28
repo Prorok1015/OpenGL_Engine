@@ -348,7 +348,8 @@ BOOST_AUTO_TEST_CASE(TheMenusImport_GoesThroughTheSettingsWindow_ToTheJobAndTheE
 	frames_until([this] { return component->dialog_open(); });
 	BOOST_REQUIRE_MESSAGE(component->dialog_open(), "the person's import ends in the export dialog");
 	BOOST_REQUIRE_EQUAL(import_settings.size(), 1u);
-	const edt::model_import_settings chosen{ .normals = edt::model_normals::flat, .tangents = false };
+	const edt::model_import_settings chosen{ .normals = edt::model_normals::flat, .tangents = false,
+		.materials = edt::model_materials::metal_rough };
 	BOOST_CHECK(import_settings[0] == chosen);
 	component->shutdown();
 	menu.reset();
@@ -668,6 +669,27 @@ BOOST_AUTO_TEST_CASE(TheWindow_OpensFilledFromTheRecord_AndCancelImportsNothing)
 	frames_until([] { return false; });
 	BOOST_TEST(imported == 0);
 	BOOST_TEST(imports == 0);
+}
+
+// #2044: a record of an earlier editor has no "materials": its import was phong.
+BOOST_AUTO_TEST_CASE(ARecordWithoutMaterials_OpensWithPhong_AndThePersonMaySwitch)
+{
+	res::asset_meta meta = write_record();
+	meta.settings.erase("materials");
+	dir.write("project/res/assets/robot/robot.prefab.desc.resource", res::write_asset_meta(meta));
+	make_component();
+	std::vector<edt::model_materials> imported;
+	component->ask_reimport_settings(prefab(), model,
+		[&imported](const fs::path&, const edt::model_import_settings& settings) { imported.push_back(settings.materials); });
+	BOOST_REQUIRE(component->settings_open());
+	edt::model_import_settings_form& form = component->settings_form();
+	BOOST_CHECK(form.settings().materials == edt::model_materials::phong);
+	BOOST_CHECK(form.offers_metal_rough());
+	form.set_materials(edt::model_materials::metal_rough);
+	form.submit();
+	BOOST_REQUIRE_EQUAL(imported.size(), 1u);
+	BOOST_CHECK(imported[0] == edt::model_materials::metal_rough);
+	component->shutdown();
 }
 
 BOOST_AUTO_TEST_CASE(AnotherFileName_IsNoted_AndBlocksNothing)

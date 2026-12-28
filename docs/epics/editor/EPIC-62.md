@@ -181,7 +181,7 @@
 
 ```json
 {"version": 1, "source": {"name": "rock.glb", "sha256": "<64 hex, нижний регистр>"},
- "normals": "smooth", "tangents": true}
+ "normals": "smooth", "tangents": true, "materials": "metal_rough"}
 ```
 
 | Ключ | Тип | По умолчанию | Значения |
@@ -190,9 +190,12 @@
 | `source` | object | — | `{name, sha256}`: имя файла без папок, 64 hex-цифры в нижнем регистре |
 | `normals` | string | `smooth` | `smooth` (assimp `GenSmoothNormals`), `flat` (`DropNormals` + `GenNormals`: собственные нормали модели отбрасываются) |
 | `tangents` | bool | `true` | `false` убирает `CalcTangentSpace` |
+| `materials` | string | новый импорт — `metal_rough`; ключа нет в `.resource` — `phong` | `metal_rough`: материал glTF с металлом и шероховатостью получает `pbr.shader.desc` (`pbr_mix` при `alphaMode: BLEND`), все пять карт и числа; `phong`: как раньше. OBJ, FBX, glTF без освещения и glTF со specular/glossiness всегда Phong (#2044) |
 
-Значения по умолчанию — импорт как до #1195. `Triangulate` включён всегда;
-режимы материалов и текстур — как раньше, это не настройки. Масштаб, ось «вверх» и
+Значения по умолчанию у `normals` и `tangents` — импорт как до #1195. `materials` (#2044): новый импорт начинается с
+`k_new_model_settings`, а старая запись без ключа и модель `.glb`, стоящая в уровне без импорта, читаются как Phong,
+поэтому повторный импорт не меняет её материалы сам. `Triangulate` включён всегда;
+хранение материалов и текстур — как раньше, это не настройки. Масштаб, ось «вверх» и
 разворот UV в v1 не входят. Разбор строгий, как у `texture`: неверный тип или
 значение — отказ с именем ключа. Неизвестный ключ верхнего уровня отклоняется в
 аргументах агента и в запросе декодера, а при чтении `.resource` пропускается
@@ -206,7 +209,8 @@
 модели (`scan:v2.glb` на Linux) поэтому экспорт не ломает.
 
 Код: `edt::model_import_settings` (`Editor/code/model_import/edt_model_import_settings.h`,
-собирается и без assimp) → `import_source::settings` → `mdl::mesh_processing` в новой
+собирается и без assimp) → `import_source::settings` → `mdl::import_settings` (`mdl::mesh_processing` и модель
+материалов, `docs/abi/changes/2044-import.md`) в новой
 перегрузке `mdl::import_model` (`import_options` не расширяется, правило #1412;
 `docs/abi/changes/1195.md`). Процессу декодера настройки идут в запросе
 (`decode_request::settings`, тот же строгий разбор, `source` в запросе — отказ). Ключ кэша
@@ -229,14 +233,14 @@
   (правлен руками), более новой версии формата или `settings.version` > 1.
 - Агент никогда не перезаписывает: существующий `.resource` — отказ.
 
-Агент: `file.import_model {..., settings?: {normals?, tangents?}}` (схема с
+Агент: `file.import_model {..., settings?: {normals?, tangents?, materials?}}` (схема с
 `additionalProperties: false`). Вопрос человеку показывает настройки
-(«settings: normals flat, tangents off»), они входят в то, что он одобряет; ключ
+(«settings: normals flat, tangents off, materials metal_rough»), они входят в то, что он одобряет; ключ
 списка файлов (`files_token`) включает настройки, поэтому токен от вызова с другими
 настройками отклоняется.
 
 Человек (PR 2): File > Import Model... → выбор файла → модальное окно «Model Import
-Settings» (Normals: Smooth / Flat, Tangents; Import / Cancel, Esc = Cancel; форма —
+Settings» (Normals: Smooth / Flat, Tangents, Materials: Metal / rough / Phong, только у `.glb` и `.gltf`; Import / Cancel, Esc = Cancel; форма —
 `model_import_settings_form` без ImGui, окно рисует `import_component`). Import
 вызывает `file.import_model {path, settings}` от имени человека; вызов от `ui` без
 `name`/`folder` идёт прежним путём диалога (задача → окно экспорта), теперь с этими
