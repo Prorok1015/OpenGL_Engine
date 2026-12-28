@@ -8,6 +8,9 @@
 #include <snk/render/rnd_light_data.hpp>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_sky_light.h>
+#include <snk/render/rnd_sky_mirror.h>
+#include <snk/render/rnd_render_system.h>
+#include <snk/driver/rnd_driver_interface.h>
 #include <snk/scene/level/scn_view_problems.h>
 
 #include <glm/gtc/color_space.hpp>
@@ -17,9 +20,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <memory_resource>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -114,6 +119,78 @@ std::array<glm::vec3, 6> summed_light(std::size_t face, int axis)
 	return out;
 }
 
+// The faces of a sky that is dark but for the half of `lit` where s (axis 0) or t (axis 1) is below 0.
+struct half_lit_sky
+{
+	half_lit_sky(std::size_t lit, int axis, int size) : dark(static_cast<std::size_t>(size) * size, k_dark), half(dark)
+	{
+		const auto row = static_cast<std::size_t>(size);
+		for (std::size_t y = 0; y < row; ++y) {
+			for (std::size_t x = 0; x < row; ++x) {
+				if ((axis == 0 ? x : y) < row / 2) half[y * row + x] = k_bright;
+			}
+		}
+		for (std::size_t face = 0; face < faces.size(); ++face) faces[face] = { face == lit ? half.data() : dark.data(), size, 1 };
+	}
+
+	std::vector<unsigned char> dark;
+	std::vector<unsigned char> half;
+	std::array<rnd::sky_face, 6> faces;
+};
+
+struct mirror_texel
+{
+	int level;
+	std::size_t face;
+	int x;
+	int y;
+};
+
+int red_of(const rnd::sky_mirror& mirror, const mirror_texel& at)
+{
+	return mirror.face(at.level, at.face)[(static_cast<std::size_t>(at.y) * (rnd::sky_mirror::side >> at.level) + static_cast<std::size_t>(at.x)) * 4];
+}
+
+// Where a cubemap is read for the point (s, t) of a face: read_at the other way round.
+glm::vec3 way_to(std::size_t face, float s, float t)
+{
+	const std::array<glm::vec3, 6> ways{ { { 1.f, -t, -s }, { -1.f, -t, s }, { s, 1.f, t }, { s, -1.f, -t }, { s, -t, 1.f }, { -s, -t, -1.f } } };
+	return ways[face];
+}
+
+glm::vec3 way_to(const mirror_texel& at)
+{
+	const auto side = static_cast<float>(rnd::sky_mirror::side >> at.level);
+	return way_to(at.face, (static_cast<float>(at.x) + 0.5f) / side * 2.f - 1.f, (static_cast<float>(at.y) + 0.5f) / side * 2.f - 1.f);
+}
+
+// What a GGX surface of `roughness` looked at along its normal mirrors around `way` of half_lit_sky, summed over directions.
+float mirrored_light(const glm::vec3& way, float roughness, std::size_t lit, int axis)
+{
+	constexpr int k_directions = 20000;
+	const float dark = rnd::linear_of(glm::vec3{ k_dark / 255.f }).x;
+	const float bright = rnd::linear_of(glm::vec3{ k_bright / 255.f }).x;
+	const float alpha2 = roughness * roughness * roughness * roughness;
+	const glm::vec3 normal = glm::normalize(way);
+	double sum = 0.0;
+	double weights = 0.0;
+	for (int i = 0; i < k_directions; ++i) {
+		const float z = 1.f - (2.f * static_cast<float>(i) + 1.f) / k_directions;
+		const float turn = static_cast<float>(std::fmod(i * 2.399963229728653, 6.283185307179586));
+		const float around = std::sqrt(1.f - z * z);
+		const glm::vec3 from{ around * std::cos(turn), around * std::sin(turn), z };
+		const float cosine = glm::dot(normal, from);
+		if (cosine <= 0.f) continue;
+		// Half of the angle between them.
+		const float spread = (1.f + cosine) * 0.5f * (alpha2 - 1.f) + 1.f;
+		const double weight = static_cast<double>(cosine) / (static_cast<double>(spread) * spread);
+		const cubemap_point read = read_at(from);
+		sum += weight * (read.face == lit && read.st[axis] < 0.f ? bright : dark);
+		weights += weight;
+	}
+	return static_cast<float>(sum / weights);
+}
+
 constexpr test_util::sky_colors k_six{ { { 200, 40, 40 }, { 40, 200, 40 }, { 40, 40, 200 }, { 200, 200, 40 }, { 40, 200, 200 }, { 200, 40, 200 } } };
 
 struct sky_scene_fixture : test_util::pipeline_call_fixture
@@ -124,6 +201,8 @@ struct sky_scene_fixture : test_util::pipeline_call_fixture
 		{
 			std::array<glm::vec3, 6> sky{};
 			float sky_ambient = 0.f;
+			rnd::driver::texture_handle mirror{};
+			float reflection = 0.f;
 		};
 		std::map<int, sky_of_packet> by_layer;
 
@@ -131,7 +210,7 @@ struct sky_scene_fixture : test_util::pipeline_call_fixture
 		{
 			by_layer.clear();
 			for (const rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
-				by_layer[packet.camera.render_priority] = { packet.lights.sky, packet.lights.sky_ambient };
+				by_layer[packet.camera.render_priority] = { packet.lights.sky, packet.lights.sky_ambient, packet.lights.sky_mirror, packet.lights.sky_reflection };
 			}
 		}
 	};
@@ -153,6 +232,14 @@ struct sky_scene_fixture : test_util::pipeline_call_fixture
 		BOOST_REQUIRE(material.is_valid());
 		return test_util::add_sky(world, resources(), material, ambient);
 	}
+
+	void set_reflection(scn::world_context& world, entt::entity sky, float reflection)
+	{
+		world.state().patch<scn::sky_component>(sky, [reflection](scn::sky_component& changed) { changed.reflection = reflection; });
+	}
+
+	rnd::driver::texture_handle mirror_of(int layer) { return reader->by_layer.at(layer).mirror; }
+	bool is_alive(rnd::driver::texture_handle texture) { return storage.require<rnd::render_system>().get_driver()->is_alive(texture); }
 
 	void settle()
 	{
@@ -209,17 +296,7 @@ BOOST_AUTO_TEST_CASE(AHalfOfAFace_LightsTheSidesOnItsOwnSide)
 		for (const int axis : { 0, 1 }) {
 			const std::array<glm::vec3, 6> expected = summed_light(lit, axis);
 			for (const int size : { 2, 64, 300 }) {
-				const std::size_t row = static_cast<std::size_t>(size);
-				const std::vector<unsigned char> dark(row * row, k_dark);
-				std::vector<unsigned char> half = dark;
-				for (std::size_t y = 0; y < row; ++y) {
-					for (std::size_t x = 0; x < row; ++x) {
-						if ((axis == 0 ? x : y) < row / 2) half[y * row + x] = k_bright;
-					}
-				}
-				std::array<rnd::sky_face, 6> faces;
-				for (std::size_t face = 0; face < faces.size(); ++face) faces[face] = { face == lit ? half.data() : dark.data(), size, 1 };
-				const rnd::sky_light light = rnd::sky_light_of(faces);
+				const rnd::sky_light light = rnd::sky_light_of(half_lit_sky{ lit, axis, size }.faces);
 				for (std::size_t side = 0; side < 6; ++side) {
 					BOOST_TEST_CONTEXT("face " << lit << ", axis " << axis << ", size " << size << ", side " << side) {
 						check_color(light.colors[side], expected[side]);
@@ -331,6 +408,164 @@ BOOST_FIXTURE_TEST_CASE(ASkyWithoutACubemap_SaysThatItsAmbientGivesNoLight, sky_
 	settle();
 	BOOST_TEST(dark_sky_rows(world) == 1u);
 	BOOST_TEST(reader->by_layer.at(1).sky_ambient == 0.f);
+
+	world.state().patch<scn::sky_component>(sky, [](scn::sky_component& changed) { changed.ambient = 0.f; changed.reflection = 1.f; });
+	settle();
+	const auto& rows = world.state().ctx().get<scn::view_problems>().rows;
+	BOOST_TEST(std::ranges::count_if(rows, [](const std::string& row) { return row.find("its reflection shows nothing") != std::string::npos; }) == 1);
+	BOOST_TEST(!mirror_of(1));
+}
+
+// ---- what metals mirror of a sky (#2185)
+
+BOOST_AUTO_TEST_CASE(TheMirrorOfASkyOfOneColour_HasItInEveryTexel)
+{
+	const drawn_face face(3, 3, { 102, 153, 204 });
+	std::array<rnd::sky_face, 6> faces;
+	faces.fill({ face.pixels.data(), face.side, face.channels });
+	const rnd::sky_mirror mirror = rnd::sky_mirror_of(faces);
+	std::array<int, 3> off{};
+	for (std::size_t i = 0; i < mirror.texels.size(); i += 4) {
+		off[0] = std::max(off[0], std::abs(mirror.texels[i] - 102));
+		off[1] = std::max(off[1], std::abs(mirror.texels[i + 1] - 153));
+		off[2] = std::max(off[2], std::abs(mirror.texels[i + 2] - 204));
+	}
+	BOOST_TEST(std::ranges::max(off) <= 1);
+	const std::span<const std::uint8_t> last = mirror.face(rnd::sky_mirror::levels - 1, 5);
+	BOOST_TEST((last.data() + last.size() == mirror.texels.data() + mirror.texels.size()));
+}
+
+BOOST_AUTO_TEST_CASE(EveryLevelOfTheMirror_IsTurnedAsTheSky_AndBlurredForItsRoughness)
+{
+	for (const std::size_t lit : { std::size_t{ 0 }, std::size_t{ 3 } }) {
+		for (const int axis : { 0, 1 }) {
+			const rnd::sky_mirror mirror = rnd::sky_mirror_of(half_lit_sky{ lit, axis, 300 }.faces);
+			BOOST_TEST_CONTEXT("face " << lit << ", axis " << axis) {
+				const int quarter = rnd::sky_mirror::side / 4;
+				const int middle = rnd::sky_mirror::side / 2;
+				BOOST_TEST(red_of(mirror, { 0, lit, axis == 0 ? quarter : middle, axis == 0 ? middle : quarter }) == k_bright);
+				BOOST_TEST(red_of(mirror, { 0, lit, axis == 0 ? 3 * quarter : middle, axis == 0 ? middle : 3 * quarter }) == k_dark);
+				for (int level = 3; level < rnd::sky_mirror::levels; ++level) {
+					const int side = rnd::sky_mirror::side >> level;
+					for (std::size_t face = 0; face < 6; ++face) {
+						for (const glm::ivec2 place : { glm::ivec2{ side / 4, side / 4 }, glm::ivec2{ 3 * side / 4, side / 4 }, glm::ivec2{ side / 4, 3 * side / 4 } }) {
+							const mirror_texel at{ level, face, place.x, place.y };
+							const float found = rnd::linear_of(glm::vec3{ static_cast<float>(red_of(mirror, at)) / 255.f }).x;
+							const float expected = mirrored_light(way_to(at), rnd::sky_mirror::roughness_of(level), lit, axis);
+							BOOST_TEST(std::abs(found - expected) < 0.05f, "level " << level << ", face " << face << ", " << place.x << ' ' << place.y << ": "
+								<< found << ", expected " << expected);
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// Filtering stops at the edge of a face: a seam would show where the texels beside it differ.
+BOOST_AUTO_TEST_CASE(TheTexelsOnBothSidesOfAnEdge_AreTheSame)
+{
+	std::vector<drawn_face> drawn;
+	std::array<rnd::sky_face, 6> faces;
+	drawn.reserve(faces.size());
+	for (std::size_t i = 0; i < faces.size(); ++i) {
+		drawn.emplace_back(4, 3, k_six[i]);
+		faces[i] = { drawn.back().pixels.data(), 4, 3 };
+	}
+	const rnd::sky_mirror mirror = rnd::sky_mirror_of(faces);
+	int off = 0;
+	for (int level = 0; level < rnd::sky_mirror::levels; ++level) {
+		const int side = rnd::sky_mirror::side >> level;
+		for (std::size_t face = 0; face < 6; ++face) {
+			for (int i = 0; i < side; ++i) {
+				const float along = (static_cast<float>(i) + 0.5f) / static_cast<float>(side) * 2.f - 1.f;
+				const std::array<std::pair<mirror_texel, glm::vec3>, 4> edges{ {
+					{ { level, face, 0, i }, way_to(face, -1.001f, along) }, { { level, face, side - 1, i }, way_to(face, 1.001f, along) },
+					{ { level, face, i, 0 }, way_to(face, along, -1.001f) }, { { level, face, i, side - 1 }, way_to(face, along, 1.001f) } } };
+				for (const auto& [here, past] : edges) {
+					const cubemap_point there = read_at(past);
+					const glm::ivec2 other = glm::clamp(glm::ivec2{ (there.st + 1.f) * 0.5f * static_cast<float>(side) }, 0, side - 1);
+					off = std::max(off, std::abs(red_of(mirror, here) - red_of(mirror, { level, there.face, other.x, other.y })));
+				}
+			}
+		}
+	}
+	BOOST_TEST(off <= 1);
+}
+
+BOOST_AUTO_TEST_CASE(TheMirrorOfALargeSky_IsMadeOnce_InTime)
+{
+	const drawn_face face(2048, 3, { 102, 153, 204 });
+	std::array<rnd::sky_face, 6> faces;
+	faces.fill({ face.pixels.data(), face.side, face.channels });
+	const auto start = std::chrono::steady_clock::now();
+	const rnd::sky_mirror mirror = rnd::sky_mirror_of(faces);
+	const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
+	BOOST_TEST_MESSAGE("the mirror of six faces of 2048x2048 took " << took.count() << " ms");
+	BOOST_TEST(!mirror.texels.empty());
+}
+
+BOOST_FIXTURE_TEST_CASE(EveryWorld_MirrorsItsOwnSky_AndNoneWithoutAReflection, sky_scene_fixture)
+{
+	scn::world_context& red = add_view("red", 1);
+	scn::world_context& blue = add_view("blue", 2);
+	const entt::entity red_sky = add_sky(red, "red", test_util::sky_of({ 200, 0, 0 }), 0.f);
+	const entt::entity blue_sky = add_sky(blue, "blue", test_util::sky_of({ 0, 0, 200 }), 1.f);
+	add_view("none", 3);
+	settle();
+	for (const int layer : { 1, 2, 3 }) BOOST_TEST(!mirror_of(layer), "layer " << layer);
+
+	// The textures of both skies are there: their pictures load again.
+	set_reflection(red, red_sky, 0.5f);
+	set_reflection(blue, blue_sky, 1.f);
+	settle();
+	settle();
+	const rnd::driver::texture_handle first = mirror_of(1);
+	const rnd::driver::texture_handle second = mirror_of(2);
+	BOOST_REQUIRE(static_cast<bool>(first));
+	BOOST_REQUIRE(static_cast<bool>(second));
+	BOOST_TEST((first != second));
+	BOOST_TEST(!mirror_of(3));
+	BOOST_TEST(reader->by_layer.at(1).reflection == 0.5f);
+	BOOST_TEST(storage.require<rnd::render_system>().get_driver()->info(first).data.mip_levels == static_cast<std::uint32_t>(rnd::sky_mirror::levels));
+
+	settle();
+	BOOST_TEST((mirror_of(1) == first), "made again without a change");
+
+	set_reflection(red, red_sky, 0.f);
+	settle();
+	BOOST_TEST(!mirror_of(1));
+	BOOST_TEST(!is_alive(first));
+	BOOST_TEST(is_alive(second));
+}
+
+BOOST_FIXTURE_TEST_CASE(APictureOfTheSkyThatChanges_ChangesItsMirror, sky_scene_fixture)
+{
+	scn::world_context& world = add_view("sky", 1);
+	set_reflection(world, add_sky(world, "mirrored", test_util::sky_of({ 100, 100, 100 }), 0.f), 1.f);
+	settle();
+	const rnd::driver::texture_handle before = mirror_of(1);
+	BOOST_REQUIRE(static_cast<bool>(before));
+
+	for (std::size_t face = 0; face < 6; ++face) {
+		BOOST_REQUIRE(test_util::store_sky_face(resources(), "mirrored", face, { 200, 200, 200 }));
+		resources().signal_changed(test_util::sky_face_tag("mirrored", face));
+	}
+	settle();
+	BOOST_TEST(static_cast<bool>(mirror_of(1)));
+	BOOST_TEST((mirror_of(1) != before));
+	BOOST_TEST(!is_alive(before));
+}
+
+BOOST_AUTO_TEST_CASE(TheStrengthOfTheReflection_IsThatOfAMirrorThatIsThere)
+{
+	rnd::scene_lights_t lights;
+	lights.sky_reflection = 0.5f;
+	BOOST_TEST(lights.to_gpu_params().sky[0].w == 0.f);
+	lights.sky_mirror = rnd::driver::texture_handle{ 1, 1 };
+	BOOST_TEST(lights.to_gpu_params().sky[0].w == 0.5f);
+	BOOST_TEST(lights.to_gpu_params(true).sky[0].w == 0.5f);
+	BOOST_TEST(lights.to_gpu_params().sky[1].w == 0.f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -21,7 +21,9 @@ namespace desc {
 	inline constexpr auto field_attrs<scn::skybox_desc> = attrs(
 		f("material").kind(field_kind::desc_ref).ref("material_desc").write_if_valid().tooltip("Material of the sky: a material desc tag, or an inline material"),
 		f("ambient").range(0, 10, 0.01).write_if_not_default()
-			.tooltip("How strongly the sky lights the things with its own colours, also under a roof; 0 is not at all"));
+			.tooltip("How strongly the sky lights the things with its own colours, also under a roof; 0 is not at all"),
+		f("reflection").range(0, 10, 0.01).write_if_not_default()
+			.tooltip("How strongly metals and glossy things mirror the sky, also under a roof; 1 is as bright as the sky looks, 0 is not at all. Only materials with metalness and roughness mirror it"));
 }
 
 namespace scn {
@@ -45,8 +47,9 @@ namespace scn {
 
 		res::res_handle<scn::material_desc> material;
 		float ambient = 0.f;
+		float reflection = 0.f;
 
-		BOOST_DESCRIBE_CLASS(skybox_desc, (), (material, ambient), (), ())
+		BOOST_DESCRIBE_CLASS(skybox_desc, (), (material, ambient, reflection), (), ())
 	};
 
 	SNK_API void assemble_skybox(entt::registry& reg, entt::entity e, const skybox_desc& desc, const std::string_view name);

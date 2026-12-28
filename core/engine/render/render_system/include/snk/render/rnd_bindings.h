@@ -20,7 +20,7 @@ namespace rnd::bindings
 	// Set 0: textures.
 	inline constexpr std::uint32_t shadow_map_slot = 0;
 
-	// Set 1, inputs of a pass: textures. The composition reads two, the skybox one.
+	// Set 1, inputs of a pass: textures. The composition reads two, the skybox one, a scene that mirrors its sky the sky's mirror.
 	inline constexpr std::uint32_t accum_slot = 0;
 	inline constexpr std::uint32_t reveal_slot = 1;
 	inline constexpr std::uint32_t sky_slot = 0;
@@ -121,7 +121,7 @@ namespace rnd
 		return desc;
 	}
 
-	// Set 1 of the skybox pass: the cubemap.
+	// Set 1 of the skybox pass and of a scene that mirrors its sky: the cubemap.
 	inline driver::bind_group_layout_desc sky_layout_desc()
 	{
 		driver::bind_group_layout_desc desc;
@@ -168,6 +168,8 @@ namespace rnd
 
 		// Shaders of the scene: set 0, the material of set 2 and the per-draw set 3.
 		list scene() const { return { frame, {}, material, object }; }
+		// The same with the mirror of the view's sky in set 1; bound only where a sky reflects.
+		list scene_with_sky() const { return { frame, sky, material, object }; }
 		// The debug lines read the camera only.
 		list frame_only() const { return { frame }; }
 		list skybox() const { return { frame, sky }; }

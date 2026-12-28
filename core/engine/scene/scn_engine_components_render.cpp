@@ -23,7 +23,7 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(skeleton_component, (), (skinning_tag, bone_count, show_skeleton))
 	BOOST_DESCRIBE_STRUCT(skinning_component, (), (skinning_tag, skeleton_entity))
 	BOOST_DESCRIBE_STRUCT(bone_component, (), (offset, index))
-	BOOST_DESCRIBE_STRUCT(sky_component, (), (cube_map, ambient))
+	BOOST_DESCRIBE_STRUCT(sky_component, (), (cube_map, ambient, reflection))
 	// The viewport is saved: a camera drawing into its own target keeps a rect set once (the Game view hands out the
 	// viewport of the backbuffer cameras every frame anyway). `wireframe` is a debug view of the editor and is not.
 	BOOST_DESCRIBE_STRUCT(camera_component, (), (fov, near_distance, far_distance, m_viewport, layer, clear, projection,

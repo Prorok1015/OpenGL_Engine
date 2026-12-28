@@ -66,6 +66,7 @@ namespace rnd
 		int point_light_count = 0;
 		int pad0[2]{};
 		// The light of the sky on surfaces turned to +X, -X, +Y, -Y, +Z and -Z of the world.
+		// w of the first: how strongly the sky is mirrored.
 		glm::vec4 sky[6]{};
 	};
 

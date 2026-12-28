@@ -145,7 +145,9 @@ namespace
 			const bool clips = m_queue != rnd::pass_filter_queue::sky && !casts && !whole_target
 				&& std::ranges::any_of(packet.per_draw, [](const rnd::per_draw_params& own) { return own.clipped != 0; });
 			state.scissor_test = clips;
-			state.set_layouts = m_queue == rnd::pass_filter_queue::sky ? context.layouts().skybox() : context.layouts().scene();
+			const bool mirrors = m_queue != rnd::pass_filter_queue::sky && !casts && packet.lights.sky_mirror;
+			state.set_layouts = m_queue == rnd::pass_filter_queue::sky ? context.layouts().skybox()
+				: mirrors ? context.layouts().scene_with_sky() : context.layouts().scene();
 			rnd::pass_pipelines pipelines(drv, context, state);
 
 			context.write_view(casts ? light_params(*packet.shadow, packet.camera, view.render_area().z) : view_params(packet.camera));
@@ -156,6 +158,7 @@ namespace
 				}
 			}
 			context.bind_frame();
+			if (mirrors) bind_sky(packet.lights.sky_mirror, packet.linear_color, context, drv);
 			drv.set_viewport(view.render_area());
 
 			if (m_queue == rnd::pass_filter_queue::sky) {
@@ -311,6 +314,14 @@ namespace
 			for (const queued& next : draws) draw(*next.draw, next.object, next.opaque);
 		}
 
+		static void bind_sky(rnd::driver::texture_handle cubemap, bool decodes, rnd::render_context& context, rnd::driver::driver_interface& drv)
+		{
+			rnd::driver::bind_group_desc inputs;
+			inputs.layout = context.layouts().sky;
+			inputs.entries.push_back({ rnd::driver::binding_type::texture, rnd::bindings::sky_slot, {}, 0, 0, cubemap, decodes });
+			drv.set_bind_group(rnd::driver::pass_set, drv.create_bind_group(inputs, rnd::driver::lifetime::transient));
+		}
+
 		// The sky contract (EPIC-85 section 4): the packet's sky material on the cube, its cubemap (the material's first
 		// sampler) in the pass set; no draw while the cubemap is still loading.
 		void draw_sky(const rnd::render_packet_t& packet, rnd::render_context& context, rnd::driver::driver_interface& drv,
@@ -336,11 +347,7 @@ namespace
 			const rnd::driver::texture_handle cubemap = material.runtime.samplers.empty() ? rnd::driver::texture_handle{}
 				: context.texture(material.runtime.samplers[0]);
 			if (cubemap && pipelines.bind(material.base)) {
-				rnd::driver::bind_group_desc inputs;
-				inputs.layout = context.layouts().sky;
-				const bool decodes = packet.linear_color && (material.color_slots & 1u) != 0;
-				inputs.entries.push_back({ rnd::driver::binding_type::texture, rnd::bindings::sky_slot, {}, 0, 0, cubemap, decodes });
-				drv.set_bind_group(rnd::driver::pass_set, drv.create_bind_group(inputs, rnd::driver::lifetime::transient));
+				bind_sky(cubemap, packet.linear_color && (material.color_slots & 1u) != 0, context, drv);
 				drv.draw_indices(m_cube, 36);
 			}
 		}

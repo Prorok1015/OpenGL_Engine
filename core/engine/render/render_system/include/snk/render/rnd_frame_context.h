@@ -11,6 +11,7 @@ namespace rnd {
 	class shader_object_params;
 	class view_content;
 	class sky_lights;
+	class sky_mirrors;
 	struct compiled_pipeline;
 	struct material_compiler_interface;
 
@@ -51,5 +52,7 @@ namespace rnd {
 
 		// The light each loaded sky gives (#2043); null gives none.
 		const sky_lights* skies = nullptr;
+		// What surfaces mirror of the skies that reflect (#2185); null mirrors none.
+		sky_mirrors* mirrors = nullptr;
 	};
 }

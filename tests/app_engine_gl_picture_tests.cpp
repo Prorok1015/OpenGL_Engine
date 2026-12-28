@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
@@ -55,6 +56,7 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -89,10 +91,13 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 			quad_edit apply;
 		};
 		std::vector<edit> edits;
+		bool mirrors_a_sky = false;
 
 		void extract(rnd::frame_context& context) override
 		{
+			mirrors_a_sky = false;
 			for (rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+				mirrors_a_sky = mirrors_a_sky || packet.lights.sky_mirror;
 				for (rnd::draw_call_t& draw : packet.opaque_draws) {
 					for (const edit& wanted : edits) {
 						if (glm::vec3{ draw.transform[3] } != wanted.position) continue;
@@ -215,6 +220,16 @@ struct gl_picture_fixture : test_util::null_engine_fixture
 		view.state().emplace<scn::camera_pipeline>(camera).pipeline =
 			storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc");
 		return view.state().get<scn::camera_component>(camera);
+	}
+
+	// A sky that starts to reflect loads its pictures again.
+	void wait_for_the_mirror()
+	{
+		for (int tries = 0; tries < 2000 && !per_draw->mirrors_a_sky; ++tries) {
+			BOOST_REQUIRE_EQUAL(run_frames(1), 1);
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		BOOST_REQUIRE(per_draw->mirrors_a_sky);
 	}
 
 	void draw() { draw(target); }
@@ -794,6 +809,17 @@ BOOST_AUTO_TEST_CASE(ACutoutMetalRoughMaterial_LetsWhatIsBehindItThrough_AndABle
 }
 
 // Pictures for a person to look at, uploaded by CI from ui_scene_review/.
+struct lighting
+{
+	// Of the sun.
+	float ambient = 0.f;
+	float sky = 0.f;
+	float reflection = 0.f;
+};
+// As the first scene of a new project is lit, and by its sky in place of that ambient.
+constexpr lighting k_by_sun{ .ambient = 0.25f };
+constexpr lighting k_by_sky{ .sky = 0.2f };
+
 struct review_fixture : gl_picture_fixture
 {
 	entt::entity add_shape(std::string_view geometry, const scn::mesh_view& mesh, const glm::mat4& at, scn::material_desc worn)
@@ -871,9 +897,8 @@ struct review_fixture : gl_picture_fixture
 		return shown;
 	}
 
-	// The scene lit as the first scene of a new project is (left) and by its sky in place of the ambient of the sun (right); in the
-	// display pipeline (top) and in the linear one.
-	void keep_both_lights(const char* name, const glm::ivec2& size)
+	// The scene lit as `left` and as `right` side by side, in the display pipeline (top) and in the linear one.
+	void keep_both_lights(const char* name, const glm::ivec2& size, const lighting& left, const lighting& right)
 	{
 		auto& reg = world->state();
 		const entt::entity camera = reg.view<scn::camera_component>().front();
@@ -884,15 +909,16 @@ struct review_fixture : gl_picture_fixture
 			if (linear) {
 				reg.emplace<scn::camera_pipeline>(camera).pipeline = storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc");
 			}
-			for (const bool by_sky : { false, true }) {
-				const float ambient = by_sky ? 0.f : 0.25f;
+			for (const bool on_the_right : { false, true }) {
+				const lighting& lit = on_the_right ? right : left;
 				reg.emplace_or_replace<scn::directional_light>(sun, scn::directional_light{ .direction = { -0.5f, -0.8f, -0.2f, 0.f },
-					.diffuse = { 0.9f, 0.9f, 0.9f, 1.f }, .ambient = { ambient, ambient, ambient, 1.f }, .specular = glm::vec4{ 0.f }, .cast_shadows = true });
-				reg.patch<scn::sky_component>(sky, [&](scn::sky_component& changed) { changed.ambient = by_sky ? 0.2f : 0.f; });
+					.diffuse = { 0.9f, 0.9f, 0.9f, 1.f }, .ambient = { lit.ambient, lit.ambient, lit.ambient, 1.f }, .specular = glm::vec4{ 0.f }, .cast_shadows = true });
+				reg.patch<scn::sky_component>(sky, [&](scn::sky_component& changed) { changed.ambient = lit.sky; changed.reflection = lit.reflection; });
+				if (lit.reflection > 0.f) wait_for_the_mirror();
 				const auto shown = snap(size);
 				const std::size_t row_bytes = static_cast<std::size_t>(size.x) * 4;
 				for (int line = 0; line < size.y; ++line) {
-					const std::size_t to = (static_cast<std::size_t>(line + (linear ? size.y : 0)) * 2 + (by_sky ? 1 : 0)) * row_bytes;
+					const std::size_t to = (static_cast<std::size_t>(line + (linear ? size.y : 0)) * 2 + (on_the_right ? 1 : 0)) * row_bytes;
 					std::memcpy(sheet.rgba.data() + to, shown.rgba.data() + row_bytes * line, row_bytes);
 				}
 				const std::size_t middle = (static_cast<std::size_t>(size.y / 2) * size.x + size.x / 2) * 4;
@@ -928,7 +954,16 @@ BOOST_FIXTURE_TEST_CASE(TheBallsUnderTheSky_AreKeptForReview, review_fixture, * 
 	const glm::ivec2 size{ 800, 480 };
 	balls_camera(size);
 	place_balls();
-	keep_both_lights("sky_balls.png", size);
+	keep_both_lights("sky_balls.png", size, k_by_sun, k_by_sky);
+}
+
+// #2185: the same balls without and with what they mirror of the sky.
+BOOST_FIXTURE_TEST_CASE(TheBallsThatMirrorTheSky_AreKeptForReview, review_fixture, * tt::disabled())
+{
+	const glm::ivec2 size{ 800, 480 };
+	balls_camera(size);
+	place_balls();
+	keep_both_lights("sky_reflection_balls.png", size, k_by_sky, { .sky = 0.2f, .reflection = 1.f });
 }
 
 // The first scene of a new project without its sparks: the numbers are those of its level.
@@ -956,7 +991,7 @@ BOOST_FIXTURE_TEST_CASE(TheFirstSceneUnderTheSky_IsKeptForReview, review_fixture
 	add_shape("shapes/box.geom.desc", scn::mesh_view{ 0, 24, 0, 36 }, turned({ 0.f, 0.f, -3.f }, 20.f), painted(orange, material({ "LIGHTS_ENABLED" })));
 	add_shape("shapes/sphere.geom.desc", scn::mesh_view{ 0, 323, 0, 1584 },
 		glm::scale(glm::translate(one, glm::vec3{ -0.6875f, -0.9375f, -2.375f }), glm::vec3{ 0.375f }), painted(orange, material({}, "shaders/unlit.shader.desc")));
-	keep_both_lights("sky_first_scene.png", size);
+	keep_both_lights("sky_first_scene.png", size, k_by_sun, k_by_sky);
 }
 
 // #2039, #2071: the engine's transparent material lets half of what is behind it through, and the light a face turns to
@@ -1481,6 +1516,17 @@ struct sky_picture_fixture : linear_picture_fixture
 		return worn;
 	}
 
+	entt::entity add_mirrored_sky(std::string_view name, const test_util::sky_colors& colors, float reflection)
+	{
+		const entt::entity sky = add_sky(name, colors, 0.f);
+		world->state().get<scn::sky_component>(sky).reflection = reflection;
+		return sky;
+	}
+
+	// Of what it mirrors, a white metal of k_smooth shows this looked at straight on.
+	static constexpr float k_smooth = 0.05f;
+	static constexpr float k_mirrored_share = 1.f - 0.55f * k_smooth;
+
 	scn::material_desc metal(float roughness)
 	{
 		scn::material_desc worn = white(material({}, "shaders/pbr.shader.desc"));
@@ -1579,6 +1625,105 @@ BOOST_FIXTURE_TEST_CASE(ASmoothMetal_ShowsTheSkyItMirrors_AndARoughOneThatOfItsN
 	BOOST_TEST(rough[1] > rough[0] + 20, "rough: " << rough[0] << ' ' << rough[1]);
 }
 
+// #2185
+BOOST_FIXTURE_TEST_CASE(ASmoothMetal_IsAsBrightAsTheSkyItMirrors, sky_picture_fixture, * tt::disabled())
+{
+	face_the_camera(add_quad(k_bottom_left, metal(k_smooth)), 1.f, 1.f);
+	add_mirrored_sky("mirrored", test_util::sky_of({ 102, 153, 204 }), 1.f);
+	const glm::vec3 sky = glm::vec3{ 102.f, 153.f, 204.f };
+	const auto check = [this](const glm::vec3& expected) {
+		check_point(glm::vec2{ k_bottom_left }, { static_cast<int>(expected.x + 0.5f), static_cast<int>(expected.y + 0.5f), static_cast<int>(expected.z + 0.5f) });
+	};
+
+	draw();
+	check(sky * k_mirrored_share);
+	use_linear(*world);
+	draw();
+	BOOST_TEST_CONTEXT("linear") { check(glm::convertLinearToSRGB(rnd::linear_of(sky / 255.f) * k_mirrored_share) * 255.f); }
+}
+
+// The camera looks along -Z or -X at a small mirror turned to show the direction `mirrored`, then along that direction at the sky itself.
+BOOST_FIXTURE_TEST_CASE(ASmoothMetal_ShowsWhatOneSeesInTheDirectionItMirrors, sky_picture_fixture, * tt::disabled())
+{
+	add_mirrored_sky("six", { { { 204, 51, 51 }, { 51, 204, 51 }, { 51, 51, 204 }, { 204, 204, 51 }, { 51, 204, 204 }, { 204, 51, 204 } } }, 1.f);
+	auto& reg = world->state();
+	const entt::entity eye = reg.view<scn::camera_component>().front();
+	auto& camera = reg.get<scn::camera_component>(eye);
+	camera.projection = scn::camera_projection::perspective;
+	camera.fov = 45.f;
+	const entt::entity mirror = add_quad(glm::vec3{ 0.f }, metal(k_smooth));
+
+	const auto turned_to = [](const glm::vec3& z) {
+		const glm::vec3 beside = glm::normalize(glm::cross(std::abs(z.y) < 0.9f ? glm::vec3{ 0.f, 1.f, 0.f } : glm::vec3{ 1.f, 0.f, 0.f }, z));
+		return glm::mat4{ glm::vec4{ beside, 0.f }, glm::vec4{ glm::cross(z, beside), 0.f }, glm::vec4{ z, 0.f }, glm::vec4{ 0.f, 0.f, 0.f, 1.f } };
+	};
+	struct look { glm::vec3 along; glm::vec3 mirrored; };
+	// Off the middle of the faces, so that a direction with two axes swapped or one turned round is another face.
+	const std::array looks{
+		look{ { 0.f, 0.f, -1.f }, { 0.9f, 0.3f, 0.2f } }, look{ { 0.f, 0.f, -1.f }, { -0.9f, 0.3f, 0.2f } },
+		look{ { 0.f, 0.f, -1.f }, { 0.2f, 0.9f, 0.3f } }, look{ { 0.f, 0.f, -1.f }, { 0.2f, -0.9f, 0.3f } },
+		look{ { 0.f, 0.f, -1.f }, { 0.3f, 0.2f, 0.9f } }, look{ { -1.f, 0.f, 0.f }, { 0.2f, 0.3f, -0.9f } } };
+	for (const look& each : looks) {
+		const glm::vec3 mirrored = glm::normalize(each.mirrored);
+		// face_the_camera turns the quad's normal to +Z.
+		reg.get<scn::world_transform>(mirror).world = glm::mat4{ 1.f };
+		face_the_camera(mirror, 1.f, 1.f);
+		glm::mat4 at = turned_to(glm::normalize(mirrored - each.along)) * reg.get<scn::world_transform>(mirror).world;
+		at[3] = glm::vec4{ each.along * 1.5f, 1.f };
+		reg.get<scn::world_transform>(mirror).world = at;
+		reg.get<scn::world_transform>(eye).world = turned_to(-each.along);
+		draw();
+		const color shown = pixel_at({ 0.f, 0.f });
+		reg.get<scn::world_transform>(eye).world = turned_to(-mirrored);
+		draw();
+		const color seen = pixel_at({ 0.f, 0.f });
+		// The rest is the share a mirror keeps and what it adds at a slant.
+		const bool same = std::ranges::equal(shown, seen, [](int a, int b) { return std::abs(a - b) <= 12; });
+		BOOST_TEST(same, "mirrored " << mirrored.x << ' ' << mirrored.y << ' ' << mirrored.z << ": " << shown[0] << ' ' << shown[1] << ' ' << shown[2]
+			<< ", seen there " << seen[0] << ' ' << seen[1] << ' ' << seen[2]);
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(TheRougherAMetal_TheNearerToTheMeanOfTheSkyItIs, sky_picture_fixture, * tt::disabled())
+{
+	// The camera looks along -Z, the quad mirrors what is at +Z: the face that is read for -Z, the last.
+	add_mirrored_sky("one_side", { { {}, {}, {}, {}, {}, { 220, 0, 0 } } }, 1.f);
+	const auto shown = [&](float roughness) {
+		const entt::entity quad = add_quad(k_bottom_left, metal(roughness));
+		face_the_camera(quad, 1.f, 1.f);
+		draw();
+		world->state().destroy(quad);
+		return pixel_at(glm::vec2{ k_bottom_left })[0];
+	};
+	const int smooth = shown(k_smooth);
+	const int half = shown(0.5f);
+	const int rough = shown(1.f);
+	BOOST_TEST(smooth > 200, smooth);
+	BOOST_TEST(half < smooth, half);
+	BOOST_TEST(rough < half - 10, rough);
+	BOOST_TEST(rough > 40, rough);
+}
+
+BOOST_FIXTURE_TEST_CASE(ASkyThatDoesNotReflect_LeavesThePictureAsItWas, sky_picture_fixture, * tt::disabled())
+{
+	auto& reg = world->state();
+	const entt::entity sky = add_sky("not_mirrored", { { { 204, 51, 51 }, { 51, 204, 51 }, { 51, 51, 204 }, { 204, 204, 51 }, { 51, 204, 204 }, { 204, 51, 204 } } }, 0.5f);
+	face_the_camera(add_quad(k_bottom_left, metal(0.1f)), 1.f, 1.f);
+	face_the_camera(add_quad(k_bottom_right, white(material({ "LIGHTS_ENABLED" }))), 1.f, 1.f);
+	const auto points = [this] { return std::array{ pixel_at(glm::vec2{ k_bottom_left }), pixel_at(glm::vec2{ k_bottom_right }) }; };
+	draw();
+	const auto before = points();
+	reg.patch<scn::sky_component>(sky, [](scn::sky_component& changed) { changed.reflection = 1.f; });
+	wait_for_the_mirror();
+	draw();
+	const auto mirrored = points();
+	BOOST_TEST((mirrored[0] != before[0]));
+	BOOST_TEST((mirrored[1] == before[1]), "phong mirrors nothing");
+	reg.patch<scn::sky_component>(sky, [](scn::sky_component& changed) { changed.reflection = 0.f; });
+	draw();
+	BOOST_TEST((points() == before));
+}
+
 // The sky lights what is seen through as it does the rest, and does not change what is seen through or cut out.
 BOOST_FIXTURE_TEST_CASE(GlassAndACutout_AreLitByTheSky_AndLetThroughAsMuchAsBefore, sky_picture_fixture, * tt::disabled())
 {
@@ -1611,8 +1756,14 @@ BOOST_FIXTURE_TEST_CASE(GlassAndACutout_AreLitByTheSky_AndLetThroughAsMuchAsBefo
 	check({ 143, 143, 143 }, { 159, 159, 159 });
 }
 
-// Two worlds on one texture, as on two monitors, and a third over the first with an empty background: it has no sky of its own.
-BOOST_FIXTURE_TEST_CASE(EveryWorldOfAPicture_IsLitByItsOwnSky, sky_picture_fixture, * tt::disabled())
+struct sky_worlds_fixture : sky_picture_fixture
+{
+	// Two worlds on one texture, as on two monitors, and a third over the first with an empty background: it has no sky of its own.
+	// Half of the light of its sky is on the thing of each, or mirrored by it.
+	void check_worlds(bool mirrored);
+};
+
+void sky_worlds_fixture::check_worlds(bool mirrored)
 {
 	const res::tag halves = res::tag::make("gl_picture/sky_halves.desc");
 	BOOST_REQUIRE(storage.require<res::resource_system>().store(halves, test_util::to_bytes(std::string{
@@ -1620,16 +1771,21 @@ BOOST_FIXTURE_TEST_CASE(EveryWorldOfAPicture_IsLitByItsOwnSky, sky_picture_fixtu
 		R"("data":{"extent":{"width":128,"height":128},"format":"RGBA8"}}})" })));
 	const glm::ivec4 left_half{ 0, 0, k_side / 2, k_side };
 	const auto add_white = [&](const glm::vec3& place, float height) {
-		face_the_camera(add_quad(place, white(material({ "LIGHTS_ENABLED" }))), 0.6f, height);
+		face_the_camera(add_quad(place, mirrored ? metal(k_smooth) : white(material({ "LIGHTS_ENABLED" }))), 0.6f, height);
 	};
+	const auto add_own_sky = [&](std::string_view name, const test_util::sky_color& its) {
+		if (mirrored) add_mirrored_sky(name, test_util::sky_of(its), 0.5f);
+		else add_sky(name, test_util::sky_of(its), 0.5f);
+	};
+	const int lit = mirrored ? static_cast<int>(100.f * k_mirrored_share + 0.5f) : 100;
 	auto& left = world->state().get<scn::camera_component>(world->state().view<scn::camera_component>().front());
 	left.m_viewport = scn::viewport{ left_half };
 	left.color_targets[0] = halves;
 	add_white({ 0.f, 0.f, -2.f }, 0.6f);
-	add_sky("left", test_util::sky_of({ 200, 0, 0 }), 0.5f);
+	add_own_sky("left", { 200, 0, 0 });
 	in_world(add_shown_world("right", halves, { k_side / 2, 0, k_side / 2, k_side }), [&] {
 		add_white({ 0.f, 0.f, -2.f }, 0.6f);
-		add_sky("right", test_util::sky_of({ 0, 0, 200 }), 0.5f);
+		add_own_sky("right", { 0, 0, 200 });
 	});
 	auto& above = add_shown_world("above", halves, left_half);
 	auto& upper = above.state().get<scn::camera_component>(above.state().view<scn::camera_component>().front());
@@ -1638,11 +1794,14 @@ BOOST_FIXTURE_TEST_CASE(EveryWorldOfAPicture_IsLitByItsOwnSky, sky_picture_fixtu
 	in_world(above, [&] { add_white({ 0.f, -0.75f, -2.f }, 0.3f); });
 
 	draw(halves);
-	check_pixel(k_side / 4, k_side / 2, { 100, 0, 0, 255 });
-	check_pixel(k_side * 3 / 4, k_side / 2, { 0, 0, 100, 255 });
+	check_pixel(k_side / 4, k_side / 2, { lit, 0, 0, 255 });
+	check_pixel(k_side * 3 / 4, k_side / 2, { 0, 0, lit, 255 });
 	BOOST_TEST_CONTEXT("the sky of the left world") { check_pixel(k_side / 4, 8, { 200, 0, 0, 255 }); }
 	BOOST_TEST_CONTEXT("the layer over it") { check_pixel(k_side / 4, k_side * 7 / 8, { 0, 0, 0, 255 }); }
 }
+
+BOOST_FIXTURE_TEST_CASE(EveryWorldOfAPicture_IsLitByItsOwnSky, sky_worlds_fixture, * tt::disabled()) { check_worlds(false); }
+BOOST_FIXTURE_TEST_CASE(EveryWorldOfAPicture_MirrorsItsOwnSky, sky_worlds_fixture, * tt::disabled()) { check_worlds(true); }
 
 // #2040: an additive particle adds its light: 0.033 of red to the 0.523 of the quad, 197 on the screen.
 BOOST_FIXTURE_TEST_CASE(AnAdditiveParticle_AddsItsLightInALinearView, linear_picture_fixture, * tt::disabled())

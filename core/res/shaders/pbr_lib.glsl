@@ -22,6 +22,9 @@ SNK_TEX(2, 4) uniform sampler2D emissiveTxm;
 SNK_TEX(2, 5) uniform sampler2D occlusionTxm;
 #endif
 
+// The mirror of the view's sky (rnd_sky_mirror.h). Bound only while the sky reflects: read it through snk_mirroredSky.
+SNK_TEX(1, 0) uniform samplerCube snk_skyMirror;
+
 struct PbrSurface
 {
     vec3 normal;
@@ -113,6 +116,22 @@ vec3 pbrAmbient(PbrSurface surface, vec3 viewDir, vec3 around, vec3 mirrored)
     return surface.occlusion * (around * (1.0 - reflected) * surface.diffuse + mirrored * reflected);
 }
 
+// What a surface of this roughness sees of the sky in `direction`, a unit vector. Without a mirror it is the blurred light of
+// snk_incomingSky, which the mirror takes the place of as its strength grows to 1.
+vec3 snk_mirroredSky(vec3 direction, float perceptualRoughness)
+{
+    vec3 blurred = snk_incomingSky(direction);
+    float strength = snk_skyLight[0].w;
+    // A mesh without normals has NaN for a direction.
+    if (!(strength > 0.0) || !(dot(direction, direction) > 0.0)) {
+        return blurred;
+    }
+    // Undoes sky_mirror::roughness_of. The sky is drawn from the opposite of the way one looks (sky.vert).
+    float level = 5.0 * sqrt(max(perceptualRoughness - 0.045, 0.0) / 0.955);
+    vec3 sharp = textureLod(snk_skyMirror, -direction, level).rgb;
+    return mix(blurred, sharp * max(strength, 1.0), min(strength, 1.0));
+}
+
 // surfaceNorm: the normal of the mesh, on which the shadow is laid.
 vec3 pbrShade(PbrSurface surface, vec3 surfaceNorm, vec3 fragPos)
 {
@@ -133,6 +152,6 @@ vec3 pbrShade(PbrSurface surface, vec3 surfaceNorm, vec3 fragPos)
     // The rougher, the wider what it mirrors, around the normal in the end.
     vec3 mirrorDir = mix(reflect(-viewDir, surface.normal), surface.normal, surface.perceptualRoughness * surface.perceptualRoughness);
     mirrorDir /= sqrt(max(dot(mirrorDir, mirrorDir), 1e-8));
-    result += pbrAmbient(surface, viewDir, ambient + snk_incomingSky(surface.normal), ambient + snk_incomingSky(mirrorDir));
+    result += pbrAmbient(surface, viewDir, ambient + snk_incomingSky(surface.normal), ambient + snk_mirroredSky(mirrorDir, surface.perceptualRoughness));
     return result;
 }

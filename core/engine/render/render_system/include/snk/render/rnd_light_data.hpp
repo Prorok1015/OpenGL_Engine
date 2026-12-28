@@ -5,6 +5,7 @@
 #include <memory_resource>
 #include <glm/vec3.hpp>
 #include <glm/vec4.hpp>
+#include <snk/driver/rnd_handle.h>
 #include <snk/render/rnd_color_space.h>
 #include <snk/render/rnd_gpu_blocks.h>
 #include <snk/common/mem_allocator.h>
@@ -47,6 +48,9 @@ namespace rnd {
 		std::array<glm::vec3, 6> sky{};
 		// Apart from the colours, as the intensity of a lamp. 0: the sky gives no light.
 		float sky_ambient = 0.f;
+		// What metal/rough surfaces mirror of the sky (rnd_sky_mirror.h), and how strongly; null: only the light above.
+		driver::texture_handle sky_mirror;
+		float sky_reflection = 0.f;
 
 		// Convert to GPU-ready lights_params for render_context::write_lights().
 		// Respects lights_params::MAX_LIGHT_COUNT limit.
@@ -73,6 +77,7 @@ namespace rnd {
 			for (std::size_t i = 0; i < sky.size(); ++i) {
 				result.sky[i] = glm::vec4{ shown(sky[i]) * sky_ambient, 0.f };
 			}
+			result.sky[0].w = sky_mirror ? sky_reflection : 0.f;
 			return result;
 		}
 	};
