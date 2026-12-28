@@ -252,6 +252,23 @@ jobs:
             esac
           done
 
+      # Before the unit tests: the check job below runs also when they fail.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snake-windows-x64-${{ matrix.config }}
+          path: package_out/Snake-*.zip
+          compression-level: 0
+          if-no-files-found: error
+
+      # The configuration-independent targets files of the Debug build: the check job compares them with the Release
+      # package's (the debug archive relies on those).
+      - uses: actions/upload-artifact@v4
+        if: matrix.config == 'Debug'
+        with:
+          name: sdk-debug-targets
+          path: package_out/debug-targets/
+          if-no-files-found: error
+
       # The unit tests on the shared Release engine (what the removed "Windows MSVC Shared Release" job ran).
       # Built in the package's shared tree (only the test sources and Boost.Test are left to compile), with no step
       # limit, as the build matrix does: a cold compiler cache makes it ~30 minutes. The run has the matrix's limit.
@@ -280,25 +297,10 @@ jobs:
         if: always()
         run: if command -v sccache >/dev/null; then sccache --show-stats; fi
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: snake-windows-x64-${{ matrix.config }}
-          path: package_out/Snake-*.zip
-          compression-level: 0
-          if-no-files-found: error
-
-      # The configuration-independent targets files of the Debug build: the check job compares them with the Release
-      # package's (the debug archive relies on those).
-      - uses: actions/upload-artifact@v4
-        if: matrix.config == 'Debug'
-        with:
-          name: sdk-debug-targets
-          path: package_out/debug-targets/
-          if-no-files-found: error
-
   check:
     name: Windows package check
     needs: package
+    if: ${{ !cancelled() }}
     runs-on: windows-2025
     defaults:
       run:
