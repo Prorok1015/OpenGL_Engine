@@ -849,12 +849,37 @@ private:
 			return jsmaterial;
 		}
 
-		const res::tag mat_tag{ res::tag::memory, std::format("{}{}.mat.desc", m_options.material_folder, res::sanitize_relative_path(mat_name)) };
-		if (!m_sink.exists(mat_tag)) {
-			store_desc(mat_tag, jsmaterial);
-		}
+		const res::tag mat_tag = material_file(mat_name, jsmaterial);
 		refer(mat_tag);
 		return json::value_from(mat_tag);
+	}
+
+	// Stores the material and returns its file. The first of a name keeps it, so a model imported again writes over the
+	// file it had; another material of that name gets _2, _3..., never a name of the model, unless it is the same in
+	// everything.
+	res::tag material_file(const std::string& name, const json::object& desc)
+	{
+		const std::string base = res::sanitize_relative_path(name);
+		if (m_material_names.empty()) {
+			for (unsigned int i = 0; i < m_scene->mNumMaterials; ++i) {
+				m_material_names.insert(res::sanitize_relative_path(m_scene->mMaterials[i]->GetName().C_Str()));
+			}
+		}
+		std::vector<std::pair<json::object, res::tag>>& files = m_material_files[base];
+		for (const auto& [held, tag] : files) {
+			if (held == desc) return tag;
+		}
+		std::string given = base;
+		if (!files.empty()) {
+			std::size_t number = 2;
+			do {
+				given = std::format("{}_{}", base, number++);
+			} while (!m_material_names.insert(given).second);
+		}
+		const res::tag tag{ res::tag::memory, std::format("{}{}.mat.desc", m_options.material_folder, given) };
+		store_desc(tag, desc);
+		files.emplace_back(desc, tag);
+		return tag;
 	}
 
 	void write_phong(aiMaterial* material, json::object& jsmaterial)
@@ -1251,6 +1276,8 @@ private:
 	std::optional<root_rest> m_root_rest;
 	std::unordered_map<std::string, std::vector<std::string>> m_node_targets;
 	std::unordered_set<res::tag> m_referred;
+	std::unordered_set<std::string> m_material_names;
+	std::unordered_map<std::string, std::vector<std::pair<json::object, res::tag>>> m_material_files;
 	std::unordered_set<std::string> m_clip_names;
 	std::vector<std::pair<res::tag, std::vector<std::byte>>> m_clip_files;
 	std::unordered_set<std::string> m_missing_seen;
