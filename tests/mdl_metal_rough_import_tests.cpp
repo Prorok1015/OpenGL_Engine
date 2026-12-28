@@ -252,5 +252,33 @@ BOOST_AUTO_TEST_CASE(TheListOfFiles_HoldsTheMapsTheSettingReads)
 	BOOST_TEST(listed({}) == (std::vector<std::string>{ "base.png", "normal.png" }), tt::per_element());
 }
 
+// #2148: materials without a name, or with one name, are not all the first one's file.
+BOOST_AUTO_TEST_CASE(MaterialsOfOneNameThatDiffer_GetAFileEach_AndEqualOnesShareOne)
+{
+	std::string model{ k_model };
+	const std::string_view head = R"("materials":[)";
+	const std::size_t from = model.find(head);
+	const std::size_t to = model.find(R"("meshes":[)");
+	model.replace(from, to - from, R"("materials":[
+{"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}},
+{"name":"Red","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"name":"Red","pbrMetallicRoughness":{"baseColorFactor":[0.5,0,0,1]}},
+{"name":"Red","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"name":"Red_2"},
+{"name":"red","pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},{"name":"Other"}],
+)");
+	memory_files named{ "m.gltf", model };
+	wanted.materials = mdl::material_model::phong;
+	result = mdl::import_model("m.gltf", named, sink, options, wanted);
+	BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
+
+	const auto diffuse = [this](std::string_view name) { return json::serialize(material(name).at("uniforms")); };
+	BOOST_TEST(diffuse("unnamed") != diffuse("unnamed_2"));
+	BOOST_TEST(diffuse("Red") != diffuse("Red_3"));
+	// "Red_2" is the model's own, and the second material equal to "Red" has no file of its own.
+	BOOST_TEST(text_of(material("Red_2"), "name") == "Red_2");
+	// "red" would be the file of "Red" on Windows.
+	BOOST_TEST(text_of(material("red_4"), "name") == "red");
+	BOOST_TEST(!sink.stored.contains("memory://m/materials/red.mat.desc"));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 #endif
