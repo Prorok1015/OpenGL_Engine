@@ -3,6 +3,7 @@
 
 #include <assimp/Importer.hpp>
 #include <assimp/config.h>
+#include <assimp/GltfMaterial.h>
 #include <assimp/ProgressHandler.hpp>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
@@ -30,6 +31,7 @@
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 #include <format>
@@ -220,12 +222,39 @@ scn::import_layout::vertex_attributes kept_attributes_of(const aiScene* scene, u
 	return out;
 }
 
-// The texture types the import reads, and those it lists in the log.
-constexpr aiTextureType k_read_types[] = { aiTextureType_DIFFUSE, aiTextureType_BASE_COLOR, aiTextureType_SPECULAR, aiTextureType_NORMALS };
+// The texture types a phong and a metal/rough material read, and those the import lists in the log.
+constexpr aiTextureType k_phong_types[] = { aiTextureType_DIFFUSE, aiTextureType_BASE_COLOR, aiTextureType_SPECULAR, aiTextureType_NORMALS };
+constexpr aiTextureType k_metal_rough_types[] = { aiTextureType_BASE_COLOR, aiTextureType_NORMALS, aiTextureType_METALNESS,
+	aiTextureType_EMISSIVE, aiTextureType_LIGHTMAP };
 
 struct texture_kind { aiTextureType type; std::string_view name; };
 constexpr texture_kind k_logged_types[] = { { aiTextureType_DIFFUSE, "diffuse" }, { aiTextureType_SPECULAR, "specular" },
-	{ aiTextureType_HEIGHT, "height" }, { aiTextureType_NORMALS, "normals" }, { aiTextureType_BASE_COLOR, "base color" } };
+	{ aiTextureType_HEIGHT, "height" }, { aiTextureType_NORMALS, "normals" }, { aiTextureType_BASE_COLOR, "base color" },
+	{ aiTextureType_METALNESS, "metal and roughness" }, { aiTextureType_EMISSIVE, "emissive" }, { aiTextureType_LIGHTMAP, "occlusion" } };
+
+// Only the glTF 2 importer sets an alpha mode. A specular/glossiness material holds the default metal of 1, which is not
+// its own, and an unlit one is lit by nothing.
+bool is_metal_rough(const aiMaterial& material)
+{
+	aiString alpha_mode;
+	float glossiness = 0.f;
+	int shading = aiShadingMode_PBR_BRDF;
+	material.Get(AI_MATKEY_SHADING_MODEL, shading);
+	return material.Get(AI_MATKEY_GLTF_ALPHAMODE, alpha_mode) == AI_SUCCESS
+		&& material.Get(AI_MATKEY_GLOSSINESS_FACTOR, glossiness) != AI_SUCCESS && shading != aiShadingMode_Unlit;
+}
+
+// The factors of glTF are linear, the colour parameters of a material are as the screen shows them.
+float displayed(float linear)
+{
+	const double value = (std::max)(static_cast<double>(linear), 0.0);
+	return static_cast<float>(value <= 0.0031308 ? value * 12.92 : 1.055 * std::pow(value, 1.0 / 2.4) - 0.055);
+}
+
+json::value displayed_color(const aiColor4D& linear, float alpha)
+{
+	return json::value_from(glm::vec4(displayed(linear.r), displayed(linear.g), displayed(linear.b), alpha));
+}
 
 // Standard padded base64 (RFC 4648), what texture_2d_desc's inline pixels hold; the decoder links no cmd::base64.
 std::string base64_of(std::span<const std::byte> bytes)
@@ -285,8 +314,9 @@ struct geometry_data
 class scene_import
 {
 public:
-	scene_import(const aiScene* scene, mdl::import_sink& sink, mdl::file_source& files, const mdl::import_options& options, mdl::import_result& out)
-		: m_scene(scene), m_sink(sink), m_files(files), m_options(options), m_out(out), m_texture_stem(texture_stem_of(options.geometry_tag))
+	scene_import(const aiScene* scene, mdl::import_sink& sink, mdl::file_source& files, const mdl::import_options& options,
+		mdl::material_model materials, mdl::import_result& out)
+		: m_scene(scene), m_sink(sink), m_files(files), m_options(options), m_materials(materials), m_out(out), m_texture_stem(texture_stem_of(options.geometry_tag))
 	{
 	}
 
@@ -780,7 +810,25 @@ private:
 		jsmaterial["__type"] = "material_desc";
 		jsmaterial["__parent"] = "res://base_material.desc";
 		jsmaterial["name"] = mat_name;
+		if (m_materials == mdl::material_model::metal_rough && is_metal_rough(*material)) {
+			write_metal_rough(material, jsmaterial);
+		} else {
+			write_phong(material, jsmaterial);
+		}
+		if (m_options.materials == mdl::material_mode::inline_desc) {
+			return jsmaterial;
+		}
 
+		const res::tag mat_tag{ res::tag::memory, std::format("{}{}.mat.desc", m_options.material_folder, res::sanitize_relative_path(mat_name)) };
+		if (!m_sink.exists(mat_tag)) {
+			store_desc(mat_tag, jsmaterial);
+		}
+		refer(mat_tag);
+		return json::value_from(mat_tag);
+	}
+
+	void write_phong(aiMaterial* material, json::object& jsmaterial)
+	{
 		json::array samplers;
 		json::array defines{ "LIGHTS_ENABLED" };
 		json::value diffuse = material_texture(material, aiTextureType_DIFFUSE);
@@ -822,16 +870,59 @@ private:
 		jsmaterial["defines"] = defines;
 		jsmaterial["queue"] = "mix";
 		jsmaterial["shader"] = "res://shaders/mix_opaque_trans_scene.shader.desc";
-		if (m_options.materials == mdl::material_mode::inline_desc) {
-			return jsmaterial;
-		}
+	}
 
-		const res::tag mat_tag{ res::tag::memory, std::format("{}{}.mat.desc", m_options.material_folder, res::sanitize_relative_path(mat_name)) };
-		if (!m_sink.exists(mat_tag)) {
-			store_desc(mat_tag, jsmaterial);
-		}
-		refer(mat_tag);
-		return json::value_from(mat_tag);
+	// The slots, defines and parameters of pbr.shader.desc.
+	void write_metal_rough(aiMaterial* material, json::object& jsmaterial)
+	{
+		json::array samplers;
+		json::array defines;
+		const auto add_map = [&](std::size_t slot, aiTextureType type, std::string_view define) {
+			int uv_set = 0;
+			material->Get(AI_MATKEY_UVWSRC(type, 0), uv_set);
+			// The meshes keep the first set alone: by it the map would lie anywhere.
+			if (uv_set != 0) {
+				egLOG_WARN(k_log, "model '{}': a texture of the material '{}' lies by its uv set {}, only the first is read: no {}",
+					logged(m_options.display_name), logged(material->GetName().C_Str()), uv_set, define);
+				return;
+			}
+			json::value map = material_texture(material, type);
+			if (map.is_null()) return;
+			if (samplers.size() <= slot) samplers.resize(slot + 1);
+			samplers[slot] = std::move(map);
+			defines.push_back(json::string(define));
+		};
+		add_map(0, aiTextureType_BASE_COLOR, "USE_BASE_COLOR_MAP");
+		add_map(2, aiTextureType_NORMALS, "USE_NORMAL_MAP");
+		add_map(3, aiTextureType_METALNESS, "USE_METALLIC_ROUGHNESS_MAP");
+		add_map(4, aiTextureType_EMISSIVE, "USE_EMISSIVE_MAP");
+		add_map(5, aiTextureType_LIGHTMAP, "USE_OCCLUSION_MAP");
+		if (!samplers.empty()) jsmaterial["samplers"] = std::move(samplers);
+
+		json::object uniforms;
+		aiColor4D color;
+		if (material->Get(AI_MATKEY_BASE_COLOR, color) == AI_SUCCESS) uniforms["albedo"] = displayed_color(color, color.a);
+		if (material->Get(AI_MATKEY_COLOR_EMISSIVE, color) == AI_SUCCESS) uniforms["emissive"] = displayed_color(color, 0.f);
+		const auto add_number = [&](std::string_view name, const char* key, unsigned int type, unsigned int index) {
+			float value = 0.f;
+			if (material->Get(key, type, index, value) == AI_SUCCESS) uniforms[name] = value;
+		};
+		add_number("metallic", AI_MATKEY_METALLIC_FACTOR);
+		add_number("roughness", AI_MATKEY_ROUGHNESS_FACTOR);
+		add_number("emissive_strength", AI_MATKEY_EMISSIVE_INTENSITY);
+		add_number("normal_scale", AI_MATKEY_GLTF_TEXTURE_SCALE(aiTextureType_NORMALS, 0));
+		// The glTF importer writes the strength under this key, not under AI_MATKEY_GLTF_TEXTURE_STRENGTH.
+		add_number("occlusion_strength", "$tex.file.strength", aiTextureType_LIGHTMAP, 0);
+
+		aiString alpha_mode;
+		material->Get(AI_MATKEY_GLTF_ALPHAMODE, alpha_mode);
+		const bool blended = std::string_view(alpha_mode.C_Str()) == "BLEND";
+		// An opaque material keeps the shader's cutoff of 0, which cuts nothing.
+		if (std::string_view(alpha_mode.C_Str()) == "MASK") add_number("alpha_cutoff", AI_MATKEY_GLTF_ALPHACUTOFF);
+		jsmaterial["uniforms"] = std::move(uniforms);
+		jsmaterial["defines"] = std::move(defines);
+		jsmaterial["queue"] = blended ? "mix" : "opaque";
+		jsmaterial["shader"] = blended ? "res://shaders/pbr_mix.shader.desc" : "res://shaders/pbr.shader.desc";
 	}
 
 	// Appends the vertices and the faces of the kept size of `mesh`; false (nothing appended) when it has none. The faces
@@ -1123,6 +1214,7 @@ private:
 	mdl::import_sink& m_sink;
 	mdl::file_source& m_files;
 	const mdl::import_options& m_options;
+	mdl::material_model m_materials;
 	mdl::import_result& m_out;
 	geometry_data m_geometry;
 	rnd::geometry_topology m_topology = rnd::geometry_topology::triangles;
@@ -1230,13 +1322,19 @@ mdl::import_result mdl::import_model(std::string_view model_name, file_source& f
 mdl::import_result mdl::import_model(std::string_view model_name, file_source& files, import_sink& sink,
 	const import_options& options, const mesh_processing& processing)
 {
+	return import_model(model_name, files, sink, options, import_settings{ .meshes = processing });
+}
+
+mdl::import_result mdl::import_model(std::string_view model_name, file_source& files, import_sink& sink,
+	const import_options& options, const import_settings& settings)
+{
 	import_result out;
 	out.geometry_tag = options.geometry_tag;
 	out.prefab_tag = options.prefab_tag;
 	checkpoint(options);
 
 	Assimp::Importer importer;
-	const aiScene* scene = read_scene(importer, model_name, files, options, post_process_flags(processing));
+	const aiScene* scene = read_scene(importer, model_name, files, options, post_process_flags(settings.meshes));
 	// An aborted parse also returns no scene: that is a stop, not an import error.
 	checkpoint(options);
 	if (past_deadline(options.deadline)) {
@@ -1255,11 +1353,17 @@ mdl::import_result mdl::import_model(std::string_view model_name, file_source& f
 		return out;
 	}
 
-	scene_import(scene, sink, files, options, out).run();
+	scene_import(scene, sink, files, options, settings.materials, out).run();
 	return out;
 }
 
 mdl::referenced_files mdl::list_referenced_files(std::string_view model_name, file_source& files, const import_options& options)
+{
+	return list_referenced_files(model_name, files, options, import_settings{});
+}
+
+mdl::referenced_files mdl::list_referenced_files(std::string_view model_name, file_source& files, const import_options& options,
+	const import_settings& settings)
 {
 	referenced_files out;
 	Assimp::Importer importer;
@@ -1277,7 +1381,10 @@ mdl::referenced_files mdl::list_referenced_files(std::string_view model_name, fi
 	}
 	for (unsigned int m = 0; m < scene->mNumMaterials; ++m) {
 		const aiMaterial* material = scene->mMaterials[m];
-		for (const aiTextureType type : k_read_types) {
+		const bool metal_rough = settings.materials == material_model::metal_rough && is_metal_rough(*material);
+		const std::span<const aiTextureType> read = metal_rough ? std::span<const aiTextureType>(k_metal_rough_types)
+			: std::span<const aiTextureType>(k_phong_types);
+		for (const aiTextureType type : read) {
 			for (unsigned int i = 0; i < material->GetTextureCount(type); ++i) {
 				aiString name;
 				material->GetTexture(type, i, &name);

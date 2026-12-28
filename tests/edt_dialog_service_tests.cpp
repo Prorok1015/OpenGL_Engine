@@ -115,7 +115,7 @@ struct menu_fixture : dialog_fixture
 		hooks.discard_changes = [this] { calls.push_back("discard"); };
 		hooks.load_level = [this](const std::filesystem::path& p) { calls.push_back("load:" + p.generic_string()); };
 		hooks.import_model = [this](const std::filesystem::path& p, const edt::model_import_settings& settings) {
-			const bool defaults = settings == edt::model_import_settings{};
+			const bool defaults = settings == edt::k_new_model_settings;
 			calls.push_back("import:" + p.generic_string() + (defaults ? "" : " " + edt::model_settings_text(settings)));
 		};
 		hooks.exit = [this] { calls.push_back("exit"); };
@@ -1053,7 +1053,7 @@ BOOST_AUTO_TEST_CASE(APersonsImportWithSettings_ReachesTheDialogFlow_WithoutAnAg
 	const auto result = actions.invoke("file.import_model", boost::json::object{ { "path", "models/m.glb" },
 		{ "settings", boost::json::object{ { "normals", "flat" }, { "tangents", false } } } });
 	BOOST_REQUIRE_MESSAGE(result.ok, result.error);
-	BOOST_TEST((calls == std::vector<std::string>{ "import:models/m.glb normals flat, tangents off" }));
+	BOOST_TEST((calls == std::vector<std::string>{ "import:models/m.glb normals flat, tangents off, materials metal_rough" }));
 }
 
 BOOST_AUTO_TEST_CASE(ImportModel_AsksForTheSettings_CancelImportsNothing_ImportTakesThem)
@@ -1084,13 +1084,13 @@ BOOST_AUTO_TEST_CASE(ImportModel_AsksForTheSettings_CancelImportsNothing_ImportT
 	menu->import_model();
 	drain();
 	BOOST_REQUIRE(form.is_open());
-	BOOST_CHECK(form.settings() == edt::model_import_settings{});
+	BOOST_CHECK(form.settings() == edt::k_new_model_settings);
 	form.set_normals(edt::model_normals::flat);
 	form.set_tangents(false);
 	form.submit();
 	drain();
 	BOOST_CHECK(!form.is_open());
-	BOOST_TEST((calls == std::vector<std::string>{ "import:models/m.glb normals flat, tangents off" }));
+	BOOST_TEST((calls == std::vector<std::string>{ "import:models/m.glb normals flat, tangents off, materials metal_rough" }));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

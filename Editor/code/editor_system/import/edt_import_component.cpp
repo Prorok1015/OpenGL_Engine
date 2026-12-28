@@ -406,6 +406,7 @@ std::optional<edt::model_import_refusal> edt::import_component::reimport(const r
 		const boost::json::object& given = settings.as_object();
 		if (given.contains("normals")) chosen.normals = parsed.settings.normals;
 		if (given.contains("tangents")) chosen.tangents = parsed.settings.tangents;
+		if (given.contains("materials")) chosen.materials = parsed.settings.materials;
 	} else if (!settings.is_null()) {
 		return model_import_refusal{ cmd::codes::invalid_args, "settings must be an object" };
 	}
@@ -453,7 +454,22 @@ bool edt::import_component::draw_settings_window()
 	}
 	bool tangents = settings.tangents;
 	if (ImGui::Checkbox("Tangents", &tangents)) m_settings_form.set_tangents(tangents);
-	ImGui::TextDisabled("%s", "Tangents are needed for normal maps. Both are recorded in the prefab's .resource.");
+	ImGui::TextDisabled("%s", "Tangents are needed for normal maps.");
+	const bool metal_rough = m_settings_form.offers_metal_rough();
+	ImGui::TextUnformatted("Materials");
+	ImGui::SameLine();
+	ImGui::BeginDisabled(!metal_rough);
+	if (ImGui::RadioButton("Metal / rough", metal_rough && settings.materials == model_materials::metal_rough)) {
+		m_settings_form.set_materials(model_materials::metal_rough);
+	}
+	ImGui::SameLine();
+	if (ImGui::RadioButton("Phong", !metal_rough || settings.materials == model_materials::phong)) {
+		m_settings_form.set_materials(model_materials::phong);
+	}
+	ImGui::EndDisabled();
+	ImGui::TextDisabled("%s", metal_rough ? "Metal / rough takes the maps and numbers of the glTF file."
+		: "Only glTF files (.glb, .gltf) have metal and roughness.");
+	ImGui::TextDisabled("%s", "The settings are recorded in the prefab's .resource.");
 	ImGui::Separator();
 	const bool import = ImGui::Button(m_settings_form.reimport() ? "Re-import" : "Import");
 	ImGui::SetItemDefaultFocus();

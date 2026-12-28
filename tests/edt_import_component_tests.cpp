@@ -348,7 +348,8 @@ BOOST_AUTO_TEST_CASE(TheMenusImport_GoesThroughTheSettingsWindow_ToTheJobAndTheE
 	frames_until([this] { return component->dialog_open(); });
 	BOOST_REQUIRE_MESSAGE(component->dialog_open(), "the person's import ends in the export dialog");
 	BOOST_REQUIRE_EQUAL(import_settings.size(), 1u);
-	const edt::model_import_settings chosen{ .normals = edt::model_normals::flat, .tangents = false };
+	const edt::model_import_settings chosen{ .normals = edt::model_normals::flat, .tangents = false,
+		.materials = edt::model_materials::metal_rough };
 	BOOST_CHECK(import_settings[0] == chosen);
 	component->shutdown();
 	menu.reset();

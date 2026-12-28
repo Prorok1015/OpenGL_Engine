@@ -216,6 +216,20 @@ namespace mdl
 		bool tangents = true;
 	};
 
+	enum class material_model
+	{
+		phong,
+		// pbr.shader.desc for a glTF material of metal and roughness (#2044); every other one is phong still.
+		metal_rough,
+	};
+
+	// What the import makes of the model (#2044). A struct of its own for the reason mesh_processing is one.
+	struct import_settings
+	{
+		mesh_processing meshes;
+		material_model materials = material_model::phong;
+	};
+
 	// Reads the model `model_name` (opened through `files`) and writes its geometry, materials and textures through
 	// `sink`. Never throws for a problem of the model (import_result::error); what `files`, `sink` or a stop request
 	// throws passes through. Meshes as mesh_processing{} makes them.
@@ -224,13 +238,15 @@ namespace mdl
 	// The same with the meshes made as `processing` says (#1195).
 	SNK_MODEL_IMPORT_API import_result import_model(std::string_view model_name, file_source& files, import_sink& sink,
 		const import_options& options, const mesh_processing& processing);
+	SNK_MODEL_IMPORT_API import_result import_model(std::string_view model_name, file_source& files, import_sink& sink,
+		const import_options& options, const import_settings& settings);
 
 	// The files a model refers to, read without post-processing (the editor's scans).
 	struct referenced_files
 	{
 		failure failed = failure::none;
 		std::string error;
-		// External textures (diffuse, base color, specular, normals) as written, per material; embedded ones left out.
+		// External textures the import reads, as written, per material; embedded ones left out.
 		std::vector<std::string> textures;
 	};
 
@@ -238,6 +254,9 @@ namespace mdl
 	// display name, task and deadline of `options`.
 	SNK_MODEL_IMPORT_API referenced_files list_referenced_files(std::string_view model_name, file_source& files,
 		const import_options& options);
+	// The textures an import with `settings` reads.
+	SNK_MODEL_IMPORT_API referenced_files list_referenced_files(std::string_view model_name, file_source& files,
+		const import_options& options, const import_settings& settings);
 
 	inline bool past_deadline(std::chrono::steady_clock::time_point deadline)
 	{

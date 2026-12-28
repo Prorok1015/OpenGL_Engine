@@ -448,6 +448,11 @@ namespace {
 			throw std::runtime_error(edt::without_paths(failed.what(), roots, in.plan.source));
 		}
 	}
+
+	edt::model_settings_parse settings_asked_for(const edt::agent_import_request& request)
+	{
+		return edt::parse_model_settings(request.settings, edt::unknown_settings_keys::refuse, edt::k_new_model_settings);
+	}
 }
 
 bool edt::agent_import_plan::same_file_as(const agent_import_plan& other) const
@@ -492,7 +497,7 @@ edt::source_volume_ports edt::agent_model_import::volumes() const
 std::string edt::agent_model_import::scan_key(const agent_import_request& request, const cmd::origin& caller) const
 {
 	// The settings as they are read, so a list of files is bound to the settings it was made with (#1195).
-	const model_settings_parse parsed = parse_model_settings(request.settings);
+	const model_settings_parse parsed = settings_asked_for(request);
 	const std::string settings = parsed.ok() ? boost::json::serialize(model_settings_json(parsed.settings))
 		: boost::json::serialize(request.settings);
 	return std::format("{}:{}|{}:{}|{}:{}|{}:{}|{}:{}", caller.session.size(), caller.session, request.path.size(),
@@ -687,7 +692,7 @@ void edt::agent_model_import::plan_targets(const agent_import_request& request, 
 		}
 	}
 	plan.name = name.path;
-	const model_settings_parse settings = parse_model_settings(request.settings);
+	const model_settings_parse settings = settings_asked_for(request);
 	if (!settings.ok()) return refuse(cmd::codes::invalid_args, shown_message(settings.error));
 	if (settings.source) {
 		return refuse(cmd::codes::invalid_args, "settings.source is written by the import, not asked for");

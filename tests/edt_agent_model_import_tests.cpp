@@ -800,17 +800,17 @@ BOOST_AUTO_TEST_CASE(TheSettings_AreShown_ReachTheImport_AndAreRecordedInThePref
 	BOOST_CHECK(sidecar.find(dir.path().filename().string()) == std::string::npos);
 }
 
-BOOST_AUTO_TEST_CASE(WithoutSettings_TheImportIsAsBefore_AndTheSidecarHoldsTheDefaults)
+BOOST_AUTO_TEST_CASE(WithoutSettings_TheImportAndTheSidecar_TakeThoseOfANewImport)
 {
 	const auto started = approved_start(request("hero", "models"), agent);
 	BOOST_REQUIRE_MESSAGE(started.ok(), started.error);
 	finished(started.job);
-	BOOST_CHECK(seen_settings == edt::model_import_settings{});
+	BOOST_CHECK(seen_settings == edt::k_new_model_settings);
 	const fs::path sidecar = res_root / "models" / "hero.prefab.desc.resource";
 	const res::asset_meta_result meta = res::read_asset_meta(read_file(sidecar));
 	BOOST_REQUIRE(meta.meta.has_value());
 	BOOST_CHECK(edt::parse_model_settings(meta.meta->settings, edt::unknown_settings_keys::ignore).settings
-		== edt::model_import_settings{});
+		== edt::k_new_model_settings);
 }
 
 BOOST_AUTO_TEST_CASE(BadSettings_AreRefusedBeforeAnythingIsLookedAt)

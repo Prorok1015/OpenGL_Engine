@@ -48,7 +48,8 @@ edt::model_file_scan edt::scan_model_files(const import_source& source, ds::task
 	model_file_access access(source.path, source.limits, nullptr, source.boundary, source.on_disk, source.may_read,
 		source.read_file);
 	model_file_source files(source.path, *source.preloaded, &access);
-	const mdl::referenced_files found = mdl::list_referenced_files(source.path.string(), files, read_options(source, ctx));
+	const mdl::referenced_files found = mdl::list_referenced_files(source.path.string(), files, read_options(source, ctx),
+		import_settings_of(source.settings));
 	if (found.failed == mdl::failure::timed_out) {
 		scan.error = time_limit_refusal("reading the model", source.time_limit);
 		return scan;
@@ -91,7 +92,8 @@ edt::scan_requests edt::list_model_requests(const import_source& source, ds::tas
 	const std::vector<provided_file> none;
 	model_file_access access(source.path, source.limits, source.provided ? source.provided : &none, model_file_access::provided_mode::record);
 	model_file_source files(source.path, *source.preloaded, &access);
-	const mdl::referenced_files found = mdl::list_referenced_files(source.path.string(), files, read_options(source, ctx));
+	const mdl::referenced_files found = mdl::list_referenced_files(source.path.string(), files, read_options(source, ctx),
+		import_settings_of(source.settings));
 	if (found.failed == mdl::failure::timed_out) {
 		out.error = time_limit_refusal("reading the model", source.time_limit);
 		return out;
@@ -190,7 +192,7 @@ edt::import_intermediate edt::import_model_into(const import_source& source, mdl
 
 	model_file_source files(abs_path, file_data, files_access);
 	mdl::import_result imported = mdl::import_model(abs_path.string(), files, sink, options,
-		mesh_processing_of(source.settings));
+		import_settings_of(source.settings));
 	switch (imported.failed) {
 	case mdl::failure::none:
 		break;
@@ -239,10 +241,11 @@ edt::import_intermediate edt::import_model_into(const import_source& source, mdl
 	return im;
 }
 
-mdl::mesh_processing edt::mesh_processing_of(const model_import_settings& settings)
+mdl::import_settings edt::import_settings_of(const model_import_settings& settings)
 {
-	mdl::mesh_processing out;
-	out.normals = settings.normals == model_normals::flat ? mdl::normals_mode::flat : mdl::normals_mode::smooth;
-	out.tangents = settings.tangents;
+	mdl::import_settings out;
+	out.meshes.normals = settings.normals == model_normals::flat ? mdl::normals_mode::flat : mdl::normals_mode::smooth;
+	out.meshes.tangents = settings.tangents;
+	out.materials = settings.materials == model_materials::metal_rough ? mdl::material_model::metal_rough : mdl::material_model::phong;
 	return out;
 }
