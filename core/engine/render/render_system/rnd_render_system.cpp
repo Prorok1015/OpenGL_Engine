@@ -11,6 +11,7 @@
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_frame_stream.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
+#include <snk/render/rnd_sky_light.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/resource/res_diagnostics.h>
@@ -31,6 +32,7 @@
 #include "rnd_gpu_profiler.h"
 #include "rnd_pass_times.h"
 #include <algorithm>
+#include <array>
 #include <format>
 #include <functional>
 #include <memory>
@@ -448,6 +450,7 @@ struct rnd::render_system::pipeline_parts
 	std::vector<live_pipeline> live;
 	std::unordered_map<res::tag, res::tag> live_by_asked;
 	std::uint64_t live_index_epoch = 0;
+	rnd::sky_lights skies;
 	std::vector<shader_pass_mode> modes;
 	shader_pass_fallbacks fallbacks;
 	frame_stream_buffer stream;
@@ -584,7 +587,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 
 	rnd::get_gpu_profiler().init(*drv.get());
 
-	texture_manager.register_loader("texture_cubemap_desc", [told](driver::driver_interface* drv, const rnd::texture_desc& desc) -> rnd::driver::texture_owner {
+	texture_manager.register_loader("texture_cubemap_desc", [told, skies = &m_pipeline->skies](driver::driver_interface* drv, const rnd::texture_desc& desc) -> rnd::driver::texture_owner {
 		const auto& tex_cubmap_desc = static_cast<const rnd::texture_cubemap_desc&>(desc);
 
 		if (tex_cubmap_desc.get_source_type() == rnd::texture_cubemap_desc::SOURCE_TYPE::SINGLE_FILE) {
@@ -644,6 +647,12 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 			drv->update_texture(texture.handle(), sides[face].data,
 				rnd::driver::texture_region{ .width = sides[face].width, .height = sides[face].height, .face = face });
 		}
+		std::array<rnd::sky_face, 6> sky;
+		std::ranges::transform(sides, sky.begin(), [](const upload_pixels& side) {
+			return rnd::sky_face{ side.data, static_cast<int>(side.width), side.format == rnd::driver::texture_header::TYPE::R8 ? 1
+				: side.format == rnd::driver::texture_header::TYPE::RGB8 ? 3 : 4 };
+		});
+		skies->add(*drv, texture.handle(), rnd::sky_light_of(sky));
 		return texture;
 	});
 }
@@ -678,6 +687,7 @@ void rnd::render_system::begin_frame(frame_context& context)
 		m_pipeline->content.emplace(*m_pipeline, *m_geometry, *m_shaders);
 	}
 	context.content = &*m_pipeline->content;
+	context.skies = &m_pipeline->skies;
 	context.built_pipeline = [parts = m_pipeline.get()](const res::tag& own) { return parts->built_pipeline(own); };
 
 	// A frame that was extracted and not dropped left its stream here.

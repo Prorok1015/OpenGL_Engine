@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include <snk/scene/level/scn_prefab_desc.h>
+#include <snk/scene/scn_model.h>
 #include <boost/json.hpp>
 #include <memory>
 #include <sstream>
@@ -108,6 +109,21 @@ BOOST_AUTO_TEST_CASE(SkyboxDesc_WithoutAMaterialWritesNoKey)
 	sky->deserialize(*descs, parse(R"({"__type":"skybox_desc","__version":1,"__guid":"x","exposure":2})"));
 	BOOST_TEST(!sky->material.is_valid());
 	BOOST_TEST(ser(*sky).empty());
+}
+
+// #2043
+BOOST_AUTO_TEST_CASE(SkyboxDesc_TheAmbientIsWrittenWhenThereIsOne_AndReachesTheSky)
+{
+	auto sky = make_skybox(*this);
+	sky->deserialize(*descs, parse(R"({"ambient":0.0})"));
+	BOOST_TEST(ser(*sky).empty());
+	sky->deserialize(*descs, parse(R"({"ambient":0.25})"));
+	BOOST_TEST(json::serialize(ser(*sky)) == R"({"ambient":2.5E-1})");
+
+	entt::registry reg;
+	const entt::entity node = reg.create();
+	scn::assemble_skybox(reg, node, *sky, "sky");
+	BOOST_TEST(reg.get<scn::sky_component>(node).ambient == 0.25f);
 }
 
 BOOST_AUTO_TEST_CASE(SkyboxDesc_AnEmptyTagClearsTheMaterial)
@@ -261,7 +277,7 @@ BOOST_AUTO_TEST_CASE(SkyboxDesc_SchemaDeclaresTheKeyAndThePolicy)
 	const desc::type_schema* schema = descs->find_schema(scn::skybox_desc::__type);
 	BOOST_REQUIRE(schema);
 	BOOST_CHECK(schema->is_component);
-	BOOST_REQUIRE_EQUAL(schema->fields.size(), 1u);
+	BOOST_REQUIRE_EQUAL(schema->fields.size(), 2u);
 
 	const desc::field_schema& material = schema->fields[0];
 	BOOST_TEST(material.name == "material");
@@ -270,6 +286,7 @@ BOOST_AUTO_TEST_CASE(SkyboxDesc_SchemaDeclaresTheKeyAndThePolicy)
 	BOOST_TEST(material.ref_type == "material_desc");
 	BOOST_CHECK(material.write == desc::write_policy::if_valid);
 	BOOST_CHECK(material.default_value.is_null());
+	BOOST_TEST(schema->fields[1].key == "/ambient");
 
 	// the type the field points to is a schema of its own
 	BOOST_CHECK(descs->find_schema(scn::material_desc::__type) != nullptr);
