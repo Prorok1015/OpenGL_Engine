@@ -1,4 +1,5 @@
 #include "edt_scene_editor.h"
+#include "edt_component_names.h"
 #include <boost/json.hpp>
 #include <snk/desc/desc_system.h>
 #include <snk/scene/ui/scn_ui_layout.h>
@@ -40,7 +41,7 @@ edt::scene_editor::~scene_editor()
 void edt::scene_editor::create_entity(const std::string& type_name)
 {
 	if (edits_locked()) return;
-	std::string base = (type_name == "Empty" || type_name.empty()) ? "Entity" : type_name;
+	std::string base = (type_name == "Empty" || type_name.empty()) ? "Entity" : component_display_name(type_name);
 	std::string key  = make_unique_key(base);
 
 	prefab_node node;
@@ -426,7 +427,8 @@ std::string edt::scene_editor::make_unique_key(const std::string& base_name) con
 	if (!has_name(base_name))
 		return base_name;
 	for (int i = 1; ; ++i) {
-		std::string candidate = base_name + "_" + std::to_string(i);
+		// "Point light 2" for the second one; "Entity" keeps its file-like suffix.
+		std::string candidate = base_name == "Entity" ? base_name + "_" + std::to_string(i) : base_name + " " + std::to_string(i + 1);
 		if (!has_name(candidate))
 			return candidate;
 	}

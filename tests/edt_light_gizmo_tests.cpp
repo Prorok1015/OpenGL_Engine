@@ -170,6 +170,17 @@ BOOST_FIXTURE_TEST_CASE(AChangeOfALight_IsWrittenToItsComponent_OrAsAnOverrideOf
 	BOOST_TEST(!editor->on_light_changed({ { 0xdeadull }, 1.f, std::nullopt, std::nullopt }));
 }
 
+BOOST_FIXTURE_TEST_CASE(ANewNode_IsNamedInWords_AndNumberedFromTheSecond, light_fixture)
+{
+	editor->create_entity("point_light_desc");
+	editor->create_entity("point_light_desc");
+	const auto& children = world().get_root().children;
+	BOOST_REQUIRE_EQUAL(children.size(), 4u);
+	BOOST_TEST(children[2].name == "Point light");
+	BOOST_TEST(children[3].name == "Point light 2");
+	BOOST_TEST(children[3].components.contains("point_light_desc"));
+}
+
 BOOST_FIXTURE_TEST_CASE(AClickOnTheIconOfALight_NamesItsNode, icon_fixture)
 {
 	const entt::entity point = add<scn::point_light>(0xa1, { -2, 0, 0 });

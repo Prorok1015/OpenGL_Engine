@@ -1,5 +1,4 @@
 #include "edt_project_settings.h"
-#include "edt_manifest_patch.h"
 
 #include <snk/project/prj_json_text.h>
 #include <snk/project/prj_manifest.h>
@@ -12,6 +11,7 @@ namespace edt::project_settings
 	{
 		constexpr std::string_view k_key = "default_pipeline";
 		constexpr std::string_view k_bloom_key = "bloom";
+		constexpr std::string_view k_start_key = "start_scene";
 		constexpr std::string_view k_changed = "project.snkproj changed on disk; it was read again, choose once more";
 
 		constexpr std::string_view k_set_at_launch = "render/default_pipeline was set at launch and wins over the project's setting";
@@ -60,6 +60,7 @@ namespace edt::project_settings
 			} else {
 				m_state.pipeline = parsed.default_pipeline;
 				m_state.bloom = parsed.bloom;
+				m_state.start_level = parsed.data->start_scene;
 			}
 		}
 		refresh();
@@ -74,6 +75,9 @@ namespace edt::project_settings
 
 	void model::apply_outside_change()
 	{
+		if (m_state.error.empty() && m_ports.apply_start_level && m_ports.start_level && m_state.start_level != m_ports.start_level()) {
+			m_ports.apply_start_level(m_state.start_level);
+		}
 		if (m_state.error.empty() && !m_state.forced && m_state.pipeline != m_ports.drawn()) {
 			m_ports.apply(m_state.pipeline);
 		}
@@ -87,6 +91,7 @@ namespace edt::project_settings
 		m_state.linear_available = m_ports.exists(std::string(k_linear_pipeline));
 		m_state.forced = m_ports.forced();
 		m_state.missing = false;
+		m_state.start_level_missing = !m_state.start_level.empty() && !m_ports.exists(m_state.start_level);
 		m_state.takes_bloom = m_ports.bloom_of(m_state.pipeline);
 		m_state.bloom_forced = m_ports.bloom_forced();
 		if (m_state.pipeline.empty() || m_state.pipeline == k_engine_pipeline) {
@@ -138,7 +143,19 @@ namespace edt::project_settings
 		m_ports.draw_bloom(m_state.bloom);
 	}
 
-	std::string model::write(const std::string& pipeline, std::optional<float> bloom)
+	std::string model::set_start_level(const std::string& tag)
+	{
+		if (!tag.starts_with("res://") || tag.find("..") != std::string::npos) return "a level of a project is a res:// path";
+		if (!m_ports.exists(tag)) return std::format("{} does not exist", tag);
+		std::string why = write_manifest([&tag](const std::string& text) { return set_manifest_string(text, k_start_key, tag); });
+		if (!why.empty()) return why;
+		m_state.start_level = tag;
+		refresh();
+		if (m_ports.apply_start_level) m_ports.apply_start_level(tag);
+		return {};
+	}
+
+	std::string model::write_manifest(const std::function<manifest_patch_result(const std::string& text)>& patch)
 	{
 		if (!m_state.error.empty()) return m_state.error;
 		if (std::optional<std::string> blocked = m_ports.write_blocker()) return std::move(*blocked);
@@ -151,20 +168,27 @@ namespace edt::project_settings
 			return std::string(k_changed);
 		}
 
-		manifest_patch_result patched = set_manifest_string(m_text, k_key,
-			pipeline.empty() ? std::nullopt : std::optional<std::string_view>(pipeline));
+		manifest_patch_result patched = patch(m_text);
 		if (!patched.error.empty()) return patched.error;
-		// One a person wrote stays as it is, also one that is not read.
-		if (bloom != m_state.bloom) {
-			patched = set_manifest_number(patched.text, k_bloom_key, bloom);
-			if (!patched.error.empty()) return patched.error;
-		}
 		if (patched.text != m_text) {
 			if (std::optional<std::string> failed = prj::write_project_file(*m_ports.project_root(), manifest_name(), patched.text)) {
 				return std::move(*failed);
 			}
 			m_text = std::move(patched.text);
 		}
+		return {};
+	}
+
+	std::string model::write(const std::string& pipeline, std::optional<float> bloom)
+	{
+		std::string why = write_manifest([&](const std::string& text) {
+			manifest_patch_result patched = set_manifest_string(text, k_key,
+				pipeline.empty() ? std::nullopt : std::optional<std::string_view>(pipeline));
+			// One a person wrote stays as it is, also one that is not read.
+			if (patched.error.empty() && bloom != m_state.bloom) patched = set_manifest_number(patched.text, k_bloom_key, bloom);
+			return patched;
+		});
+		if (!why.empty()) return why;
 		const bool other_pipeline = m_state.pipeline != pipeline;
 		m_state.pipeline = pipeline;
 		m_state.bloom = bloom;

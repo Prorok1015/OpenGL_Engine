@@ -1,11 +1,13 @@
 #pragma once
+#include "edt_manifest_patch.h"
 #include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 
-// The Lighting part of the Project Settings window (#2110): the manifest's `default_pipeline` and `bloom`. No ImGui here.
+// The manifest's settings a person edits in the editor: `default_pipeline` (#2110), `bloom` (#2045) and `start_scene`
+// (#2173). No ImGui here.
 namespace edt::project_settings
 {
 	inline constexpr std::string_view k_linear_pipeline = "res://pipelines/linear.pipeline.desc";
@@ -46,6 +48,10 @@ namespace edt::project_settings
 		std::function<bool()> bloom_forced;
 		// Why the project may not be written now (a migration); nullopt when it may.
 		std::function<std::optional<std::string>()> write_blocker;
+		// The open project now starts with this level.
+		std::function<void(const std::string& tag)> apply_start_level;
+		// The start level of the open project; empty when it has none.
+		std::function<std::string()> start_level;
 	};
 
 	struct state
@@ -61,6 +67,9 @@ namespace edt::project_settings
 		// None: the pipeline has no bloom.
 		std::optional<bloom_range> takes_bloom;
 		bool bloom_forced = false;
+		// The manifest's `start_scene`; empty when it has none.
+		std::string start_level;
+		bool start_level_missing = false;
 		// Why the manifest cannot be edited.
 		std::string error;
 	};
@@ -90,11 +99,15 @@ namespace edt::project_settings
 			return m_opened != m_state.pipeline ? !m_state.forced : m_opened_bloom != m_state.bloom;
 		}
 		std::string revert();
+		// Returns why nothing was written, empty when it was.
+		std::string set_start_level(const std::string& tag);
 		const std::string& opened() const { return m_opened; }
 
 	private:
 		// Writes the two members and draws with them.
 		std::string write(const std::string& pipeline, std::optional<float> bloom);
+		// Writes what `patch` makes of the manifest, unless the project may not be written or the file changed on disk.
+		std::string write_manifest(const std::function<manifest_patch_result(const std::string& text)>& patch);
 		// Draws what the manifest says after it was changed outside.
 		void apply_outside_change();
 		void refresh();

@@ -27,6 +27,21 @@
             },
             "children" : [
                 {
+                    "__id" : "7b2e4d91c6a8035f",
+                    "name" : "Game Camera",
+                    "transform" : {
+                        "position" : [1.375, 1.5, -0.625],
+                        "rotation" : [-28.25, 30.25, 0.0]
+                    },
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2,
+                            "fov" : 45.0
+                        }
+                    }
+                },
+                {
                     "__id" : "93d77f8c2348f13e",
                     "name" : "Directional Light",
                     "components" : {
