@@ -1,0 +1,14 @@
+{
+    "__type" : "timeline_desc",
+    "__version" : 1,
+    "tracks" : [
+        {
+            "target" : [],
+            "component" : "transform",
+            "path" : "/position",
+            "type" : "vec3",
+            "times" : [0.0, 0.5],
+            "values" : [0.3, -1.0, -4.0, 0.3, 1.0, -4.0]
+        }
+    ]
+}

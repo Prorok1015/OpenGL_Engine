@@ -1,0 +1,23 @@
+{
+    "format_version": 2,
+    "name": "Demo",
+    "engine_version": "0.4.0",
+    "start_scene": "res://levels/main.desc",
+    "input_actions": "res://input/actions.desc",
+    "content_roots": [
+        "res"
+    ],
+    "modules": [
+        {
+            "name": "game",
+            "kind": "runtime",
+            "optional": true
+        },
+        {
+            "name": "game_editor",
+            "kind": "editor",
+            "optional": true
+        }
+    ],
+    "default_pipeline": "res://pipelines/linear.pipeline.desc"
+}

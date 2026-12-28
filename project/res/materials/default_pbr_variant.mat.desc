@@ -1,0 +1,10 @@
+{
+    "__type" : "material_desc",
+    "__version" : 3,
+    "__parent" : "res://materials/default_pbr.mat.desc",
+    "uniforms" : {
+        "metallic" : 1.0,
+        "roughness" : 0.3,
+        "albedo" : [1.0, 0.75, 0.3, 1.0]
+    }
+}

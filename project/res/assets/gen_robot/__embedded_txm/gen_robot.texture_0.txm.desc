@@ -1,0 +1,10 @@
+{
+    "__type" : "texture_2d_desc",
+    "__version" : 1,
+    "__parent" : "res://base_texture.desc",
+    "name" : "texture_0",
+    "data" : {
+        "guid" : "6f6b248c-e53a-434f-bc6f-aa082f7e2722",
+        "path" : "res://assets/gen_robot/__embedded_txm/gen_robot.texture_0.pct"
+    }
+}

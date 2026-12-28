@@ -1,0 +1,51 @@
+[2026-12-28 13:55:11.588] [info] [project] opened project 'Demo' from the pack /tmp/claude-0/s/930141273666/scratchpad/walk/proj/Demo/build/package/Demo/Demo.pak
+[2026-12-28 13:55:11.588] [info] [resource] file watching is off (res/watch_files)
+[2026-12-28 13:55:11.589] [info] [resource] removed 1 scratch folder(s) of ended runs
+[2026-12-28 13:55:11.589] [info] [resource/system] Mount memory:// (read-write): /tmp/snk-Demo-10622-5b99fb60448cd893
+[2026-12-28 13:55:11.589] [info] [resource/system] Mount user:// (read-write): /tmp/claude-0/s/930141273666/scratchpad/walk/playerx/.local/share/Demo
+[2026-12-28 13:55:11.589] [info] [resource/resolver] io thread started
+[2026-12-28 13:55:11.589] [info] [resource/resolver] io thread started
+[2026-12-28 13:55:11.589] [info] [resource] res:// and engine:// are served from a pack of 142 files
+[2026-12-28 13:55:11.589] [info] [resource] project 'Demo' mounted read-only; user:// in /tmp/claude-0/s/930141273666/scratchpad/walk/playerx/.local/share/Demo
+[2026-12-28 13:55:11.664] [info] [render_context/init] OpenGL Info: 
+Vendor:   Mesa  
+Renderer: llvmpipe (LLVM 20.1.2, 256 bits)
+Version:      4.5 (Core Profile) Mesa 25.2.8-0ubuntu0.24.04.5
+GLSL Version: 4.50
+Max Texture2D size:                 16384x16384
+Max Vertex Uniform Vectors(vec4):   4096
+Max Fragment Uniform Vectors(vec4): 4096
+Max Uniform Block Size(b):          65536
+Max Uniform Buffer Bindings:        90
+Max image units in fragment: 32, vertex: 32
+Max shader storage block size: 134217728 bytes
+
+[2026-12-28 13:55:11.664] [info] [profiler/gpu] GPU profiler initialized with 192 query objects
+[2026-12-28 13:55:11.677] [info] [scene] hot reload is off (scene/hot_reload)
+[2026-12-28 13:55:11.679] [info] [app] game layer for module 'game'
+[2026-12-28 13:55:11.679] [info] [project] module 'game' loaded
+[2026-12-28 13:55:11.679] [info] [memory/frame_allocator] Frame allocator initialized: 2097152 bytes
+[2026-12-28 13:55:11.679] [info] [gui] window focus lost
+[2026-12-28 13:55:11.679] [info] [gui] window focus gained
+[2026-12-28 13:55:11.679] [info] [resource/write] Stored resource 'memory://modules/game/overrides/main/world_desc_1169c1c682d23480.desc'
+[2026-12-28 13:55:11.704] [info] [input] game actions from res://input/actions.desc: 5
+[2026-12-28 13:55:11.815] [info] [shader/load] Success loading shader 'scene{ LIGHTS_ENABLED | OPAQUE | DEPTH_ONLY }.vert', 'pbr{ LIGHTS_ENABLED | OPAQUE | DEPTH_ONLY }.frag'
+[2026-12-28 13:55:11.858] [info] [shader/load] Success loading shader 'z_prepass{ ALPHA_TEST | OPAQUE }.vert', 'z_prepass{ ALPHA_TEST | OPAQUE }.frag'
+[2026-12-28 13:55:11.905] [info] [shader/load] Success loading shader 'z_prepass{ LIGHTS_ENABLED | ALPHA_TEST | OPAQUE }.vert', 'z_prepass{ LIGHTS_ENABLED | ALPHA_TEST | OPAQUE }.frag'
+[2026-12-28 13:55:11.990] [error] [shader/load] shader not loaded:
+no stage of the program could be read
+ [in: pass 'opaque' of pipeline 'res://pipelines/linear.pipeline.desc']
+[2026-12-28 13:55:12.021] [info] [shader/load] Success loading shader 'scene{ LIGHTS_ENABLED | OPAQUE }.vert', 'pbr{ LIGHTS_ENABLED | OPAQUE }.frag'
+[2026-12-28 13:55:12.149] [info] [shader/load] Success loading shader 'scene{ ALPHA_TEST | OPAQUE }.vert', 'unlit{ ALPHA_TEST | OPAQUE }.frag'
+[2026-12-28 13:55:12.226] [info] [shader/load] Success loading shader 'scene{ LIGHTS_ENABLED | ALPHA_TEST | OPAQUE }.vert', 'scene{ LIGHTS_ENABLED | ALPHA_TEST | OPAQUE }.frag'
+[2026-12-28 13:55:12.477] [error] [shader/load] shader not loaded:
+no stage of the program could be read
+ [in: pass 'transparent' of pipeline 'res://pipelines/linear.pipeline.desc']
+[2026-12-28 13:55:12.479] [info] [shader/load] Success loading shader 'composition{ PASS_PARAM_premultiplied 0 }.vert', 'composition{ PASS_PARAM_premultiplied 0 }.frag'
+[2026-12-28 13:55:12.552] [info] [shader/load] Success loading shader 'composition{ PASS_PARAM_curve 0 | PASS_PARAM_exposure 1 | PASS_PARAM_write_depth 2 }.vert', 'tonemap{ PASS_PARAM_curve 0 | PASS_PARAM_exposure 1 | PASS_PARAM_write_depth 2 }.frag'
+[2026-12-28 13:55:12.640] [info] [scene/level] level loaded: res://levels/main.desc
+[2026-12-28 13:55:12.668] [info] [shader/load] Success loading shader 'z_prepass{ ALPHA_SPLIT | LIGHTS_ENABLED | USE_TXM_AS_DIFFUSE | USE_ANIMATION | OPAQUE }.vert', 'z_prepass{ ALPHA_SPLIT | LIGHTS_ENABLED | USE_TXM_AS_DIFFUSE | USE_ANIMATION | OPAQUE }.frag'
+[2026-12-28 13:55:12.764] [info] [shader/load] Success loading shader 'scene{ ALPHA_SPLIT | LIGHTS_ENABLED | USE_TXM_AS_DIFFUSE | USE_ANIMATION | OPAQUE }.vert', 'mix_opaque_trans_scene{ ALPHA_SPLIT | LIGHTS_ENABLED | USE_TXM_AS_DIFFUSE | USE_ANIMATION | OPAQUE }.frag'
+[2026-12-28 13:55:13.071] [info] [shader/load] Success loading shader 'scene{ ALPHA_SPLIT | LIGHTS_ENABLED | USE_TXM_AS_DIFFUSE | USE_ANIMATION }.vert', 'mix_opaque_trans_scene{ ALPHA_SPLIT | LIGHTS_ENABLED | USE_TXM_AS_DIFFUSE | USE_ANIMATION }.frag'
+[2026-12-28 13:55:13.334] [info] [shader/load] Success loading shader 'particle{ ALPHA_TEST | ADDITIVE_PASS }.vert', 'particle{ ALPHA_TEST | ADDITIVE_PASS }.frag'
+[2026-12-28 13:55:13.887] [info] [shader/load] Success loading shader 'sky{ ALPHA_TEST }.vert', 'sky{ ALPHA_TEST }.frag'
