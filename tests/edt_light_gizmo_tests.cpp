@@ -95,8 +95,10 @@ BOOST_FIXTURE_TEST_CASE(AChangeOfALight_IsWrittenToItsComponent_OrAsAnOverrideOf
 	const auto& records = world().get_root().children[1].overrides;
 	BOOST_REQUIRE_EQUAL(records.size(), 1u);
 	BOOST_TEST(records[0].component == "light");
-	BOOST_TEST(records[0].path == "/outer_angle");
-	BOOST_TEST(records[0].value.to_number<double>() == 45.0);
+	BOOST_TEST(records[0].path.empty());
+	const auto& changed = records[0].value.as_object();
+	BOOST_REQUIRE_EQUAL(changed.size(), 1u);
+	BOOST_TEST(changed.at("outer_angle").to_number<double>() == 45.0);
 
 	BOOST_TEST(!editor->on_light_changed({ { 0xdeadull }, 1.f, std::nullopt, std::nullopt }));
 }
