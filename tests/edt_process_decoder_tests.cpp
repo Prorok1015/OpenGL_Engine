@@ -33,6 +33,9 @@
 #include <thread>
 #include <utility>
 #include <vector>
+#if SNK_HAS_ASSIMP
+#include <snk/model_import/mdl_import_references.h>
+#endif
 #if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -1386,6 +1389,19 @@ namespace {
 
 constexpr const char* k_triangle_obj = "v -1 -1 0\nv 1 -1 0\nv 0 1 0\nf 1 2 3\n";
 
+// A textured metal/rough material, a blended one and an unlit one, which stays phong.
+constexpr std::string_view k_materials_gltf = R"GLTF({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],
+"extensionsUsed":["KHR_materials_unlit"],
+"buffers":[{"byteLength":60,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/"}],
+"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24}],
+"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}],
+"images":[{"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpEqwAAAABJRU5ErkJggg=="}],
+"textures":[{"source":0}],
+"materials":[{"name":"Solid","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}},{"name":"Glass","alphaMode":"BLEND"},
+{"name":"Flat","extensions":{"KHR_materials_unlit":{}}}],
+"meshes":[{"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":0},
+{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":1},{"attributes":{"POSITION":0,"TEXCOORD_0":1},"material":2}]}]})GLTF";
+
 std::vector<std::byte> bytes_of(std::string_view text)
 {
 	std::vector<std::byte> bytes(text.size());
@@ -1440,6 +1456,45 @@ BOOST_AUTO_TEST_CASE(AnImportThroughTheProcess_StoresTheSameResourcesAsOneInTheP
 	std::sort(process_blobs.begin(), process_blobs.end());
 	std::sort(own_blobs.begin(), own_blobs.end());
 	BOOST_CHECK(process_blobs == own_blobs);
+}
+
+// #2188: the models go through the decoder process itself, so what the importer names and what the editor accepts
+// cannot drift apart behind a stand-in answer.
+BOOST_AUTO_TEST_CASE(ModelsImportedWithTheSettingsOfANewImport_PassTheCheckOfTheAnswer_WithEveryEngineReference)
+{
+	test_util::temp_dir dir{ "process_decoder" };
+	const edt::process_decoder decoder(*rs, *descs, decoder_config());
+	BOOST_REQUIRE(decoder.unavailable_reason().empty());
+
+	std::string named;
+	const auto import_model = [&](const char* name, std::string_view text) {
+		const fs::path model = dir.write(name, text);
+		const std::vector<std::byte> bytes = bytes_of(text);
+		const std::vector<edt::referenced_file> nothing;
+		edt::import_source source;
+		source.path = model;
+		source.preloaded = &bytes;
+		source.allowed = &nothing;
+		source.settings = edt::k_new_model_settings;
+
+		const edt::import_intermediate imported = decoder.import(source, nullptr);
+		BOOST_REQUIRE_MESSAGE(imported.error.empty(), imported.error);
+		for (const res::tag& tag : imported.created_tags) {
+			if (tag.view().ends_with(".desc")) {
+				const auto block = rs->fetch_data(tag);
+				BOOST_REQUIRE_MESSAGE(block != nullptr, std::string(tag.view()));
+				named.append(reinterpret_cast<const char*>(block->get().data()), block->get().size());
+			}
+			rs->erase(tag);
+		}
+	};
+
+	import_model("m/references_gltf.gltf", k_materials_gltf);
+	import_model("m/references_obj.obj", k_triangle_obj);
+
+	for (const std::string_view reference : mdl::reference::k_all) {
+		BOOST_CHECK_MESSAGE(named.find(reference) != std::string::npos, "neither model names " << reference);
+	}
 }
 
 // #1077: the decoder stores the prefab unstamped and the editor stamps it when it accepts the answer: the prefab it stores

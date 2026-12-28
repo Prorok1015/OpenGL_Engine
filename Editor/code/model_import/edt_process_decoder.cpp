@@ -7,6 +7,7 @@
 #include <snk/command/cmd_base64.h>
 #include <snk/desc/desc_pretty_json.h>
 #include <snk/desc/desc_system.h>
+#include <snk/model_import/mdl_import_references.h>
 #include <snk/platform/plt_app_container_setup.h>
 #include <snk/platform/plt_process.h>
 #include <snk/render/geom/rnd_geometry_files.h>
@@ -383,12 +384,11 @@ bool content_matches(blob_kind kind, std::string_view relative, const std::vecto
 	return false;
 }
 
-// What a desc of an import may point at: the base descs and the shader the importer names, and the resources of this very
+// What a desc of an import may point at: the engine resources the importer names, and the resources of this very
 // bundle. Every other string that reads as a tag (a protocol, or a "://" in it) is refused, so a desc cannot send hot
 // reload, the exporter or an agent's node.get to edt://, user://, cache://, engine://, code:// or a file of the project.
-const std::unordered_set<std::string_view> k_res_references = {
-	"res://base_geometry.desc", "res://base_material.desc", "res://base_texture.desc", "res://shaders/mix_opaque_trans_scene.shader.desc" };
-const std::unordered_set<std::string_view> k_parent_references = { "res://base_geometry.desc", "res://base_material.desc", "res://base_texture.desc" };
+const std::unordered_set<std::string_view> k_res_references(mdl::reference::k_all.begin(), mdl::reference::k_all.end());
+const std::unordered_set<std::string_view> k_parent_references(mdl::reference::k_parents.begin(), mdl::reference::k_parents.end());
 // No __guid: the ID of an imported file is the .resource the editor gives it (EPIC-57, #772).
 const std::unordered_set<std::string_view> k_header_keys = { "__type", "__version", "__id", "__parent" };
 
