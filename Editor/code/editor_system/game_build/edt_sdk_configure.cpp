@@ -77,6 +77,23 @@ namespace {
 		return (path.is_absolute() ? path : code / path).lexically_normal();
 	}
 
+	// The folder the entry `prefix` of a cache names when it is not `now`; empty when it is, or when there is no such entry.
+	std::string other_folder(const fs::path& cache, std::string_view prefix, const fs::path& now)
+	{
+		const std::string cached = first_line_with(cache, prefix);
+		std::error_code ec;
+		if (cached.empty() || (fs::equivalent(fs::path(std::u8string(cached.begin(), cached.end())), now, ec) && !ec)) return {};
+		return cached;
+	}
+
+	// CMake refuses a cache that came with a copied or moved project (#2133). Empty when it was made for these folders.
+	std::string moved_from(const fs::path& build_dir, const fs::path& code)
+	{
+		const fs::path cache = build_dir / "CMakeCache.txt";
+		std::string from = other_folder(cache, "CMAKE_CACHEFILE_DIR:INTERNAL=", build_dir);
+		return from.empty() ? other_folder(cache, "CMAKE_HOME_DIRECTORY:INTERNAL=", code) : from;
+	}
+
 	// Empty when the preset's cache was made with this SDK, or when there is no cache to tell.
 	std::string sdk_change(const fs::path& build_dir, const fs::path& sdk_dir, const std::string& version)
 	{
@@ -105,8 +122,11 @@ edt::sdk_configure::sdk_configure(const fs::path& root, const std::string& prese
 	if (const fs::path absolute = fs::absolute(sdk_dir, ec); !ec) m_sdk_dir = absolute;
 	m_build_dir = preset_build_dir(root, preset);
 	m_version = sdk_version_of(m_sdk_dir);
-	const std::string changed = m_build_dir.empty() ? std::string{} : sdk_change(m_build_dir, m_sdk_dir, m_version);
-	if (!changed.empty()) {
+	if (m_build_dir.empty()) return;
+	if (const std::string from = moved_from(m_build_dir, root / "code"); !from.empty()) {
+		m_notice = std::format("-- The project of preset '{}' moved (it was configured in '{}'): configuring from scratch, "
+			"cache settings made by hand are dropped", preset, from);
+	} else if (const std::string changed = sdk_change(m_build_dir, m_sdk_dir, m_version); !changed.empty()) {
 		m_notice = std::format("-- The engine SDK of preset '{}' changed ({}): configuring from scratch, "
 			"cache settings made by hand are dropped", preset, changed);
 	}

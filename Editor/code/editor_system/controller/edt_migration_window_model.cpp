@@ -127,7 +127,7 @@ namespace {
 		if (const json::value* manifest = plan.if_contains("manifest"); manifest && manifest->is_object() && bool_of(manifest->as_object(), "outdated")) {
 			const json::object& state = manifest->as_object();
 			out.manifest = std::format("Engine {} -> {}", string_of(state, "engine_version"),
-				bool_of(state, "completes") ? "this engine" : "kept (files of an unloaded module stay)");
+				bool_of(state, "completes") ? "this engine" : "kept (files not read or of an unloaded module stay)");
 		}
 		return out;
 	}

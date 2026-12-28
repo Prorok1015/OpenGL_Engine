@@ -9,6 +9,8 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+// Last: it brings windows.h.
+#include <snk/common/core_thread_utils.hpp>
 
 namespace
 {
@@ -39,6 +41,7 @@ struct aud::device_output::shared
 
 	void run()
 	{
+		core::thread::set_current_name("snk-audio");
 		std::unique_lock lock(mutex);
 		while (wanted != wish::quit) {
 			if (state == device_state::playing) {

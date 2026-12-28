@@ -1,4 +1,5 @@
 #include "edt_override_edit.h"
+#include "edt_node_transform.h"
 #include "edt_prefab_document.h"
 #include <snk/common/engine_assert.h>
 #include <format>
@@ -43,18 +44,13 @@ namespace
 		return record.op == scn::override_op::set && record.component == component && std::ranges::equal(record.target, target);
 	}
 
-	bool almost_equal(const glm::vec3& a, const glm::vec3& b)
-	{
-		return glm::length(a - b) < 1e-4f;
-	}
-
 	// Euler triples such as 270 and -90 are one orientation; compare orientations, not angles.
 	bool same_rotation(const glm::vec3& a, const glm::vec3& b)
 	{
 		auto orientation = [] (const glm::vec3& deg) {
 			return glm::quat_cast(glm::yawPitchRoll(glm::radians(deg.y), glm::radians(deg.x), glm::radians(deg.z)));
 		};
-		return std::abs(glm::dot(orientation(a), orientation(b))) > 1.0f - 1e-5f;
+		return edt::same_orientation(orientation(a), orientation(b));
 	}
 
 	bool same_value(const json::value& a, const json::value& b)
@@ -683,9 +679,17 @@ void edt::override_edit::write_transform(
 {
 	const std::string component{ scn::transform_pseudo_component };
 	json::object changed;
-	if (!almost_equal(position, base.position)) changed["position"] = json::value_from(position);
-	if (!same_rotation(rotation, base.rotation)) changed["rotation"] = json::value_from(rotation);
-	if (!almost_equal(scale, base.scale)) changed["scale"] = json::value_from(scale);
+	if (!edt::same_position(position, base.position)) changed["position"] = json::value_from(position);
+	if (glm::any(glm::equal(scale, glm::vec3{ 0.f }))) {
+		// The rotation given for a flat node was read from a matrix that holds none: what the records say stays.
+		for (const scn::override_record& record : owner.overrides) {
+			if (!same_target(record, target, component) || !record.value.is_object()) continue;
+			if (const json::value* kept = record.value.as_object().if_contains("rotation")) changed["rotation"] = *kept;
+		}
+	} else if (!same_rotation(rotation, base.rotation)) {
+		changed["rotation"] = json::value_from(rotation);
+	}
+	if (!edt::same_scale(scale, base.scale)) changed["scale"] = json::value_from(scale);
 
 	erase_records(owner, target, component);
 	if (changed.empty()) return;

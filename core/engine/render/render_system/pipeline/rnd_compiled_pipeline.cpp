@@ -36,7 +36,8 @@ namespace
 	}
 
 	// The kinds of views a condition holds for: bit i of the result is the view whose flags are i. A kind that cannot be (an
-	// editor's camera is no view of the window: neither the main one nor one with overlays) is in none.
+	// editor's camera is no view of the window: neither the main one nor one with overlays; the window takes no linear light) is
+	// in none.
 	std::uint32_t view_combos(const rnd::pass_view_condition_desc& wanted)
 	{
 		constexpr std::uint32_t kinds = 1u << std::size(rnd::k_view_conditions);
@@ -51,7 +52,8 @@ namespace
 				holds = holds && (!(wanted.*value).has_value() || wanted.*value == view.*value);
 			}
 			const bool possible = !*view.editor_camera || (!*view.main_view && !*view.has_overlays);
-			if (holds && possible) {
+			const bool shows = !*view.linear_output || *view.target_is_texture;
+			if (holds && possible && shows) {
 				combos |= 1u << flags;
 			}
 		}
@@ -89,6 +91,63 @@ namespace
 		return it == written.end() ? 0u : it->second;
 	}
 
+	// The two are of one size in every view. The whole of another target is as large as that one.
+	bool are_of_one_size(const rnd::pipeline_desc& pipeline, const rnd::pipeline_target_desc& first, const rnd::pipeline_target_desc& second)
+	{
+		const auto size_of = [&pipeline](const rnd::pipeline_target_desc& target) {
+			const rnd::pipeline_target_desc* sized = &target;
+			for (std::size_t steps = 0; steps < rnd::k_max_target_chain && sized->scale == 1.f; ++steps) {
+				const auto next = pipeline.targets.find(sized->of);
+				if (next == pipeline.targets.end()) break;
+				sized = &next->second;
+			}
+			return std::tie(sized->size, sized->resolution, sized->scale, sized->of);
+		};
+		return size_of(first) == size_of(second);
+	}
+
+	// Whether the `of` of `target` leads through too many targets, which one that is a part of itself does.
+	bool has_long_chain(const rnd::pipeline_desc& pipeline, const rnd::pipeline_target_desc& target)
+	{
+		const rnd::pipeline_target_desc* base = &target;
+		for (std::size_t steps = 0; steps <= rnd::k_max_target_chain; ++steps) {
+			const auto next = pipeline.targets.find(base->of);
+			if (base->of.empty() || next == pipeline.targets.end()) {
+				return false;
+			}
+			base = &next->second;
+		}
+		return true;
+	}
+
+	void check_scale(const rnd::pipeline_desc& pipeline, const std::string& name, const rnd::pipeline_target_desc& target, const std::string& pointer,
+		std::vector<rnd::pipeline_problem>& problems)
+	{
+		const res::tag& scope = pipeline.get_tag();
+		if (target.size != rnd::pipeline_target_size_mode::scaled) {
+			if (target.scale != 0.f || !target.of.empty()) {
+				problems.push_back(make_problem(scope, "pipeline/target_size", pointer + (target.scale != 0.f ? "/scale" : "/of"),
+					std::format("target '{}' has a scale and another size: say \"size\": \"scaled\"", name)));
+			}
+			return;
+		}
+		if (!(target.scale >= rnd::k_min_target_scale && target.scale <= 1.f)) {
+			problems.push_back(make_problem(scope, "pipeline/target_size", pointer + "/scale",
+				std::format("scaled target '{}' needs a scale of {} to 1", name, rnd::k_min_target_scale)));
+		}
+		if (target.of.empty()) {
+			return;
+		}
+		const auto base = pipeline.targets.find(target.of);
+		if (base == pipeline.targets.end() || base->second.size != rnd::pipeline_target_size_mode::scaled) {
+			problems.push_back(make_problem(scope, "pipeline/target_size", pointer + "/of",
+				std::format("target '{}' is a part of '{}', which is no scaled target of the pipeline", name, target.of)));
+		} else if (has_long_chain(pipeline, target)) {
+			problems.push_back(make_problem(scope, "pipeline/target_size", pointer + "/of",
+				std::format("target '{}' is a part of itself, or of a chain of more than {} targets, by '{}'", name, rnd::k_max_target_chain, target.of)));
+		}
+	}
+
 	// Why the two targets of a repeat group cannot change names; empty when they can.
 	std::string swap_problem(const rnd::pipeline_desc& pipeline, const std::vector<std::string>& swap)
 	{
@@ -107,7 +166,7 @@ namespace
 			return "a target bound to the camera cannot be swapped";
 		}
 		if (first->second.format != second->second.format || first->second.size != second->second.size
-			|| first->second.resolution != second->second.resolution || first->second.sampler != second->second.sampler) {
+			|| !are_of_one_size(pipeline, first->second, second->second) || first->second.sampler != second->second.sampler) {
 			return "swapped targets have one format, size and sampler";
 		}
 		return {};
@@ -197,17 +256,18 @@ namespace
 					std::format("pipeline target name '{}' is reserved", tname)));
 			}
 			const bool fixed = tdesc.size == rnd::pipeline_target_size_mode::fixed;
+			check_scale(pipeline, tname, tdesc, tptr, problems);
 			if (fixed && (tdesc.resolution < 1 || tdesc.resolution > rnd::k_max_target_resolution)) {
 				problems.push_back(make_problem(scope, "pipeline/target_size", tptr + "/resolution",
 					std::format("fixed target '{}' needs a resolution of 1 to {}", tname, rnd::k_max_target_resolution)));
 			} else if (!fixed && tdesc.resolution != 0) {
 				problems.push_back(make_problem(scope, "pipeline/target_size", tptr + "/resolution",
-					std::format("target '{}' has a resolution and the size of the view: say \"size\": \"fixed\"", tname)));
+					std::format("target '{}' has a resolution and no fixed size: say \"size\": \"fixed\"", tname)));
 			}
 			// A camera's own targets are as large as its view.
-			if (fixed && tdesc.camera.has_value()) {
+			if (tdesc.size != rnd::pipeline_target_size_mode::view && tdesc.camera.has_value()) {
 				problems.push_back(make_problem(scope, "pipeline/target_size", tptr + "/camera",
-					std::format("fixed target '{}' cannot be bound to the camera", tname)));
+					std::format("target '{}' has a size of its own and cannot be bound to the camera", tname)));
 			}
 			if (tdesc.sampler && tdesc.sampler->compare && tdesc.camera.has_value()) {
 				problems.push_back(make_problem(scope, "pipeline/target_format", tptr + "/sampler/compare",
@@ -281,7 +341,7 @@ namespace
 			const std::uint32_t combos = rnd::views_of(cpass);
 			if (combos == 0u) {
 				problems.push_back(make_problem(scope, "pipeline/impossible_condition", pass_ptr + "/when/view",
-					std::format("pass '{}' never runs: an editor's camera is neither the main view nor one with overlays", name)));
+					std::format("pass '{}' never runs: an editor's camera is neither the main view nor one with overlays, and the window takes no linear light", name)));
 				continue;
 			}
 
@@ -346,16 +406,17 @@ namespace
 				}
 			}
 
-			// The attachments of one pass are of one size; 0 is the size of the view.
-			std::optional<std::uint32_t> attached_side;
+			// The attachments of one pass are of one size; `view.color` and `view.depth` are of the view's.
+			const rnd::pipeline_target_desc view_sized{};
+			const rnd::pipeline_target_desc* attached = nullptr;
 			const auto check_side = [&](std::string_view target, const std::string& ptr) {
 				const auto found = pipeline.targets.find(target);
-				const std::uint32_t side = found != pipeline.targets.end() ? found->second.resolution : 0u;
-				if (attached_side && *attached_side != side) {
+				const rnd::pipeline_target_desc& sized = found != pipeline.targets.end() ? found->second : view_sized;
+				if (attached && !are_of_one_size(pipeline, *attached, sized)) {
 					problems.push_back(make_problem(scope, "pipeline/target_size", ptr,
 						std::format("pass '{}' attaches targets of different sizes", name)));
 				}
-				attached_side = side;
+				attached = &sized;
 			};
 			if (pass.targets && pass.targets->color) {
 				for (std::size_t m = 0; m < pass.targets->color->size(); ++m) {
@@ -366,12 +427,13 @@ namespace
 				check_side(*pass.targets->depth->name, pass_ptr + "/targets/depth/name");
 			}
 
-			// "camera" keeps what is there when the camera clears nothing, and a fixed target holds another view's picture.
+			// "camera" keeps what is there when the camera clears nothing, and a target of its own size holds another view's picture.
 			const auto check_clear = [&](std::string_view target, rnd::pass_load_op load, const std::string& ptr) {
 				const auto found = pipeline.targets.find(target);
-				if (load == rnd::pass_load_op::camera && found != pipeline.targets.end() && found->second.resolution != 0) {
+				if (load == rnd::pass_load_op::camera && found != pipeline.targets.end()
+					&& found->second.size != rnd::pipeline_target_size_mode::view) {
 					problems.push_back(make_problem(scope, "pipeline/target_size", ptr,
-						std::format("pass '{}' loads a fixed target by the camera's clear: say \"clear\" or \"load\"", name)));
+						std::format("pass '{}' loads a target of its own size by the camera's clear: say \"clear\" or \"load\"", name)));
 				}
 			};
 			if (pass.targets && pass.targets->color) {
@@ -808,6 +870,7 @@ std::uint32_t rnd::view_of(const render_packet_t& packet)
 		// Only the kinds of views a pipeline is checked for (view_combos).
 		.has_overlays = !packet.editor_camera && !packet.overlays.empty(),
 		.main_view = !packet.editor_camera && packet.main_view,
+		.linear_output = packet.linear_output && !targets_backbuffer(packet.camera.color_targets),
 	};
 	std::uint32_t flags = 0;
 	for (std::uint32_t i = 0; i < std::size(k_view_conditions); ++i) {

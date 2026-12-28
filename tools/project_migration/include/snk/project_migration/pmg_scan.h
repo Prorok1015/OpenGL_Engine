@@ -269,9 +269,10 @@ namespace prj::migration
 
 		// An older engine_version keeps the version dialog.
 		bool manifest_outdated() const { return scan.manifest.kind == file_class::outdated; }
-		// Only a migration that leaves no file of an unloaded module behind writes this engine's engine_version: a
-		// partial one keeps the old one, so the dialog still asks (EPIC-58 4.1).
-		bool completes() const { return scan.count(file_class::unknown_type) == 0; }
+		// The old engine_version stays, and the dialog with it, only for what a later run may still migrate: files of a
+		// module that is not loaded and files that could not be read (EPIC-58 4.1). Whatever else is left behind is named
+		// in the report. The plan, the apply and the exit codes all ask here (#2128).
+		bool completes() const { return scan.count(file_class::unknown_type) == 0 && scan.count(file_class::invalid) == 0; }
 		// "Nothing to do": no file, no project step, and no engine_version to bring to this engine.
 		bool empty() const { return files.empty() && project_steps.empty() && !(manifest_outdated() && completes()); }
 	};

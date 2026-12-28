@@ -62,9 +62,46 @@
 | Редактор без проекта | `%LOCALAPPDATA%\Snake\logs\engine.log`, на Linux `~/.local/state/snake/logs/engine.log` |
 | Редактор с `--headless` | туда же и в stderr. Команды `--migrate` и `--package` пишут только в stderr |
 | Готовая игра (`shipping` или упакованная) | `logs/engine.log` в папке игрока |
-| Она же, если упала | причина — в `crash.log` рядом с `engine.log` |
+| Она же, если упала | причина, поток и стек — в `crash.log` рядом с `engine.log`, [как его прочитать](#как-прочитать-crashlog) |
 | Она же, если не смогла запуститься | `%LOCALAPPDATA%\Snake\startup.log`, на Linux `~/.local/state/snake/startup.log`. На Windows окно с ошибкой покажет причину и путь к логу |
 
 Логи делятся на файлы по 5 МБ, старые удаляются. Скопируйте нужный до следующих запусков и приложите к сообщению об ошибке.
+
+## Как прочитать crash.log
+
+```
+run: MyGame.exe, process 4242, started 2026-12-28 10:15:00 UTC
+game: 'MyGame', engine 0.4.0
+thread: 'snk-compute-2' (id 5476)
+stack:
+  MyGame.exe+0x1A2B3C
+  KERNEL32.DLL+0x2E8D6
+symbols:
+  MyGame.exe pdb 0A1B2C3D4E5F60718293A4B5C6D7E8F91
+crash: std::terminate: vector subscript out of range
+```
+
+- `crash` — причина: текст исключения, код Windows или сигнал. Исключение фонового потока на Windows записано как `abort, uncaught exception: …`. Строка может стоять и сразу после `game`.
+- `thread` — поток, который упал. `main` — главный, `snk-compute-*` и `snk-io-*` — фоновые задачи.
+- `stack` — вызовы, последний сверху. Верхние строки — сам отчёт и библиотеки C++, место ошибки ниже. В сборке Clang для Linux исключение, дошедшее до функции с `noexcept` (так вызываются и фоновые задачи), показывает эту функцию, а не место броска.
+- `symbols` — какой файл символов нужен. Храните `.pdb` (Linux: `.debug`) каждой выпущенной сборки: файл другой сборки назовёт не те функции.
+
+**Windows.** Положите `MyGame.exe` и `MyGame.pdb` той сборки в одну папку. Передайте адреса строк `MyGame.exe+...`:
+
+```
+llvm-symbolizer --obj=MyGame.exe --relative-address 0x1A2B3C
+```
+
+`llvm-symbolizer` ставится с [LLVM](https://llvm.org) или с компонентом Clang в Visual Studio. Та ли это сборка, покажет `dumpbin /headers MyGame.exe`: в строке `RSDS` те же цифры, что в `symbols`, только со скобками и дефисами.
+
+**Linux.** Ту ли сборку вы взяли, покажет `readelf -n MyGame` (строка `Build ID`).
+
+```
+addr2line -Cfe MyGame.debug 0x1A2B3C
+```
+
+Игру, собранную Clang, `addr2line` может читать с ошибками `DWARF error`; тогда берите `llvm-symbolizer --obj=MyGame.debug 0x1A2B3C`.
+
+Если причины нет, а стоит `the report hung…` или `the report broke…`, отчёт сам не смог закончиться: память процесса была испорчена. При порче кучи (`0xc0000374`) Windows завершает игру без нашего отчёта, причина тогда только в журнале событий Windows.
 
 Устройство: [EPIC-60](../epics/editor/EPIC-60.md), автосохранение и восстановление.
