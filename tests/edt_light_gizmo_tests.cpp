@@ -3,7 +3,13 @@
 #include "edt_light_shapes.h"
 #include "edt_scene_document.h"
 #include "edt_scene_editor.h"
+#include "edt_viewport_lights.h"
 #include <snk/editor/edt_editor_services.h>
+#include <snk/scene/level/scn_node_index.h>
+#include <snk/scene/scn_local_lights.h>
+#include <snk/scene/scn_model.h>
+#include <entt/entity/registry.hpp>
+#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <cmath>
 #include <memory>
@@ -44,6 +50,67 @@ struct light_fixture : test_util::scene_env
 	edt::editor_services services;
 	edt::scene_document state;
 	std::unique_ptr<edt::scene_editor> editor;
+};
+
+// A camera ten metres in front of the origin, drawing over the whole of an 800 x 600 window.
+struct icon_fixture
+{
+	icon_fixture()
+	{
+		context = ImGui::CreateContext();
+		ImGuiIO& io = ImGui::GetIO();
+		io.IniFilename = nullptr;
+		io.DisplaySize = ImVec2(800.f, 600.f);
+		unsigned char* pixels = nullptr;
+		int width = 0, height = 0;
+		io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+	}
+
+	~icon_fixture() { ImGui::DestroyContext(context); }
+
+	template<class Light>
+	entt::entity add(std::uint64_t id, const glm::vec3& at)
+	{
+		const entt::entity entity = world.create();
+		world.emplace<Light>(entity);
+		world.emplace<scn::world_transform>(entity, glm::translate(glm::mat4(1.f), at));
+		world.emplace<scn::node_id_component>(entity, std::vector<std::uint64_t>{ id });
+		return entity;
+	}
+
+	std::optional<std::vector<std::uint64_t>> frame(entt::entity primary)
+	{
+		std::optional<std::vector<std::uint64_t>> clicked;
+		ImGui::NewFrame();
+		ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+		ImGui::SetNextWindowSize(ImVec2(800.f, 600.f));
+		if (ImGui::Begin("view", nullptr, ImGuiWindowFlags_NoDecoration)) {
+			clicked = lights.draw({ world, primary, true, view, projection, { 0.f, 0.f }, { 800.f, 600.f }, colors }, {}, {});
+		}
+		ImGui::End();
+		ImGui::EndFrame();
+		return clicked;
+	}
+
+	std::optional<std::vector<std::uint64_t>> click(const glm::vec3& point, entt::entity primary = entt::null)
+	{
+		const glm::vec4 clip = projection * view * glm::vec4(point, 1.f);
+		ImGui::GetIO().AddMousePosEvent((clip.x / clip.w + 1.f) * 400.f, (1.f - clip.y / clip.w) * 300.f);
+		frame(primary);
+		frame(primary);
+		ImGui::GetIO().AddMouseButtonEvent(0, true);
+		std::optional<std::vector<std::uint64_t>> clicked = frame(primary);
+		ImGui::GetIO().AddMouseButtonEvent(0, false);
+		frame(primary);
+		return clicked;
+	}
+
+	entt::registry world;
+	edt::viewport_lights lights;
+	gui::theme_semantic_colors colors;
+	const glm::mat4 view = glm::lookAt(glm::vec3{ 0, 0, 10 }, glm::vec3{ 0 }, glm::vec3{ 0, 1, 0 });
+	const glm::mat4 projection = glm::perspective(glm::radians(60.f), 800.f / 600.f, 0.1f, 100.f);
+	ImGuiContext* context = nullptr;
 };
 
 }
@@ -101,6 +168,20 @@ BOOST_FIXTURE_TEST_CASE(AChangeOfALight_IsWrittenToItsComponent_OrAsAnOverrideOf
 	BOOST_TEST(changed.at("outer_angle").to_number<double>() == 45.0);
 
 	BOOST_TEST(!editor->on_light_changed({ { 0xdeadull }, 1.f, std::nullopt, std::nullopt }));
+}
+
+BOOST_FIXTURE_TEST_CASE(AClickOnTheIconOfALight_NamesItsNode, icon_fixture)
+{
+	const entt::entity point = add<scn::point_light>(0xa1, { -2, 0, 0 });
+	add<scn::spot_light>(0xa2, { 2, 0, 0 });
+	add<scn::directional_light>(0xa3, { 0, 2, 0 });
+
+	BOOST_CHECK(click({ -2, 0, 0 }) == (std::vector<std::uint64_t>{ 0xa1 }));
+	BOOST_CHECK(click({ 2, 0, 0 }) == (std::vector<std::uint64_t>{ 0xa2 }));
+	BOOST_CHECK(!click({ 0, -2, 0 }).has_value());
+	// A directional light is marked only while selected, and the selected node has its transform gizmo there.
+	BOOST_CHECK(!click({ 0, 2, 0 }).has_value());
+	BOOST_CHECK(!click({ -2, 0, 0 }, point).has_value());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
