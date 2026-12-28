@@ -7,6 +7,7 @@
 #include "edt_transform_gizmo.hpp"
 #include "edt_ui_elements.h"
 #include "edt_viewport_click.h"
+#include "edt_viewport_lights.h"
 #include "edt_viewport_ui_drag.h"
 #include <glm/glm.hpp>
 #include <functional>
@@ -60,6 +61,8 @@ namespace edt
 
 		// A drag of a UI element's gizmo, to be written to the file as one edit (#1768).
 		void set_on_ui_moved(std::function<bool(std::span<const moved_element>)> cb) { m_on_ui_moved = std::move(cb); }
+		// A drag of a light's handle, to be written to the file as one edit (#2043).
+		void set_on_light_changed(viewport_lights::write_change cb) { m_on_light_changed = std::move(cb); }
 		// The ids of the selected nodes (several in a multi-selection), for the outlines and the drag of UI elements.
 		void set_selected_nodes(std::function<std::vector<std::uint64_t>()> nodes) { m_selected_nodes = std::move(nodes); }
 		void set_on_transform_committed(std::function<void(std::span<const uint64_t>, glm::vec3, glm::vec3, glm::vec3)> cb) { m_on_transform_committed = std::move(cb); }
@@ -83,7 +86,7 @@ namespace edt
 		glm::vec2 get_viewport_size() const { return m_viewport_size; }
 		bool is_focused() const { return m_focused; }
 		// A rotate ring of the gizmo is being dragged (translate and scale handles are active ImGui items).
-		bool is_dragging_gizmo() const { return m_rotate.ring >= 0 || m_ui_drag.active(); }
+		bool is_dragging_gizmo() const { return m_rotate.ring >= 0 || m_ui_drag.active() || m_lights.active(); }
 
 		// Wireframe view of the editor camera. A state of this viewport, not of the level: it is not saved.
 		bool wireframe() const { return m_wireframe; }
@@ -140,6 +143,8 @@ namespace edt
 		std::function<std::vector<std::uint64_t>()> m_selected_nodes;
 		std::optional<viewport_click> m_click;
 		std::function<void(const viewport_pick&)> m_on_pick;
+		viewport_lights m_lights;
+		viewport_lights::write_change m_on_light_changed;
 		std::function<void(const std::string&)> m_on_asset_dropped;
 		std::function<void(std::span<const uint64_t>, glm::vec3, glm::vec3, glm::vec3)> m_on_transform_committed;
 	};

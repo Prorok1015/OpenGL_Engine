@@ -926,4 +926,61 @@ BOOST_FIXTURE_TEST_CASE(DraggingAColumnEdge_ChangesItsWidth_AndStoresItOnce, win
 	BOOST_TEST(stores == 2);
 }
 
+// #1476: what the window edits is what the file holds, read back.
+BOOST_FIXTURE_TEST_CASE(ADraggedBezierHandle_IsInTheSavedFile, window_fixture)
+{
+	BOOST_REQUIRE(document.edit([](json::value& shown) {
+		json::object& timeline = shown.as_object();
+		return static_cast<bool>(edt::timeline_edit::set_interp(timeline, 0, 1,
+			json::object{ { "bezier", json::array{ 0.25, 0.25, 0.75, 0.75 } } }));
+	}));
+	document.commit_pending();
+	frames(2);
+	panel.model().select({ 0, 1 });
+	frames(3);
+	const auto handle = panel.bezier_handle_position(0);
+	BOOST_REQUIRE(handle.has_value());
+	move_to(*handle);
+	button(true);
+	move_to({ handle->x + 30.f, handle->y - 20.f });
+	button(false);
+	document.commit_pending();
+	const scn::timeline_interp dragged = scn::interp_of(panel.model().clip().tracks[0], 1);
+	BOOST_REQUIRE(document.save().saved);
+
+	edt::data_document again = make();
+	open(again);
+	BOOST_TEST((again.own() == document.own()));
+	edt::timeline_window_model reread;
+	reread.refresh(again.own());
+	const scn::timeline_interp saved = scn::interp_of(reread.clip().tracks[0], 1);
+	BOOST_TEST((saved.kind == scn::timeline_interp_kind::bezier));
+	BOOST_TEST(saved.bezier[0] == dragged.bezier[0], boost::test_tools::tolerance(1e-5f));
+	BOOST_TEST(saved.bezier[1] == dragged.bezier[1], boost::test_tools::tolerance(1e-5f));
+}
+
+BOOST_FIXTURE_TEST_CASE(AnEventAddedAndDraggedInTheWindow_IsInTheSavedFile, window_fixture)
+{
+	const auto at = panel.events_lane_position(0.4f);
+	BOOST_REQUIRE(at.has_value());
+	click(*at);
+	click(*at);
+	wait();
+	const auto mark = panel.event_position(0);
+	const auto to = panel.events_lane_position(0.8f);
+	BOOST_REQUIRE(mark.has_value());
+	BOOST_REQUIRE(to.has_value());
+	move_to(*mark);
+	button(true);
+	move_to(*to);
+	button(false);
+	BOOST_REQUIRE(document.save().saved);
+
+	edt::data_document again = make();
+	open(again);
+	const json::array& events = again.own().at("events").as_array();
+	BOOST_REQUIRE_EQUAL(events.size(), 1u);
+	BOOST_TEST(events[0].at("time").to_number<double>() == 0.8, boost::test_tools::tolerance(1e-3));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

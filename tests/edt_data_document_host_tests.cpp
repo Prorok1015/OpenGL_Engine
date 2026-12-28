@@ -2251,4 +2251,44 @@ BOOST_AUTO_TEST_CASE(AnEditedPipeline_HasALiveCopyFromTheNextTick_UntilItIsClose
 	BOOST_TEST(!resources.exists(second));
 }
 
+// #1476: "Preview" of a clip's window takes the node selected in the level, not one inside an instance.
+BOOST_AUTO_TEST_CASE(ATimelinesPreview_IsOfferedOnTheSelectedNodeOfTheLevel)
+{
+	const res::tag clip = put("clip.anim.desc", R"({"__type":"timeline_desc","duration":1.0,"tracks":[]})");
+	host->open(clip, false);
+	edt::document* opened = context->documents().find_by_source(clip);
+	BOOST_REQUIRE(opened != nullptr);
+	edt::panel_base* window = context->panels().find(edt::data_document_panel_id(opened->id()));
+	BOOST_REQUIRE(window != nullptr);
+
+	imgui_context ui;
+	const auto offers_no_object = [&] {
+		std::string text;
+		for (int frame = 0; frame < 3; ++frame) {
+			ImGui::NewFrame();
+			ImGui::SetNextWindowPos(ImVec2(0.f, 0.f), ImGuiCond_Always);
+			ImGui::SetNextWindowSize(ImVec2(800.f, 600.f), ImGuiCond_Always);
+			ImGui::LogToBuffer();
+			window->render();
+			text = ImGui::GetCurrentContext()->LogBuffer.c_str();
+			ImGui::LogFinish();
+			ImGui::EndFrame();
+		}
+		BOOST_REQUIRE_MESSAGE(text.find("Preview") != std::string::npos, text);
+		return text.find("select an object") != std::string::npos;
+	};
+	BOOST_TEST(offers_no_object());
+
+	edt::selection selected;
+	selected.document = context->documents().scene().id();
+	selected.world = "w0";
+	selected.path = { 0xd1 };
+	context->selection().select(selected);
+	BOOST_TEST(!offers_no_object());
+
+	selected.target = { 0xe1 };
+	context->selection().select(selected);
+	BOOST_TEST(offers_no_object());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
