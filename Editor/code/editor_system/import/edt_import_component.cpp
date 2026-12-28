@@ -566,7 +566,8 @@ void edt::import_component::start_import(const std::filesystem::path& absolute_p
 	// The model is parsed in the decoder process (#987), never here: the job reads the file and waits for the decoder.
 	m_job = m_ports.context.jobs().start(ds::lane::compute,
 		{ "Import " + m_name, "import" }, m_lifetime,
-		[decoder = m_steps, &resources = m_ports.resources, absolute_path, settings,
+		[decoder = m_steps, &resources = m_ports.resources, absolute_path,
+			settings = settings_of_model(fs_paths::utf8_of(absolute_path.filename()), settings),
 			folder = m_import_folder](ds::task_context& ctx) -> import_intermediate {
 			return person_model_import(absolute_path, folder, decoder, resources, ctx, settings);
 		},

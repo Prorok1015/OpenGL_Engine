@@ -31,6 +31,11 @@ namespace edt {
 	// What a new import starts from.
 	inline constexpr model_import_settings k_new_model_settings{ .materials = model_materials::metal_rough };
 
+	// Whether models of this file's format have materials of metal and roughness at all (glTF).
+	bool has_metal_rough(std::string_view file_name);
+	// What an import of `file_name` does with `asked`: phong for a format without metal and roughness, so that is recorded.
+	model_import_settings settings_of_model(std::string_view file_name, model_import_settings asked);
+
 	// The model a prefab was imported from: its file name and SHA-256, never its path (it lies outside the project).
 	struct model_source_record
 	{

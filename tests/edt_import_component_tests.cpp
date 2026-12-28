@@ -366,6 +366,18 @@ BOOST_AUTO_TEST_CASE(TheSettingsChosen_ReachTheDecoder)
 	BOOST_CHECK(import_settings[0] == flat);
 }
 
+// #2044: what the window shows for such a file is what is imported and recorded.
+BOOST_AUTO_TEST_CASE(AModelOfAFormatWithoutMetalAndRoughness_IsImportedAsPhong)
+{
+	make_component();
+	model = dir.write("models/robot.obj", "obj-bytes");
+	component->start_import(model, edt::k_new_model_settings);
+	frames_until([this] { return component->dialog_open(); });
+	BOOST_REQUIRE(component->dialog_open());
+	BOOST_REQUIRE_EQUAL(import_settings.size(), 1u);
+	BOOST_CHECK(import_settings[0] == edt::model_import_settings{});
+}
+
 BOOST_AUTO_TEST_CASE(AnImportWaitingInTheExportDialog_LeavesNothingOfThisRunInMemory_AfterShutdown)
 {
 	make_component();
