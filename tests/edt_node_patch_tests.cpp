@@ -627,6 +627,25 @@ BOOST_AUTO_TEST_CASE(ATransformEditDuringAPreview_EndsThePreview_AndTheEditStays
 	node(BOX_ID).components.erase("player");
 }
 
+BOOST_AUTO_TEST_CASE(APreviewOfADraggedField_IsDrawn_AndCommitsNothing)
+{
+	scene.set_node_patcher([this](std::span<const edt::scene_node_edit> edits) {
+		++patches;
+		return edt::patch_live_nodes(scene.world_descs[0], reg, *assembler, edits);
+	});
+	const std::uint64_t generation = scene.desc_generation;
+
+	edit_fov(40.f);
+	BOOST_TEST(scene.preview(node(CAM_ID), false, { "camera_desc" }));
+	BOOST_TEST(reg.get<scn::camera_component>(live(reg, CAM_ID)).fov == 40.f);
+	BOOST_TEST(scene.desc_generation == generation);
+	BOOST_TEST(!scene.is_dirty());
+	BOOST_TEST(pushes == 0);
+
+	const prefab_node elsewhere = node(CAM_ID);
+	BOOST_TEST(!scene.preview(elsewhere, false, { "camera_desc" }));
+}
+
 BOOST_AUTO_TEST_CASE(ASkyboxAnObjectAndAnAnchor_GiveWhatARebuildGives)
 {
 	for (const char* type : { "skybox_desc", "object_desc", "anchor_desc" }) {
