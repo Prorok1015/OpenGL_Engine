@@ -537,7 +537,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	const auto asset_catalog = [this]() -> const picker::catalog* { return m_asset_component ? &m_asset_component->catalog() : nullptr; };
 	// Create panels
 	m_panels = std::make_unique<panels_component>(panels_component::ports{ .context = *m_context, .services = m_services, .state = m_state,
-		.scene = m_scene_editor, .worlds = m_world_ctrl, .resources = m_res, .rnd = m_rnd, .gui = m_gui, .input_router = m_input_router,
+		.scene = m_scene_editor, .level_ctrl = m_level_ctrl, .worlds = m_world_ctrl, .resources = m_res, .rnd = m_rnd, .gui = m_gui, .input_router = m_input_router,
 		.problems = *m_problems,
 		.capture = data.has_value<rnd::capture_service>() ? &data.require<rnd::capture_service>() : nullptr,
 		// Load order, absolute paths and timings in the log text differ between runs and would show in screenshots.

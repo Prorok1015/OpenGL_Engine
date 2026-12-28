@@ -129,6 +129,9 @@ namespace edt
 		// Who makes the edits committed now; edits of an agent are recorded as its (AI_INTEGRATION.md §3.4).
 		const cmd::origin& edit_origin() const { return m_origin; }
 		cmd::origin exchange_edit_origin(cmd::origin origin) { return std::exchange(m_origin, std::move(origin)); }
+		// Draws the fields of a node of the active world while a person still drags them (#2200): nothing is committed. False
+		// for a node that is not one of the active world, or one that only a rebuild of the world can show.
+		bool preview(const scn::prefab_desc::prefab_node& node, bool transform, std::vector<std::string> components);
 		// What the last commit compared and copied.
 		const scene_commit_stats& last_commit_stats() const { return m_last_stats; }
 

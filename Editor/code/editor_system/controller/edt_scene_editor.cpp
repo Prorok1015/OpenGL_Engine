@@ -36,6 +36,16 @@ edt::scene_editor::~scene_editor()
 	m_state.set_node_patcher(nullptr);
 }
 
+namespace {
+
+// A sun, a sky and a UI element are not where their node stands.
+bool stands_somewhere(std::string_view type_name)
+{
+	return type_name != "directional_light_desc" && type_name != "skybox_desc" && !type_name.starts_with("ui_");
+}
+
+}
+
 // ─── Entity CRUD ─────────────────────────────────────────────────────────────
 
 void edt::scene_editor::create_entity(const std::string& type_name)
@@ -56,9 +66,33 @@ void edt::scene_editor::create_entity(const std::string& type_name)
 
 	auto* world = m_state.active_world_desc();
 	if (!world) return;
+	if (placement && stands_somewhere(type_name)) {
+		if (const std::optional<glm::vec3> position = placement()) place_node(node, *position, nullptr);
+	}
 	if (on_before_modify) on_before_modify();
 	world->get_root().children.push_back(std::move(node));
 	m_state.commit("Create entity");
+}
+
+void edt::scene_editor::move_node(uint64_t node_id, const glm::vec3& position)
+{
+	if (edits_locked()) return;
+	auto* world = m_state.active_world_desc();
+	auto* node = world ? find_node_by_id(world->get_root().children, node_id) : nullptr;
+	if (!node) return;
+	node->position = position;
+	node->has_transform = true;
+	m_state.commit("Move into view");
+}
+
+void edt::scene_editor::place_node(prefab_node& node, const glm::vec3& position, const prefab_node* prefab_root)
+{
+	if (prefab_root) {
+		node.rotation = prefab_root->rotation;
+		node.scale = prefab_root->scale;
+	}
+	node.position = position;
+	node.has_transform = true;
 }
 
 void edt::scene_editor::create_entity_from_node(prefab_node node)
