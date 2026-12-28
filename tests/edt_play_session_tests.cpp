@@ -62,6 +62,7 @@
 #include <snk/resource/res_mount_table.h>
 #include <snk/resource/res_system.h>
 #include <snk/resource/resources/res_resource_text.h>
+#include <snk/scene/scn_localization.h>
 #include <snk/scene/scn_time.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_hot_reload_manager.h>
@@ -4464,6 +4465,7 @@ struct replay_fixture : play_fixture
 	std::vector<std::string> told;
 	std::vector<std::string> languages;
 	bool language_ready = true;
+	loc::localization* strings_service = nullptr;
 	edt::play_replay replay{ edt::play_replay::ports{ .play = [this] { return &play; }, .contexts = [this] { return services.ctx_manager.lock(); },
 		.router = router, .set_tape = [this](std::shared_ptr<gs::input_tape> next) { tape = std::move(next); },
 		.unfinished = [this](const scn::context_set&) { return pending_resources; }, .person_types = {}, .describe = [this] { return here; },
@@ -4476,7 +4478,8 @@ struct replay_fixture : play_fixture
 		.notify = [this](const std::string& message) { told.push_back(message); },
 		.set_language = [this](const std::optional<std::string>& code) { languages.push_back(code.value_or("<end>")); },
 		.language_settled = [this] { return language_ready; },
-		.has_language = [](const std::string& code) { return code == "ru"; }, .project_root = report_root.path(),
+		.has_language = [](const std::string& code) { return code == "ru"; }, .strings = [this] { return strings_service; },
+		.project_root = report_root.path(),
 		.language_patience = std::chrono::milliseconds{ 200 } } };
 	edt::connection follows = events.play_state_changed.subscribe([this](edt::play_state state, edt::play_reason reason) { replay.on_play_state(state, reason); });
 };
@@ -4588,6 +4591,25 @@ BOOST_AUTO_TEST_CASE(a_replay_whose_language_does_not_load_starts_after_its_pati
 	};
 	BOOST_TEST(warned("did not load"));
 	BOOST_TEST(warned("'de', which the project does not have"));
+}
+
+BOOST_AUTO_TEST_CASE(a_recording_of_play_takes_the_language_from_the_strings_of_the_game)
+{
+	put("ui.en.strings.desc", R"({"__type":"string_table_desc","language":"en","strings":{"play":"Play"}})");
+	const res::tag manifest = put("localization.desc", R"({"__type":"localization_desc","base":"en","languages":[
+		{"code":"en","name":"English","tables":["memory://t/ui.en.strings.desc"]}]})");
+	loc::localization service(*rs, manifest, "en");
+	for (int i = 0; i < 5; ++i) {
+		service.update();
+		pump();
+	}
+	loc::strings_changed shown{};
+	static_cast<void>(service.take_change(shown));
+	strings_service = &service;
+
+	const std::filesystem::path file = record(5);
+	BOOST_TEST(read(file)->header().language == "en");
+	strings_service = nullptr;
 }
 
 BOOST_AUTO_TEST_CASE(play_is_recorded_from_its_start_to_its_stop_and_replays_with_its_seed)

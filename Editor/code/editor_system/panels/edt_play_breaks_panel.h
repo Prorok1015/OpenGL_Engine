@@ -16,6 +16,7 @@ namespace edt
 		explicit play_breaks_panel(std::function<play_session*()> play);
 
 	protected:
+		void on_before_begin() override;
 		void on_render() override;
 
 	private:

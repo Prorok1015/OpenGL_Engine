@@ -42,6 +42,8 @@ namespace edt
 		std::function<void(document_id id)> show_mesh = {};
 		// The GLSL editor's window, showing the shader source `id` (#1202).
 		std::function<void(document_id id)> show_shader_source = {};
+		// The string table window (EPIC-76).
+		std::function<void()> show_strings = {};
 	};
 
 	// Makes `id` the active document and brings its window to the front. An id that names no open document is ignored. The one
@@ -60,6 +62,7 @@ namespace edt
 		std::function<void(document_id id)> request_close_mesh = {};
 		// A shader source's own close flow (#1202).
 		std::function<void(document_id id)> request_close_shader_source = {};
+		std::function<void()> request_close_strings = {};
 		// The node of an instance link in its tab's text (#1580). Unset: the anchor.
 		link_namer name = {};
 	};

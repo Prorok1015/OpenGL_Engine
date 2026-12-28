@@ -37,8 +37,8 @@ namespace loc
 	inline constexpr std::size_t k_max_language_code = 15;
 
 	// The bus event of every world, once a frame after the strings changed: another language, or a table read again.
-	// A world made later does not get it: read language() when it starts. The frame is not the same in a replay, as the
-	// tables load in their own time.
+	// A world made later does not get it: read language() when it starts. A replay tells it in the recorded frame.
+	// A recording that starts while tables load does not tell the worlds already made (#2118).
 	struct strings_changed
 	{
 		// The language shown, ended by a zero; empty when the project has none any more.
@@ -90,6 +90,18 @@ namespace loc
 		const std::string& preview() const;
 		bool preview_suspended() const;
 		void resume_preview();
+		// While held, what is loaded is not shown until show_held_strings(): a replay shows it in the recorded frame.
+		void hold_strings(bool held);
+		// A change is on its way: a language or a table is chosen or loading.
+		bool strings_pending() const;
+		// What is on its way is loaded: the next update() shows it.
+		bool strings_ready() const;
+		// The language that is on its way; the one shown when none is.
+		const std::string& coming_language() const;
+		// The next update() shows what is on its way, held or not; nothing when none is.
+		void show_held_strings();
+		// What is shown has not been told by take_change() yet.
+		bool change_untold() const;
 		// Nothing is waiting to be read: what was set is shown.
 		bool settled() const;
 		// The project has a manifest, and its first tables are still loading.

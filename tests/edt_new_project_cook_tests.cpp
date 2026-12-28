@@ -7,6 +7,7 @@
 #include <snk/gui/gui_gui_service_init.h>
 #include <snk/project/prj_create.h>
 #include <snk/render/rnd_render_service_init.h>
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -65,6 +66,10 @@ BOOST_AUTO_TEST_CASE(ANewProjectCooksWithoutAMigration)
 	std::string problems;
 	for (const gck::problem& found : report.problems) problems += gck::to_text(found) + "\n";
 	BOOST_TEST((report.status == gck::cook_status::ok), problems);
+	// The start scene's effect and unlit node bring their files into the game (#2041).
+	for (const char* file : { "engine://particles/sparks.prefab.desc", "res://materials/ball.mat.desc", "engine://materials/unlit.mat.desc" }) {
+		BOOST_TEST((std::ranges::find(report.files, std::string_view{ file }, &gck::packed_file::path) != report.files.end()), file);
+	}
 }
 
 BOOST_AUTO_TEST_SUITE_END()

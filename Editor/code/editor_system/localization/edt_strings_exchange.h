@@ -1,5 +1,5 @@
 #pragma once
-#include <snk/model_codec/res_tag.h>
+#include "edt_strings_tables.h"
 
 #include <cstddef>
 #include <functional>
@@ -11,23 +11,6 @@
 // the texts of the files: what is read and written is the caller's.
 namespace edt::strings_exchange
 {
-	struct table_file
-	{
-		std::string language;
-		res::tag file;
-		std::string text;
-		// Not empty: why the file was not read.
-		std::string error = {};
-	};
-
-	struct project_tables
-	{
-		std::string base;
-		std::vector<std::string> languages;
-		// In the order of the manifest.
-		std::vector<table_file> tables;
-	};
-
 	struct export_result
 	{
 		std::string csv;
@@ -57,13 +40,6 @@ namespace edt::strings_exchange
 	// The issues whose cell was not taken, as opposed to a warning about one that was.
 	bool was_skipped(const issue& found);
 
-	struct changed_table
-	{
-		res::tag file;
-		std::string text;
-		std::string previous;
-	};
-
 	struct import_plan
 	{
 		std::string language;
@@ -75,9 +51,4 @@ namespace edt::strings_exchange
 	};
 	// Only the cells that name another string than the tables have; an empty cell and a missing row change nothing.
 	import_plan plan_import(const project_tables& project, std::string_view csv);
-
-	using table_writer = std::function<bool(const res::tag& file, const std::string& text)>;
-	// All or nothing as far as the writer lets it: a table that cannot be written puts the earlier ones back. Empty, or
-	// what happened and which files hold the imported strings.
-	std::string write_tables(const import_plan& plan, const table_writer& write);
 }

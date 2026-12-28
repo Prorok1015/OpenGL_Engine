@@ -1,4 +1,5 @@
 #pragma once
+#include <snk/platform/plt_file_lock.h>
 #include <snk/platform/plt_process.h>
 #include <string>
 
@@ -16,6 +17,9 @@ struct platform::app_container::state
 {
 	std::wstring name;
 	std::string error;
+	// app_container_setup::busy.
+	bool busy = false;
+	platform::lock_outcome turn = platform::lock_outcome::failed;
 #ifdef _WIN32
 	PSID sid = nullptr;
 #endif

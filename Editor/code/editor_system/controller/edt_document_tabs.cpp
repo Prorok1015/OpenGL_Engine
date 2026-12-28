@@ -8,7 +8,7 @@ namespace
 {
 	bool has_close_flow(std::string_view kind)
 	{
-		return kind == "data" || kind == "prefab" || kind == "mesh" || kind == "shader_source";
+		return kind == "data" || kind == "prefab" || kind == "mesh" || kind == "shader_source" || kind == "strings";
 	}
 }
 
@@ -40,6 +40,10 @@ void edt::focus_document(document_manager& documents, document_id id, const docu
 	}
 	if (open->kind() == "shader_source" && ports.show_shader_source) {
 		ports.show_shader_source(id);
+		return;
+	}
+	if (open->kind() == "strings" && ports.show_strings) {
+		ports.show_strings();
 		return;
 	}
 	documents.set_active(id);
@@ -88,6 +92,10 @@ bool edt::document_tabs::close(document_id id)
 	}
 	if (open->kind() == "shader_source" && m_ports.request_close_shader_source) {
 		m_ports.request_close_shader_source(id);
+		return true;
+	}
+	if (open->kind() == "strings" && m_ports.request_close_strings) {
+		m_ports.request_close_strings();
 		return true;
 	}
 	return false;
