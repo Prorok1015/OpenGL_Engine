@@ -81,11 +81,13 @@ namespace edt::project_settings
 		std::string choose(lighting choice, std::string_view custom = {});
 		// Writes nothing: the picture while the slider is dragged.
 		void preview_bloom(float strength) { m_ports.draw_bloom(strength); }
+		void end_preview();
 		// Nullopt takes the member out of the manifest. Returns why nothing was written, empty when it was.
 		std::string set_bloom(std::optional<float> strength);
 		bool can_revert() const
 		{
-			return m_state.error.empty() && (m_opened != m_state.pipeline || m_opened_bloom != m_state.bloom);
+			if (!m_state.error.empty()) return false;
+			return m_opened != m_state.pipeline ? !m_state.forced : m_opened_bloom != m_state.bloom;
 		}
 		std::string revert();
 		const std::string& opened() const { return m_opened; }

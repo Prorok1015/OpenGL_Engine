@@ -14,7 +14,6 @@
 #include "rnd_pipeline_desc_adapter.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <format>
@@ -136,8 +135,8 @@ namespace
 			if (!setting.key.starts_with(rnd::k_setting_key_prefix) || setting.key.size() == rnd::k_setting_key_prefix.size()) {
 				refuse("/key", std::format("setting '{}' reads '{}': the key of a setting starts with {}", name, setting.key, rnd::k_setting_key_prefix));
 			}
-			if (!std::isfinite(setting.min) || !std::isfinite(setting.max) || !(setting.min < setting.max)) {
-				refuse("/max", std::format("setting '{}' needs a min below its max", name));
+			if (!(setting.min >= -rnd::k_max_setting_value && setting.max <= rnd::k_max_setting_value && setting.min < setting.max)) {
+				refuse("/max", std::format("setting '{}' needs a min below its max, both from {} to {}", name, -rnd::k_max_setting_value, rnd::k_max_setting_value));
 			} else if (!(setting.default_value >= setting.min && setting.default_value <= setting.max)) {
 				refuse("/default", std::format("the default of setting '{}' is not from {} to {}", name, setting.min, setting.max));
 			}
@@ -653,7 +652,8 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 	out.targets = pipeline.targets;
 	out.numbers.reserve(pipeline.settings.size());
 	for (const auto& [name, declared] : pipeline.settings) {
-		out.numbers.push_back({ name, declared, read_number_setting(declared) });
+		// The configuration is the main thread's, and a load checks the pipeline on another one.
+		out.numbers.push_back({ name, declared, setting ? read_number_setting(declared) : setting_reading{ declared.default_value } });
 	}
 	std::vector<bool> resolved;
 

@@ -5,7 +5,9 @@
 
 #include <boost/json/object.hpp>
 
+#include <charconv>
 #include <string_view>
+#include <system_error>
 
 namespace json = boost::json;
 
@@ -20,7 +22,7 @@ namespace
 		std::optional<float> of_project;
 	};
 
-	// At file scope, not in a function: cfg::warn_unused_layers looks for typos among the variables there are.
+	// At file scope: a value for a variable that is not there yet when the files and --set are read is dropped.
 	project_number g_bloom{ "render/bloom" };
 
 	struct raw_number
@@ -49,8 +51,14 @@ namespace
 			const auto* project = dynamic_cast<const project_number*>(variable);
 			return { project ? project->of_project : std::nullopt };
 		}
-		const std::optional<float> number = cfg::parse_float(text->value());
-		return { number, number ? rnd::setting_problem::none : rnd::setting_problem::no_number };
+		// Not cfg::parse_float: that one allocates, and throws and catches for a text that is no number, and this runs every frame.
+		float number = 0.f;
+		const char* const end = text->value().data() + text->value().size();
+		const auto [stopped, error] = std::from_chars(text->value().data(), end, number);
+		if (error != std::errc{} || stopped != end) {
+			return { {}, rnd::setting_problem::no_number };
+		}
+		return { number };
 	}
 }
 

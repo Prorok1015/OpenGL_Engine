@@ -362,13 +362,16 @@ std::vector<rnd::pipeline_problem> rnd::check_pipeline_json(const desc::desc_sys
 		}
 	}
 
-	// The schema gives "default" a value too.
+	// The schema gives the numbers of a setting values too.
 	if (const json::value* settings = data.if_contains("settings"); settings && settings->is_object()) {
 		for (const auto& kv : settings->as_object()) {
-			if (kv.value().is_object() && !kv.value().as_object().contains("default")) {
+			const json::object* setting = kv.value().if_object();
+			for (const std::string_view field : { "default", "min", "max" }) {
+				const json::value* number = setting ? setting->if_contains(field) : nullptr;
+				if (!setting || (number && !number->is_null())) continue;
 				const std::string_view name{ kv.key() };
-				problems.push_back(make_problem(scope, "pipeline/invalid_setting", "/settings/" + res::json_pointer_token(name) + "/default",
-					std::format("setting '{}' must declare 'default'", name)));
+				problems.push_back(make_problem(scope, "pipeline/invalid_setting", std::format("/settings/{}/{}", res::json_pointer_token(name), field),
+					std::format("setting '{}' must declare '{}'", name, field)));
 			}
 		}
 	}

@@ -370,13 +370,13 @@ namespace
 			}
 		}
 
-		// Not fatal either. The upper end is the pipeline's to say.
+		// Not fatal either. The range is the pipeline's to say.
 		if (const auto* strength = root.if_contains("bloom")) {
-			const double value = strength->is_number() ? strength->to_number<double>() : -1.0;
-			if (value >= 0.0 && value <= std::numeric_limits<float>::max()) {
-				bloom = static_cast<float>(value);
+			constexpr double limit = std::numeric_limits<float>::max();
+			if (strength->is_number() && strength->to_number<double>() >= -limit && strength->to_number<double>() <= limit) {
+				bloom = static_cast<float>(strength->to_number<double>());
 			} else {
-				warnings.push_back("$.bloom: expected a number, 0 or more, ignored");
+				warnings.push_back("$.bloom: expected a number, ignored");
 			}
 		}
 

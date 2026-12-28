@@ -23,11 +23,13 @@ namespace edt
 	protected:
 		void on_before_begin() override;
 		void on_render() override;
+		void on_hidden() override;
 
 	private:
 		void draw_lighting();
 		void draw_custom_pipeline();
 		void draw_bloom();
+		void drop_dragged_bloom();
 
 		project_settings::model m_model;
 		catalog_getter m_catalog;

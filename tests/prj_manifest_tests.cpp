@@ -315,7 +315,7 @@ BOOST_AUTO_TEST_CASE(Parse_BloomIsAnOptionalNumber)
 	BOOST_TEST((set.bloom == std::optional<float>(0.25f)));
 	BOOST_TEST(set.warnings.empty());
 	BOOST_TEST((prj::parse_manifest(minimal_with("bloom", "0")).bloom == std::optional<float>(0.f)));
-	for (const std::string_view bad : { R"("much")", "-1", "null", "1e300" }) {
+	for (const std::string_view bad : { R"("much")", "true", "null", "1e300" }) {
 		BOOST_TEST_INFO("bloom: " << bad);
 		const auto refused = prj::parse_manifest(minimal_with("bloom", bad));
 		BOOST_REQUIRE(refused.data.has_value());

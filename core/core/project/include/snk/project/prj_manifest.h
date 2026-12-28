@@ -78,7 +78,7 @@ namespace prj
 		prefab_spawn_limits prefab_limits;
 		// "default_pipeline" of the manifest: a res:// tag of the pipeline desc cameras draw with, or empty.
 		std::string default_pipeline;
-		// "bloom" of the manifest: how strongly light above white glows, 0 or more; none: what the pipeline says (#2045).
+		// "bloom" of the manifest: how strongly light above white glows, 0 for not at all; none: what the pipeline says (#2045).
 		std::optional<float> bloom;
 	};
 

@@ -284,6 +284,35 @@ BOOST_AUTO_TEST_CASE(TheBloom_IsPreviewedWithoutWriting_ThenWritten_AndReverted)
 	BOOST_TEST(!blooms.back().has_value());
 }
 
+BOOST_AUTO_TEST_CASE(ABloomAPersonWrote_StaysAsItIs_WhenTheLightingChanges)
+{
+	for (const char* written : { "0.50", "\"much\"" }) {
+		BOOST_TEST_CONTEXT(written) {
+			const std::string bloom = std::string(",\n\t\"bloom\": ") + written;
+			write(manifest(bloom));
+			model settings(make_ports());
+			settings.open();
+			BOOST_TEST(settings.choose(lighting::linear) == "");
+			BOOST_TEST(read() == manifest(bloom + ",\n\t\"default_pipeline\": \"" + std::string(k_linear_pipeline) + "\""));
+			BOOST_TEST(settings.revert() == "");
+			BOOST_TEST(read() == manifest(bloom));
+		}
+	}
+}
+
+BOOST_AUTO_TEST_CASE(TheBloom_IsSetAndReverted_UnderAPipelineOfTheLaunch)
+{
+	write(manifest(std::string(",\n\t\"default_pipeline\": \"") + std::string(k_linear_pipeline) + "\""));
+	drawn = std::string(k_linear_pipeline);
+	forced = true;
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST(settings.set_bloom(0.5f) == "");
+	BOOST_TEST(settings.can_revert());
+	BOOST_TEST(settings.revert() == "");
+	BOOST_TEST(applied.empty());
+}
+
 BOOST_AUTO_TEST_CASE(TheBloom_IsNotWritten_OutsideItsRange_WithoutAPipelineThatHasIt_OrOverALaunchParameter)
 {
 	write(manifest());

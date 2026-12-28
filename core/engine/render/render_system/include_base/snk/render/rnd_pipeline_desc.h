@@ -206,6 +206,7 @@ namespace rnd
 	BOOST_DESCRIBE_STRUCT(pipeline_setting_desc, (), (key, default_value, min, max))
 
 	inline constexpr std::string_view k_setting_key_prefix = "render/";
+	inline constexpr float k_max_setting_value = 1e6f;
 
 	struct pass_view_condition_desc
 	{

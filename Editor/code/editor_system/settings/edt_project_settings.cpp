@@ -129,9 +129,13 @@ namespace edt::project_settings
 			return std::format("the bloom of this pipeline is {} to {}", takes.min, takes.max);
 		}
 		std::string why = write(m_state.pipeline, strength);
-		// A preview may be on the screen.
-		if (!why.empty()) m_ports.draw_bloom(m_state.bloom);
+		if (!why.empty()) end_preview();
 		return why;
+	}
+
+	void model::end_preview()
+	{
+		m_ports.draw_bloom(m_state.bloom);
 	}
 
 	std::string model::write(const std::string& pipeline, std::optional<float> bloom)
@@ -150,8 +154,11 @@ namespace edt::project_settings
 		manifest_patch_result patched = set_manifest_string(m_text, k_key,
 			pipeline.empty() ? std::nullopt : std::optional<std::string_view>(pipeline));
 		if (!patched.error.empty()) return patched.error;
-		patched = set_manifest_number(patched.text, k_bloom_key, bloom);
-		if (!patched.error.empty()) return patched.error;
+		// One a person wrote stays as it is, also one that is not read.
+		if (bloom != m_state.bloom) {
+			patched = set_manifest_number(patched.text, k_bloom_key, bloom);
+			if (!patched.error.empty()) return patched.error;
+		}
 		if (patched.text != m_text) {
 			if (std::optional<std::string> failed = prj::write_project_file(*m_ports.project_root(), manifest_name(), patched.text)) {
 				return std::move(*failed);

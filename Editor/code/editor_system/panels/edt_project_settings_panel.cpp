@@ -42,6 +42,7 @@ void edt::project_settings_panel::on_render()
 
 	const project_settings::state& state = m_model.view();
 	if (!state.error.empty()) {
+		drop_dragged_bloom();
 		ImGui::TextWrapped("%s", state.error.c_str());
 		return;
 	}
@@ -49,6 +50,19 @@ void edt::project_settings_panel::on_render()
 	if (!m_message.empty()) {
 		ImGui::TextColored(colors().warning, "%s", m_message.c_str());
 	}
+}
+
+void edt::project_settings_panel::on_hidden()
+{
+	drop_dragged_bloom();
+}
+
+// The slider went while it was held: nothing was let go, so nothing is written.
+void edt::project_settings_panel::drop_dragged_bloom()
+{
+	if (!m_dragged_bloom) return;
+	m_dragged_bloom.reset();
+	m_model.end_preview();
 }
 
 void edt::project_settings_panel::draw_lighting()
@@ -87,7 +101,7 @@ void edt::project_settings_panel::draw_lighting()
 	draw_bloom();
 
 	ImGui::Spacing();
-	ImGui::BeginDisabled(state.forced || !m_model.can_revert());
+	ImGui::BeginDisabled(!m_model.can_revert());
 	if (ImGui::Button("Revert")) {
 		m_custom_wanted = false;
 		m_message = m_model.revert();
@@ -101,7 +115,7 @@ void edt::project_settings_panel::draw_lighting()
 void edt::project_settings_panel::draw_bloom()
 {
 	const project_settings::state& state = m_model.view();
-	if (state.choice == project_settings::lighting::classic) return;
+	if (state.choice == project_settings::lighting::classic) return drop_dragged_bloom();
 	const project_settings::bloom_range takes = state.takes_bloom.value_or(project_settings::bloom_range{});
 	float strength = m_dragged_bloom.value_or(state.bloom.value_or(takes.usual));
 
