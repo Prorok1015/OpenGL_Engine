@@ -84,7 +84,9 @@ build/dev-debug/Editor/editor --config Editor/config/editor.cfg --project projec
 
 ### Guides for game authors (in Russian)
 
+- [Your first project](docs/guides/first-project.md): from a new project to a packaged game
 - [How to build the game](docs/guides/build-game.md): what to install, configurations, common errors
+- [Animation](docs/guides/animation.md): model clips, your own clips and keys, events, code
 - [Shadows](docs/guides/shadows.md): which light casts them and its settings
 - [Particles](docs/guides/particles.md): sparks, smoke, fire and fireworks, glow
 - [Sound in a game](docs/guides/sound.md): import, sounds in levels and from code, music, volumes, what to do when it is silent
