@@ -168,7 +168,7 @@
                     "__id" : "6e3d90b2f18c5a47",
                     "name" : "Metal Ball",
                     "transform" : {
-                        "position" : [1.05, -0.625, -3.6]
+                        "position" : [1.0625, -0.625, -3.625]
                     },
                     "components" : {
                         "mesh" : {
