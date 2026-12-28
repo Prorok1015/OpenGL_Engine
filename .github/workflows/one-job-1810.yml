@@ -1,0 +1,36 @@
+name: One job 1810
+on:
+  push:
+    branches: [ci/1810-tsan]
+concurrency:
+  group: one-job-1810
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  tsan:
+    runs-on: ubuntu-latest
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+      - uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-tsan
+      - uses: ./.github/actions/boost-tarball
+      - run: cmake --preset ci-linux-tsan "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+      - run: cmake --build build/ci-linux-tsan --target unit_tests --parallel
+      - name: The profiler tests twenty times, then all tests, under TSan
+        working-directory: build/ci-linux-tsan
+        shell: bash
+        env:
+          TSAN_OPTIONS: halt_on_error=1 second_deadlock_stack=1 suppressions=${{ github.workspace }}/.github/sanitizers/tsan.supp
+        run: |
+          for i in $(seq 1 20); do ./unit_tests --run_test=ProfilerTests --log_level=test_suite || exit 1; done
+          ./unit_tests --log_level=test_suite --color_output=no > all.log 2>&1 || { grep -nE "error: in|WARNING: ThreadSanitizer|SUMMARY" all.log | head -40; tail -60 all.log; exit 1; }
+          tail -3 all.log
