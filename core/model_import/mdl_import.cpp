@@ -817,6 +817,27 @@ private:
 		return true;
 	}
 
+	bool makes_metal_rough(unsigned int index) const
+	{
+		return m_materials == mdl::material_model::metal_rough && is_metal_rough(*m_scene->mMaterials[index]);
+	}
+
+	// The glTF importer ends its list with the material of the meshes that name none.
+	bool given_by_importer(unsigned int index) const { return makes_metal_rough(index) && index + 1 == m_scene->mNumMaterials; }
+
+	std::string material_name(unsigned int index) const
+	{
+		const std::string name = m_scene->mMaterials[index]->GetName().C_Str();
+		if (!name.empty() || !makes_metal_rough(index)) return name;
+		return given_by_importer(index) ? "no_material" : std::format("material_{}", index);
+	}
+
+	const json::value& material_of(unsigned int index)
+	{
+		const auto made = m_materials_made.find(index);
+		return made != m_materials_made.end() ? made->second : m_materials_made.emplace(index, process_material(index)).first->second;
+	}
+
 	json::value process_material(unsigned int index)
 	{
 		aiMaterial* const material = m_scene->mMaterials[index];
@@ -829,20 +850,15 @@ private:
 			}
 		}
 
-		const bool metal_rough = m_materials == mdl::material_model::metal_rough && is_metal_rough(*material);
-		// The glTF importer ends its list with the material of the meshes that name none.
-		const bool given_by_importer = metal_rough && index + 1 == m_scene->mNumMaterials;
-		std::string mat_name = material->GetName().C_Str();
-		// Materials without a name would all be the first one's file.
-		if (metal_rough && mat_name.empty()) mat_name = given_by_importer ? "no_material" : std::format("material_{}", index);
+		const std::string mat_name = material_name(index);
 		json::object jsmaterial;
 		jsmaterial["__type"] = "material_desc";
 		jsmaterial["__parent"] = "res://base_material.desc";
 		jsmaterial["name"] = mat_name;
-		if (metal_rough) {
+		if (makes_metal_rough(index)) {
 			write_metal_rough(material, mat_name, drawn_with_tangents(index), jsmaterial);
 			// glTF has it a metal, which is nearly black without a sky to reflect: nobody chose that for these meshes.
-			if (given_by_importer) jsmaterial["uniforms"].as_object()["metallic"] = 0.f;
+			if (given_by_importer(index)) jsmaterial["uniforms"].as_object()["metallic"] = 0.f;
 		} else {
 			write_phong(material, jsmaterial);
 		}
@@ -865,7 +881,7 @@ private:
 		const auto key_of = [](std::string_view file) { return res::asset_name_key(file, true); };
 		if (m_material_names.empty()) {
 			for (unsigned int i = 0; i < m_scene->mNumMaterials; ++i) {
-				m_material_names.insert(key_of(res::sanitize_relative_path(m_scene->mMaterials[i]->GetName().C_Str())));
+				m_material_names.insert(key_of(res::sanitize_relative_path(material_name(i))));
 			}
 		}
 		std::vector<std::pair<json::object, res::tag>>& files = m_material_files[key_of(base)];
@@ -874,7 +890,8 @@ private:
 		}
 		std::string given = base;
 		if (!files.empty()) {
-			std::size_t number = 2;
+			// The lower ones are taken by `files`.
+			std::size_t number = files.size() + 1;
 			do {
 				given = std::format("{}_{}", base, number++);
 			} while (!m_material_names.insert(key_of(given)).second);
@@ -1155,7 +1172,7 @@ private:
 			mesh_node_comp["vx_end"] = vx_end;
 			mesh_node_comp["ind_begin"] = ind_begin;
 			mesh_node_comp["ind_end"] = ind_end;
-			mesh_node_comp["material"] = process_material(mesh->mMaterialIndex);
+			mesh_node_comp["material"] = material_of(mesh->mMaterialIndex);
 
 			json::object mesh_components;
 			mesh_components["mesh_node_desc"] = mesh_node_comp;
@@ -1279,6 +1296,7 @@ private:
 	std::optional<root_rest> m_root_rest;
 	std::unordered_map<std::string, std::vector<std::string>> m_node_targets;
 	std::unordered_set<res::tag> m_referred;
+	std::unordered_map<unsigned int, json::value> m_materials_made;
 	std::unordered_set<std::string> m_material_names;
 	std::unordered_map<std::string, std::vector<std::pair<json::object, res::tag>>> m_material_files;
 	std::unordered_set<std::string> m_clip_names;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <format>
 #include <map>
 #include <string>
 #include <string_view>
@@ -75,6 +76,15 @@ constexpr std::string_view k_model = R"GLTF({"asset":{"version":"2.0"},"scene":0
 
 constexpr std::string_view k_phong_shader = "res://shaders/mix_opaque_trans_scene.shader.desc";
 constexpr std::string_view k_metal_rough_shader = "res://shaders/pbr.shader.desc";
+
+// k_model with other materials, of which it needs eight.
+std::string with_materials(std::string_view materials)
+{
+	std::string model{ k_model };
+	const std::size_t from = model.find(R"("materials":[)");
+	const std::size_t to = model.find(R"("meshes":[)");
+	return model.replace(from, to - from, std::format(R"("materials":[{}],)", materials));
+}
 
 struct import_fixture
 {
@@ -255,17 +265,11 @@ BOOST_AUTO_TEST_CASE(TheListOfFiles_HoldsTheMapsTheSettingReads)
 // #2148: materials without a name, or with one name, are not all the first one's file.
 BOOST_AUTO_TEST_CASE(MaterialsOfOneNameThatDiffer_GetAFileEach_AndEqualOnesShareOne)
 {
-	std::string model{ k_model };
-	const std::string_view head = R"("materials":[)";
-	const std::size_t from = model.find(head);
-	const std::size_t to = model.find(R"("meshes":[)");
-	model.replace(from, to - from, R"("materials":[
+	memory_files named{ "m.gltf", with_materials(R"(
 {"pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}},
 {"name":"Red","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"name":"Red","pbrMetallicRoughness":{"baseColorFactor":[0.5,0,0,1]}},
 {"name":"Red","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"name":"Red_2"},
-{"name":"red","pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},{"name":"Other"}],
-)");
-	memory_files named{ "m.gltf", model };
+{"name":"red","pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},{"name":"Other"})") };
 	wanted.materials = mdl::material_model::phong;
 	result = mdl::import_model("m.gltf", named, sink, options, wanted);
 	BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
@@ -278,6 +282,20 @@ BOOST_AUTO_TEST_CASE(MaterialsOfOneNameThatDiffer_GetAFileEach_AndEqualOnesShare
 	// "red" would be the file of "Red" on Windows.
 	BOOST_TEST(text_of(material("red_4"), "name") == "red");
 	BOOST_TEST(!sink.stored.contains("memory://m/materials/red.mat.desc"));
+}
+
+// The second "material" would be material_2, the file of the nameless one after it.
+BOOST_AUTO_TEST_CASE(AMaterialWithoutAName_SharesNoFileWithASecondOfOneName)
+{
+	memory_files named{ "m.gltf", with_materials(R"(
+{"name":"material","pbrMetallicRoughness":{"baseColorFactor":[1,0,0,1]}},{"name":"material","pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}},
+{"pbrMetallicRoughness":{"baseColorFactor":[0,0,1,1]}},{"name":"A"},{"name":"B"},{"name":"C"},{"name":"D"},{"name":"E"})") };
+	result = mdl::import_model("m.gltf", named, sink, options, wanted);
+	BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
+
+	check_color(material("material"), "albedo", { 1.0, 0.0, 0.0, 1.0 });
+	check_color(material("material_2"), "albedo", { 0.0, 0.0, 1.0, 1.0 });
+	check_color(material("material_3"), "albedo", { 0.0, 1.0, 0.0, 1.0 });
 }
 
 BOOST_AUTO_TEST_SUITE_END()
