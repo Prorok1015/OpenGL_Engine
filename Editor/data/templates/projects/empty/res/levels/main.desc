@@ -50,8 +50,8 @@
                             "__type" : "directional_light_desc",
                             "__version" : 1,
                             "direction" : [-0.5, -0.8, -0.2, 0.0],
-                            "diffuse" : [0.9, 0.9, 0.9, 1.0],
-                            "ambient" : [0.25, 0.25, 0.25, 1.0],
+                            "diffuse" : [1.06, 1.06, 1.06, 1.0],
+                            "ambient" : [0.0, 0.0, 0.0, 1.0],
                             "cast_shadows" : true
                         }
                     }
@@ -66,7 +66,9 @@
                             "material" : {
                                 "guid" : "ef0eb176-c36e-4b82-b6df-4e2c8dca625c",
                                 "path" : "res://skybox/sky_material.desc"
-                            }
+                            },
+                            "ambient" : 0.2,
+                            "reflection" : 1.0
                         }
                     }
                 },
