@@ -1,21 +1,18 @@
 name: Acceptance 0.4.0 (Linux package)
 
 # Branch wip/acceptance-0.4.0-linux only, never merged: the installed Release editor, the SDK with both engines and the
-# projects of one commit of main, for the acceptance of 0.4.0 in the sessions. Not the night's package: that one is not
+# projects of RELEASE_SHA, for the acceptance of 0.4.0 in the sessions. Not the night's package: that one is not
 # uploaded, and GCC 15 builds it on a newer Ubuntu.
-# To start it: put the commit into RELEASE_SHA and replace workflow_dispatch, which GitHub offers only for workflows
-# of the default branch, with
-#   push:
-#     branches: [wip/acceptance-0.4.0-linux]
-#     paths: [.github/workflows/acceptance-linux.yml]
 on:
-  workflow_dispatch:
+  push:
+    branches: [wip/acceptance-0.4.0-linux]
+    paths: [.github/workflows/acceptance-linux.yml]
 
 permissions:
   contents: read
 
 env:
-  RELEASE_SHA: '0000000000000000000000000000000000000000'
+  RELEASE_SHA: 143f95010e6745588bddb31c986cf362e3664174
 
 jobs:
   package:
