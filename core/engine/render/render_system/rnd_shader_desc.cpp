@@ -175,7 +175,7 @@ namespace
 		"getMaterialSpecular", "getMeshMatrix", "getNormalVector", "getTBNMatrix", "GlobalLights", "IndexesBuffer", "linearView", "main",
 		"matAlphaCutoff", "matDiffuse", "matEmissive", "MaterialParams", "MaterialUv", "Matrices", "matShininess", "normalTxm", "ObjectData",
 		"objParams", "objSlice", "objSliceUv", "objTint", "objUvRect", "paramMask", "PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS",
-		"samplerUv", "samplerUvRects", "shadowMap", "shadowMatrix", "Shadows", "shadowValues", "shadowVisibility", "specularTxm",
+		"samplerUv", "samplerUvRects", "shadowMap", "shadowMatrix", "Shadows", "shadowValues", "shadowVisibility", "snkOitWeight", "specularTxm",
 		"time", "view", "viewColor", "viewColorPremultiplied", "world",
 	};
 

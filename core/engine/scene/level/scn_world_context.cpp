@@ -294,11 +294,22 @@ void scn::world_context::rebuild_plan(const ecs::system_registry& registry)
 void scn::world_context::resolve_slots(const std::vector<ecs::phase_id>& phase_order)
 {
 	m_slots.clear();
+	m_zone_names.clear();
 	if (!m_plan) return;
 	m_slots.reserve(phase_order.size());
 	for (const auto& pid : phase_order) {
 		m_slots.push_back(m_plan->find_phase(pid));
 	}
+#if defined(ENGINE_PROFILE_ENABLED)
+	m_zone_names.resize(m_slots.size());
+	for (size_t i = 0; i < m_slots.size(); ++i) {
+		if (!m_slots[i]) continue;
+		m_zone_names[i].phase = ds::profiler_name(m_slots[i]->id.name());
+		for (const auto& node : m_slots[i]->nodes) {
+			m_zone_names[i].systems.push_back(ds::profiler_name(node.name));
+		}
+	}
+#endif
 }
 
 bool scn::world_context::has_phase_work(size_t order_index) const
@@ -315,10 +326,11 @@ void scn::world_context::run_phase(size_t order_index, ecs::run_mode mode, const
 {
 	if (!has_phase_work(order_index)) return;
 	const ecs::phase_plan& phase = *m_slots[order_index];
-	PROFILE_SCOPE(phase.id.name().c_str());
-	for (const auto& node : phase.nodes) {
+	PROFILE_SCOPE(m_zone_names[order_index].phase);
+	for (size_t i = 0; i < phase.nodes.size(); ++i) {
+		const ecs::system_node& node = phase.nodes[i];
 		if (!ecs::mode_runs_system(mode, node.run_in_edit)) continue;
-		PROFILE_SCOPE(node.name.c_str());
+		PROFILE_SCOPE(m_zone_names[order_index].systems[i]);
 		const engine::log_operation operation("system", node.name, "world", m_name);
 		const ds::metric_scope timed(metrics, ds::metric_kind::system, node.name);
 		node(ctx);

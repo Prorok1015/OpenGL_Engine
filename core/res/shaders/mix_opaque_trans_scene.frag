@@ -39,14 +39,10 @@ void main()
     result.a = getMaterialColor(PS.UV).a;
     if (result.a < 1.0) {
 #ifndef OPAQUE
-        // Bright light times the weight below leaves the range of accum (RGBA16F), and the surface would turn white.
-        vec4 color = vec4(min(result.rgb, vec3(16.0)), result.a);
-        // weight function
-        float weight = clamp(pow(min(1.0, color.a * 10.0) + 0.01, 3.0) * 1e8 * 
-                             pow(1.0 - gl_FragCoord.z * 0.9, 3.0), 1e-2, 3e3);
+        vec4 color = vec4(result.rgb * result.a, result.a);
 
         // store pixel color accumulation
-        fragColor = vec4(color.rgb * color.a, color.a) * weight;
+        fragColor = color * snkOitWeight(color, gl_FragCoord.z);
 
         // store pixel revealage threshold
         fragWeight = color.a;

@@ -728,6 +728,35 @@ BOOST_AUTO_TEST_CASE(EveryShippedPassAndPipeline_SavesToItsOwnJson)
 	BOOST_TEST(count > 1u);
 }
 
+// #2045: the bloom is of the light of the scene, before the picture is encoded and anything is laid over it, and a monitor
+// leaves it to the camera that sees the monitor. It is off until its look is chosen.
+BOOST_AUTO_TEST_CASE(TheBloomOfTheLinearPipeline_IsMadeOnce_BeforeThePictureIsEncoded)
+{
+	const rnd::compiled_pipeline pipeline = compile(resources().engine_file("pipelines/linear.pipeline.desc"));
+	BOOST_TEST(pipeline.ok());
+	std::size_t bloom = 0;
+	bool encoded = false;
+	const auto draws_the_scene = [](const rnd::compiled_pipeline_pass& pass) {
+		return pass.pass.targets && pass.pass.targets->color
+			&& std::ranges::find(*pass.pass.targets->color, "scene", &rnd::pass_color_target_desc::name) != pass.pass.targets->color->end();
+	};
+	for (const rnd::compiled_pipeline_pass& pass : pipeline.passes) {
+		encoded = encoded || pass.pass.encodes.value_or(false);
+		if (!pass.name.starts_with("bloom")) {
+			BOOST_TEST((bloom == 0u || !draws_the_scene(pass)), pass.name << " draws into the scene after its bloom was made: it does not glow");
+			continue;
+		}
+		++bloom;
+		BOOST_TEST_CONTEXT(pass.name) {
+			BOOST_TEST(!encoded);
+			BOOST_TEST(!pass.enabled);
+			BOOST_REQUIRE((pass.when && pass.when->view));
+			BOOST_TEST((pass.when->view->linear_output == std::optional<bool>(false)));
+		}
+	}
+	BOOST_TEST(bloom == 10u);
+}
+
 // #2042: a pipeline that says nothing computes in the colours of the screen and is saved without the field.
 BOOST_AUTO_TEST_CASE(TheColorOfAPipeline_IsReadCompiledAndSaved)
 {
@@ -752,6 +781,26 @@ BOOST_AUTO_TEST_CASE(FindParentCycle_ReturnsTheChainOrNothing)
 	BOOST_TEST(rnd::find_parent_cycle(a, [&](const res::tag& t) -> std::optional<res::tag> {
 		return t == a ? std::optional<res::tag>{ b } : std::nullopt;
 	}).empty());
+}
+
+// #2040: what adds its light to a linear scene keeps the scene's alpha, so it adds over an empty background too.
+BOOST_AUTO_TEST_CASE(TheLinearPipeline_AddsParticlesLightWithoutItsAlpha)
+{
+	using factor = rnd::driver::blend_state::factor;
+	const rnd::compiled_pipeline pipeline = compile(resources().engine_file("pipelines/linear.pipeline.desc"));
+	const rnd::compiled_pipeline_pass* additive = pipeline.find_pass("additive");
+	BOOST_REQUIRE(additive);
+	BOOST_REQUIRE(additive->pass.state && additive->pass.state->blend && additive->pass.state->blend->size() == 1u);
+	const rnd::driver::blend_state blend = additive->pass.state->blend->front().to_driver();
+	BOOST_TEST((blend.src_factor == factor::ONE && blend.dst_factor == factor::ONE));
+	BOOST_TEST(blend.separate_alpha);
+	BOOST_TEST((blend.src_alpha_factor == factor::ZERO && blend.dst_alpha_factor == factor::ONE));
+	BOOST_REQUIRE(additive->pass.targets && additive->pass.targets->color);
+	BOOST_TEST(additive->pass.targets->color->front().name == "scene");
+
+	const rnd::driver::blend_state half = rnd::pass_blend_desc{ .src = rnd::pass_blend_factor::one,
+		.dst = rnd::pass_blend_factor::one_minus_src_alpha, .eq = {}, .alpha_src = {}, .alpha_dst = rnd::pass_blend_factor::zero }.to_driver();
+	BOOST_TEST((half.separate_alpha && half.src_alpha_factor == factor::ONE && half.dst_alpha_factor == factor::ZERO));
 }
 
 // The engine's default pipeline is today's frame as data (EPIC-85 section 4): it loads without a problem, in the order the

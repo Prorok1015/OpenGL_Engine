@@ -210,6 +210,38 @@ BOOST_AUTO_TEST_CASE(AnAdditiveEmitter_HasItsOwnQueue_AndIsLeftOutOfView)
 	in_a_frame([&] { BOOST_TEST(additive() == 0u); });
 }
 
+// #2123: what is brighter than white does not fit the vertex colour: the draw carries it.
+BOOST_AUTO_TEST_CASE(AGlowingEmitter_CarriesItsGlowWithItsDraw)
+{
+	load_quads_level();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const entt::entity node = mesh.reg->create();
+	mesh.reg->emplace<scn::world_transform>(node).world[3] = mesh.reg->get<scn::world_transform>(mesh.ent).world[3];
+	scn::particle_emitter_desc desc;
+	desc.burst = 5;
+	desc.rate = 0.f;
+	desc.speed = { 0.f, 0.f };
+	desc.lifetime = { 100.f, 100.f };
+	desc.blend = scn::particles::blend_mode::additive;
+	desc.glow = 4.f;
+	scn::assemble_particle_emitter(*mesh.reg, node, desc, "spark");
+	test_util::pump(tasks);
+	BOOST_REQUIRE(run_frames(2) == 2);
+
+	in_a_frame([&] {
+		std::vector<glm::vec4> tints;
+		for (const auto& packet : storage.require<rnd::frame_context>().data.require<std::pmr::vector<rnd::render_packet_t>>()) {
+			for (const rnd::draw_call_t& draw : packet.additive_draws) {
+				const rnd::per_draw_params* own = packet.per_draw_of(draw);
+				tints.push_back(own ? own->tint : glm::vec4{ 1.f });
+			}
+		}
+		BOOST_REQUIRE(tints.size() == 1u);
+		BOOST_TEST((tints.front() == glm::vec4{ 4.f, 4.f, 4.f, 1.f }));
+	});
+}
+
 // #2040: a camera under a scaled node draws a particle as large as its size says.
 BOOST_AUTO_TEST_CASE(AScaledCameraNode_DoesNotChangeTheSizeOfAParticle)
 {

@@ -12,6 +12,9 @@ out vec4 vColor;
 void main()
 {
     vUv = aUv;
-    vColor = aColor;
+    // Decoded before the soft edge of the dot takes its share, so a linear view keeps the edge.
+    vColor = viewColorPremultiplied(aColor);
+    // The emitter's glow: more light than white, which only a linear view has room for.
+    if (linearView > 0.5) vColor.rgb *= objTint.rgb;
     gl_Position = projection * view * world * vec4(aPos, 1.0);
 }
