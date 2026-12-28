@@ -7,13 +7,13 @@
 
 - Правила данных, поведение в Play и команды проверяют тесты и шаги CI. Картинку проверяет программный Mesa под Linux.
 - **Не проверено нигде:** звук на слух, вид и скорость на настоящей видеокарте. Это делает владелец: [WINDOWS-0.4.0.md](WINDOWS-0.4.0.md).
-- Отмеченных критериев без полного доказательства: 3 (§3). Обещаний заметок без доказательства: 5 (§3).
+- Отмеченных критериев без полного доказательства: 2 (§3). Обещаний заметок без доказательства: 3 (§3).
 - **Зелёной ночи на main нет с 26 декабря** (3e735d9a). Ночь 28 декабря красная: тесты Windows Release, исправлено в #2162, новой ночи ещё не было. Пакет Windows проверен отдельным прогоном на main @ab91e569; 14 слияний после него (среди них Bloom, `glow`, металл и шероховатость) пакетом не проверены. Выпуск делается только с зелёного коммита.
 
 ## 2. Обещание → доказательство
 
 Как читать:
-- **Имя теста** — `tests/`, прошёл на main @2abb474a, [прогон 52261931034](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52261931034) (Coverage, Clang Debug, Windows MSVC Debug, GCC Shared). Тест новее этого среза прошёл в прогоне своего PR: ¹ — [52247816158](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52247816158), ² — [52261575935](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52261575935).
+- **Имя теста** — `tests/`, прошёл на main @2abb474a, [прогон 52261931034](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52261931034) (Coverage, Clang Debug, Windows MSVC Debug, GCC Shared). Тест новее этого среза прошёл в прогоне своего PR: ¹ — [52247816158](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52247816158), ² — [52261575935](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52261575935), ³ — [52276022608](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52276022608) (#2184, в main f5797242).
 - **GL** — тест рисует настоящим GL на Mesa, только в Linux Clang Debug.
 - **Шаг** — шаг `build.yml`; **ночь** — `nightly.yml` или `windows-package.yml`. «Проверка пакета Windows» последний раз прошла 28 декабря в [52235144541](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52235144541): Release с тестами, Debug, проверка пакета и упакованная игра со звуком. Это ветка поверх main @ab91e569 (#2155) с исправлением #2162.
 - **Снимок** — картинка живого редактора в задаче.
@@ -46,7 +46,7 @@
 | Импортированный клип только читается, есть своя копия (#1995) | `AnImportedClip_RefusesAddTrackAndAnimate_WithTheReason`, `AReimport_LeavesTheCopyOfAnImportedClipAsItIs` | — |
 | Команды `timeline.*` для агента (#1993) | `EveryEditingCommand_ChangesTheClip_AndAGivenGenerationIsAlwaysChecked`; шаг «MCP timeline» | — |
 | Не медленнее 0.3.0 | замеры в #1474 (1,02 и 0,98), в PR #2027 кадр скелета −48 % | — |
-| Старый снимок мира (`capture_world`) внутри сохранения игры | `AnOlderSnapshotIsMigrated_ANewerOneRefused` | описанное в заметках «модели стоят, пока игра не вызовет `play_timeline`» |
+| Старый снимок мира (`capture_world`) внутри сохранения игры | `AnOlderSnapshotIsMigrated_ANewerOneRefused`; модели стоят до `play_timeline`: `AModelOfAWorldCapturedByEngine030_StandsStillUntilPlayTimeline`³ | — |
 
 ### Свет, тени, материалы, частицы (#569)
 
@@ -64,10 +64,10 @@
 | Готовые unlit и transparent (#2039, #2071) | GL `TheTransparentMaterial_IsDrawnHalfOverWhatIsBehindIt` | — |
 | Металл и шероховатость (#2044) | GL `AMetalRoughSurface_IsLitAsAPhongOne_AndItsHighlightIsAsWideAsItIsRough`¹, `TheMapsOfAMetalRoughMaterial_MultiplyItsNumbers`¹ | видеокарта, скорость |
 | Шесть мест под карты, `define` у `samplers` | `TheDefineOfASampler_IsReadAndWrittenBack_AWrongOneIsAWarningAndNotUsed`¹ | живой снимок окна материала |
-| Любой параметр шейдера на таймлайне (#1676) | `AParameterTheShaderDeclares_IsWrittenForItsObjectAlone`, `AReservedNameOrANumberThatIsNoFloat_IsNoMember` | — |
+| Любой параметр шейдера на таймлайне (#1676) | `AParameterTheShaderDeclares_IsWrittenForItsObjectAlone`, `ATrackOfAMaterialParameter_MakesNoGpuBufferInAWarmFrame`³, `AReservedNameOrANumberThatIsNoFloat_IsNoMember` | — |
 | Частицы в редакторе, Play и игре (#2040, #2123) | `EveryEffect_IsAnEmitterWithLiveParticlesInPlay`, `TheSelectedNodeAndItsChildrenPlay_TheOthersRest`, `AWorldHoldsNoMoreThanItsBudget`, GL `AGlowingParticle_IsNotCutAtWhite`; собранная игра рисует частицы: PR #2164, [52238771714](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52238771714); снимок в #2040 | видеокарта, скорость |
 | Испорченная геометрия читается один раз (#1778) | `AGeometryThatDoesNotLoad_IsReadAndSaidOnce_AndDrawnOnceItIsMended` | — |
-| Проход `draw` принимает один вход | ничего (только код, `rnd_draw_primitive.cpp:384`) | тест отказа |
+| Проход `draw` принимает один вход | `ADrawPassWithTwoInputs_IsNotAccepted_AndTheLastGoodPipelineStays`³ | — |
 
 ### Языки (#52)
 
@@ -105,11 +105,10 @@
 
 | Задача | Критерий | Чего не хватает |
 |---|---|---|
-| #1676 | «Запись дорожки — без GPU-аллокаций» | Теста нет, это сказано и в самой задаче: видно по коду. Тест — #2183 |
 | #2114 | «Редактор не удаляет копию другого открытого редактора» | Тест держит два декодера в одном процессе. Два настоящих редактора не запускались |
 | #2123 | «Картинка трёх эффектов в обоих режимах» | Картинки в задаче сняты пробой в шейдере, до поля `glow`. Окончательных цветов на них нет |
 
-Два критерия #1970 проверены 28 декабря вручную: `snk_engine.dll` не экспортирует ни одного имени miniaudio, configure без подмодуля называет нужную команду. `libsnk_engine.so` целиком не проверялась, её нет в артефактах CI. Подробности в #1970.
+Доказано после черновика, #2184 (прогон ³): дорожка материала не создаёт буферов видеокарты (#1676), отказ `draw` с двумя входами, модели из снимка 0.3.0. Критерии #1970: `libsnk_engine.so` не экспортирует имён miniaudio, ogg и vorbis — теперь это шаг CI «Check the engine library exports no audio library symbol» (Linux GCC Shared); `snk_engine.dll` и сообщение configure без подмодуля проверены вручную 28 декабря.
 
 **Обещания в заметках:**
 
@@ -117,8 +116,6 @@
 |---|---|
 | Записи автосохранения 0.4.0 редактор 0.3.0 не восстановит, а «Discard all» их удалит | Ничего: настоящий 0.3.0 на них не запускали |
 | Записи ввода `.replay` из 0.3.0 надо сделать заново | Ничего: старую запись в 0.4.0 не открывали |
-| Модели из старого снимка мира стоят до `play_timeline` | Теста на это нет, #2183 |
-| Проход `draw` с двумя входами не принимается | Только код, #2183 |
 | Подсказка с именем типа компонента | Только код (#2171) |
 
 ## 4. Открытое и неотмеченное
@@ -129,7 +126,7 @@
 - **#569:** ни один из четырёх критериев не отмечен, доказательства есть в §2. Не хватает одного: частицы проверены в упакованной игре Debug на Linux, а не в Shipping. **#2044:** импорт glTF в материалы «металл и шероховатость» ждёт #2177, в этом срезе его нет.
 - **#1476:** три критерия не отмечены, но доказаны строками «Окно таймлайна» и «Предпросмотр» в §2. Отметка ждёт разрешения владельца.
 - **Ждут владельца:** #1974, #1977 (на слух), за ними #51.
-- **Открыты в вехе:** #2049 (подмодуль samples), #2080 (исходная поза), #1981 (релиз libvorbis: проверить перед выпуском), #2179, #2185. #2168 и #2173 закрыты слияниями #2169 и #2174.
+- **Открыты в вехе:** #2049 (подмодуль samples), #2080 (исходная поза), #1981 (релиз libvorbis: проверить перед выпуском), #2185. Закрыты слияниями после среза: #2168 (#2169), #2173 (#2174), #2179 (#2180).
 
 ## 5. Что проверяет команда на общей сборке
 
