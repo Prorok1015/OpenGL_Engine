@@ -247,7 +247,7 @@
                 ]
             },
             "params" : {
-                "threshold" : 1,
+                "threshold" : 1.5,
                 "softness" : 0.5
             }
         },
