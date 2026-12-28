@@ -55,13 +55,13 @@ namespace
 
 	enum class light_kind { point, spot, directional };
 
-	void icon(const painter& paint, ImVec2 at, light_kind kind, ImU32 color)
+	void icon_strokes(const painter& paint, ImVec2 at, light_kind kind, ImU32 color, float wider)
 	{
 		const float radius = edt::dpi_px(k_icon_radius);
-		paint.list.AddCircle(at, radius * 0.6f, color, 0, edt::dpi_px(1.5f));
+		paint.list.AddCircle(at, radius * 0.6f, color, 0, edt::dpi_px(1.5f) + wider);
 		if (kind == light_kind::spot) {
 			paint.list.AddTriangle({ at.x, at.y + radius * 0.6f }, { at.x - radius * 0.7f, at.y + radius * 1.6f },
-				{ at.x + radius * 0.7f, at.y + radius * 1.6f }, color, edt::dpi_px(1.f));
+				{ at.x + radius * 0.7f, at.y + radius * 1.6f }, color, edt::dpi_px(1.f) + wider);
 			return;
 		}
 		const int rays = kind == light_kind::directional ? 8 : 4;
@@ -69,8 +69,15 @@ namespace
 			const float angle = glm::pi<float>() * 2.f * static_cast<float>(i) / static_cast<float>(rays) + glm::pi<float>() / 4.f;
 			const ImVec2 out{ std::cos(angle), std::sin(angle) };
 			paint.list.AddLine({ at.x + out.x * radius * 0.9f, at.y + out.y * radius * 0.9f },
-				{ at.x + out.x * radius * 1.4f, at.y + out.y * radius * 1.4f }, color, edt::dpi_px(1.f));
+				{ at.x + out.x * radius * 1.4f, at.y + out.y * radius * 1.4f }, color, edt::dpi_px(1.f) + wider);
 		}
+	}
+
+	// Over a shadow of the window's colour: the scene behind may be of any brightness.
+	void icon(const painter& paint, ImVec2 at, light_kind kind, ImU32 color)
+	{
+		icon_strokes(paint, at, kind, ImGui::GetColorU32(ImGuiCol_WindowBg), edt::dpi_px(2.f));
+		icon_strokes(paint, at, kind, color, 0.f);
 	}
 
 	glm::vec3 aimed(const glm::vec4& direction, const glm::mat4& world)
@@ -158,7 +165,7 @@ std::optional<std::vector<std::uint64_t>> edt::viewport_lights::draw(const light
 	const glm::mat4 camera = glm::inverse(frame.view);
 	const glm::vec3 eye{ camera[3] };
 	const glm::vec3 camera_right = glm::normalize(glm::vec3{ camera[0] });
-	const ImU32 idle = ImGui::ColorConvertFloat4ToU32(frame.colors.text_secondary);
+	const ImU32 idle = ImGui::GetColorU32(ImGuiCol_Text);
 	const ImU32 selected = ImGui::ColorConvertFloat4ToU32(frame.colors.warning);
 	const ImU32 hot = ImGui::ColorConvertFloat4ToU32(frame.colors.info);
 	std::optional<std::vector<std::uint64_t>> clicked;
@@ -187,8 +194,9 @@ std::optional<std::vector<std::uint64_t>> edt::viewport_lights::draw(const light
 	for (const auto [entity, light, node] : reg.view<scn::spot_light, scn::world_transform>().each()) {
 		mark(entity, glm::vec3{ node.world[3] }, light_kind::spot);
 	}
-	for (const auto [entity, light, node] : reg.view<scn::directional_light, scn::world_transform>().each()) {
-		mark(entity, glm::vec3{ node.world[3] }, light_kind::directional);
+	// Where the node of a directional light stands means nothing, often inside a model: marked only while selected.
+	if (frame.primary != entt::null && reg.valid(frame.primary) && reg.all_of<scn::directional_light, scn::world_transform>(frame.primary)) {
+		mark(frame.primary, glm::vec3{ reg.get<scn::world_transform>(frame.primary).world[3] }, light_kind::directional);
 	}
 
 	const entt::entity primary = frame.primary;
