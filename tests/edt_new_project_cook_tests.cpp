@@ -6,9 +6,14 @@
 #include <snk/game_cook/gck_cook.h>
 #include <snk/gui/gui_gui_service_init.h>
 #include <snk/project/prj_create.h>
+#include <snk/project_migration/pmg_asset_steps.h>
+#include <snk/project_migration/pmg_project_steps.h>
+#include <snk/project_migration/pmg_scan.h>
 #include <snk/render/rnd_render_service_init.h>
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <string_view>
 
@@ -42,21 +47,71 @@ public:
 	BOOST_DESCRIBE_CLASS(template_spin, (), (speed), (), ())
 };
 
+struct new_project_env : test_util::scene_env
+{
+	test_util::temp_dir dir{ "new_project_cook" };
+	fs::path project = dir.path() / "game";
+
+	// The project File > New Project makes, with its module built.
+	new_project_env()
+	{
+		engine::render::register_render_descs(*descs);
+		engine::gui::register_gui_descs(*descs);
+		descs->register_document<template_config>("game.config");
+		descs->register_component_desc<template_spin>("game.spin_desc");
+		const auto created = prj::create_project(fs::path{ SNK_EDITOR_DATA_DIR } / "templates" / "projects" / "empty", project, "Game",
+			[](const fs::path& staging) { return edt::give_template_fresh_ids(staging); });
+		BOOST_REQUIRE_MESSAGE(created.error.empty(), created.error);
+	}
+
+	prj::migration::migration_plan plan() const
+	{
+		prj::migration::project_step_registry steps;
+		prj::migration::register_project_steps(steps);
+		prj::migration::plan_options options;
+		options.project_steps = &steps;
+		options.scan.read_only_layers = { fs::path{ SNK_CORE_RES_DIR } };
+		return prj::migration::plan_migration(project, prj::migration::scan_project(project, *descs, options.scan), *descs, options);
+	}
+};
+
 }
 
-BOOST_FIXTURE_TEST_SUITE(EdtNewProjectCookTests, test_util::scene_env)
+BOOST_FIXTURE_TEST_SUITE(EdtNewProjectCookTests, new_project_env)
+
+// #2191: the editor offered to migrate a project it had just made.
+BOOST_AUTO_TEST_CASE(ANewProjectNeedsNoMigration)
+{
+	const prj::migration::migration_plan fresh = plan();
+	std::string steps;
+	for (const auto& step : fresh.project_steps) steps += step.id + " ";
+	BOOST_TEST(fresh.scan.count(prj::migration::file_class::unknown_type) == 0u);
+	BOOST_TEST(fresh.files.empty());
+	BOOST_TEST(fresh.empty(), steps);
+}
+
+BOOST_AUTO_TEST_CASE(APathWithoutItsIdInANewProjectIsAMigration)
+{
+	const fs::path level = project / "res" / "levels" / "main.desc";
+	std::string text;
+	{
+		std::ifstream in(level, std::ios::binary);
+		text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+	}
+	const std::size_t path = text.find("\"res://materials/cube.mat.desc\"");
+	BOOST_REQUIRE(path != std::string::npos);
+	const std::size_t open = text.rfind('{', path);
+	const std::size_t close = text.find('}', path);
+	text.replace(open, close - open + 1, "\"res://materials/cube.mat.desc\"");
+	std::ofstream(level, std::ios::binary | std::ios::trunc) << text;
+
+	const prj::migration::migration_plan old = plan();
+	BOOST_REQUIRE(old.project_steps.size() == 1u);
+	BOOST_TEST(old.project_steps.front().id == "assets.refs");
+}
 
 BOOST_AUTO_TEST_CASE(ANewProjectCooksWithoutAMigration)
 {
-	engine::render::register_render_descs(*descs);
-	engine::gui::register_gui_descs(*descs);
-	descs->register_document<template_config>("game.config");
-	descs->register_component_desc<template_spin>("game.spin_desc");
-	test_util::temp_dir dir{ "new_project_cook" };
-	const fs::path project = dir.path() / "game";
-	const auto created = prj::create_project(fs::path{ SNK_EDITOR_DATA_DIR } / "templates" / "projects" / "empty", project, "Game",
-		[](const fs::path& staging) { return edt::give_template_fresh_ids(staging); });
-	BOOST_REQUIRE_MESSAGE(created.error.empty(), created.error);
 
 	gck::cook_request request;
 	request.project = project;
