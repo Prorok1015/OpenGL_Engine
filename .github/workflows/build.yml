@@ -320,7 +320,7 @@ jobs:
         if: runner.os == 'Linux'
         uses: ./.github/actions/apt-install
         with:
-          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri imagemagick
 
       # The engine is built with the oldest MSVC it supports (#219): toolset 14.44 (_MSC_VER 1944), installed in the
       # windows-2025 image next to VS 18's own 14.51.
@@ -637,6 +637,10 @@ jobs:
           sound_check="$PWD/tools/ci/check_packed_sound.sh"
           sound_log="$PWD/game_out/packed_sound.log"
           (cd "$RUNNER_TEMP" && "$sound_check" "$package/SandboxGame" "$user_dir" "$sound_log")
+          particle_check="$PWD/tools/ci/check_packed_particles.sh"
+          particle_log="$PWD/game_out/packed_particles.log"
+          (cd "$RUNNER_TEMP" && LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -noreset -nolisten tcp" \
+            "$particle_check" "$package/SandboxGame" "$RUNNER_TEMP/packed_particles_user" "$particle_log")
           after=$(cd "$package" && ls -A | sort && sha256sum SandboxGame.pak)
           if [ "$before" != "$after" ]; then echo "::error::the run changed the package folder"; echo "$after"; exit 1; fi
           # EPIC-76: the pack holds the manifest of the strings and its tables without package_asset.
