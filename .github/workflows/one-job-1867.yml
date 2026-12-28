@@ -106,7 +106,8 @@ jobs:
         grep -q "are served from a pack of" game.log
         grep -qF "crash: abort, uncaught exception: static_game crash test" report.txt
         grep -q "^thread: 'snk-compute-" report.txt
-        sed -n 's/^  CrashGame.exe+\(0x[0-9A-F]*\)$/\1/p' report.txt | xargs llvm-symbolizer --obj="$(cygpath -w "$symbols/CrashGame.exe")" --relative-address | tee stack.txt | head -60
+        sed -n 's/^  CrashGame.exe+\(0x[0-9A-F]*\)$/\1/p' report.txt | xargs llvm-symbolizer --obj="$(cygpath -w "$symbols/CrashGame.exe")" --relative-address >stack.txt
+        sed -n 1,60p stack.txt
         grep -q "throw_crash_test" stack.txt
   linux:
     runs-on: ubuntu-latest
