@@ -197,6 +197,18 @@ BOOST_AUTO_TEST_CASE(RunShapeRequest_OfABaseShape_CallsAddBaseUnderTheParent)
 	BOOST_TEST(run.arguments[0].at("parent").at("path").as_array().size() == 1u);
 }
 
+BOOST_AUTO_TEST_CASE(RunShapeRequest_WithAPosition_PassesItToTheCommandThatMakesTheNode)
+{
+	recorded_commands run;
+	run.stub("shape.add_base", cmd::result::success());
+
+	const std::string error = edt::run_shape_request(run.actions, "main", { "box", {}, {}, glm::vec3{ 1.f, 2.f, 3.f } });
+
+	BOOST_TEST(error == "");
+	BOOST_REQUIRE(run.ids.size() == 1u);
+	BOOST_TEST((run.arguments[0].at("position").as_array() == json::array{ 1.f, 2.f, 3.f }));
+}
+
 BOOST_AUTO_TEST_CASE(RunShapeRequest_OfAParametricShape_CreatesThenAddsTheFileItMade)
 {
 	recorded_commands run;

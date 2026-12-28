@@ -67,6 +67,8 @@ namespace edt::mesh
 		boost::json::value create_args;
 		// Node ids from the root to the node the shape goes under (empty: the root).
 		std::vector<std::uint64_t> parent;
+		// Where the node goes; nothing: the origin of its parent.
+		std::optional<glm::vec3> position{};
 	};
 
 	// A node ref of the scene commands: {context: world name, path: [node ids as the commands spell them]}.
