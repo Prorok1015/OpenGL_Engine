@@ -5,7 +5,7 @@ import os, pathlib
 # The file dialog opens in the project folder; rows and buttons as in s10.
 FIRST_ROW = (512, 335)
 OK_BUTTON = (730, 709)
-CANCEL = None  # "Cancel" of the question, from question.png
+CANCEL = (878, 530)
 
 root = project('s15')
 editor = Editor(root, 's15-run')
