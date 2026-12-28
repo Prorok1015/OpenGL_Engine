@@ -62,7 +62,7 @@ jobs:
         host="$(cygpath -w "$PWD/${host_dir}/test_static_game_host.exe")"
         id=$(dumpbin -nologo -headers "$host" | sed -n 's/.*RSDS, {\([0-9A-Fa-f-]*\)}, *\([0-9A-Fa-f]*\),.*/\1\2/p' | tr -d '-' | tr a-f A-F)
         [ -n "$id" ] || { echo "::error::the host names no PDB"; exit 1; }
-        for crash in "throw_worker|crash-worker|std::terminate: static_game crash test" "throw_pool|snk-compute-|std::terminate: static_game crash test" \
+        for crash in "throw_worker|crash-worker|abort, uncaught exception: static_game crash test" "throw_pool|snk-compute-|abort, uncaught exception: static_game crash test" \
             "break_report||the report broke before it knew the reason" "hang_report||the report hung before it knew the reason"; do
           IFS='|' read -r kind thread reason <<<"$crash"
           rm -rf game_out/local && mkdir -p game_out/local
@@ -104,7 +104,7 @@ jobs:
         echo "exit $rc"; find "$user" "$LOCALAPPDATA" -name crash.log -newer cook.log 2>/dev/null; tail -5 game.log
         find "$user" "$LOCALAPPDATA" -name crash.log -newer cook.log -exec cat {} + 2>/dev/null | tr -d '\r' | tee report.txt
         grep -q "are served from a pack of" game.log
-        grep -qF "crash: std::terminate: static_game crash test" report.txt
+        grep -qF "crash: abort, uncaught exception: static_game crash test" report.txt
         grep -q "^thread: 'snk-compute-" report.txt
         sed -n 's/^  CrashGame.exe+\(0x[0-9A-F]*\)$/\1/p' report.txt | xargs llvm-symbolizer --obj="$(cygpath -w "$symbols/CrashGame.exe")" --relative-address | tee stack.txt | head -60
         grep -q "throw_crash_test" stack.txt
@@ -169,7 +169,10 @@ jobs:
           [ -n "$id" ] || fail "the host has no build id"
           written crash.log | grep -qF "  test_static_game_host build id $id" || fail "$kind: crash.log does not hold the build id $id"
           case "$kind" in
-            throw*) named_stack | grep -q "throw_crash_test" || { named_stack; fail "$kind: the stack does not lead to the throw"; } ;;
+            throw*)
+              # Through a file: grep -q leaves early, and pipefail would take the broken pipe for a failure.
+              named_stack >game_out/crash_stack.txt 2>/dev/null
+              grep -q "throw_crash_test" game_out/crash_stack.txt || { cat game_out/crash_stack.txt; fail "$kind: the stack does not lead to the throw"; } ;;
           esac
         done
 
