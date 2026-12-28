@@ -9,23 +9,22 @@
 #include <boost/json/object.hpp>
 #include <algorithm>
 #include <format>
-#include <iterator>
 #include <utility>
 
 namespace json = boost::json;
 
 namespace
 {
-	edt::texture_slot slot_of(const rnd::shader_sampler& sampler)
+	edt::texture_slot slot_of(const rnd::shader_desc* shader, const rnd::shader_sampler& sampler)
 	{
 		return { .index = sampler.slot, .name = sampler.label.empty() ? sampler.name : sampler.label, .declared = true, .type = sampler.type,
-			.define = std::string(rnd::map_define(sampler.slot, &sampler)) };
+			.define = std::string(rnd::map_define(shader, sampler.slot)) };
 	}
 
-	edt::texture_slot undeclared_slot(std::size_t slot)
+	edt::texture_slot undeclared_slot(const rnd::shader_desc& shader, std::size_t slot)
 	{
 		return { .index = slot, .name = std::format("Slot {}", slot), .declared = false,
-			.define = std::string(rnd::map_define(static_cast<std::uint32_t>(slot), nullptr)) };
+			.define = std::string(rnd::map_define(&shader, static_cast<std::uint32_t>(slot))) };
 	}
 
 	const json::value* samplers_of(const json::value& shown)
@@ -40,21 +39,21 @@ std::vector<edt::texture_slot> edt::material_texture_slots(const rnd::shader_des
 	const bool declares = shader && std::ranges::any_of(shader->samplers, &rnd::shader_sampler::usable);
 	std::vector<texture_slot> out;
 	if (!declares) {
-		std::ranges::transform(rnd::phong_samplers(), std::back_inserter(out), slot_of);
+		for (const rnd::shader_sampler& sampler : rnd::phong_samplers()) out.push_back(slot_of(shader, sampler));
 		return out;
 	}
 	const json::array* filled = samplers.if_array();
 	for (std::uint32_t slot = 0; slot < rnd::bindings::material_texture_count; ++slot) {
 		if (const rnd::shader_sampler* sampler = shader->sampler(slot)) {
-			out.push_back(slot_of(*sampler));
+			out.push_back(slot_of(shader, *sampler));
 		} else if (filled && slot < filled->size() && !(*filled)[slot].is_null()) {
-			out.push_back(undeclared_slot(slot));
+			out.push_back(undeclared_slot(*shader, slot));
 		}
 	}
 	// A list longer than the material's slots (the compiler reads only the first ones) still shows what it holds.
 	for (std::size_t slot = rnd::bindings::material_texture_count; filled && slot < filled->size(); ++slot) {
 		if (!(*filled)[slot].is_null()) {
-			out.push_back(undeclared_slot(slot));
+			out.push_back(undeclared_slot(*shader, slot));
 		}
 	}
 	return out;

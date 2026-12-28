@@ -82,8 +82,8 @@ namespace rnd
 	// The name of the type in a file: "2d" or "cube".
 	SNK_API std::string_view sampler_type_name(sampler_type type);
 
-	// One entry of "samplers" (#1461 PR 3): what a texture slot of the material is to this shader. Only a name, a label and a
-	// type for the editor: the material's textures stay a list by slot.
+	// One entry of "samplers" (#1461 PR 3): what a texture slot of the material is to this shader. The material's
+	// textures stay a list by slot.
 	struct shader_sampler
 	{
 		std::uint32_t slot = 0;
@@ -91,8 +91,8 @@ namespace rnd
 		std::string name{};
 		// What the material window shows; empty: the name.
 		std::string label{};
-		// The entry as the file has it when it is not usable, or has a "type" this version does not know (the sampler stays
-		// usable and reads as texture_2d), written back unchanged (as for shader_parameter): a value of another version survives a save.
+		// The entry as the file has it when it is not usable, or has a "type", "color" or "define" that is not taken (the
+		// sampler stays usable without it), written back unchanged (as for shader_parameter): a value of another version survives a save.
 		json::value written{};
 		// False for an entry with no slot of the material's (0 .. material_texture_count - 1), a slot or name taken, or a name
 		// that is no identifier.
@@ -111,9 +111,9 @@ namespace rnd
 
 	// What the texture slots are to a shader that declares no "samplers": Diffuse, Specular and Normal.
 	SNK_API const std::vector<shader_sampler>& phong_samplers();
-	// The define a texture in `slot` goes with; `sampler`: what the shader declares there, null for nothing. A 2D one that names
-	// none has that of phong_samplers(), so a shader from before the key works as it did. Empty: none.
-	SNK_API std::string_view map_define(std::uint32_t slot, const shader_sampler* sampler);
+	// The define a texture in `slot` of a material of `shader` (null: none read) goes with: what its sampler names, else that of
+	// phong_samplers() for a 2D one, so a shader from before the key works as it did, unless another sampler names it. Empty: none.
+	SNK_API std::string_view map_define(const shader_desc* shader, std::uint32_t slot);
 
 	// The JSON of "samplers" both ways; a read keeps every entry and reports the problems at their pointer.
 	SNK_API json::value shader_samplers_to_json(const std::vector<shader_sampler>& samplers);

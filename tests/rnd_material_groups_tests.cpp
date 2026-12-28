@@ -372,14 +372,14 @@ BOOST_AUTO_TEST_CASE(ALinearView_ReadsTheParamsOfAnUnknownLayoutAsTheyAre)
 	BOOST_TEST((*bytes == m->runtime.material_params));
 }
 
-BOOST_AUTO_TEST_CASE(AMaterialWithoutMapsGetsPlaceholdersForAllThree)
+BOOST_AUTO_TEST_CASE(AMaterialWithoutMapsGetsAPlaceholderOfItsOwnForEachSlot)
 {
 	const auto* info = driver.group_info(bind(*material(params_of(8.f))));
 	BOOST_REQUIRE(info);
 	BOOST_REQUIRE(info->entries.size() == k_uv_entry + 1u);
-	for (std::size_t i = 1; i < 4; ++i) {
+	for (std::size_t i = 1; i < k_uv_entry; ++i) {
 		BOOST_TEST(static_cast<bool>(info->entries[i].texture));
-		for (std::size_t j = i + 1; j < 4; ++j) {
+		for (std::size_t j = i + 1; j < k_uv_entry; ++j) {
 			BOOST_TEST((info->entries[i].texture != info->entries[j].texture));
 		}
 	}

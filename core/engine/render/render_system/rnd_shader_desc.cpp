@@ -264,8 +264,8 @@ namespace
 	// Why `name` cannot be the define of a map, or empty.
 	std::string map_define_reason(std::string_view name)
 	{
-		if (!is_glsl_identifier(name)) {
-			return "the define of a sampler is an identifier: letters, digits and _, no gl_ prefix, no __";
+		if (!is_glsl_identifier(name) || name.starts_with("GL_") || name == "defined") {
+			return "the define of a sampler is an identifier: letters, digits and _, no gl_ or GL_ prefix, no __, not \"defined\"";
 		}
 		if (std::ranges::find(engine_switches, name) != std::end(engine_switches) || name.starts_with("PASS_PARAM_")) {
 			return std::format("'{}' is a macro the engine sets itself", name);
@@ -504,8 +504,10 @@ namespace
 	}
 
 	// A define called as a member of the block, the shader's or phong's, would replace the member's name.
-	void check_map_defines(std::vector<rnd::shader_sampler>& samplers, const rnd::material_block& block)
+	void check_map_defines(std::vector<rnd::shader_sampler>& samplers, const rnd::material_block& block, const json::object& data)
 	{
+		const json::value* list = data.if_contains("samplers");
+		const json::array* file = list ? list->if_array() : nullptr;
 		const auto holds = [](const rnd::material_block& in, std::string_view name) {
 			return std::ranges::find(in.members, name, &rnd::material_block_member::name) != in.members.end();
 		};
@@ -516,7 +518,11 @@ namespace
 			}
 			res::report_load_warning(res::diagnostic_kind::schema, std::format("/samplers/{}/define", index),
 				std::format("'{}' is a parameter of the material; it is not used and the entry is written back as it is", sampler.define));
-			if (sampler.written.is_null()) sampler.written = rnd::shader_samplers_to_json({ sampler }).as_array().front();
+			if (file && index < file->size()) {
+				sampler.written = (*file)[index];
+			} else if (sampler.written.is_null()) {
+				sampler.written = rnd::shader_samplers_to_json({ sampler }).as_array().front();
+			}
 			sampler.define.clear();
 		}
 	}
@@ -648,17 +654,20 @@ const std::vector<rnd::shader_sampler>& rnd::phong_samplers()
 	return samplers;
 }
 
-std::string_view rnd::map_define(std::uint32_t slot, const shader_sampler* sampler)
+std::string_view rnd::map_define(const shader_desc* shader, std::uint32_t slot)
 {
-	if (sampler && !sampler->define.empty()) {
+	const shader_sampler* sampler = shader ? shader->sampler(slot) : nullptr;
+	if (sampler && (!sampler->define.empty() || sampler->type != sampler_type::texture_2d)) {
 		return sampler->define;
-	}
-	if (sampler && sampler->type != sampler_type::texture_2d) {
-		return {};
 	}
 	const auto& phong = phong_samplers();
 	const auto found = std::ranges::find(phong, slot, &shader_sampler::slot);
-	return found != phong.end() ? std::string_view{ found->define } : std::string_view{};
+	if (found == phong.end() || (shader && std::ranges::any_of(shader->samplers, [&](const shader_sampler& other) {
+		return other.usable && other.define == found->define;
+	}))) {
+		return {};
+	}
+	return found->define;
 }
 
 std::string rnd::shader_desc::display_name() const
@@ -735,7 +744,7 @@ void rnd::shader_desc::deserialize(desc::desc_system& desc_system, const json::o
 	check_stage(geometry, "/geometry", "geometry", "geom", false);
 	check_override_keys(data);
 	check_pass_entry_keys(data);
-	check_map_defines(samplers, material());
+	check_map_defines(samplers, material(), data);
 	for (const auto& [name, stages] : backends) {
 		const std::string pointer = "/backends/" + res::json_pointer_token(name);
 		if (std::ranges::find(k_shader_backends, std::string_view{ name }) == std::end(k_shader_backends)) {
