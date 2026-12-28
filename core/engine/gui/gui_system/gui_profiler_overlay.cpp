@@ -58,6 +58,18 @@ void profiler_overlay::apply_sort()
 		});
 }
 
+void profiler_overlay::drop_forgotten_names()
+{
+	const uint64_t count = ds::profiler_forgotten_count();
+	if (count == forgotten_count_) return;
+	forgotten_count_ = count;
+	smoothed_map_.clear();
+	display_stats_.clear();
+	hierarchy_by_timeline_.clear();
+	selected_.clear();
+	last_clicked_row_ = -1;
+}
+
 void profiler_overlay::refresh_stats()
 {
 #if defined(ENGINE_PROFILE_ENABLED)
@@ -284,6 +296,7 @@ bool profiler_overlay::render()
 	bool is_open = true;
 
 #if defined(ENGINE_PROFILE_ENABLED)
+	drop_forgotten_names();
 	if (!pause_) {
 		refresh_stats();
 	}
