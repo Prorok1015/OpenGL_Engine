@@ -1,7 +1,9 @@
 #include <boost/test/unit_test.hpp>
+#include "null_engine_fixture.hpp"
 #include "test_temp_dir.hpp"
 #include "settings/edt_manifest_patch.h"
 #include "settings/edt_project_settings.h"
+#include <snk/render/rnd_pipeline_desc.h>
 
 #include <fstream>
 #include <iterator>
@@ -150,6 +152,24 @@ BOOST_AUTO_TEST_CASE(WithoutTheLinearPipeline_LinearIsNotOffered)
 	BOOST_TEST(!settings.view().linear_available);
 	BOOST_TEST(settings.choose(lighting::linear) != "");
 	BOOST_TEST(read() == manifest());
+}
+
+// #2042: the pipeline the window names is one the engine ships.
+BOOST_AUTO_TEST_CASE(WithTheEnginesFiles_LinearIsOfferedAndTaken)
+{
+	test_util::null_engine_fixture engine;
+	auto& resources = engine.storage.require<res::resource_system>();
+	write(manifest());
+	ports to = make_ports();
+	to.exists = [&resources](const std::string& tag) { return resources.exists(res::tag{ tag }); };
+	model settings(std::move(to));
+	settings.open();
+	BOOST_TEST(settings.view().linear_available);
+	BOOST_TEST(settings.choose(lighting::linear) == "");
+	BOOST_TEST((settings.view().choice == lighting::linear));
+	const auto pipeline = resources.require_sync<rnd::pipeline_desc>(res::tag{ applied.at(0) }).get_sync();
+	BOOST_REQUIRE(pipeline);
+	BOOST_TEST((pipeline->color == rnd::pipeline_color::linear));
 }
 
 BOOST_AUTO_TEST_CASE(APipelineThatIsGone_IsShownAsCustomAndMissing_AndStays)

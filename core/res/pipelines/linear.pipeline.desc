@@ -1,0 +1,220 @@
+{
+    "__type" : "pipeline_desc",
+    "__version" : 1,
+    "color" : "linear",
+    "targets" : {
+        "accum" : {
+            "format" : "RGBA16F",
+            "size" : "view",
+            "camera" : "tp_accum_target",
+            "sampler" : {
+                "filter" : "linear",
+                "wrap" : "clamp_to_edge"
+            }
+        },
+        "depth" : {
+            "format" : "D32",
+            "size" : "view",
+            "camera" : "depth_target",
+            "sampler" : {
+                "filter" : "nearest",
+                "wrap" : "clamp_to_border"
+            }
+        },
+        "reveal" : {
+            "format" : "R8",
+            "size" : "view",
+            "camera" : "tp_reveal_target",
+            "sampler" : {
+                "filter" : "linear",
+                "wrap" : "clamp_to_edge"
+            }
+        },
+        "scene" : {
+            "format" : "RGBA16F",
+            "size" : "view",
+            "sampler" : {
+                "filter" : "nearest",
+                "wrap" : "clamp_to_edge"
+            }
+        },
+        "shadow" : {
+            "format" : "D32F",
+            "size" : "fixed",
+            "sampler" : {
+                "filter" : "linear",
+                "wrap" : "clamp_to_edge",
+                "compare" : true
+            },
+            "resolution" : 2048
+        }
+    },
+    "passes" : [
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "shadow_map",
+            "__parent" : "engine://passes/shadow_map.pass.desc"
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "opaque",
+            "__parent" : "engine://passes/opaque_texture.pass.desc",
+            "inputs" : [
+                {
+                    "name" : "shadow"
+                }
+            ],
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "scene",
+                        "load" : "clear"
+                    }
+                ],
+                "depth" : {
+                    "name" : "depth",
+                    "load" : "camera"
+                }
+            },
+            "state" : {
+                "depth" : {
+                    "test" : true,
+                    "write" : true,
+                    "func" : "lequal"
+                }
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "sky",
+            "__parent" : "engine://passes/sky_texture.pass.desc",
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "scene",
+                        "load" : "load"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "transparent",
+            "__parent" : "engine://passes/oit_accumulate.pass.desc",
+            "inputs" : [
+                {
+                    "name" : "shadow"
+                }
+            ]
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "compose",
+            "__parent" : "engine://passes/oit_resolve.pass.desc",
+            "state" : {
+                "blend" : [
+                    {
+                        "src" : "one",
+                        "dst" : "one_minus_src_alpha"
+                    }
+                ]
+            },
+            "params" : {
+                "premultiplied" : 1
+            },
+            "targets" : {
+                "color" : [
+                    {
+                        "name" : "scene",
+                        "load" : "load"
+                    }
+                ]
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "tonemap_screen",
+            "__parent" : "engine://passes/tonemap.pass.desc",
+            "when" : {
+                "view" : {
+                    "target_is_texture" : false
+                }
+            },
+            "inputs" : [
+                {
+                    "name" : "scene"
+                },
+                {
+                    "name" : "depth"
+                }
+            ],
+            "state" : {
+                "depth" : {
+                    "test" : true,
+                    "write" : true,
+                    "func" : "always"
+                }
+            },
+            "params" : {
+                "write_depth" : 1
+            },
+            "targets" : {
+                "depth" : {
+                    "name" : "view.depth",
+                    "load" : "camera"
+                }
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "tonemap_texture",
+            "__parent" : "engine://passes/tonemap.pass.desc",
+            "when" : {
+                "view" : {
+                    "target_is_texture" : true
+                }
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "debug_screen",
+            "__parent" : "engine://passes/debug_screen.pass.desc",
+            "when" : {
+                "view" : {
+                    "target_is_texture" : false
+                }
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "debug_texture",
+            "__parent" : "engine://passes/debug_texture.pass.desc",
+            "when" : {
+                "view" : {
+                    "target_is_texture" : true
+                }
+            }
+        },
+        {
+            "__type" : "pass_desc",
+            "__version" : 1,
+            "name" : "overlays",
+            "__parent" : "engine://passes/overlays.pass.desc",
+            "when" : {
+                "view" : {
+                    "editor_camera" : false,
+                    "has_overlays" : true
+                }
+            }
+        }
+    ]
+}

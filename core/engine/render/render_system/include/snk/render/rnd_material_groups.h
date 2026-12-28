@@ -11,7 +11,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <set>
+#include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace ds { class memory_rows; }
@@ -53,6 +56,10 @@ namespace rnd
 		// same one share a group. `bound`: what the slot of `sampler0` binds now, the texture or the caller's placeholder.
 		void bind(const compiled_material& material, texture_id sampler0, const texture_binding& bound);
 
+		// Whether the binds that follow are of a linear view (#2042): the colours of the material, its textures' too, are decoded.
+		void set_linear(bool linear) noexcept { m_linear = linear; }
+		bool linear() const noexcept { return m_linear; }
+
 		// Persistent groups made so far; grows only with contents that were not cached.
 		std::size_t groups_created() const { return m_groups_created; }
 		// Distinct contents that have a group now.
@@ -68,6 +75,8 @@ namespace rnd
 			// (texture_id index << 32) | slot generation; 0 for the placeholder of the material.
 			std::array<std::uint64_t, bindings::material_texture_count> textures{};
 			std::array<glm::vec4, bindings::material_texture_count> uv_rects{};
+			// The slots read as sRGB colours.
+			std::uint32_t decoded_slots = 0;
 
 			bool operator==(const content_key&) const = default;
 		};
@@ -99,6 +108,7 @@ namespace rnd
 		using texture_set = std::array<driver::texture_handle, bindings::material_texture_count>;
 		// The textures the group binds (placeholders for the missing ones); the key they and the params make goes to m_key.
 		void make_key(const compiled_material& material, const draw_texture* sampler0, texture_set& textures);
+		const std::vector<std::byte>& linear_params_of(const compiled_material& material);
 		void destroy(entry& e);
 
 		driver::driver_interface& m_drv;
@@ -110,6 +120,10 @@ namespace rnd
 		std::unordered_map<content_key, entry, content_hash> m_entries;
 		// Reused by every bind: a key of its own would take the heap once per draw.
 		content_key m_key;
+		bool m_linear = false;
+		bool m_told_unknown_colors = false;
+		// The material files and slots whose texture was said to hold no sRGB colours.
+		std::set<std::pair<std::string, std::uint32_t>> m_told_undecodable;
 		std::uint64_t m_frame = 0;
 		std::size_t m_groups_created = 0;
 	};

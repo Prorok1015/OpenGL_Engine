@@ -1,5 +1,6 @@
 #include <snk/render/shader/rnd_material_compiler.h>
 #include "rnd_engine_material_compiler.h"
+#include <snk/render/rnd_bindings.h>
 #include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/common/engine_assert.h>
@@ -244,6 +245,31 @@ namespace
 		return rnd::material_params{}.alpha_cutoff;
 	}
 
+	std::uint32_t color_slots_of(const rnd::shader_desc* desc, bool premultiplied)
+	{
+		std::uint32_t slots = 1u << rnd::bindings::specular_slot;
+		if (!premultiplied) slots |= 1u << rnd::bindings::diffuse_slot;
+		if (desc) {
+			for (const rnd::shader_sampler& sampler : desc->samplers) {
+				if (sampler.usable && sampler.color) {
+					slots = *sampler.color ? slots | (1u << sampler.slot) : slots & ~(1u << sampler.slot);
+				}
+			}
+		}
+		return slots;
+	}
+
+	std::uint32_t declared_color_slots_of(const rnd::shader_desc* desc)
+	{
+		std::uint32_t slots = 0;
+		if (desc) {
+			for (const rnd::shader_sampler& sampler : desc->samplers) {
+				if (sampler.usable && sampler.color.value_or(false)) slots |= 1u << sampler.slot;
+			}
+		}
+		return slots;
+	}
+
 	void add_alpha_test(rnd::shader_config::constant_data& cdata, const rnd::material_desc& mat, const rnd::shader_desc* desc)
 	{
 		if (alpha_cutoff_of(mat, desc) <= 0.0f || defines_name(cdata.defines, rnd::k_alpha_split_define) || defines_name(cdata.defines, rnd::k_alpha_test_define)) {
@@ -251,6 +277,12 @@ namespace
 		}
 		cdata.defines.emplace_back(rnd::k_alpha_test_define);
 	}
+}
+
+bool rnd::reads_diffuse_as_color(const material_desc& mat, const shader_desc& desc)
+{
+	const bool premultiplied = defines_name(mat.defines, k_premultiplied_texture_define) || defines_name(desc.defines, k_premultiplied_texture_define);
+	return (color_slots_of(&desc, premultiplied) & (1u << bindings::diffuse_slot)) != 0;
 }
 
 std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
@@ -282,6 +314,9 @@ std::shared_ptr<rnd::compiled_material> rnd::build_compiled_material(
 	out->base = variants.intern(cfg.cdata);
 	out->opaque = variants.intern(cfg.cdata, pass_define_opaque);
 	out->runtime = std::move(cfg.rdata);
+	out->color_slots = color_slots_of(shader.desc.get(), defines_name(cfg.cdata.defines, k_premultiplied_texture_define));
+	out->declared_color_slots = declared_color_slots_of(shader.desc.get());
+	out->knows_colors = !cfg.cdata.material.empty() || compiler.params_kind() == material_params_kind::phong;
 
 	// A failed shader is final: rebuilding would only log the same error every frame.
 	if (mat->shader.is_valid() && !shader.desc && !shader.failed) {

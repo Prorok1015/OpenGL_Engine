@@ -121,7 +121,7 @@ namespace
 			// Without a light that casts the pass does not run at all; with one it clears its map also when nothing casts.
 			if (casts && !packet.shadow) return;
 			if (m_queue != rnd::pass_filter_queue::sky) {
-				context.write_lights(packet.lights.to_gpu_params());
+				context.write_lights(packet.lights.to_gpu_params(packet.linear_color));
 			}
 			if (m_queue == rnd::pass_filter_queue::sky) {
 				if (!packet.skybox_material.has_value()) return;
@@ -338,7 +338,8 @@ namespace
 			if (cubemap && pipelines.bind(material.base)) {
 				rnd::driver::bind_group_desc inputs;
 				inputs.layout = context.layouts().sky;
-				inputs.entries.push_back({ rnd::driver::binding_type::texture, rnd::bindings::sky_slot, {}, 0, 0, cubemap });
+				const bool decodes = packet.linear_color && (material.color_slots & 1u) != 0;
+				inputs.entries.push_back({ rnd::driver::binding_type::texture, rnd::bindings::sky_slot, {}, 0, 0, cubemap, decodes });
 				drv.set_bind_group(rnd::driver::pass_set, drv.create_bind_group(inputs, rnd::driver::lifetime::transient));
 				drv.draw_indices(m_cube, 36);
 			}

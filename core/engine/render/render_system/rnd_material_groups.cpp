@@ -1,5 +1,7 @@
 #include <snk/render/rnd_material_groups.h>
+#include <snk/render/rnd_material_desc.h>
 #include <snk/render/shader/rnd_material_params.h>
+#include <snk/driver/rnd_texture_interface.h>
 #include <snk/common/eng_memory_report.h>
 #include <snk/common/logger/engine_log.h>
 
@@ -7,6 +9,7 @@
 #include <bit>
 #include <cstring>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -87,6 +90,16 @@ void rnd::material_groups::begin_frame()
 	}
 }
 
+namespace
+{
+	// compiled_material::source is the description the instance was made of.
+	std::string name_of(const rnd::compiled_material& material)
+	{
+		const auto* desc = static_cast<const rnd::material_desc*>(material.source.get());
+		return desc ? std::string{ desc->get_tag().view() } : std::string{};
+	}
+}
+
 std::size_t rnd::material_groups::content_hash::operator()(const content_key& key) const noexcept
 {
 	std::uint64_t h = 14695981039346656037ull;
@@ -102,7 +115,25 @@ std::size_t rnd::material_groups::content_hash::operator()(const content_key& ke
 			mix(std::bit_cast<std::uint32_t>(rect[i]));
 		}
 	}
+	mix(key.decoded_slots);
 	return static_cast<std::size_t>(h);
+}
+
+const std::vector<std::byte>& rnd::material_groups::linear_params_of(const compiled_material& material)
+{
+	const auto& bytes = material.runtime.material_params;
+	if (!material.knows_colors) {
+		if (!std::exchange(m_told_unknown_colors, true)) {
+			egLOG_WARN("render/material", "a module's compiler makes materials whose shader declares no \"parameters\": a linear pipeline "
+				"does not know which of them are colours and reads them all as they are");
+		}
+		return bytes;
+	}
+	if (material.linear_params.empty() && !bytes.empty()) {
+		material.linear_params = bytes;
+		decode_block_colors(*material.params_block, material.linear_params);
+	}
+	return material.linear_params;
 }
 
 void rnd::material_groups::make_key(const compiled_material& material, const draw_texture* sampler0, texture_set& textures)
@@ -110,7 +141,8 @@ void rnd::material_groups::make_key(const compiled_material& material, const dra
 	// The block is the size the shader declares; a compiler that gives no bytes gets the phong defaults. A block is never
 	// empty and its size a multiple of 16, as std140 and the driver ask.
 	content_key& key = m_key;
-	const auto& bytes = material.runtime.material_params;
+	const auto& bytes = m_linear ? linear_params_of(material) : material.runtime.material_params;
+	key.decoded_slots = m_linear ? material.color_slots : 0u;
 	if (bytes.empty()) {
 		const material_params defaults;
 		const auto default_bytes = std::as_bytes(std::span{ &defaults, 1 });
@@ -151,6 +183,14 @@ rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_materi
 		egLOG_WARN("render/material", "a material has {} samplers, set 2 has {} texture slots: the extra ones are not bound",
 			material.runtime.samplers.size(), bindings::material_texture_count);
 	}
+	for (std::uint32_t slot = 0; m_linear && slot < bindings::material_texture_count; ++slot) {
+		if ((material.declared_color_slots & (1u << slot)) != 0 && key.textures[slot] != 0 && !(slot == 0 && sampler0)
+			&& !driver::can_decode_srgb(m_drv.info(textures[slot]).data.format)
+			&& m_told_undecodable.insert({ name_of(material), slot }).second) {
+			egLOG_WARN("render/material", "'{}': the shader's sampler {} is \"color\": true, but its texture is neither RGB8 nor RGBA8: a linear "
+				"pipeline reads it as it is", name_of(material), slot);
+		}
+	}
 	driver::buffer_desc params_desc;
 	params_desc.size = key.block.size();
 	params_desc.usage = driver::buffer_usage::uniform;
@@ -169,7 +209,7 @@ rnd::material_groups::entry& rnd::material_groups::acquire(const compiled_materi
 	desc.layout = m_layout;
 	desc.entries.push_back({ driver::binding_type::ubo, bindings::material_params_slot, made.params, 0, key.block.size(), driver::texture_handle{} });
 	for (std::uint32_t slot = 0; slot < bindings::material_texture_count; ++slot) {
-		desc.entries.push_back({ driver::binding_type::texture, slot, {}, 0, 0, textures[slot] });
+		desc.entries.push_back({ driver::binding_type::texture, slot, {}, 0, 0, textures[slot], (key.decoded_slots & (1u << slot)) != 0 });
 	}
 	desc.entries.push_back({ driver::binding_type::ubo, bindings::material_uv_slot, made.uv ? made.uv : m_whole_uv, 0, sizeof(material_uv),
 		driver::texture_handle{} });

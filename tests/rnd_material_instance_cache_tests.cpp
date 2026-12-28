@@ -1253,6 +1253,7 @@ BOOST_AUTO_TEST_CASE(AMaterialWithoutAShaderThatAModuleDraws_IsReportedWhenLeftO
 	cache.set_pass_modes({ { "shadow", std::nullopt } });
 	cache.begin_frame(&module_compiler);
 	const auto id = cache.acquire(desc, false, false);
+	BOOST_TEST(!cache.get(id).knows_colors);
 	BOOST_REQUIRE(!cache.pass_mode_variant(id, 0, true).is_valid());
 	cache.report_left_out(id, 0);
 	cache.report_left_out(id, 0);
@@ -1263,6 +1264,27 @@ BOOST_AUTO_TEST_CASE(AMaterialWithoutAShaderThatAModuleDraws_IsReportedWhenLeftO
 	cache.begin_frame(&module_compiler);
 	cache.acquire(desc, false, true);
 	BOOST_TEST(mode_problems(cache) == 0u);
+}
+
+// #2042: PREMULTIPLIED_TEXTURE of a project's own material leaves slot 0 to its shader; a "color" of the sampler wins.
+BOOST_AUTO_TEST_CASE(APremultipliedTexture_IsNoColourSlot_UnlessTheSamplerSaysSo)
+{
+	const res::tag declared{ res::tag::memory, "t/declared_color.shader.desc" };
+	write_file(declared, R"({"__type":"shader_desc","__version":1,"vertex":"res://shaders/ui_image.vert","fragment":"res://shaders/ui_image.frag",
+		"samplers":[{"slot":0,"name":"image","color":true}]})");
+	rnd::shader_config_cache variants;
+	rnd::material_instance_cache cache(variants, textures());
+	next_frame(cache);
+	const auto slots = [&](const res::tag& shader, std::vector<std::string> defines) {
+		auto desc = std::make_shared<scn::material_desc>();
+		desc->shader = resources().require_sync<rnd::shader_desc>(shader);
+		desc->defines = std::move(defines);
+		return cache.get(cache.acquire(desc, false, false)).color_slots;
+	};
+	const res::tag image = res::tag::make("shaders/ui_image.shader.desc");
+	BOOST_TEST(slots(image, {}) == 0b011u);
+	BOOST_TEST(slots(image, { "PREMULTIPLIED_TEXTURE" }) == 0b010u);
+	BOOST_TEST(slots(declared, { "PREMULTIPLIED_TEXTURE" }) == 0b011u);
 }
 
 // The engine's compiler gives such a material nothing to draw in any pass: no row about a mode.
