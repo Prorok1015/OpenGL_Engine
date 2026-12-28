@@ -49,4 +49,7 @@ void main()
 
     // blend pixels
     frag = vec4(average_color, 1.0f - revealage);
+#ifdef PASS_PARAM_premultiplied
+    frag.rgb *= frag.a;
+#endif
 }

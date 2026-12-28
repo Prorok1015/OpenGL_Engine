@@ -44,6 +44,7 @@ namespace edt
 		void show_add_language() { m_open_add_in = 5; }
 
 	protected:
+		void on_before_begin() override;
 		void on_render() override;
 		void on_hidden() override;
 

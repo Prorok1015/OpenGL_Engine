@@ -79,6 +79,8 @@ namespace rnd
 		// The view's blocks; what set_shadow gave the view before is taken back.
 		void update_global_uniform(const global_params& val) const;
 		void update_global_sun(const lights_params& val) const;
+		// global_params::linear_view of the view written last.
+		void set_linear_view(bool linear) const;
 		// The map the lights of the view read until the next view.
 		void set_shadow(const shadow_params& val, driver::texture_handle map) const;
 		// Binds set 0 (Matrices, GlobalLights, Shadows and its map); inside a render pass, before its draws.

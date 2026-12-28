@@ -523,7 +523,7 @@ std::optional<edt::decoder_copy> plain_copy(const fs::path& decoder, const fs::p
 			return std::nullopt;
 		}
 	}
-	return edt::decoder_copy{ folder / decoder.filename(), folder };
+	return edt::decoder_copy{ folder / decoder.filename(), folder, {}, nullptr };
 }
 
 const confined_setup& confined_once()

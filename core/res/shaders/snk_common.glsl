@@ -15,6 +15,8 @@ SNK_UBO(0, 0) uniform Matrices
     // Seconds of the camera's world (Pause stops it, Step and the time scale move it; Play starts at 0), wrapped to
     // 0 every 1024*pi s (~53.6 min): sin/cos(k * time) of an integer k stay smooth, anything else jumps there.
     float time;
+    // 1 in a view of a linear pipeline: the colours a shader gets from the engine are linear (#2042). Else 0.
+    float linearView;
     vec3 cameraPosition;
 };
 
@@ -47,6 +49,27 @@ SNK_UBO(0, 1) uniform GlobalLights
     int              pointLightCount;
 };
 #endif
+
+// A colour of the engine's data in the numbers the view computes in: decoded from sRGB in a linear view, else as it is.
+vec3 viewColor(vec3 color)
+{
+    if (linearView < 0.5) {
+        return color;
+    }
+    color = max(color, vec3(0.0));
+    return mix(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, lessThanEqual(color, vec3(0.04045)));
+}
+
+// The same of a colour that is times its alpha. More colour than its alpha allows is light added over the picture: divided by a
+// small alpha it would grow without end.
+vec4 viewColorPremultiplied(vec4 color)
+{
+    if (linearView < 0.5 || color.a <= 0.0) {
+        return color;
+    }
+    vec3 whole = min(color.rgb / color.a, max(color.rgb, vec3(1.0)));
+    return vec4(viewColor(whole) * color.a, color.a);
+}
 
 // Set 3: the object being drawn. The draw's element of the ring is picked by a dynamic offset. The block is
 // rnd::object_data (rnd_bindings.h): objParams holds the material parameters the object sets for itself, laid out as

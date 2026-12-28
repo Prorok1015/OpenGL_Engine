@@ -172,11 +172,11 @@ namespace
 		"aBitangent", "aBonesWeight", "aColor", "aNormal", "aPos", "aTangent", "aTexCoords", "BoneMatrices", "boneOffset", "bones",
 		"calcDirectionalLight", "calcPointLight", "calculatePhongModel", "cameraPosition", "culcSkinMatrix", "data",
 		"diffuseTxm", "DirectionalLight", "dirLightCount", "dirlights", "drawTint", "fragColor", "fragWeight", "getMaterialColor",
-		"getMaterialSpecular", "getMeshMatrix", "getNormalVector", "getTBNMatrix", "GlobalLights", "IndexesBuffer", "main",
+		"getMaterialSpecular", "getMeshMatrix", "getNormalVector", "getTBNMatrix", "GlobalLights", "IndexesBuffer", "linearView", "main",
 		"matAlphaCutoff", "matDiffuse", "matEmissive", "MaterialParams", "MaterialUv", "Matrices", "matShininess", "normalTxm", "ObjectData",
 		"objParams", "objSlice", "objSliceUv", "objTint", "objUvRect", "paramMask", "PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS",
 		"samplerUv", "samplerUvRects", "shadowMap", "shadowMatrix", "Shadows", "shadowValues", "shadowVisibility", "specularTxm",
-		"time", "view", "world",
+		"time", "view", "viewColor", "viewColorPremultiplied", "world",
 	};
 
 	// The macros the engine and the materials define: a member named like one would be replaced by its value. USE_* are
@@ -392,7 +392,7 @@ namespace
 		return out;
 	}
 
-	constexpr std::string_view sampler_keys[] = { "slot", "name", "label", "type" };
+	constexpr std::string_view sampler_keys[] = { "slot", "name", "label", "type", "color" };
 
 	// One entry of "samplers"; `slots` and `names` hold those of the usable entries before it.
 	rnd::shader_sampler read_sampler(const json::value& in, const std::string& pointer, const std::vector<std::uint32_t>& slots,
@@ -409,7 +409,7 @@ namespace
 			return out;
 		};
 		if (!in.is_object()) {
-			return unusable("", "a sampler is an object: {\"slot\", \"name\", \"label\", \"type\"}");
+			return unusable("", "a sampler is an object: {\"slot\", \"name\", \"label\", \"type\", \"color\"}");
 		}
 		const json::object& object = in.as_object();
 		for (const auto& entry : object) {
@@ -452,6 +452,14 @@ namespace
 				out.type = rnd::sampler_type::texture_cube;
 			} else {
 				warn("/type", "the type of a sampler is \"2d\" or \"cube\"; it is read as \"2d\" and the entry is written back as it is");
+				out.written = in;
+			}
+		}
+		if (const json::value* color = object.if_contains("color")) {
+			if (color->is_bool()) {
+				out.color = color->as_bool();
+			} else {
+				warn("/color", "color is true for a texture of colours, false for one of data; the slot's own is used and the entry is written back as it is");
 				out.written = in;
 			}
 		}
@@ -539,6 +547,9 @@ json::value rnd::shader_samplers_to_json(const std::vector<shader_sampler>& samp
 		if (sampler.type != sampler_type::texture_2d) {
 			object["type"] = std::string(sampler_type_name(sampler.type));
 		}
+		if (sampler.color) {
+			object["color"] = *sampler.color;
+		}
 		array.push_back(json::value(std::move(object)));
 	}
 	return json::value(std::move(array));
@@ -590,7 +601,7 @@ rnd::material_block rnd::shader_desc::material() const
 	members.reserve(parameters.size());
 	for (const shader_parameter& parameter : parameters) {
 		if (parameter.usable) {
-			members.push_back({ parameter.name, parameter.type, 0 });
+			members.push_back({ parameter.name, parameter.type, 0, parameter.color });
 		}
 	}
 	material_block block = layout_material_block(std::move(members));

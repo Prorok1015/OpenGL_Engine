@@ -12,6 +12,6 @@ out vec4 vColor;
 void main()
 {
     vUv = aUv;
-    vColor = aColor;
+    vColor = viewColorPremultiplied(aColor);
     gl_Position = projection * view * world * vec4(aPos, 1.0);
 }

@@ -39,7 +39,8 @@ BOOST_AUTO_TEST_CASE(APointLight_IsWhereItsNodeIs_TimesItsIntensity_AndShinesAll
 	const auto placed = scn::detail::light_in_world(scn::point_light{ .color = { 1.f, 0.5f, 0.f, 0.f }, .intensity = 4.f, .range = 7.f }, node);
 	BOOST_REQUIRE(placed);
 	BOOST_TEST((placed->position == glm::vec3{ 1.f, 2.f, 3.f }));
-	BOOST_TEST((placed->color == glm::vec3{ 4.f, 2.f, 0.f }));
+	BOOST_TEST((placed->color == glm::vec3{ 1.f, 0.5f, 0.f }));
+	BOOST_TEST(placed->intensity == 4.f);
 	BOOST_TEST(placed->range == 7.f);
 	for (const float degrees : { 0.f, 90.f, 180.f }) BOOST_TEST(cone_at(*placed, degrees) == 1.f);
 }

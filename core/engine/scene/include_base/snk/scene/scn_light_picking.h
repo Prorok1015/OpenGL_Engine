@@ -34,9 +34,10 @@ namespace scn::detail
 		placed_light out;
 		out.position = glm::vec3{ node_world[3] };
 		out.range = light.range;
-		out.color = glm::vec3{ light.color } * light.intensity;
+		out.color = glm::vec3{ light.color };
+		out.intensity = light.intensity;
 		// One number that is none would blacken all the light reaches.
-		if (!is_finite(out.position) || !is_finite(out.color)) {
+		if (!is_finite(out.position) || !is_finite(out.color * out.intensity)) {
 			return std::nullopt;
 		}
 		return out;

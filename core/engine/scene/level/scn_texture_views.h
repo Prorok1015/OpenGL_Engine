@@ -30,6 +30,8 @@ namespace scn::detail
 		glm::ivec4 viewport{ 0 };
 		std::uint32_t order = 0;
 		bool drawn = true;
+		// It gives linear light instead of a finished picture (mark_linear_outputs).
+		bool linear_output = false;
 	};
 
 	// The texture views of the frame, in the order they are drawn, on the frame allocator. Asks for the targets that a texture

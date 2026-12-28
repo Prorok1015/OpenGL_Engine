@@ -628,7 +628,7 @@ namespace edt
 					{ "Firework", "engine://particles/firework.prefab.desc" },
 				};
 				for (const auto& effect : effects) {
-					if (ImGui::MenuItem(effect.label)) m_on_add_effect(res::tag{ effect.file });
+					if (ImGui::MenuItem(effect.label)) m_on_add_effect(res::tag{ effect.file }, effect.label);
 					probe_last_item(m_ui_probe.get(), "hierarchy_menu", effect.label);
 				}
 				ImGui::EndMenu();
