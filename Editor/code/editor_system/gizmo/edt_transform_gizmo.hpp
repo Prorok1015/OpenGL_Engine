@@ -148,6 +148,20 @@ namespace edt
 		return {};
 	}
 
+	// `local` turned about its own `axis`. The turn goes before the whole matrix, never between it and its scale: there
+	// it would shear a node with an uneven scale, and the file would get another angle and scale (#2142).
+	inline glm::mat4 turned_about_own_axis(const glm::mat4& local, const glm::vec3& axis, float radians)
+	{
+		const glm::mat3 linear(local);
+		const glm::vec3 own = linear * axis;
+		if (glm::dot(own, own) == 0.f) return local;
+		// The mirrored axis points the other way: the sign keeps the direction a mirrored node turned in before.
+		const float angle = glm::determinant(linear) < 0.f ? -radians : radians;
+		glm::mat4 turned = glm::mat4(glm::mat3(glm::rotate(glm::mat4(1.f), angle, glm::normalize(own))) * linear);
+		turned[3] = local[3];
+		return turned;
+	}
+
 	// -------------------------------------------------------------------------
 	// Public: draw transform gizmo. mode: 0=translate, 1=rotate, 2=scale.
 	// Returns true if the entity transform was modified this frame.
@@ -235,13 +249,8 @@ namespace edt
 				glm::vec3 ax2;    // ring plane basis 2 (world-space local axis)
 				ImU32     color;
 			};
-			// Ring plane axes are the object's local axes so rings match its orientation.
-			// rotation axis stays {1,0,0}/{0,1,0}/{0,0,1} because lt.local*rot() applies
-			// the rotation in local space (those are local-space axis coordinates).
-			// Ring plane axes use world-space object axes so rings display correctly
-			// when the entity (or its parent) is rotated.
-			// rings[r].axis stays in local coords {1,0,0} etc. because rotation is
-			// applied as lt.local * rot(), which rotates in the object's own local frame.
+			// The planes are spanned by the object's axes in the world, so the rings show its orientation; the axis of
+			// each is one of the object's own.
 			const ring_def rings[3] = {
 				{{1,0,0}, world_y, world_z, GIZMO_X},
 				{{0,1,0}, world_x, world_z, GIZMO_Y},
@@ -348,11 +357,8 @@ namespace edt
 				float rot_delta = (md.x * tx + md.y * ty) * 0.015f;
 
 				if (rot_delta != 0.f) {
-					glm::vec3 pos3 = glm::vec3(lt.local[3]);
-					glm::mat4 rot  = glm::rotate(glm::mat4(1.f), rot_delta, rings[r].axis);
-					lt.local       = lt.local * rot;
-					lt.local[3]    = glm::vec4(pos3, 1.f);
-					modified       = true;
+					lt.local = turned_about_own_axis(lt.local, rings[r].axis, rot_delta);
+					modified = true;
 				}
 			}
 		}

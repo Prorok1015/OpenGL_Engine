@@ -79,6 +79,9 @@ namespace gui
 		profiler_time_unit time_unit_ = profiler_time_unit::milliseconds;
 		int hierarchy_timeline_filter_ = -1; // -1 = All, 0+ = specific timeline
 
+		uint64_t forgotten_count_ = 0;
+
+		void drop_forgotten_names();
 		void refresh_stats();
 		void build_hierarchy();
 		void apply_sort();
