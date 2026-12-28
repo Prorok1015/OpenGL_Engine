@@ -161,6 +161,8 @@ namespace scn {
 					if (!ENGINE_VERIFY(fresh.is_ready(), "hot reload: material '{}' failed to reload, keeping previous state", tag.view())) {
 						return;
 					}
+					// The entity would not be drawn until the shader has loaded, and the old material still is.
+					fresh->shader.wait();
 				}
 				reg.patch<scn::material_desc_component>(e, [&fresh](scn::material_desc_component& material) {
 					material.mlt_desc = fresh;

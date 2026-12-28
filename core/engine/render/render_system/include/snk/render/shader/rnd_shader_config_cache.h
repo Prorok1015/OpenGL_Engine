@@ -31,7 +31,8 @@ namespace rnd
 	public:
 		variant_id intern(const shader_config::constant_data& cdata, pass_define_mask passes = pass_define_none);
 
-		// The variant of `source` with another program (z prepass reuses the material's defines).
+		// The variant of `source` with another program (z prepass reuses the material's defines). `source` itself when it has no
+		// stage: a material that is not drawn, its shader still loading, writes no depth and casts no shadow either (#2189).
 		variant_id with_program(variant_id source, const shader_config::shader_program_data& program);
 
 		// The config as it is compiled: pass defines are already appended.

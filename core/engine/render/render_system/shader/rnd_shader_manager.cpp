@@ -1,4 +1,5 @@
 #include "rnd_shader_manager.h"
+#include "rnd_program_stages.h"
 #include "rnd_shader_source_map.h"
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/resource/res_system.h>
@@ -180,6 +181,10 @@ std::vector<rnd::shader_problem> rnd::ShaderManager::check(const shader_config::
 
 rnd::driver::shader_interface* rnd::ShaderManager::require_program(variant_id variant) const
 {
+	// A material whose shader is still loading or failed: material_instance_cache reports the second (#2189).
+	if (!has_stages(m_variants.resolve(variant))) {
+		return nullptr;
+	}
 	if (variant.value >= m_programs.size()) {
 		m_programs.resize(variant.value + 1);
 	}
