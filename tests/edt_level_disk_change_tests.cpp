@@ -764,8 +764,7 @@ BOOST_FIXTURE_TEST_CASE(ANodeTurnedAboutTwoAxes_SavedAndOpened_IsWhereItWasLeft,
 	BOOST_REQUIRE_EQUAL(moved, 1);
 
 	BOOST_REQUIRE(level_ctrl.quick_save_level());
-	std::ifstream in(level_file_path, std::ios::binary);
-	const std::string saved{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+	const std::string saved = read_file(level_file_path);
 	open_text(saved, level_file_path, level_tag, res::tag{ "memory://editor/loading/3/main.desc" });
 
 	const glm::mat4 opened = state.world_descs.at(0).get_root().children.at(0).get_local_transform();
@@ -773,8 +772,7 @@ BOOST_FIXTURE_TEST_CASE(ANodeTurnedAboutTwoAxes_SavedAndOpened_IsWhereItWasLeft,
 		for (int row = 0; row < 4; ++row) BOOST_TEST(std::abs(opened[column][row] - turned[column][row]) < 1e-5f);
 	}
 	BOOST_REQUIRE(level_ctrl.quick_save_level());
-	std::ifstream again(level_file_path, std::ios::binary);
-	BOOST_TEST((std::string{ std::istreambuf_iterator<char>(again), std::istreambuf_iterator<char>() } == saved));
+	BOOST_TEST((read_file(level_file_path) == saved));
 }
 
 BOOST_FIXTURE_TEST_CASE(AFarAndTinyNode_NobodyMoved_IsSavedByteForByte_AndAMillimetreIsSaved, level_disk_fixture)
@@ -784,8 +782,7 @@ BOOST_FIXTURE_TEST_CASE(AFarAndTinyNode_NobodyMoved_IsSavedByteForByte_AndAMilli
 	open_level("first");
 	const auto save = [&] {
 		BOOST_REQUIRE(level_ctrl.quick_save_level());
-		std::ifstream in(level_file_path, std::ios::binary);
-		return std::string{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+		return read_file(level_file_path);
 	};
 	const auto node = [&]() -> const scn::prefab_desc::prefab_node& { return state.world_descs.at(0).get_root().children.at(0); };
 	const std::string first = save();
