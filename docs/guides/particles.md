@@ -4,7 +4,7 @@
 
 ## Добавить эффект
 
-В панели Scene Hierarchy: «+ New Entity > Effects» — **Sparks**, **Smoke** или **Firework**. Это готовые префабы движка: возьмите ближайший и меняйте поля в Inspector. Пустой эмиттер: выберите узел, в Inspector нажмите **+ Add Component** и возьмите `particle_emitter_desc`.
+В панели Scene Hierarchy: «+ New Entity > Effects» — **Sparks**, **Smoke** или **Firework**. Это готовые префабы движка: возьмите ближайший и меняйте поля в Inspector. Пустой эмиттер: выберите узел, в Inspector нажмите **+ Add Component** и возьмите **Particle emitter**.
 
 В режиме правки играет только эмиттер выбранного узла (и эмиттеры внутри него), остальные стоят. Под полями есть кнопки **Restart** и **Pause** и число живых частиц. В Play и в собранной игре играют все.
 
