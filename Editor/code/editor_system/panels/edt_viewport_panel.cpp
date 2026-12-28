@@ -50,6 +50,17 @@ namespace edt
 		return s_editor_cam_tag;
 	}
 
+	namespace
+	{
+		const std::string k_debug_draw = "debug/draw";
+
+		bool debug_draw_on()
+		{
+			const cfg::variable_base* drawn = cfg::find_variable(k_debug_draw);
+			return drawn && drawn->text() == "true";
+		}
+	}
+
 	void viewport_panel::on_hidden()
 	{
 		m_ui_drag.cancel(m_get_registry ? m_get_registry() : nullptr);
@@ -209,7 +220,10 @@ namespace edt
 		if (reg)
 			render_ui_selection(*reg, cam_view, cam_proj, !locked);
 		// Before the transform gizmo, so that a handle of a light wins over the rings around it.
-		if (reg && have_camera) {
+		// The marks of the lights are service drawing: they go with the Debug draw button.
+		if (!debug_draw_on())
+			m_lights.cancel(reg);
+		else if (reg && have_camera) {
 			const auto clicked = m_lights.draw({ *reg, m_selection.get(), !locked, cam_view, cam_proj, m_image_pos, m_viewport_size, colors() },
 				m_on_light_changed, [reg] { end_timeline_previews(*reg); });
 			if (clicked && !locked && m_on_pick) {
@@ -351,16 +365,14 @@ namespace edt
 		}
 		ImGui::SameLine();
 		{
-			static const std::string k_debug_draw = "debug/draw";
-			const cfg::variable_base* drawn = cfg::find_variable(k_debug_draw);
-			const bool active = drawn && drawn->text() == "true";
+			const bool active = debug_draw_on();
 			if (active)
 				ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
 			if (ImGui::Button("Debug draw"))
 				cfg::set_variable(k_debug_draw, active ? "false" : "true");
 			probe_last_item(m_ui_probe.get(), "viewport_toolbar", "Debug draw");
 			if (ImGui::IsItemHovered())
-				ImGui::SetTooltip("What the game's code draws with scn::debug_draw, in every view");
+				ImGui::SetTooltip("What the game's code draws with scn::debug_draw, in every view, and the marks of the lights in this one");
 			if (active)
 				ImGui::PopStyleColor();
 		}
