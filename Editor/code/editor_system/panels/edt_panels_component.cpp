@@ -1,5 +1,7 @@
 #include "edt_viewport_pick_apply.h"
 #include "edt_panels_component.h"
+#include "edt_level_controller.h"
+#include "edt_placement.h"
 #include "edt_agent_camera.h"
 #include "edt_asset_browser_panel.h"
 #include "edt_blackboard_panel.h"
@@ -122,10 +124,16 @@ edt::panels_component::panels_component(ports from)
 	m_viewport->set_registry_getter([this]() -> entt::registry* { return view_registry(m_ports.services, m_ports.state); });
 	m_viewport->set_agent_camera(m_ports.agent);
 	m_viewport->set_input_router(m_ports.input_router, [this] { return active_input_target(m_ports.services, m_ports.state); });
-	m_viewport->set_on_asset_dropped([this](const std::string& res_rel_path) {
+	m_viewport->set_on_asset_dropped([this](const std::string& res_rel_path, const std::optional<pick_point>& under_mouse) {
 		if (!m_ports.state.editor_tag.is_valid()) return;
-		m_ports.context.asset_kinds().drop_into_scene(m_ports.context, res::tag::make(res_rel_path));
+		const res::tag tag = res::tag::make(res_rel_path);
+		entt::registry* world = view_registry(m_ports.services, m_ports.state);
+		if (world && under_mouse) {
+			if (const auto position = placement_position(*world, *under_mouse)) m_ports.level_ctrl.set_drop_position(tag, *position);
+		}
+		m_ports.context.asset_kinds().drop_into_scene(m_ports.context, tag);
 	});
+	wire_placement();
 	wire_scene_callbacks();
 	if (m_ports.memory) {
 		m_memory = m_ports.memory->add("editor", [this](ds::memory_rows& rows) {
@@ -138,6 +146,8 @@ edt::panels_component::panels_component(ports from)
 
 edt::panels_component::~panels_component()
 {
+	m_ports.scene.placement = nullptr;
+	m_ports.level_ctrl.on_asset_added = nullptr;
 	if (m_asset_browser)
 		m_asset_browser->set_thumbnails(nullptr);
 }
@@ -251,6 +261,41 @@ std::shared_ptr<edt::thumbnail_disk_cache> edt::panels_component::refresh_thumbn
 	return m_thumbnail_cache;
 }
 
+void edt::panels_component::wire_placement()
+{
+	m_ports.scene.placement = [this]() -> std::optional<glm::vec3> {
+		entt::registry* world = view_registry(m_ports.services, m_ports.state);
+		const std::optional<pick_point>& view = m_viewport->view_point();
+		return world && view ? placement_position(*world, *view) : std::nullopt;
+	};
+	m_ports.level_ctrl.on_asset_added = [this](std::uint64_t node_id) {
+		m_fit.reset();
+		if (auto node = fit_of(m_ports.state, node_id)) m_fit = pending_fit{ std::move(*node) };
+	};
+	m_viewport->set_on_world_drawn([this](entt::registry& world, const pick_point& view) { fit_added_node(world, view); });
+}
+
+void edt::panels_component::fit_added_node(const entt::registry& world, const pick_point& view)
+{
+	// The world matrices are written by the frames after the node was made; a geometry may take some more to load.
+	constexpr int first_frame = 2;
+	constexpr int last_frame = 600;
+	if (!m_fit) return;
+	if (!fit_still_wanted(m_fit->node, m_ports.state)) {
+		m_fit.reset();
+		return;
+	}
+	if (++m_fit->frames < first_frame) return;
+	const std::optional<ds::aabb3> bounds = node_bounds(world, m_fit->node.node_id);
+	if (!bounds) {
+		if (m_fit->frames >= last_frame) m_fit.reset();
+		return;
+	}
+	const node_fit fit = std::move(m_fit->node);
+	m_fit.reset();
+	if (const auto moved = fitted_position(*bounds, fit.position, view)) m_ports.scene.move_node(fit.node_id, *moved);
+}
+
 void edt::panels_component::wire_scene_callbacks()
 {
 	m_hierarchy->set_on_world_changed([this](int idx) {
@@ -267,7 +312,9 @@ void edt::panels_component::wire_scene_callbacks()
 	m_hierarchy->set_on_add_shape([this](const mesh::shape_request& request) {
 		const std::string* world = m_ports.state.active_world_name();
 		if (!world) return;
-		if (const std::string error = run_shape_request(m_ports.context.actions(), *world, request); !error.empty()) {
+		mesh::shape_request placed = request;
+		if (placed.parent.empty() && m_ports.scene.placement) placed.position = m_ports.scene.placement();
+		if (const std::string error = run_shape_request(m_ports.context.actions(), *world, placed); !error.empty()) {
 			egLOG_WARN("editor/shape", "Add shape failed: {}", error);
 			m_ports.context.dialogs().message(message_level::error, std::format("The shape was not added:\n{}", error));
 		}
