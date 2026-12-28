@@ -299,17 +299,19 @@ BOOST_AUTO_TEST_CASE(Create_FromATemplateWithALinkedFolderInside_LeavesTheLinkTa
 }
 #endif
 
-BOOST_AUTO_TEST_CASE(Create_FromTheShippedTemplate_GivesItsDescsSidecars)
+BOOST_AUTO_TEST_CASE(Create_FromTheShippedTemplate_GivesItsDescsIdsOfTheirOwn)
 {
 	test_util::temp_dir dir("edt_template_ids_shipped");
 
 	const auto created = create_with_fresh_ids(k_empty_template, dir.path() / "game");
 
 	BOOST_REQUIRE_MESSAGE(created.error.empty(), created.error);
-	BOOST_TEST(!sidecar_id(dir.path() / "game" / "res" / "input" / "actions.desc").is_nil());
-	BOOST_TEST(!sidecar_id(dir.path() / "game" / "res" / "levels" / "main.desc").is_nil());
+	for (const char* file : { "input/actions.desc", "levels/main.desc", "materials/cube.mat.desc" }) {
+		const res::asset_id id = sidecar_id(dir.path() / "game" / "res" / file);
+		BOOST_TEST(!id.is_nil(), file);
+		BOOST_TEST((id != sidecar_id(k_empty_template / "res" / file)), file);
+	}
 	BOOST_TEST(!fs::exists(dir.path() / "game" / "code" / "CMakeLists.txt.resource"));
-	BOOST_TEST(!fs::exists(k_empty_template / "res" / "levels" / "main.desc.resource"));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

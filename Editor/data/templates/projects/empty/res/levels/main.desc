@@ -50,8 +50,8 @@
                             "__type" : "directional_light_desc",
                             "__version" : 1,
                             "direction" : [-0.5, -0.8, -0.2, 0.0],
-                            "diffuse" : [0.9, 0.9, 0.9, 1.0],
-                            "ambient" : [0.25, 0.25, 0.25, 1.0],
+                            "diffuse" : [1.06, 1.06, 1.06, 1.0],
+                            "ambient" : [0.0, 0.0, 0.0, 1.0],
                             "cast_shadows" : true
                         }
                     }
@@ -63,7 +63,12 @@
                         "skybox_desc" : {
                             "__type" : "skybox_desc",
                             "__version" : 1,
-                            "material" : "res://skybox/sky_material.desc"
+                            "material" : {
+                                "guid" : "ef0eb176-c36e-4b82-b6df-4e2c8dca625c",
+                                "path" : "res://skybox/sky_material.desc"
+                            },
+                            "ambient" : 0.2,
+                            "reflection" : 1.0
                         }
                     }
                 },
@@ -78,12 +83,18 @@
                         "mesh" : {
                             "__type" : "mesh_node_desc",
                             "__version" : 1,
-                            "geometry" : "res://shapes/plane.geom.desc",
+                            "geometry" : {
+                                "guid" : "ae286fd4-2800-4b75-87d8-7c95402635e4",
+                                "path" : "res://shapes/plane.geom.desc"
+                            },
                             "vx_begin" : 0,
                             "vx_end" : 4,
                             "ind_begin" : 0,
                             "ind_end" : 6,
-                            "material" : "res://materials/default_lit.mat.desc"
+                            "material" : {
+                                "guid" : "9b1a5158-cf94-4c11-aed8-9b39da9a980d",
+                                "path" : "res://materials/default_lit.mat.desc"
+                            }
                         }
                     }
                 },
@@ -97,12 +108,18 @@
                         "mesh" : {
                             "__type" : "mesh_node_desc",
                             "__version" : 1,
-                            "geometry" : "res://shapes/box.geom.desc",
+                            "geometry" : {
+                                "guid" : "c270e032-0805-4fbe-82b5-de2c7322f86c",
+                                "path" : "res://shapes/box.geom.desc"
+                            },
                             "vx_begin" : 0,
                             "vx_end" : 24,
                             "ind_begin" : 0,
                             "ind_end" : 36,
-                            "material" : "res://materials/cube.mat.desc"
+                            "material" : {
+                                "guid" : "057a1108-e8a2-4b68-8891-3bf80a9e1e00",
+                                "path" : "res://materials/cube.mat.desc"
+                            }
                         },
                         "spin" : {
                             "__type" : "game.spin_desc",
@@ -132,12 +149,43 @@
                         "mesh" : {
                             "__type" : "mesh_node_desc",
                             "__version" : 1,
-                            "geometry" : "res://shapes/sphere.geom.desc",
+                            "geometry" : {
+                                "guid" : "308b132c-38cf-43fe-8567-fd4883969bf4",
+                                "path" : "res://shapes/sphere.geom.desc"
+                            },
                             "vx_begin" : 0,
                             "vx_end" : 323,
                             "ind_begin" : 0,
                             "ind_end" : 1584,
-                            "material" : "res://materials/ball.mat.desc"
+                            "material" : {
+                                "guid" : "62e1ceb1-2c68-4f0e-8bcb-588eb902dfec",
+                                "path" : "res://materials/ball.mat.desc"
+                            }
+                        }
+                    }
+                },
+                {
+                    "__id" : "6e3d90b2f18c5a47",
+                    "name" : "Metal Ball",
+                    "transform" : {
+                        "position" : [1.05, -0.625, -3.6]
+                    },
+                    "components" : {
+                        "mesh" : {
+                            "__type" : "mesh_node_desc",
+                            "__version" : 1,
+                            "geometry" : {
+                                "guid" : "308b132c-38cf-43fe-8567-fd4883969bf4",
+                                "path" : "res://shapes/sphere.geom.desc"
+                            },
+                            "vx_begin" : 0,
+                            "vx_end" : 323,
+                            "ind_begin" : 0,
+                            "ind_end" : 1584,
+                            "material" : {
+                                "guid" : "54f37b6f-8ef1-4ca0-9a33-d49d34bde68e",
+                                "path" : "res://materials/metal_ball.mat.desc"
+                            }
                         }
                     }
                 }
