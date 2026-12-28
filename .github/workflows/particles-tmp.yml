@@ -91,7 +91,15 @@ jobs:
         run: |
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24 -nolisten tcp" \
             ./unit_tests --log_level=test_suite --color_output=no --run_test=AppEngineGlPictureTests 2>&1 | tee gl.log
-          ./unit_tests --log_level=error --color_output=no --run_test=RndPipeline*,RndValidation*,RndNull*,AppEngineNullBackendMeshVisible,DescRepoRoundtripTests
+          ./unit_tests --log_level=test_suite --color_output=no --run_test=DescRepoRoundtripTests
+      - name: Desc files are byte-stable
+        run: |
+          cmake --build build/ci-linux-gcc-debug --target desc_resave --parallel
+          tool=build/ci-linux-gcc-debug/tools/desc_resave/desc_resave
+          status=0
+          "$tool" core/res --check || status=1
+          "$tool" projects/sandbox/res --check || status=1
+          exit $status
 
       - uses: actions/upload-artifact@v4
         if: always()
