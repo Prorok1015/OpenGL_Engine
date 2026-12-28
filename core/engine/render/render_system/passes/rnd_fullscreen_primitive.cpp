@@ -32,7 +32,8 @@ namespace
 	struct screen_vertex
 	{
 		glm::vec3 position;
-		glm::vec3 normal;
+		// xy: the size in texels of the view's rectangle in the first input. Not a vec2: the layout is that of the shapes.
+		glm::vec3 input_size;
 		// In texels of the inputs, not 0..1: the shader reads the input at the fragment's place in the view, whatever the
 		// view's offset in the output is (#1688).
 		glm::vec2 texel;
@@ -120,6 +121,7 @@ namespace
 			for (screen_vertex& corner : screen) {
 				const glm::vec2 at = (glm::vec2{ corner.position } + 1.f) * 0.5f;
 				corner.texel = glm::vec2{ input.x, input.y } + at * glm::vec2{ input.z, input.w };
+				corner.input_size = glm::vec3{ input.z, input.w, 0.f };
 			}
 			m_vertices->set_data_ptr(screen, 4);
 			const unsigned int indices[]{ 0, 1, 2, 0, 3, 2 };
@@ -151,7 +153,7 @@ namespace
 		}
 
 	private:
-		// The view's rectangle in its inputs; they are all made at one size.
+		// The view's rectangle in its first input: another input may be of another size, the shader finds its place there.
 		static glm::vec4 input_rect(const rnd::view_context& view, const rnd::driver::driver_interface& drv, rnd::driver::texture_handle input)
 		{
 			const glm::ivec4& viewport = view.packet().camera.viewport;
@@ -208,7 +210,7 @@ namespace
 			m_vertices->reserve(4 * sizeof(screen_vertex));
 			m_vertices->set_layout({
 				{rnd::driver::SHADER_DATA_TYPE::VEC3_F, "position"},
-				{rnd::driver::SHADER_DATA_TYPE::VEC3_F, "normal"},
+				{rnd::driver::SHADER_DATA_TYPE::VEC3_F, "input_size"},
 				{rnd::driver::SHADER_DATA_TYPE::VEC2_F, "texture_position"}
 			});
 			m_quad->add_vertex_buffer(m_vertices);
