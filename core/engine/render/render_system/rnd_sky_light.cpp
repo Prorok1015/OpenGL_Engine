@@ -1,4 +1,5 @@
 #include <snk/render/rnd_sky_light.h>
+#include <snk/driver/rnd_driver_interface.h>
 #include <snk/render/rnd_color_space.h>
 
 #include <glm/glm.hpp>
@@ -71,18 +72,14 @@ rnd::sky_light rnd::sky_light_of(std::span<const sky_face, 6> faces)
 	return out;
 }
 
-const rnd::sky_light* rnd::sky_lights::find(const res::tag& cubemap) const
+const rnd::sky_light* rnd::sky_lights::find(driver::texture_handle cubemap) const
 {
-	const auto found = m_lights.find(cubemap);
-	return found == m_lights.end() ? nullptr : &found->second;
+	const auto found = std::ranges::find(m_lights, cubemap, &entry::cubemap);
+	return found == m_lights.end() ? nullptr : &found->light;
 }
 
-void rnd::sky_lights::set(const res::tag& cubemap, const sky_light& light)
+void rnd::sky_lights::add(const driver::driver_interface& drv, driver::texture_handle cubemap, const sky_light& light)
 {
-	m_lights.insert_or_assign(cubemap, light);
-}
-
-void rnd::sky_lights::forget(const res::tag& cubemap)
-{
-	m_lights.erase(cubemap);
+	std::erase_if(m_lights, [&drv](const entry& each) { return !drv.is_alive(each.cubemap); });
+	m_lights.push_back({ cubemap, light });
 }

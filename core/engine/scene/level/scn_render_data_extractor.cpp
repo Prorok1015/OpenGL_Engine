@@ -552,11 +552,16 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         });
     }
 
-    // One row a world, at the first emitter that a limit cut short.
-    // The cubemap is the first texture of a sky's material, as the sky pass reads it.
+    // The first texture of a sky's material, as the sky pass reads it; no id for an empty slot.
+    rnd::texture_id cubemap_of_sky(const rnd::texture_manager& textures, const scn::material_desc& material)
+    {
+        return material.samplers_textures.empty() ? rnd::texture_id{} : textures.id_of(material.samplers_textures.front());
+    }
+
     const rnd::sky_light* light_of_sky(const rnd::frame_context& context, const scn::material_desc& material)
     {
-        return context.skies && !material.samplers_textures.empty() ? context.skies->find(material.samplers_textures.front()) : nullptr;
+        if (!context.skies || !context.textures) return nullptr;
+        return context.skies->find(context.textures->binding(cubemap_of_sky(*context.textures, material)).handle);
     }
 
     // A sky that should light its world and has no cubemap that loaded to do it with.
@@ -566,15 +571,16 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
             if (!(sky.ambient > 0.f)) continue;
             const auto material = mat.mlt_desc.get();
             if (!material || light_of_sky(context, *material)) continue;
-            if (!material->samplers_textures.empty()) {
-                const rnd::texture_id cubemap = context.textures->id_of(material->samplers_textures.front());
-                if (!context.textures->is_ready(cubemap) && !context.textures->has_failed(cubemap)) continue;
-            }
+            // Not loaded yet, or nobody has asked for it.
+            const bool has_texture = !material->samplers_textures.empty() && material->samplers_textures.front().is_valid();
+            const rnd::texture_id cubemap = cubemap_of_sky(*context.textures, *material);
+            if (has_texture && !context.textures->is_ready(cubemap) && !context.textures->has_failed(cubemap)) continue;
             rows.push_back({ &world, std::format("{}: its ambient gives no light: it is made of a cubemap in the first texture slot of the material, "
                 "and there is none", scn::detail::node_path_text(world.state(), entity)) });
         }
     }
 
+    // One row a world, at the first emitter that a limit cut short.
     void report_particle_limits(const entt::registry& reg, const scn::world_context& world, std::vector<scn::detail::view_row>& rows)
     {
         for (const auto [entity, runtime] : reg.view<const scn::particle_runtime>().each()) {

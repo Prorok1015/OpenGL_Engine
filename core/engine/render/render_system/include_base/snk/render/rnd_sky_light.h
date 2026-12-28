@@ -1,14 +1,19 @@
 #pragma once
 #include <snk/common/snk_api.h>
-#include <snk/model_codec/res_tag.h>
+#include <snk/driver/rnd_handle.h>
 
 #include <glm/vec3.hpp>
 
 #include <array>
 #include <span>
-#include <unordered_map>
+#include <vector>
 
 // The light of a sky (#2043): six colours made of its cubemap, for surfaces turned to +X, -X, +Y, -Y, +Z and -Z of the world.
+namespace rnd::driver
+{
+	class driver_interface;
+}
+
 namespace rnd
 {
 	struct sky_light
@@ -29,15 +34,20 @@ namespace rnd
 	// The faces in the order of the cubemap: +X, -X, +Y, -Y, +Z, -Z. The cost does not depend on their size.
 	SNK_API sky_light sky_light_of(std::span<const sky_face, 6> faces);
 
-	// The light of every sky whose cubemap was uploaded, by the tag of the cubemap. Main thread.
+	// The light of every cubemap there is, by its texture: one that is loaded again or unloaded takes its light along. Main thread.
 	class sky_lights
 	{
 	public:
-		const sky_light* find(const res::tag& cubemap) const;
-		void set(const res::tag& cubemap, const sky_light& light);
-		void forget(const res::tag& cubemap);
+		const sky_light* find(driver::texture_handle cubemap) const;
+		// Forgets the lights of the textures `drv` has no more.
+		void add(const driver::driver_interface& drv, driver::texture_handle cubemap, const sky_light& light);
 
 	private:
-		std::unordered_map<res::tag, sky_light> m_lights;
+		struct entry
+		{
+			driver::texture_handle cubemap;
+			sky_light light;
+		};
+		std::vector<entry> m_lights;
 	};
 }

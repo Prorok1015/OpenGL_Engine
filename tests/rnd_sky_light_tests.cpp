@@ -157,16 +157,18 @@ BOOST_AUTO_TEST_CASE(EverySide_IsLitMostByWhatOneSeesThere)
 	}
 }
 
-BOOST_AUTO_TEST_CASE(TheSizeOfTheFaces_ChangesNeitherTheLightNorItsCost)
+BOOST_AUTO_TEST_CASE(TheSizeOfTheFaces_DoesNotChangeTheLight)
 {
-	const rnd::sky_light small = light_of(k_six, 1);
-	std::vector<drawn_face> drawn;
+	constexpr std::array<unsigned char, 6> k_greys{ 20, 60, 100, 140, 180, 220 };
+	std::array<std::vector<unsigned char>, 6> drawn;
 	std::array<rnd::sky_face, 6> faces;
-	drawn.reserve(faces.size());
+	test_util::sky_colors colors{};
 	for (std::size_t i = 0; i < faces.size(); ++i) {
-		drawn.emplace_back(2048, 3, k_six[i]);
-		faces[i] = { drawn.back().pixels.data(), 2048, 3 };
+		colors[i].fill(k_greys[i]);
+		drawn[i].assign(std::size_t{ 2048 } * 2048, k_greys[i]);
+		faces[i] = { drawn[i].data(), 2048, 1 };
 	}
+	const rnd::sky_light small = light_of(colors, 1);
 	const auto start = std::chrono::steady_clock::now();
 	const rnd::sky_light large = rnd::sky_light_of(faces);
 	const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
@@ -226,12 +228,28 @@ BOOST_FIXTURE_TEST_CASE(APictureOfTheSkyThatChanges_ChangesItsLight, sky_scene_f
 	check_color(reader->by_layer.at(1).sky[2], glm::vec3{ 200.f / 255.f });
 }
 
+BOOST_FIXTURE_TEST_CASE(ACubemapThatBreaks_TakesItsLightAlong_AndSaysSo, sky_scene_fixture)
+{
+	scn::world_context& world = add_view("sky", 1);
+	add_sky(world, "breaking", test_util::sky_of({ 100, 100, 100 }), 1.f);
+	settle();
+	BOOST_TEST(reader->by_layer.at(1).sky_ambient == 1.f);
+	BOOST_TEST(dark_sky_rows(world) == 0u);
+
+	const res::tag cubemap{ "memory://sky/breaking.desc" };
+	BOOST_REQUIRE(test_util::store_text(resources(), cubemap, "{"));
+	resources().signal_changed(cubemap);
+	settle();
+	BOOST_TEST(reader->by_layer.at(1).sky_ambient == 0.f);
+	BOOST_TEST(dark_sky_rows(world) == 1u);
+}
+
 BOOST_FIXTURE_TEST_CASE(ASkyWithoutACubemap_SaysThatItsAmbientGivesNoLight, sky_scene_fixture)
 {
 	scn::world_context& world = add_view("sky", 1);
 	const res::tag material{ "memory://sky/plain.mat.desc" };
 	BOOST_REQUIRE(test_util::store_text(resources(), material,
-		R"({"__type":"material_desc","__version":3,"shader":"res://shaders/sky.shader.desc","queue":"opaque"})"));
+		R"({"__type":"material_desc","__version":3,"samplers":[null],"shader":"res://shaders/sky.shader.desc","queue":"opaque"})"));
 	const entt::entity sky = test_util::add_sky(world, resources(), material, 0.f);
 	settle();
 	BOOST_TEST(dark_sky_rows(world) == 0u);

@@ -588,11 +588,6 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 
 	texture_manager.register_loader("texture_cubemap_desc", [told, skies = &m_pipeline->skies](driver::driver_interface* drv, const rnd::texture_desc& desc) -> rnd::driver::texture_owner {
 		const auto& tex_cubmap_desc = static_cast<const rnd::texture_cubemap_desc&>(desc);
-		const auto refuse = [&](std::string_view why) -> rnd::driver::texture_owner {
-			warn_once(*told, desc.get_tag(), why);
-			skies->forget(desc.get_tag());
-			return {};
-		};
 
 		if (tex_cubmap_desc.get_source_type() == rnd::texture_cubemap_desc::SOURCE_TYPE::SINGLE_FILE) {
 			egLOG_WARN("render/texture", "Cubemap texture loading from single file is not implemented yet (tag: {0})", desc.get_tag().view());
@@ -605,7 +600,6 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 			if (!face->is_ready()) {
 				if (face->has_error()) {
 					egLOG_WARN("render/texture", "Failed to load cubemap face '{}'", face->get_tag().view());
-					skies->forget(desc.get_tag());
 				}
 				return {};
 			}
@@ -618,15 +612,18 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 		for (const auto* face : { &faces.right, &faces.left, &faces.bottom, &faces.top, &faces.front, &faces.back }) {
 			std::optional<upload_pixels> pixels = pixels_of(*face->get());
 			if (!pixels) {
-				return refuse(std::format("its face '{}' has no pixels the driver takes", face->get_tag().view()));
+				warn_once(*told, desc.get_tag(), std::format("its face '{}' has no pixels the driver takes", face->get_tag().view()));
+				return {};
 			}
 			if (pixels->width != pixels->height) {
-				return refuse(std::format("its face '{}' is {}x{}: a face of a cubemap is square", face->get_tag().view(),
+				warn_once(*told, desc.get_tag(), std::format("its face '{}' is {}x{}: a face of a cubemap is square", face->get_tag().view(),
 					pixels->width, pixels->height));
+				return {};
 			}
 			if (!sides.empty() && (pixels->width != sides.front().width || pixels->format != sides.front().format)) {
-				return refuse(std::format("its face '{}' has another size or number of channels than '{}'",
+				warn_once(*told, desc.get_tag(), std::format("its face '{}' has another size or number of channels than '{}'",
 					face->get_tag().view(), faces.right.get_tag().view()));
+				return {};
 			}
 			sides.push_back(std::move(*pixels));
 		}
@@ -654,7 +651,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 			return rnd::sky_face{ side.data, static_cast<int>(side.width), side.format == rnd::driver::texture_header::TYPE::R8 ? 1
 				: side.format == rnd::driver::texture_header::TYPE::RGB8 ? 3 : 4 };
 		});
-		skies->set(desc.get_tag(), rnd::sky_light_of(sky));
+		skies->add(*drv, texture.handle(), rnd::sky_light_of(sky));
 		return texture;
 	});
 }
