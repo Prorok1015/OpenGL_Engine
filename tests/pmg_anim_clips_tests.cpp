@@ -552,6 +552,8 @@ BOOST_AUTO_TEST_CASE(InstancesThatStartWithDifferentClips_KeepThem_InWhateverOrd
 		BOOST_TEST(record_of(path, 2).at("component").as_string() == "animation_controller_desc");
 		BOOST_TEST(any_note(report, std::string(path) + ": the change of an animation controller at /children/2/overrides/0 stays as it is and does nothing: its clip 'Jump' is not in the collection"));
 	}
+	// These play what the player of their prefab says.
+	BOOST_TEST(!any_note(report, "The model plays its first clip"));
 	const pmg::migration_plan again = plan();
 	BOOST_TEST(!planned(again));
 	BOOST_TEST(again.scan.find("res/a_levels/robots.desc")->clips_left.find("'Jump'") != std::string::npos);
@@ -651,7 +653,8 @@ BOOST_AUTO_TEST_CASE(APrefabOfAReadOnlyLayer_GivesItsClips_AndIsNotWritten)
 		{ changes_controller(R"({"default_animation":"Idle"})"), changes_controller(R"({"default_animation":"Old"})") }));
 	const pmg::migration_report report = migrate();
 	BOOST_TEST((record_of("res/levels/guards.desc", 0).at("value").at("clip") == json::value("res://models/guard.Idle.anim.desc")));
-	BOOST_TEST(any_note(report, "/children/1/overrides/0 stays as it is and does nothing: its clip 'Old' has no .anim.desc"));
+	BOOST_TEST(any_note(report, "/children/1/overrides/0 stays as it is and does nothing: its clip 'Old' has no .anim.desc. "
+		"The model plays its first clip in a loop now."));
 	BOOST_TEST(read_text(prefab) == before);
 	BOOST_TEST(!planned(plan()));
 }
@@ -769,6 +772,26 @@ BOOST_AUTO_TEST_CASE(AClipThatMovesOnlyTheRootOfTheModel_StaysInside_AsNothingMo
 	const pmg::migration_report report = migrate();
 	BOOST_TEST(any_note(report, "clip 'Walk': not migrated, it will not play: it moves only the model's root"));
 	BOOST_TEST(clips_of()[0].as_object().contains("inline"));
+}
+
+// #2128: what no later run can migrate is named, and does not keep the project of the old engine.
+BOOST_AUTO_TEST_CASE(AProjectWithAClipThatCannotMove_BecomesOfThisEngine_AndHasNothingMoreToDo)
+{
+	json::value prefab = json::parse(prefab_json(clip_json("Walk", "RobotRoot") + "," + clip_json("Run")));
+	prefab.at("components").as_object()["animated_node_desc"] = json::object{ { "__type", "animated_node_desc" }, { "__version", 1 } };
+	prefab.as_object()["__id"] = desc::format_node_id(desc::derive_node_id("RobotRoot"));
+	write_text(at(k_prefab), json::serialize(prefab));
+	const pmg::migration_report report = migrate();
+	BOOST_TEST((report.status == pmg::migration_status::partial));
+	BOOST_TEST(json::parse(read_text(at("project.snkproj"))).at("engine_version").as_string()
+		== prj::to_string(prj::current_engine_version()));
+
+	const pmg::migration_plan again = plan();
+	BOOST_TEST(again.empty());
+	BOOST_TEST(!pmg::skipped_by(again).empty());
+	const pmg::apply_outcome outcome = pmg::apply_migration(again, context());
+	BOOST_TEST((outcome.report.status == pmg::migration_status::ok));
+	BOOST_TEST(outcome.report.id.empty());
 }
 
 // A node with a name of its own was moved by the channel of that name, so it still is.

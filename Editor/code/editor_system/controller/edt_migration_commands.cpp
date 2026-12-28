@@ -717,7 +717,7 @@ namespace {
 			int code = pmg::k_exit_done;
 			if (!refused.empty()) code = pmg::k_exit_refused;
 			else if (!plan.empty()) code = pmg::k_exit_migration_needed;
-			else if (!pmg::skipped_by(plan).empty()) code = pmg::k_exit_partial;
+			else if (!plan.completes()) code = pmg::k_exit_partial;
 			const json::value answer = json::object{ { "code", code }, { "plan", std::move(planned) }, { "text", pmg::plan_text(plan) },
 				{ "fingerprint", fingerprint_text(fingerprint_of(*root, plan, code_identity())) } };
 			// A reason of the scan can quote a file by its full path ("'<root>/x.desc' is a symbolic link"): as a job's result.
@@ -740,7 +740,7 @@ namespace {
 			std::string text = std::format("Migrate the project '{}' in place\n  {}\n  {} files, {} project steps", shown(name),
 				shown(fs_paths::generic_utf8_of(*root)), plan.files.size(), plan.project_steps.size());
 			if (plan.manifest_outdated()) {
-				text += std::format("; engine {} -> {}", shown(plan.scan.manifest.engine_version, 64), plan.completes() ? "this engine" : "kept (files of an unloaded module stay)");
+				text += std::format("; engine {} -> {}", shown(plan.scan.manifest.engine_version, 64), plan.completes() ? "this engine" : "kept (files not read or of an unloaded module stay)");
 			}
 			text += "\n";
 			const std::vector<pmg::skipped_file> skipped = pmg::skipped_by(plan);

@@ -57,6 +57,9 @@ namespace gui
 		std::vector<smoothed_zone> display_stats_;
 		std::unordered_map<const char*, smoothed_zone> smoothed_map_;
 
+		// The bar: the zones of the frame's thread without the zones inside them, smoothed
+		std::vector<ds::zone_self_time> frame_zones_;
+
 		// Hierarchy view data - roots grouped by timeline
 		std::map<uint8_t, std::vector<hierarchy_node>> hierarchy_by_timeline_;
 
@@ -79,7 +82,11 @@ namespace gui
 		profiler_time_unit time_unit_ = profiler_time_unit::milliseconds;
 		int hierarchy_timeline_filter_ = -1; // -1 = All, 0+ = specific timeline
 
+		uint64_t forgotten_count_ = 0;
+
+		void drop_forgotten_names();
 		void refresh_stats();
+		void refresh_frame_zones();
 		void build_hierarchy();
 		void apply_sort();
 		void render_controls();

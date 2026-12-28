@@ -63,8 +63,14 @@ namespace rnd
 			driver::texture_header::TYPE format = driver::texture_header::TYPE::RGBA8;
 			driver::texture_usage usage = driver::texture_usage::color_target;
 			render_targets::sampling sampling{};
-			// The side of a fixed target; 0: the size of the view's output.
+			// The side of a fixed target; 0: not one.
 			int side = 0;
+			// Of a scaled target, 0: not one. A part of the view's rectangle, or of the target `of` of m_targets.
+			float scale = 0.f;
+			std::optional<std::size_t> of;
+
+			// Else it is as large as the view's output.
+			bool has_own_size() const { return side > 0 || scale > 0.f; }
 		};
 
 		struct pass_entry

@@ -11,6 +11,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Cameras that draw into a render target a texture desc describes, several of them into one: an atlas (EPIC-85 section 3.1, #1624).
@@ -59,6 +60,15 @@ namespace
 			return static_cast<std::size_t>(std::ranges::count(frame.passes, std::string{ "prepass" }, &recorded_pass::name));
 		}
 	};
+
+	glm::vec2 input_size(const recorded_draw& quad)
+	{
+		glm::vec2 size{ -1.f };
+		constexpr std::size_t offset = sizeof(glm::vec3);
+		BOOST_REQUIRE(quad.geometry.small_vertices.size() >= offset + sizeof(size));
+		std::memcpy(&size, quad.geometry.small_vertices.data() + offset, sizeof(size));
+		return size;
+	}
 
 	glm::vec2 first_texel(const recorded_draw& quad)
 	{
@@ -158,6 +168,67 @@ BOOST_AUTO_TEST_CASE(AFixedDepthTarget_IsDrawnAtItsSize_ReadByALaterPass_AndTheV
 	BOOST_CHECK((first_texel(pass_named("read").draws[0]) == glm::vec2(0.f)));
 	BOOST_CHECK((pass_named("opaque").render_area == rect));
 	BOOST_CHECK((pass_named("opaque").draws[0].viewport == rect));
+}
+
+// #2045: made for the view's rectangle, not for the texture two views share, with every side rounded up; the whole of it is
+// drawn and read, and a pass back into the view keeps the view's place.
+BOOST_AUTO_TEST_CASE(AScaledTarget_IsAPartOfTheViewsRectangle_DrawnWhole)
+{
+	store_target({ 512, 256 });
+	const res::tag pipeline{ res::tag::memory, "fixture_pipelines/scaled.pipeline.desc" };
+	const auto step = [](std::string_view name, std::string_view from, std::string_view to) {
+		return std::format(R"({{"name":"{}","primitive":"fullscreen","shader":{{"vertex":"engine://shaders/composition.vert",)"
+			R"("fragment":"engine://shaders/composition.frag"}},"inputs":["{}","{}"],)"
+			R"("targets":{{"color":[{{"name":"{}","load":"clear"}}]}}}})", name, from, from, to);
+	};
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(pipeline, to_bytes(std::format(
+		R"({{"__type":"pipeline_desc","__version":1,"targets":{{"scene":{{"format":"RGBA16F","size":"view"}},)"
+		R"("half":{{"format":"RGBA16F","size":"scaled","scale":0.5}},"small":{{"format":"RGBA16F","size":"scaled","scale":0.1,"of":"half"}}}},)"
+		R"("passes":[{{"name":"scene","primitive":"clear","targets":{{"color":[{{"name":"scene","load":"clear"}}]}}}},{},{},{}]}})",
+		step("down", "scene", "half"), step("further", "half", "small"), step("back", "small", "view.color")))));
+	const glm::ivec4 left{ 0, 0, 200, 101 };
+	const glm::ivec4 right{ 256, 10, 256, 200 };
+	for (const auto& [name, rect] : { std::pair{ "left", left }, std::pair{ "right", right } }) {
+		auto& reg = add_view(name, 0, rect, k_atlas).state();
+		for (const entt::entity camera : reg.view<scn::camera_component>()) {
+			reg.emplace<scn::camera_pipeline>(camera).pipeline = pipeline;
+		}
+	}
+
+	const recorded_frame frame = capture_frame(4);
+
+	struct expected { glm::ivec4 rect; glm::ivec2 half; glm::ivec2 small; };
+	std::size_t views = 0;
+	const auto passes_named = [&](std::string_view name) {
+		std::vector<const recorded_pass*> found;
+		for (const recorded_pass& pass : frame.passes) {
+			if (pass.name == name) found.push_back(&pass);
+		}
+		BOOST_REQUIRE_EQUAL(found.size(), 2u);
+		return found;
+	};
+	const auto down = passes_named("down");
+	const auto further = passes_named("further");
+	const auto back = passes_named("back");
+	for (const expected& each : { expected{ left, { 100, 51 }, { 10, 6 } }, expected{ right, { 128, 100 }, { 13, 10 } } }) {
+		BOOST_TEST_CONTEXT("the view at " << each.rect.x) {
+			const recorded_draw& halved = down[views]->draws.at(0);
+			BOOST_CHECK((down[views]->colors.at(0).size == each.half));
+			BOOST_CHECK((halved.viewport == glm::ivec4{ 0, 0, each.half }));
+			BOOST_CHECK((first_texel(halved) == glm::vec2{ each.rect.x, each.rect.y }));
+			BOOST_CHECK((input_size(halved) == glm::vec2{ each.rect.z, each.rect.w }));
+
+			const recorded_draw& smaller = further[views]->draws.at(0);
+			BOOST_CHECK((further[views]->colors.at(0).size == each.small));
+			BOOST_CHECK((first_texel(smaller) == glm::vec2{ 0.f }));
+			BOOST_CHECK((input_size(smaller) == glm::vec2{ each.half }));
+
+			const recorded_draw& shown = back[views]->draws.at(0);
+			BOOST_CHECK((shown.viewport == each.rect));
+			BOOST_CHECK((input_size(shown) == glm::vec2{ each.small }));
+		}
+		++views;
+	}
 }
 
 // The frame runs with the validation layer on: the map is bound in set 0 of the passes that read it, and not in the one

@@ -180,9 +180,12 @@ namespace
 		return true;
 	}
 
-	std::string record_left(std::string_view pointer, std::string_view why)
+	constexpr std::string_view k_plays_first = "The model plays its first clip in a loop now. ";
+
+	std::string record_left(std::string_view pointer, std::string_view why, bool plays_first = false)
 	{
-		return std::format("the change of an animation controller at {} stays as it is and does nothing: {}. {}", pointer, why, k_advice);
+		return std::format("the change of an animation controller at {} stays as it is and does nothing: {}. {}{}", pointer, why,
+			plays_first ? k_plays_first : std::string_view{}, k_advice);
 	}
 
 	std::string clip_record_left(std::string_view pointer)
@@ -441,13 +444,15 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 		return found == all.end() ? none : found->second;
 	};
 
-	struct left_component
+	// A component or a record that stays; what its model plays instead is known only once the file is worked out.
+	struct left_one
 	{
 		const place* at = nullptr;
 		node_path path;
 		std::string why;
 	};
-	std::vector<left_component> left_components;
+	std::vector<left_one> left_components;
+	std::vector<left_one> left_records;
 	std::map<std::size_t, std::string> left;
 	const auto leave = [&](const place& at, std::string text, const std::string& problem) {
 		if (waits(problem)) unit.later = true;
@@ -555,7 +560,8 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 				}
 			}
 			if (!why.empty()) {
-				leave(*at, record_left(at->pointer, why), why);
+				if (waits(why)) unit.later = true;
+				else left_records.push_back({ at, one.at, std::move(why) });
 				continue;
 			}
 			changed["component"] = json::string(player_key(text_in(record, "component")));
@@ -731,9 +737,12 @@ void player_planner::work_out(entry& file, unit_of_file& unit)
 		after = look_after();
 	}
 	if (file.edited) {
-		for (const left_component& one : left_components) {
+		for (const left_one& one : left_records) {
+			left.emplace(one.at->order, record_left(one.at->pointer, one.why, model_at(after, one.path).automatic));
+		}
+		for (const left_one& one : left_components) {
 			std::string text = std::format("the animation controller at {} is not migrated: {}. ", one.at->pointer, one.why);
-			if (model_at(after, one.path).automatic) text += "The model plays its first clip in a loop now. ";
+			if (model_at(after, one.path).automatic) text += k_plays_first;
 			left.emplace(one.at->order, text + std::string(k_advice));
 		}
 		for (auto& [order, text] : left) file.plan.left.push_back(std::move(text));

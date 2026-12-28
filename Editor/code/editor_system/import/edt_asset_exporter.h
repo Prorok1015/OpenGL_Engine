@@ -42,6 +42,8 @@ namespace edt {
 		std::string error{};
 		// What this import does to the prefab's tree that edits of the project do not follow; empty when nothing.
 		std::string note{};
+		// The prefab about to be written, only when it moves the model's animated root below it or back.
+		std::vector<std::byte> moved_root_prefab{};
 	};
 
 	// What the earlier import made that this one does not (#1194), and why the list may be incomplete.

@@ -1,4 +1,7 @@
 #pragma once
+#include "edt_light_change.h"
+#include <initializer_list>
+#include <string_view>
 #include "edt_scene_history.h"
 #include "edt_ui_elements.h"
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -45,6 +48,8 @@ namespace edt
 		void on_transform_committed(std::span<const uint64_t> path, glm::vec3 pos, glm::vec3 rot, glm::vec3 scale);
 		// Writes the ui_anchor offsets of the dragged elements, one undo step for all.
 		bool on_ui_moved(std::span<const moved_element> moved);
+		// A drag of a light's handle in the Scene view, one step of undo (#2043).
+		bool on_light_changed(const light_change& change);
 
 		// Reloads the active world from its desc. False when there is nothing to push to (no level, no such world).
 		// Edits do not call this directly: scene_document::commit does.
@@ -76,6 +81,9 @@ namespace edt
 		std::function<void(entt::registry&)> on_inject_camera;
 
 	private:
+		// `set` gets the fields of the node's component of one of `types`: its own, or an instance's override records.
+		bool write_component_fields(std::span<const std::uint64_t> path, std::initializer_list<std::string_view> types,
+			const std::function<void(boost::json::object&)>& set);
 		// Play runs: the edit is refused (logged) before it touches the desc.
 		bool edits_locked() const;
 

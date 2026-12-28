@@ -160,17 +160,26 @@ void edt::asset_export_dialog::start_check_job(std::uint64_t serial, std::unorde
 			out.scan = exporter->scan_reimport(remap, top, folder, out.made, &ctx);
 			return out;
 		},
-		[this, serial](ds::task_result<checked_files>& result) {
+		[this, serial, prefab = prefab_target](ds::task_result<checked_files>& result) {
 			if (serial != m_scan_serial) return;
 			m_scanning = false;
 			if (result.ok()) {
 				m_made = std::move(result.value->made);
 				m_scan = std::move(result.value->scan);
+				add_impact(prefab);
 			} else {
 				m_scan = reimport_scan{};
 				m_scan->error = result.error.empty() ? std::string("the files could not be checked") : result.error;
 			}
 		});
+}
+
+void edt::asset_export_dialog::add_impact(const res::tag& prefab)
+{
+	if (!m_impact_check || !m_scan || m_scan->moved_root_prefab.empty()) return;
+	std::vector<res::tag> rewritten;
+	for (const reimport_file_check& check : m_scan->files) rewritten.push_back(check.tag);
+	m_scan->note += "\n" + m_impact_check(prefab, m_scan->moved_root_prefab, rewritten);
 }
 
 void edt::asset_export_dialog::forget_check()
@@ -484,9 +493,14 @@ void edt::asset_export_dialog::render_export_form()
 	const bool scanned = m_scan && !m_scanning;
 	const bool tick = scanned && m_scan->error.empty() && needs_overwrite_tick();
 	if (scanned && !m_scan->note.empty()) {
-		ImGui::PushStyleColor(ImGuiCol_Text, m_colors.warning);
-		ImGui::TextWrapped("%s", m_scan->note.c_str());
-		ImGui::PopStyleColor();
+		// The list of files an import breaks can be long: it scrolls instead of pushing the buttons away.
+		ImGui::SetNextWindowSizeConstraints(ImVec2(0.f, 0.f), ImVec2(FLT_MAX, em(140.f)));
+		if (ImGui::BeginChild("##reimport_note", ImVec2(0.f, 0.f), ImGuiChildFlags_AutoResizeY)) {
+			ImGui::PushStyleColor(ImGuiCol_Text, m_colors.warning);
+			ImGui::TextWrapped("%s", m_scan->note.c_str());
+			ImGui::PopStyleColor();
+		}
+		ImGui::EndChild();
 	}
 	if (problem.empty()) {
 		ImGui::Text("%s", reimport || !m_top_existing.empty()
