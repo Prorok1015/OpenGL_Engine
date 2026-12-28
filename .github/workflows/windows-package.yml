@@ -228,7 +228,7 @@ jobs:
           host="$(cygpath -w "$PWD/${host_dir}/test_static_game_host.exe")"
           id=$(dumpbin -nologo -headers "$host" | sed -n 's/.*RSDS, {\([0-9A-Fa-f-]*\)}, *\([0-9A-Fa-f]*\),.*/\1\2/p' | tr -d '-' | tr a-f A-F)
           [ -n "$id" ] || { echo "::error::the host names no PDB"; exit 1; }
-          for crash in "throw_worker|crash-worker|std::terminate: static_game crash test" "throw_pool|snk-compute-|std::terminate: static_game crash test" \
+          for crash in "throw_worker|crash-worker|abort, uncaught exception: static_game crash test" "throw_pool|snk-compute-|abort, uncaught exception: static_game crash test" \
               "break_report||the report broke before it knew the reason" "hang_report||the report hung before it knew the reason"; do
             IFS='|' read -r kind thread reason <<<"$crash"
             rm -rf game_out/local && mkdir -p game_out/local
