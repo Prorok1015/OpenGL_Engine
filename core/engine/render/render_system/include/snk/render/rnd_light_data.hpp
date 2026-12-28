@@ -54,6 +54,7 @@ namespace rnd {
 
 		// Convert to GPU-ready lights_params for render_context::write_lights().
 		// Respects lights_params::MAX_LIGHT_COUNT limit.
+		// Without the strength of the sky's reflection: the pass that binds the mirror sets it (rnd_draw_primitive.cpp).
 		// `linear`: the colours decoded, for a view of a linear pipeline (render_packet_t::linear_color).
 		rnd::lights_params to_gpu_params(bool linear = false) const {
 			const auto shown = [linear](const auto& color) { return linear ? linear_of(color) : color; };
@@ -77,7 +78,6 @@ namespace rnd {
 			for (std::size_t i = 0; i < sky.size(); ++i) {
 				result.sky[i] = glm::vec4{ shown(sky[i]) * sky_ambient, 0.f };
 			}
-			result.sky[0].w = sky_mirror ? sky_reflection : 0.f;
 			return result;
 		}
 	};

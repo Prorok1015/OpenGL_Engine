@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
+#include "sky_scene.hpp"
 #include "pipeline/rnd_view_rect.h"
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/render/rnd_compiled_pipeline.h>
@@ -36,6 +37,7 @@
 #include <cstring>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -1495,6 +1497,54 @@ BOOST_AUTO_TEST_CASE(APassAddedOverALinearView_ReadsTheColoursOfTheScreen)
 	BOOST_REQUIRE(!frame.passes.empty());
 	BOOST_TEST(frame.passes.back().name == "module");
 	BOOST_TEST(same_colors(fx.read_last(), k_screen_colors));
+}
+
+// #2185: a pass that knows nothing of the mirror binds the usual sets and would read what lies in the slot of the mirror.
+BOOST_AUTO_TEST_CASE(AViewWhoseSkyReflects_BindsItsOwnMirror_AndAPassAfterItReadsNoReflection)
+{
+	pipeline_call_fixture fx;
+	auto& rs = fx.storage.require<res::resource_system>();
+	const auto add_view = [&](std::string_view name, int layer, const sky_color& color, float reflection) {
+		auto& world = fx.add_world(name);
+		fx.add_camera(world, layer, k_vp);
+		fx.add_mesh(world, "box", k_box_geom, k_box_vertices, k_box_indices,
+			fx.make_material(name, scn::pass_queue::OPAQUE, "shaders/pbr.shader.desc"), { 0.f, 0.f, -6.f });
+		const res::tag material = store_sky(rs, name, sky_of(color));
+		BOOST_REQUIRE(material.is_valid());
+		world.state().get<scn::sky_component>(add_sky(world, rs, material, 0.f)).reflection = reflection;
+	};
+	add_view("half", 0, { 200, 0, 0 }, 0.5f);
+	add_view("whole", 1, { 0, 0, 200 }, 1.f);
+	add_view("none", 2, { 0, 200, 0 }, 0.f);
+	for (int i = 0; i < 12; ++i) {
+		test_util::pump(fx.tasks);
+		BOOST_REQUIRE_EQUAL(fx.run_frames(1), 1);
+	}
+	const auto added = std::make_shared<reading_pass>();
+	fx.storage.require<rnd::render_system>().add_render_pass(added);
+	drv::null::driver& driver = fx.call_recorder().inner();
+	driver.record_bindings(true);
+	fx.capture_frame();
+
+	std::set<std::uint32_t> mirrors;
+	for (const auto& bind : driver.bind_log()) {
+		if (bind.frame != driver.bind_log().back().frame || bind.set != drv::pass_set) continue;
+		const drv::bind_group_desc* group = driver.group_info(bind.group);
+		BOOST_REQUIRE(group);
+		const drv::texture_handle texture = group->entries[0].texture;
+		if (driver.info(texture).type == drv::TEXTURE_TYPE::TEXTURE_CUBE_MAP && driver.info(texture).data.mip_levels > 1) mirrors.insert(texture.index);
+	}
+	BOOST_TEST(mirrors.size() == 2u);
+
+	const std::vector<float>& written = fx.call_recorder().sky_reflections();
+	BOOST_TEST(std::ranges::count(written, 0.5f) > 0);
+	BOOST_TEST(std::ranges::count(written, 1.f) > 0);
+	for (std::size_t i = 0; i < written.size(); ++i) {
+		if (written[i] == 0.f) continue;
+		BOOST_REQUIRE(i + 1 < written.size());
+		BOOST_TEST(written[i + 1] == 0.f, "a pass left its reflection behind, write " << i);
+	}
+	fx.storage.require<rnd::render_system>().remove_render_pass(added);
 }
 
 // #2042: which colours a pass of a linear pipeline reads is said by where it draws, for the engine's passes and a module's.

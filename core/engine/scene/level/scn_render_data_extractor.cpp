@@ -573,7 +573,10 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
     // Told of every world, drawn now or not: a view that keeps its picture keeps its mirror.
     void keep_sky_mirrors(scn::context_manager& contexts, rnd::sky_mirrors& mirrors)
     {
+        std::size_t skies = 0;
+        contexts.for_each([&skies](scn::world_context& world) { skies += world.state().view<const scn::sky_component>().size(); });
         std::pmr::vector<res::tag> cubemaps(ds::frame_allocator());
+        cubemaps.reserve(skies);
         contexts.for_each([&](scn::world_context& world) {
             for (const auto [entity, sky, mat] : world.state().view<const scn::sky_component, const scn::material_desc_component>().each()) {
                 if (!(sky.reflection > 0.f)) continue;
@@ -592,7 +595,14 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         for (const auto [entity, sky, mat] : world.state().view<const scn::sky_component, const scn::material_desc_component, const scn::renderable>().each()) {
             if (!(sky.ambient > 0.f) && !(sky.reflection > 0.f)) continue;
             const auto material = mat.mlt_desc.get();
-            if (!material || light_of_sky(context, *material)) continue;
+            if (!material) continue;
+            if (light_of_sky(context, *material)) {
+                if (sky.reflection > 0.f && context.mirrors && context.mirrors->has_failed(material->samplers_textures.front())) {
+                    rows.push_back({ &world, std::format("{}: its reflection shows nothing: the pictures of its cubemap did not load again",
+                        scn::detail::node_path_text(world.state(), entity)) });
+                }
+                continue;
+            }
             // Not loaded yet, or nobody has asked for it.
             const bool has_texture = !material->samplers_textures.empty() && material->samplers_textures.front().is_valid();
             const rnd::texture_id cubemap = cubemap_of_sky(*context.textures, *material);

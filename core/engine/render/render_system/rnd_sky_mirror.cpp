@@ -40,14 +40,14 @@ namespace
 	float centre_of(int texel, int side) { return (static_cast<float>(texel) + 0.5f) / static_cast<float>(side) * 2.f - 1.f; }
 	int texel_of(float at, int side) { return std::clamp(static_cast<int>((at + 1.f) * 0.5f * static_cast<float>(side)), 0, side - 1); }
 
-	// The mean of up to 4 by 4 pixels a texel: more changes nothing that shows.
+	// The mean of up to 2 by 2 pixels a texel: more changes nothing that shows.
 	faces_of_light shrunk(std::span<const rnd::sky_face, k_faces> faces)
 	{
 		faces_of_light out(rnd::sky_mirror::side);
 		for (std::size_t face = 0; face < k_faces; ++face) {
 			const auto [pixels, side, channels] = faces[face];
 			if (!pixels || side < 1 || channels < 1) continue;
-			const int points = std::clamp(side / out.side, 1, 4);
+			const int points = std::clamp(side / out.side, 1, 2);
 			const long long steps = 2ll * out.side * points;
 			const auto pixel_of = [&, side = side](int texel, int point) {
 				return static_cast<std::size_t>((2ll * (texel * points + point) + 1) * side / steps);
@@ -219,8 +219,8 @@ std::span<const std::uint8_t> rnd::sky_mirror::face(int level, std::size_t numbe
 
 rnd::sky_mirror rnd::sky_mirror_of(std::span<const sky_face, 6> faces)
 {
-	// The first two are as sharp as a texel; the rougher, the fewer texels and the more samples each.
-	constexpr std::array<int, sky_mirror::levels> samples{ 0, 0, 16, 32, 64, 128 };
+	// The first is as sharp as a texel; the rougher, the fewer texels and the more samples each.
+	constexpr std::array<int, sky_mirror::levels> samples{ 0, 8, 16, 32, 64, 128 };
 
 	std::vector<faces_of_light> halvings;
 	halvings.push_back(shrunk(faces));
@@ -241,20 +241,24 @@ rnd::sky_mirror rnd::sky_mirror_of(std::span<const sky_face, 6> faces)
 	return out;
 }
 
-void rnd::sky_mirrors::keep(std::span<const res::tag> cubemaps)
+void rnd::sky_mirrors::keep(std::span<const res::tag> cubemaps, clock::time_point now)
 {
-	std::erase_if(m_entries, [cubemaps](const entry& each) { return std::ranges::find(cubemaps, each.tag) == cubemaps.end(); });
+	for (entry& each : m_entries) each.wanted = false;
 	for (const res::tag& tag : cubemaps) {
-		if (!entry_of(tag)) m_entries.push_back(entry{ .tag = tag });
+		entry* reflected = entry_of(tag);
+		if (!reflected) reflected = &m_entries.emplace_back(entry{ .tag = tag });
+		reflected->wanted = true;
+		reflected->wanted_at = now;
 	}
+	std::erase_if(m_entries, [now](const entry& each) { return !each.wanted && now - each.wanted_at > kept_for; });
 }
 
 void rnd::sky_mirrors::on_loaded(const texture_desc& desc, driver::texture_handle cubemap)
 {
 	entry* const reflected = entry_of(desc.get_tag());
 	if (!reflected) return;
-	*reflected = entry{ .tag = desc.get_tag(), .cubemap = cubemap };
-	make(*reflected, desc);
+	restart(*reflected, cubemap);
+	if (reflected->wanted) make(*reflected, desc);
 }
 
 rnd::driver::texture_handle rnd::sky_mirrors::find(const res::tag& tag, driver::texture_handle cubemap)
@@ -262,26 +266,42 @@ rnd::driver::texture_handle rnd::sky_mirrors::find(const res::tag& tag, driver::
 	entry* const reflected = entry_of(tag);
 	if (!reflected) return {};
 	if (!cubemap) {
-		*reflected = entry{ .tag = tag };
+		restart(*reflected, {});
 		return {};
 	}
-	if (reflected->cubemap != cubemap) {
-		*reflected = entry{ .tag = tag, .cubemap = cubemap, .pictures = m_resources.require<texture_desc>(tag), .loading = true };
+	if (reflected->cubemap != cubemap || !(reflected->texture || reflected->loading || reflected->failed)) {
+		restart(*reflected, cubemap);
+		reflected->pictures = m_resources.require<texture_desc>(tag);
+		reflected->loading = true;
 	}
 	if (!reflected->loading) return reflected->texture.handle();
-	if (reflected->pictures.is_ready() && !waits_for_a_face(*reflected->pictures)) {
-		make(*reflected, *reflected->pictures);
+	const bool ready = reflected->pictures.is_ready() && !waits_for_a_face(*reflected->pictures);
+	if (ready) make(*reflected, *reflected->pictures);
+	if (ready || reflected->pictures.has_error()) {
 		reflected->loading = false;
-	} else if (reflected->pictures.has_error()) {
-		reflected->loading = false;
+		reflected->failed = !reflected->texture;
+		reflected->pictures = {};
 	}
-	if (!reflected->loading) reflected->pictures = {};
 	return reflected->texture.handle();
 }
 
 bool rnd::sky_mirrors::is_loading(const res::tag& tag) const
 {
 	return std::ranges::any_of(m_entries, [&tag](const entry& each) { return each.tag == tag && each.loading; });
+}
+
+bool rnd::sky_mirrors::has_failed(const res::tag& tag) const
+{
+	return std::ranges::any_of(m_entries, [&tag](const entry& each) { return each.tag == tag && each.failed; });
+}
+
+void rnd::sky_mirrors::restart(entry& of, driver::texture_handle cubemap)
+{
+	of.cubemap = cubemap;
+	of.texture.reset();
+	of.pictures = {};
+	of.loading = false;
+	of.failed = false;
 }
 
 rnd::sky_mirrors::entry* rnd::sky_mirrors::entry_of(const res::tag& tag)

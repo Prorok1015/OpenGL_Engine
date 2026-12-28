@@ -205,10 +205,12 @@ struct sky_scene_fixture : test_util::pipeline_call_fixture
 			float reflection = 0.f;
 		};
 		std::map<int, sky_of_packet> by_layer;
+		rnd::sky_mirrors* mirrors = nullptr;
 
 		void extract(rnd::frame_context& context) override
 		{
 			by_layer.clear();
+			mirrors = context.mirrors;
 			for (const rnd::render_packet_t& packet : context.data.require<std::pmr::vector<rnd::render_packet_t>>()) {
 				by_layer[packet.camera.render_priority] = { packet.lights.sky, packet.lights.sky_ambient, packet.lights.sky_mirror, packet.lights.sky_reflection };
 			}
@@ -493,7 +495,7 @@ BOOST_AUTO_TEST_CASE(TheTexelsOnBothSidesOfAnEdge_AreTheSame)
 	BOOST_TEST(off <= 1);
 }
 
-BOOST_AUTO_TEST_CASE(TheMirrorOfALargeSky_IsMadeOnce_InTime)
+BOOST_AUTO_TEST_CASE(TheMirrorOfALargeSky_HasItsColour)
 {
 	const drawn_face face(2048, 3, { 102, 153, 204 });
 	std::array<rnd::sky_face, 6> faces;
@@ -502,11 +504,17 @@ BOOST_AUTO_TEST_CASE(TheMirrorOfALargeSky_IsMadeOnce_InTime)
 	const rnd::sky_mirror mirror = rnd::sky_mirror_of(faces);
 	const std::chrono::duration<double, std::milli> took = std::chrono::steady_clock::now() - start;
 	BOOST_TEST_MESSAGE("the mirror of six faces of 2048x2048 took " << took.count() << " ms");
-	BOOST_TEST(!mirror.texels.empty());
+	BOOST_TEST(red_of(mirror, { 0, 2, 100, 100 }) == 102);
+	BOOST_TEST(red_of(mirror, { rnd::sky_mirror::levels - 1, 2, 4, 4 }) == 102);
 }
 
-BOOST_FIXTURE_TEST_CASE(EveryWorld_MirrorsItsOwnSky_AndNoneWithoutAReflection, sky_scene_fixture)
+BOOST_FIXTURE_TEST_CASE(EveryWorld_MirrorsItsOwnSky_MadeOnce_AndNoneWithoutAReflection, sky_scene_fixture)
 {
+	// The faces of the last level: six a mirror.
+	std::size_t uploads = 0;
+	null_driver().observe_texture_uploads([&uploads](rnd::driver::texture_handle, const void*, const rnd::driver::texture_region& region) {
+		if (region.level == static_cast<std::uint32_t>(rnd::sky_mirror::levels - 1)) ++uploads;
+	});
 	scn::world_context& red = add_view("red", 1);
 	scn::world_context& blue = add_view("blue", 2);
 	const entt::entity red_sky = add_sky(red, "red", test_util::sky_of({ 200, 0, 0 }), 0.f);
@@ -529,14 +537,42 @@ BOOST_FIXTURE_TEST_CASE(EveryWorld_MirrorsItsOwnSky_AndNoneWithoutAReflection, s
 	BOOST_TEST(reader->by_layer.at(1).reflection == 0.5f);
 	BOOST_TEST(storage.require<rnd::render_system>().get_driver()->info(first).data.mip_levels == static_cast<std::uint32_t>(rnd::sky_mirror::levels));
 
+	BOOST_TEST(uploads == 12u);
 	settle();
-	BOOST_TEST((mirror_of(1) == first), "made again without a change");
+	BOOST_TEST((mirror_of(1) == first));
 
+	// A slider dragged over 0.
 	set_reflection(red, red_sky, 0.f);
 	settle();
 	BOOST_TEST(!mirror_of(1));
+	set_reflection(red, red_sky, 0.25f);
+	settle();
+	BOOST_TEST((mirror_of(1) == first));
+	BOOST_TEST(uploads == 12u);
+
+	set_reflection(red, red_sky, 0.f);
+	settle();
+	BOOST_TEST(is_alive(first));
+	const std::array still_reflects{ res::tag{ "memory://sky/blue.desc" } };
+	reader->mirrors->keep(still_reflects, rnd::sky_mirrors::clock::now() + rnd::sky_mirrors::kept_for + std::chrono::seconds{ 1 });
 	BOOST_TEST(!is_alive(first));
 	BOOST_TEST(is_alive(second));
+	null_driver().observe_texture_uploads({});
+}
+
+BOOST_FIXTURE_TEST_CASE(ASkyWhosePicturesDoNotLoadAgain_SaysThatItMirrorsNothing, sky_scene_fixture)
+{
+	scn::world_context& world = add_view("sky", 1);
+	const entt::entity sky = add_sky(world, "lost", test_util::sky_of({ 100, 100, 100 }), 0.f);
+	settle();
+	// Not told: the texture made of it stays.
+	BOOST_REQUIRE(test_util::store_text(resources(), res::tag{ "memory://sky/lost.desc" }, "{"));
+	set_reflection(world, sky, 1.f);
+	settle();
+	settle();
+	BOOST_TEST(!mirror_of(1));
+	const auto& rows = world.state().ctx().get<scn::view_problems>().rows;
+	BOOST_TEST(std::ranges::count_if(rows, [](const std::string& row) { return row.find("its reflection shows nothing") != std::string::npos; }) == 1);
 }
 
 BOOST_FIXTURE_TEST_CASE(APictureOfTheSkyThatChanges_ChangesItsMirror, sky_scene_fixture)
@@ -557,15 +593,13 @@ BOOST_FIXTURE_TEST_CASE(APictureOfTheSkyThatChanges_ChangesItsMirror, sky_scene_
 	BOOST_TEST(!is_alive(before));
 }
 
-BOOST_AUTO_TEST_CASE(TheStrengthOfTheReflection_IsThatOfAMirrorThatIsThere)
+BOOST_AUTO_TEST_CASE(TheStrengthOfTheReflection_IsLeftToThePassThatBindsTheMirror)
 {
 	rnd::scene_lights_t lights;
 	lights.sky_reflection = 0.5f;
-	BOOST_TEST(lights.to_gpu_params().sky[0].w == 0.f);
 	lights.sky_mirror = rnd::driver::texture_handle{ 1, 1 };
-	BOOST_TEST(lights.to_gpu_params().sky[0].w == 0.5f);
-	BOOST_TEST(lights.to_gpu_params(true).sky[0].w == 0.5f);
-	BOOST_TEST(lights.to_gpu_params().sky[1].w == 0.f);
+	BOOST_TEST(lights.to_gpu_params().sky[0].w == 0.f);
+	BOOST_TEST(lights.to_gpu_params(true).sky[0].w == 0.f);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

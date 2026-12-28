@@ -120,8 +120,10 @@ namespace
 			const bool casts = m_queue == rnd::pass_filter_queue::shadow;
 			// Without a light that casts the pass does not run at all; with one it clears its map also when nothing casts.
 			if (casts && !packet.shadow) return;
+			rnd::lights_params lights;
 			if (m_queue != rnd::pass_filter_queue::sky) {
-				context.write_lights(packet.lights.to_gpu_params(packet.linear_color));
+				lights = packet.lights.to_gpu_params(packet.linear_color);
+				context.write_lights(lights);
 			}
 			if (m_queue == rnd::pass_filter_queue::sky) {
 				if (!packet.skybox_material.has_value()) return;
@@ -158,7 +160,11 @@ namespace
 				}
 			}
 			context.bind_frame();
-			if (mirrors) bind_sky(packet.lights.sky_mirror, packet.linear_color, context, drv);
+			if (mirrors) {
+				bind_sky(packet.lights.sky_mirror, packet.linear_color, context, drv);
+				lights.sky[0].w = packet.lights.sky_reflection;
+				context.write_lights(lights);
+			}
 			drv.set_viewport(view.render_area());
 
 			if (m_queue == rnd::pass_filter_queue::sky) {
@@ -167,6 +173,11 @@ namespace
 				draw_queue(view, drv, pipelines, clips);
 			}
 			drv.end_render_pass();
+			if (mirrors) {
+				// The passes after this one, a module's too, may bind no mirror.
+				lights.sky[0].w = 0.f;
+				context.write_lights(lights);
+			}
 		}
 
 	private:
