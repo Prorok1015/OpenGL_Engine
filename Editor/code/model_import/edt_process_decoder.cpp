@@ -7,6 +7,7 @@
 #include <snk/command/cmd_base64.h>
 #include <snk/desc/desc_pretty_json.h>
 #include <snk/desc/desc_system.h>
+#include <snk/platform/plt_app_container_setup.h>
 #include <snk/platform/plt_process.h>
 #include <snk/render/geom/rnd_geometry_files.h>
 #include <snk/resource/res_desc_binary.h>
@@ -21,6 +22,7 @@
 #include <cctype>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <cstdint>
 #include <format>
@@ -938,27 +940,58 @@ edt::decode_outcome edt::process_decoder::run(const decode_request& request, con
 	if (outcome.sandbox_refused) {
 		// Outside `required` the child refuses only when a sandbox the system has failed to set up: a defect, so the person
 		// is told how to go on without it.
-		if (mode != sandbox_mode::required) outcome.error += "; the sandbox can be turned off in the setting import/decoder_sandbox";
+		if (mode != sandbox_mode::required && !outcome.try_again) outcome.error += "; the sandbox can be turned off in the setting import/decoder_sandbox";
 		egLOG_WARN("edt/decoder", "{}", outcome.error);
 		throw std::runtime_error(outcome.error);
 	}
 	if (!outcome.ok()) {
 		egLOG_WARN("edt/decoder", "{}", outcome.error);
-		throw std::runtime_error(outcome.error.starts_with("the decoder failed") || outcome.error.starts_with("the decoder could not run")
+		throw std::runtime_error(outcome.error.starts_with("the decoder failed") || outcome.error.starts_with(decode_could_not_run)
 			? "the decoder failed (more in the editor log)" : "the decoder's answer cannot be used (more in the editor log)");
 	}
 	return outcome;
 }
 
+namespace {
+
+#if defined(_WIN32)
+bool wait_unless_stopped(std::chrono::milliseconds pause, const std::stop_token& stop)
+{
+	std::mutex mutex;
+	std::condition_variable_any wake;
+	std::unique_lock lock(mutex);
+	wake.wait_for(lock, stop, pause, [] { return false; });
+	return !stop.stop_requested();
+}
+#endif
+
+}
+
 edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, const decode_request& request,
 	const std::vector<bundle_blob>& files, const import_source& source, std::stop_token stop) const
 {
-	const auto run_once = [&](const decode_runner_config& with) { return decode_runner(with).run(request, *source.preloaded, files, stop); };
 #if defined(_WIN32)
+	using clock = std::chrono::steady_clock;
+	const clock::time_point deadline = clock::now() + config.timeout;
+	const auto left = [deadline] {
+		return std::max(std::chrono::ceil<std::chrono::milliseconds>(deadline - clock::now()), std::chrono::milliseconds::zero());
+	};
+	const auto stopped_short = [&stop] {
+		decode_outcome outcome;
+		(stop.stop_requested() ? outcome.cancelled : outcome.timed_out) = true;
+		outcome.error = outcome.cancelled ? "cancelled" : "the decoder's time ran out before it could start";
+		return outcome;
+	};
+	// All starts of one decode share its time.
+	const auto run_once = [&](decode_runner_config with) {
+		with.timeout = left();
+		if (with.timeout == std::chrono::milliseconds::zero()) return stopped_short();
+		return decode_runner(std::move(with)).run(request, *source.preloaded, files, stop);
+	};
 	if (config.sandbox == sandbox_mode::off) return run_once(config);
 	config.confine = true;
-	config.container = container(config.container_name);
-	// The container could not be set up, or the child could not load its DLLs where it is (a folder no container reads).
+
+	// The child did not start, or could not load its DLLs where it is (a folder no container reads).
 	const auto failed_where_it_is = [](const decode_outcome& outcome) {
 		return outcome.confinement_failed
 			|| (outcome.started && !outcome.cancelled && !outcome.timed_out && !outcome.sandbox.reported && is_loader_failure(outcome.exit_code));
@@ -967,38 +1000,130 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 		return outcome.confinement_failed ? outcome.error
 			: std::format("the decoder did not load in its AppContainer (exit code {:#x})", static_cast<std::uint32_t>(outcome.exit_code));
 	};
+	// Windows would not start a program that is there: its profile may be half made or damaged (#2113).
+	const auto profile_suspected = [](const decode_outcome& outcome, const fs::path& program) {
+		std::error_code ec;
+		return outcome.confinement_failed && outcome.error.starts_with(std::string(decode_could_not_run) + std::string(platform::app_container_setup::start_refused))
+			&& fs::is_regular_file(program, ec);
+	};
 	std::string why;
-	std::optional<decoder_copy> copy;
-	{
-		const std::lock_guard lock(m_copy_mutex);
-		copy = m_copy;
-	}
-	const bool copy_from_before = copy.has_value();
-	if (!config.container->ok()) {
-		// No container to start in: a copy cannot help.
-		why = config.container->error();
-		copy.reset();
-	} else if (!copy) {
-		decode_outcome in_place = run_once(config);
-		if (!failed_where_it_is(in_place)) return in_place;
-		why = why_of(in_place);
-		copy = copy_of_decoder(config.decoder, why);
-	}
+	bool suspect_profile = false;
+	// `system` says nothing against the owner's rule for a system without the sandbox.
+	copy_failure copy_trouble = copy_failure::system;
+	const copy_wait wait{ stop, deadline };
 	const auto run_copy = [&](const decoder_copy& from) {
 		decode_runner_config copied = config;
 		copied.decoder = from.program;
 		copied.confine_read_execute = { from.folder };
-		return run_once(copied);
+		decode_outcome outcome = run_once(copied);
+		suspect_profile = profile_suspected(outcome, from.program);
+		return outcome;
 	};
-	if (copy && config.container->ok()) {
+	// Where the decoder is, else from a copy; nullopt with `why` when it starts in neither.
+	const auto try_confined = [&]() -> std::optional<decode_outcome> {
+		copy_trouble = copy_failure::system;
+		std::optional<decoder_copy> copy;
+		{
+			const std::unique_lock lock = lock_copy(wait);
+			if (!lock) {
+				copy_trouble = copy_failure::stopped;
+				return std::nullopt;
+			}
+			copy = m_copy;
+		}
+		if (!copy) {
+			if (config.start_in_place) {
+				decode_outcome in_place = run_once(config);
+				if (!failed_where_it_is(in_place)) return in_place;
+				suspect_profile = profile_suspected(in_place, config.decoder);
+				why = why_of(in_place);
+			}
+			copy = copy_of_decoder(config, wait, why, copy_trouble);
+			if (!copy) return std::nullopt;
+		}
 		decode_outcome confined = run_copy(*copy);
-		if (failed_where_it_is(confined) && copy_from_before) {
-			copy = renew_copy(config.decoder, *copy, why);
-			if (copy) confined = run_copy(*copy);
+		if (failed_where_it_is(confined) && (!suspect_profile || !copy->is_there())) {
+			why = why_of(confined);
+			copy = renew_copy(config, wait, *copy, why, copy_trouble);
+			if (!copy) return std::nullopt;
+			confined = run_copy(*copy);
 		}
 		if (!failed_where_it_is(confined)) return confined;
 		why = why_of(confined);
+		if (!copy->is_there()) copy_trouble = copy_failure::taken_away;
+		return std::nullopt;
+	};
+	// This system can have the container, another process stands in the way: never without it then, whatever the mode.
+	const auto refused_now = [](const std::string& reason, bool try_again) {
+		decode_outcome refused;
+		refused.sandbox_refused = true;
+		refused.try_again = try_again;
+		refused.error = "the model decoder cannot run in its sandbox now: " + reason;
+		return refused;
+	};
+	// Takes the container for the next start; the outcome is set when there is to be none.
+	const auto take_container = [&](std::shared_ptr<const platform::app_container> container) -> std::optional<decode_outcome> {
+		if (!container) return stopped_short();
+		if (platform::app_container_setup::busy(*container)) {
+			return refused_now(container->error(), platform::app_container_setup::turn(*container) == platform::lock_outcome::held);
+		}
+		config.container = std::move(container);
+		if (!config.container->ok()) why = config.container->error();
+		return std::nullopt;
+	};
+
+	if (std::optional<decode_outcome> end = take_container(container(config, stop, deadline, false))) return *std::move(end);
+	if (config.container->ok()) {
+		if (std::optional<decode_outcome> done = try_confined()) return *std::move(done);
 	}
+	const auto end_by_copy = [&]() -> std::optional<decode_outcome> {
+		switch (copy_trouble) {
+		case copy_failure::system: return std::nullopt;
+		case copy_failure::stopped: return stopped_short();
+		case copy_failure::in_use: return refused_now(why + ", try again", true);
+		case copy_failure::taken_away: break;
+		}
+		// Not as `try again` alone: with a virus scanner that takes the decoder away that never helps.
+		return refused_now(why + "; the copy of the decoder is removed again and again: close an older editor that is open, or allow the "
+			"decoder in the virus scanner, and try again", false);
+	};
+	if (std::optional<decode_outcome> end = end_by_copy()) return *std::move(end);
+	const bool in_vain_lately = [&] {
+		const std::lock_guard lock(m_container_mutex);
+		return m_repaired_in_vain && clock::now() - *m_repaired_in_vain < config.ask_again;
+	}();
+	if (config.container->ok() && suspect_profile && !in_vain_lately) {
+		egLOG_WARN("edt/decoder", "the decoder does not start in its AppContainer, the profile is made again: {}", why);
+		// Made again, which repairs it; more than once, for a maker without the lock (an editor before #2113) may still be at it.
+		for (const std::chrono::milliseconds pause : { std::chrono::milliseconds(0), std::chrono::milliseconds(400), std::chrono::milliseconds(1000) }) {
+			if (!wait_unless_stopped(std::min(pause, left()), stop)) return stopped_short();
+			if (std::optional<decode_outcome> end = take_container(container(config, stop, deadline, true))) return *std::move(end);
+			if (!config.container->ok()) break;
+			if (std::optional<decode_outcome> done = try_confined()) return *std::move(done);
+			if (std::optional<decode_outcome> end = end_by_copy()) return *std::move(end);
+			if (!suspect_profile) break;
+		}
+		// Windows refuses a damaged copy in the same way, and only its hash tells: checked anew, and made again if it differs.
+		if (config.container->ok() && suspect_profile) {
+			{
+				const std::unique_lock lock = lock_copy(wait);
+				if (!lock) return stopped_short();
+				m_copy.reset();
+			}
+			if (std::optional<decode_outcome> done = try_confined()) return *std::move(done);
+			if (std::optional<decode_outcome> end = end_by_copy()) return *std::move(end);
+		}
+		const std::lock_guard lock(m_container_mutex);
+		m_repaired_in_vain = clock::now();
+	}
+	if (config.container->ok() && suspect_profile
+		&& platform::app_container_setup::turn(*config.container) != platform::lock_outcome::acquired) {
+		return refused_now(why + "; the lock that keeps other processes from its AppContainer could not be taken", false);
+	}
+	if (why.starts_with(std::string(decode_could_not_run) + std::string(platform::app_container_setup::start_not_now))) {
+		return refused_now(why, true);
+	}
+
 	if (config.sandbox == sandbox_mode::required) {
 		decode_outcome refused;
 		refused.sandbox_refused = true;
@@ -1012,40 +1137,101 @@ edt::decode_outcome edt::process_decoder::launch(decode_runner_config config, co
 	if (unconfined.started) unconfined.sandbox = decoder_sandbox_status{ true, false, false, "the decoder could not be started in its AppContainer: " + why };
 	return unconfined;
 #else
-	return run_once(config);
+	return decode_runner(std::move(config)).run(request, *source.preloaded, files, stop);
 #endif
 }
 
-std::shared_ptr<const platform::app_container> edt::process_decoder::container(const std::wstring& name) const
+std::shared_ptr<const platform::app_container> edt::process_decoder::container(const decode_runner_config& config, std::stop_token stop,
+	time_point deadline, bool again) const
 {
-	const std::lock_guard lock(m_container_mutex);
-	if (!m_container || m_container->name() != name) m_container = platform::app_container::ensure(name);
-	return m_container;
-}
-
-std::optional<edt::decoder_copy> edt::process_decoder::copy_of_decoder(const std::filesystem::path& decoder, std::string& why) const
-{
-	const std::lock_guard lock(m_copy_mutex);
-	if (!m_copy && m_copy_error.empty()) {
-		std::string error;
-		m_copy = make_decoder_copy(decoder, decoder_copy_base(), error);
-		if (!m_copy) m_copy_error = error.empty() ? std::string("no copy of the decoder could be made") : error;
+	const auto is_asked_for = [&] { return m_container && m_container->name() == config.container_name; };
+	std::unique_lock lock(m_container_mutex);
+	while (m_container_making) {
+		const std::uint64_t answers = m_container_answers;
+		if (!m_container_made.wait_until(lock, stop, deadline, [this] { return !m_container_making; })) return nullptr;
+		// A maker that was stopped leaves no answer: the next one that waits makes it.
+		if (m_container_answers != answers && is_asked_for()) return m_container;
 	}
-	if (!m_copy) why += "; " + m_copy_error;
-	return m_copy;
+	if (!again && is_asked_for()) {
+		const bool refused_lately = !platform::app_container_setup::busy(*m_container)
+			&& std::chrono::steady_clock::now() - m_container_since < config.ask_again;
+		if (m_container->ok() || refused_lately) return m_container;
+	}
+	m_container_making = true;
+	lock.unlock();
+	std::shared_ptr<const platform::app_container> made;
+	const auto finish = [&] {
+		lock.lock();
+		m_container_making = false;
+		// The failure of one that was stopped or out of time says nothing to an import that has the time.
+		const bool cut_short = stop.stop_requested() || std::chrono::steady_clock::now() >= deadline;
+		if (made && (made->ok() || !cut_short)) {
+			++m_container_answers;
+			m_container = made;
+			m_container_since = std::chrono::steady_clock::now();
+		}
+		lock.unlock();
+		m_container_made.notify_all();
+	};
+	try {
+		const auto left = std::max(std::chrono::ceil<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()), std::chrono::milliseconds::zero());
+		made = platform::app_container_setup::ensure(config.container_name, std::min(left, config.container_wait), stop);
+	} catch (...) {
+		finish();
+		throw;
+	}
+	finish();
+	return stop.stop_requested() ? nullptr : made;
 }
 
-std::optional<edt::decoder_copy> edt::process_decoder::renew_copy(const std::filesystem::path& decoder, const decoder_copy& stale,
-	std::string& why) const
+std::optional<edt::decoder_copy> edt::process_decoder::copy_of_decoder(const decode_runner_config& config, const copy_wait& wait,
+	std::string& why, copy_failure& failure) const
+{
+	const std::unique_lock lock = lock_copy(wait);
+	if (!lock) {
+		failure = copy_failure::stopped;
+		return std::nullopt;
+	}
+	failure = copy_failure::system;
+	if (m_copy) return m_copy;
+	if (!m_copy_error.empty() && std::chrono::steady_clock::now() - m_copy_refused_at < config.ask_again) {
+		why += "; " + m_copy_error;
+		return std::nullopt;
+	}
+	std::string error;
+	m_copy = make_decoder_copy(config.decoder, decoder_copy_base(), error, &failure, wait);
+	m_copy_error.clear();
+	if (m_copy) return m_copy;
+	why += "; " + error;
+	if (failure == copy_failure::system) {
+		m_copy_error = std::move(error);
+		m_copy_refused_at = std::chrono::steady_clock::now();
+	}
+	return std::nullopt;
+}
+
+std::optional<edt::decoder_copy> edt::process_decoder::renew_copy(const decode_runner_config& config, const copy_wait& wait,
+	const decoder_copy& stale, std::string& why, copy_failure& failure) const
 {
 	{
-		const std::lock_guard lock(m_copy_mutex);
+		const std::unique_lock lock = lock_copy(wait);
+		if (!lock) {
+			failure = copy_failure::stopped;
+			return std::nullopt;
+		}
 		if (m_copy && m_copy->folder == stale.folder) {
 			m_copy.reset();
 			m_copy_error.clear();
 		}
 	}
-	return copy_of_decoder(decoder, why);
+	return copy_of_decoder(config, wait, why, failure);
+}
+
+std::unique_lock<std::timed_mutex> edt::process_decoder::lock_copy(const copy_wait& wait) const
+{
+	std::unique_lock lock(m_copy_mutex, std::defer_lock);
+	while (!lock.try_lock_for(std::chrono::milliseconds(50)) && !wait.is_over()) {}
+	return lock;
 }
 
 edt::model_file_scan edt::process_decoder::scan(const import_source& source, ds::task_context* task) const

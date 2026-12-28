@@ -3,6 +3,7 @@
 #include "edt_decode_codec.h"
 #include "edt_decoder_sandbox.h"
 #include "edt_model_import_limits.h"
+#include <snk/platform/plt_app_container_setup.h>
 #include <snk/platform/plt_process.h>
 #include <chrono>
 #include <cstddef>
@@ -40,7 +41,14 @@ namespace edt {
 		std::vector<std::filesystem::path> confine_read_execute;
 		// The AppContainer process_decoder makes (or finds) once from this name, and the one it runs the child in.
 		std::wstring container_name = L"snk.model_decoder";
+		// How long it waits for another process that makes the same profile (#2113).
+		std::chrono::milliseconds container_wait{ platform::app_container_setup::default_wait };
+		// How long a refusal is remembered: the profile, a repair of it that did not help, a copy that could not be made. It may be
+		// another one later (a policy, a full disk).
+		std::chrono::milliseconds ask_again{ std::chrono::minutes(1) };
 		std::shared_ptr<const platform::app_container> container;
+		// Tests only (#2113): false runs the confined child from the copy at once, as where a container cannot start it in place.
+		bool start_in_place = true;
 		// Tests only (#1316): called with the run folder once the child is done, right before the folder is removed,
 		// to put there what a child could have left.
 		std::function<void(const std::filesystem::path& run_folder)> before_cleanup;
@@ -59,6 +67,9 @@ namespace edt {
 		decoder_sandbox_status m_status;
 	};
 
+	// How decode_outcome::error begins when the child could not be started.
+	inline constexpr std::string_view decode_could_not_run = "the decoder could not run: ";
+
 	struct decode_outcome
 	{
 		// Set when the child ended normally and wrote a readable bundle (its manifest may still say "error").
@@ -69,6 +80,8 @@ namespace edt {
 		bool cancelled = false;
 		// The child refused to run without its sandbox (k_decoder_sandbox_exit_code); `error` says why.
 		bool sandbox_refused = false;
+		// With sandbox_refused: something passes by itself, a later run may have the sandbox.
+		bool try_again = false;
 		// The child process was started (it may still have failed, been killed or answered nothing usable).
 		bool started = false;
 		// The confinement could not be set up (`error` says why): nothing was started.

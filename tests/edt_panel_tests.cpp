@@ -365,11 +365,15 @@ BOOST_AUTO_TEST_CASE(TheEffectsMenu_AddsTheEnginesPrefab_ClickedThrough)
 
 	std::map<std::string, ImVec2> places;
 	std::vector<res::tag> added;
+	std::vector<std::string> names;
 	{
 		scn::world_desc desc;
 		edt::scene_hierarchy_panel panel;
 		panel.set_world_desc(&desc);
-		panel.set_on_add_effect([&added](const res::tag& tag) { added.push_back(tag); });
+		panel.set_on_add_effect([&added, &names](const res::tag& tag, const std::string& name) {
+			added.push_back(tag);
+			names.push_back(name);
+		});
 		panel.set_ui_probe(std::make_shared<edt::ui_probe>([&places](const std::string& line) {
 			const std::size_t name = line.find('\''), end = line.rfind('\''), center = line.find(" center ");
 			if (center == std::string::npos) return;
@@ -404,6 +408,8 @@ BOOST_AUTO_TEST_CASE(TheEffectsMenu_AddsTheEnginesPrefab_ClickedThrough)
 
 	BOOST_REQUIRE_EQUAL(added.size(), 1u);
 	BOOST_TEST(added.front().view() == "engine://particles/sparks.prefab.desc");
+	BOOST_REQUIRE_EQUAL(names.size(), 1u);
+	BOOST_TEST(names.front() == "Sparks");
 }
 
 BOOST_AUTO_TEST_CASE(Rename_FollowsItsNodeAndEndsWhenTheNodeGoes)

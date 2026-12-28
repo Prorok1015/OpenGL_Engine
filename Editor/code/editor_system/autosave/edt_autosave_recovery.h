@@ -169,6 +169,9 @@ namespace edt
 			std::string error;
 			document_id document{};
 			std::uint64_t generation = 0;
+			// What the document's autosave is now, when the restored record alone does not say it (a document that takes a
+			// record into edits it has already): kept in its place. Null: the record's own bytes.
+			std::shared_ptr<const std::vector<std::byte>> content = {};
 		};
 		using restore_port = std::function<void(const restore_request&, std::function<void(restore_outcome)> done)>;
 		using choose_port = std::function<void(std::string title, std::string text, std::vector<std::string> options,
@@ -183,7 +186,7 @@ namespace edt
 			std::function<std::string()> own_session;
 			std::function<bool()> ensure_own_session;
 			// The restored document's autosave now lies in this run's session folder (autosave_component::adopt).
-			std::function<void(document_id, std::uint64_t generation)> adopt;
+			std::function<void(document_id, std::uint64_t generation, const std::string& file)> adopt;
 			// The start level settled: the scan starts. Null: at once.
 			std::function<bool()> settled;
 			// Runs `poll` every UI frame under `id` until it returns false. Null: install() scans at once.
@@ -203,6 +206,7 @@ namespace edt
 			restore_port restore_mesh;
 			restore_port restore_data;
 			restore_port restore_shader_source;
+			restore_port restore_strings;
 			std::function<std::string()> host_name;
 			// platform::file_lock::acquire when null.
 			recovery_lock_port lock;
@@ -235,6 +239,8 @@ namespace edt
 			std::size_t record = 0;
 			document_id document{};
 			std::uint64_t generation = 0;
+			// The record in this run's session it moves to.
+			std::string file = {};
 		};
 
 		struct batch

@@ -9,6 +9,8 @@
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/render/geom/rnd_geometry_files.h>
 #include <snk/resource/res_system.h>
+#include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstddef>
 #include <filesystem>
@@ -16,6 +18,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -106,22 +109,37 @@ namespace edt {
 		// copy; if that fails too, unconfined with the editor's own word on its sandbox, or refused under `required`).
 		decode_outcome launch(decode_runner_config config, const decode_request& request, const std::vector<bundle_blob>& files,
 			const import_source& source, std::stop_token stop) const;
-		// The copy of the decoder a container runs from, made once a session; nullopt with `why` extended when it cannot be.
-		std::optional<decoder_copy> copy_of_decoder(const std::filesystem::path& decoder, std::string& why) const;
-		// `stale` did not run: another editor of another build may have removed it. Made again, once per failure.
-		std::optional<decoder_copy> renew_copy(const std::filesystem::path& decoder, const decoder_copy& stale, std::string& why) const;
-		// The AppContainer of `name`, made (or found) on first use and kept for the life of this decoder (#1099).
-		std::shared_ptr<const platform::app_container> container(const std::wstring& name) const;
+		// The copy of the decoder a container runs from, made once a session, a copy_failure::system is remembered for config.ask_again; nullopt with `why` extended when it cannot be.
+		std::optional<decoder_copy> copy_of_decoder(const decode_runner_config& config, const copy_wait& wait, std::string& why,
+			copy_failure& failure) const;
+		// `stale` did not run: an editor from before #2114 may have removed it. Made again, once per failure.
+		std::optional<decoder_copy> renew_copy(const decode_runner_config& config, const copy_wait& wait, const decoder_copy& stale,
+			std::string& why, copy_failure& failure) const;
+		// Not owned when the import is over first: another one may be copying for seconds.
+		std::unique_lock<std::timed_mutex> lock_copy(const copy_wait& wait) const;
+		using time_point = std::chrono::steady_clock::time_point;
+		// The AppContainer of config.container_name, made (or found) on first use and kept for the life of this decoder (#1099);
+		// one Windows refused is asked for again after config.ask_again. Runs that need it at once share one answer. `again`: asks for it
+		// even if it is there, which waits for a process that is making it (#2113). Null: stopped or past `deadline`.
+		std::shared_ptr<const platform::app_container> container(const decode_runner_config& config, std::stop_token stop, time_point deadline,
+			bool again) const;
 
 		res::resource_system& m_resources;
 		const desc::desc_system& m_descs;
 		decode_runner_config m_config;
 		sandbox_listener m_on_sandbox;
-		mutable std::mutex m_copy_mutex;
+		mutable std::timed_mutex m_copy_mutex;
 		mutable std::optional<decoder_copy> m_copy;
 		mutable std::string m_copy_error;
+		mutable std::chrono::steady_clock::time_point m_copy_refused_at;
 		mutable std::mutex m_container_mutex;
+		mutable std::condition_variable_any m_container_made;
+		mutable bool m_container_making = false;
+		mutable std::uint64_t m_container_answers = 0;
 		mutable std::shared_ptr<const platform::app_container> m_container;
+		mutable time_point m_container_since;
+		// Making the profile again did not help then: something else stops the start, and an import does not wait for it each time.
+		mutable std::optional<time_point> m_repaired_in_vain;
 		mutable std::once_flag m_version_once;
 		mutable std::string m_version;
 	};
