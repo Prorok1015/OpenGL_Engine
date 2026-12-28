@@ -908,6 +908,29 @@ BOOST_FIXTURE_TEST_CASE(AFireOfAnUpperLayer_GlowsOverTheLowerOne, bloom_picture_
 	for (const color& found : grid()) BOOST_TEST(found[0] >= 126);
 }
 
+// A shader that divides by nothing spoils its own pixels, not the picture around them.
+BOOST_FIXTURE_TEST_CASE(PixelsThatAreNoNumbers_DoNotSpread, bloom_picture_fixture, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	const auto broken = [&](std::string_view name, std::string_view value) {
+		const std::string path = std::format("shaders/__broken_{}__", name);
+		BOOST_REQUIRE(rs.store(res::tag::make(path + ".frag"), test_util::to_bytes(std::format(
+			"#version 450 core\nout vec4 frag;\nvoid main() {{ frag = vec4(vec3(uintBitsToFloat({}u)), 1.0); }}\n", value))));
+		BOOST_REQUIRE(rs.store(res::tag::make(path + ".shader.desc"), test_util::to_bytes(std::format(
+			R"({{"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://{}.frag"}})", path))));
+		return material({}, path + ".shader.desc");
+	};
+	face_the_camera(add_quad({ -0.5f, 0.f, -2.f }, broken("nan", "0x7FC00000")), 0.25f, 0.25f);
+	face_the_camera(add_quad({ 0.5f, 0.f, -2.f }, broken("infinity", "0x7F800000")), 0.25f, 0.25f);
+	use_bloom(1.0);
+	draw();
+	for (const float middle : { -0.5f, 0.5f }) {
+		for (const glm::vec2& beside : { glm::vec2{ 0.15f, 0.f }, glm::vec2{ -0.15f, 0.f }, glm::vec2{ 0.f, 0.3f }, glm::vec2{ 0.f, -0.8f } }) {
+			check_point(glm::vec2{ middle, 0.f } + beside, { 0, 0, 0 });
+		}
+	}
+}
+
 // What is laid over the finished picture is no light of the scene.
 BOOST_FIXTURE_TEST_CASE(ALayerOverTheFinishedPicture_DoesNotGlow, bloom_picture_fixture, * tt::disabled())
 {

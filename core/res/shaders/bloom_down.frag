@@ -15,7 +15,12 @@ vec3 lightAt(vec2 offset)
 {
     // Past the rectangle lies the picture of another view.
     vec2 at = clamp(texel + offset, inputRect.xy + 0.5, inputRect.xy + inputRect.zw - 0.5);
-    return clamp(texture(source, at / vec2(textureSize(source, 0))).rgb, 0.0, 65504.0);
+    vec3 color = texture(source, at / vec2(textureSize(source, 0))).rgb;
+#ifdef PASS_PARAM_threshold
+    // One broken pixel of someone's shader would spread over half the picture. clamp() of no number is undefined.
+    color = mix(color, vec3(0.0), bvec3(isnan(color.r) || isinf(color.r), isnan(color.g) || isinf(color.g), isnan(color.b) || isinf(color.b)));
+#endif
+    return clamp(color, 0.0, 65504.0);
 }
 
 // rgb: the light of a box above the threshold, a: its weight. One very bright pixel weighs little, or it would flicker as it moves.
