@@ -60,6 +60,29 @@ BOOST_AUTO_TEST_CASE(ToGpuParams_ClampsToMaxLightCount) {
 		float(rnd::lights_params::MAX_LIGHT_COUNT - 1));
 }
 
+// #2042: decoded with the intensity in it, 0.5 at 4 would be a light of 5.
+BOOST_AUTO_TEST_CASE(ToGpuParams_OfALinearView_DecodesTheColourAndNotTheIntensity) {
+	rnd::scene_lights_t lights;
+	lights.directional.push_back({ glm::vec4(0.0f), glm::vec4(0.5f), glm::vec4(0.5f), glm::vec4(0.5f) });
+	rnd::scene_lights_t::point_light_t lamp;
+	lamp.range = 0.5f;
+	lamp.color = glm::vec3(0.5f);
+	lamp.intensity = 4.0f;
+	lights.points.push_back(lamp);
+	for (const bool linear : { false, true }) {
+		const auto params = lights.to_gpu_params(linear);
+		const float half = linear ? 0.21404f : 0.5f;
+		BOOST_TEST_CONTEXT((linear ? "linear" : "display")) {
+			BOOST_TEST(params.directional_lights[0].diffuse.x == half, boost::test_tools::tolerance(1e-3f));
+			BOOST_TEST(params.directional_lights[0].ambient.y == half, boost::test_tools::tolerance(1e-3f));
+			BOOST_TEST(params.directional_lights[0].specular.z == half, boost::test_tools::tolerance(1e-3f));
+			BOOST_TEST(params.directional_lights[0].diffuse.w == 0.5f);
+			BOOST_TEST(params.point_lights[0].color.x == half * 4.0f, boost::test_tools::tolerance(1e-3f));
+			BOOST_TEST(params.point_lights[0].range == 0.5f);
+		}
+	}
+}
+
 BOOST_AUTO_TEST_CASE(Std140_BytesAtOffsets) {
 	rnd::scene_lights_t lights;
 	for (int i = 0; i < 2; ++i) {

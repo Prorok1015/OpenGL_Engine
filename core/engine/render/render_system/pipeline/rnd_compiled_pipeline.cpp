@@ -147,6 +147,10 @@ namespace
 			}
 		}
 
+		if (pass.encodes && pass.primitive != "fullscreen") {
+			problems.push_back(make_problem(scope, "pipeline/invalid_encodes", pass_ptr + "/encodes",
+				std::format("pass '{}': only a fullscreen pass takes 'encodes'", name)));
+		}
 		if (pass.source && pass.primitive != "composite") {
 			problems.push_back(make_problem(scope, "pipeline/invalid_source", pass_ptr + "/source",
 				std::format("pass '{}': only a composite pass takes 'source'", name)));
@@ -535,6 +539,7 @@ rnd::compiled_pipeline rnd::compile_pipeline(desc::desc_system& desc_system, con
 {
 	compiled_pipeline out;
 	out.source = pipeline.get_tag();
+	out.color = pipeline.color;
 	out.targets = pipeline.targets;
 	std::vector<bool> resolved;
 

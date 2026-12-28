@@ -1,10 +1,12 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_null_driver.h"
+#include <snk/common/logger/engine_log_sinks.h>
 #include <snk/render/rnd_bindings.h>
 #include <snk/render/rnd_material_groups.h>
 #include <snk/render/shader/rnd_material_params.h>
 #include <snk/render/texture/rnd_texture_id.h>
 #include <snk/driver/rnd_texture_owner.h>
+#include <cmath>
 #include <cstring>
 #include <memory>
 #include <vector>
@@ -257,6 +259,83 @@ BOOST_AUTO_TEST_CASE(TheGroupHoldsTheParamsAndTheTexturesOfTheMaterial)
 
 	BOOST_TEST(info->entries[4].slot == rnd::bindings::material_uv_slot);
 	BOOST_TEST(info->entries[4].size == sizeof(rnd::material_uv));
+}
+
+// #2042: one material drawn by a view of each kind has a group for each, and a linear view reads the colours decoded.
+BOOST_AUTO_TEST_CASE(ALinearView_BindsAGroupOfItsOwn_WithTheColoursDecoded)
+{
+	const auto m = material(params_of(12.f, glm::vec4{ 0.5f }));
+	m->color_slots = 0b011u;
+	const bind_group_handle display = bind(*m);
+	BOOST_TEST(m->linear_params.empty());
+	groups.set_linear(true);
+	const bind_group_handle linear = bind(*m);
+	BOOST_TEST((bind(*m) == linear));
+	groups.set_linear(false);
+	BOOST_TEST((bind(*m) == display));
+	BOOST_TEST((linear != display));
+	BOOST_REQUIRE(m->linear_params.size() == sizeof(rnd::material_params));
+	rnd::material_params decoded;
+	std::memcpy(&decoded, m->linear_params.data(), sizeof(decoded));
+	BOOST_TEST(std::abs(decoded.diffuse_color.x - 0.21404f) < 1e-4f);
+	BOOST_TEST(decoded.shininess == 12.f);
+
+	const auto check = [&](bind_group_handle group, const std::vector<std::byte>& params, bool decoded) {
+		const auto* info = driver.group_info(group);
+		BOOST_REQUIRE(info);
+		BOOST_REQUIRE(info->entries.size() == 5u);
+		const auto* bytes = driver.buffer_bytes(info->entries[0].buffer);
+		BOOST_REQUIRE(bytes);
+		BOOST_TEST((*bytes == params));
+		BOOST_TEST(info->entries[1].decode_srgb == decoded);
+		BOOST_TEST(info->entries[2].decode_srgb == decoded);
+		BOOST_TEST(!info->entries[3].decode_srgb);
+	};
+	BOOST_TEST_CONTEXT("display") { check(display, m->runtime.material_params, false); }
+	BOOST_TEST_CONTEXT("linear") { check(linear, m->linear_params, true); }
+}
+
+BOOST_AUTO_TEST_CASE(ATextureThatCannotBeDecoded_IsSaid_WhereTheShaderCallsItAColour)
+{
+	int warnings = 0;
+	const engine::log_sink_handle sink = engine::add_log_sink([&](std::string_view, engine::log_level level, std::string_view message) {
+		if (level == engine::log_level::warn && message.find("is \"color\": true") != std::string_view::npos) ++warnings;
+	});
+	texture_header mask = small_texture();
+	mask.data.format = texture_header::TYPE::R8;
+	auto texture = make_texture(driver, mask);
+	const auto m = material(params_of(1.f), { textures.add(texture.handle()) });
+	m->color_slots = 1u;
+	groups.set_linear(true);
+	bind(*m);
+	BOOST_TEST(warnings == 0);
+
+	const auto declared = material(params_of(2.f), m->runtime.samplers);
+	declared->color_slots = declared->declared_color_slots = 1u;
+	groups.set_linear(false);
+	bind(*declared);
+	BOOST_TEST(warnings == 0);
+	groups.set_linear(true);
+	bind(*declared);
+	BOOST_TEST(warnings == 1);
+	// Its group is made again.
+	for (std::uint64_t i = 0; i <= rnd::material_groups::grace_frames + 1; ++i) next_frame();
+	const std::size_t made = groups.groups_created();
+	bind(*declared);
+	BOOST_TEST(groups.groups_created() == made + 1);
+	BOOST_TEST(warnings == 1);
+}
+
+BOOST_AUTO_TEST_CASE(ALinearView_ReadsTheParamsOfAnUnknownLayoutAsTheyAre)
+{
+	const auto m = material(params_of(12.f, glm::vec4{ 0.5f }));
+	m->knows_colors = false;
+	groups.set_linear(true);
+	const auto* info = driver.group_info(bind(*m));
+	BOOST_REQUIRE(info);
+	const auto* bytes = driver.buffer_bytes(info->entries[0].buffer);
+	BOOST_REQUIRE(bytes);
+	BOOST_TEST((*bytes == m->runtime.material_params));
 }
 
 BOOST_AUTO_TEST_CASE(AMaterialWithoutMapsGetsPlaceholdersForAllThree)

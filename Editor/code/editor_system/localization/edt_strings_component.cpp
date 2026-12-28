@@ -129,7 +129,7 @@ std::string edt::strings_component::write_left_out(const std::vector<std::string
 {
 	const std::filesystem::path root = m_ports.project_root ? m_ports.project_root() : std::filesystem::path{};
 	if (root.empty()) return {};
-	std::string text = "Texts that did not go back into the string tables: these had changed.\n";
+	std::string text = "Texts that did not go back into the string tables.\n";
 	for (const std::string& entry : left_out) text += "\n" + entry + "\n";
 	// Named by what it says: a record asked about at every start finds its file again.
 	const std::string hash = cmn::sha256_hex(std::as_bytes(std::span(text))).substr(0, 12);
@@ -162,7 +162,7 @@ edt::strings_component::restore_result edt::strings_component::restore(std::span
 		listed += "\nThe whole texts: " + whole;
 		egLOG_WARN("editor/autosave", "{} strings were not restored, they are in {}", done.left_out.size(), whole);
 	}
-	if (!listed.empty()) report("Not restored, the table has changed since:" + listed);
+	if (!listed.empty()) notice("Not restored, the table has changed since:" + listed);
 	// The path first: what shows this answer cuts a long one.
 	if (!done.error.empty()) return { whole.empty() ? done.error : std::format("see {}: {}", whole, done.error) };
 	return { {}, m_shown, open_document.generation(), std::move(done.content) };
@@ -224,7 +224,7 @@ void edt::strings_component::keep_edits(const strings_document::answer* answered
 		answered ? std::optional{ *answered } : std::nullopt,
 		[this](const std::vector<std::string>& texts) { return write_left_out(texts); });
 	if (!done.error.empty()) report(done.error);
-	if (!done.left_out_file.empty()) report("Some edits had no table to go into. Their texts are in " + done.left_out_file);
+	if (!done.left_out_file.empty()) notice("Some edits had no table to go into. Their texts are in " + done.left_out_file);
 	if (done.clashes.empty()) return;
 	std::string question = "These strings were changed both here and on disk:";
 	for (std::size_t i = 0; i < done.clashes.size() && i < k_shown_clashes; ++i) {
@@ -273,6 +273,11 @@ bool edt::strings_component::has_unsaved(const res::tag& file) const
 {
 	const strings_document* open_document = document();
 	return open_document && open_document->has_unsaved(file);
+}
+
+void edt::strings_component::notice(const std::string& what) const
+{
+	m_ports.context.dialogs().message(message_level::info, what);
 }
 
 void edt::strings_component::report(const std::string& why) const

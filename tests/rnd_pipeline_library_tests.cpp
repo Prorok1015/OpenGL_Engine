@@ -943,6 +943,80 @@ BOOST_AUTO_TEST_CASE(TheRowOfAPipelineNoCameraNamesAnyMoreGoes_AndIsBackWhenName
 	BOOST_TEST(renderer.draws_pipeline(missing));
 }
 
+// #2042: a copy of the default pipeline made linear lays its transparent colours over view.color as they are.
+BOOST_AUTO_TEST_CASE(ALinearPipelineThatCarriesColoursUnencoded_IsAWarningAtThePass)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const res::tag copy{ res::tag::memory, "copy.pipeline.desc" };
+	const auto use = [&](bool encodes) {
+		std::ifstream in(std::string(SNK_CORE_RES_DIR) + "/pipelines/default.pipeline.desc", std::ios::binary);
+		boost::json::object pipeline = boost::json::parse(std::string{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() }).as_object();
+		pipeline["color"] = "linear";
+		for (boost::json::value& pass : pipeline.at("passes").as_array()) {
+			if (encodes && pass.at("name").as_string() == "compose") pass.as_object()["encodes"] = true;
+		}
+		const std::string text = boost::json::serialize(pipeline);
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(memory_files->store(copy, std::vector<std::byte>(data, data + text.size())));
+		storage.require<res::resource_system>().signal_changed(copy);
+		name_pipeline(copy);
+		for (int i = 0; i < 4; ++i) (void)passes_of_a_frame();
+	};
+	const auto warnings = [&renderer] {
+		std::vector<std::string> messages;
+		for (const rnd::pipeline_problem& problem : renderer.pipeline_problems()) {
+			if (problem.code == rnd::k_linear_not_encoded_code) messages.push_back(problem.message);
+		}
+		return messages;
+	};
+	use(false);
+	BOOST_REQUIRE_EQUAL(warnings().size(), 1u);
+	BOOST_TEST(warnings()[0].find("'compose'") != std::string::npos, warnings()[0]);
+	use(true);
+	BOOST_TEST(warnings().empty());
+
+	name_pipeline(storage.require<res::resource_system>().engine_file("pipelines/linear.pipeline.desc"));
+	BOOST_TEST(passes_of_a_frame() > 0u);
+	BOOST_TEST(renderer.pipeline_problems().empty());
+}
+
+// #2042: a fog laid over the linear scene leaves it linear; a target written beside view.color never was.
+BOOST_AUTO_TEST_CASE(TheWarningOfUnencodedColours_KnowsWhatATargetHolds)
+{
+	auto& renderer = storage.require<rnd::render_system>();
+	const auto fullscreen = [](std::string_view name, std::string_view from, std::string_view to, std::string_view load) {
+		return std::format(R"({{"__type":"pass_desc","__version":1,"name":"{}","primitive":"fullscreen",
+			"shader":{{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/composition.frag"}},
+			"inputs":[{{"name":"{}"}}],"targets":{{"color":[{{"name":"{}","load":"{}"}}]}}}})", name, from, to, load);
+	};
+	const auto draw = [](std::string_view targets) {
+		return std::format(R"({{"__type":"pass_desc","__version":1,"name":"objects","primitive":"draw","filter":{{"queue":"opaque"}},
+			"shader":{{"source":"material"}},"targets":{{"color":[{}]}}}})", targets);
+	};
+	const std::string wipe_haze = R"({"__type":"pass_desc","__version":1,"name":"haze","primitive":"clear","targets":{"color":[{"name":"haze","load":"clear"}]}})";
+	const auto warned = [&](std::string_view name, std::string_view passes) {
+		const res::tag tag{ res::tag::memory, std::format("{}.pipeline.desc", name) };
+		const std::string text = std::format(R"({{"__type":"pipeline_desc","__version":1,"color":"linear","targets":{{
+			"scene":{{"format":"RGBA16F","size":"view"}},"haze":{{"format":"RGBA8","size":"view"}}}},"passes":[{}]}})", passes);
+		const std::byte* data = reinterpret_cast<const std::byte*>(text.data());
+		BOOST_REQUIRE(memory_files->store(tag, std::vector<std::byte>(data, data + text.size())));
+		name_pipeline(tag);
+		for (int i = 0; i < 3; ++i) (void)passes_of_a_frame();
+		return std::ranges::any_of(renderer.pipeline_problems(), [&tag](const rnd::pipeline_problem& problem) {
+			return problem.scope == tag && problem.code == rnd::k_linear_not_encoded_code;
+		});
+	};
+	BOOST_TEST(warned("fog", wipe_haze + "," + draw(R"({"name":"scene","load":"clear"})") + "," + fullscreen("fog", "haze", "scene", "load") + ","
+		+ fullscreen("show", "scene", "view.color", "clear")));
+	// A window has no second target.
+	const auto into_texture = [](std::string pass) { return pass.insert(1, R"("when":{"view":{"target_is_texture":true}},)"); };
+	BOOST_TEST(!warned("beside", into_texture(draw(R"({"name":"view.color","load":"clear"},{"name":"scene","load":"clear"})")) + ","
+		+ into_texture(fullscreen("show", "scene", "view.color", "load"))));
+	BOOST_TEST(std::ranges::none_of(renderer.pipeline_problems(), [](const rnd::pipeline_problem& problem) {
+		return problem.code != rnd::k_linear_not_encoded_code;
+	}));
+}
+
 BOOST_AUTO_TEST_CASE(ASettingNobodyHasIsAWarning_UntilAVariableOfThatNameAppears)
 {
 	auto& renderer = storage.require<rnd::render_system>();

@@ -11,6 +11,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <cctype>
@@ -841,6 +842,24 @@ BOOST_AUTO_TEST_CASE(NameAndSamplers_AreReadAndWrittenBack_ASamplerWithAProblemI
 	BOOST_REQUIRE(unnamed);
 	BOOST_TEST(unnamed->display_name() == "plain_named");
 	BOOST_TEST(!unnamed->sampler(0));
+}
+
+// #2042.
+BOOST_AUTO_TEST_CASE(TheColorOfASampler_IsReadAndWrittenBack_AWrongOneIsAWarning)
+{
+	put("colored.shader.desc", R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
+		"samplers":[{"slot":0,"name":"mask","color":false},{"slot":1,"name":"paint","color":true},{"slot":2,"name":"odd","color":"yes"}]})");
+	const auto items = diagnostics_of(tag_of("colored.shader.desc"));
+	BOOST_TEST(items.size() == 1u);
+	BOOST_REQUIRE(at(items, "/samplers/2/color"));
+	const auto shader = load<rnd::shader_desc>(tag_of("colored.shader.desc"));
+	BOOST_REQUIRE(shader);
+	BOOST_REQUIRE_EQUAL(shader->samplers.size(), 3u);
+	BOOST_TEST((shader->samplers[0].color == std::optional<bool>{ false }));
+	BOOST_TEST((shader->samplers[1].color == std::optional<bool>{ true }));
+	BOOST_TEST(!shader->samplers[2].color.has_value());
+	BOOST_TEST(ser(*shader).at("samplers") == json::parse(
+		R"([{"slot":0,"name":"mask","color":false},{"slot":1,"name":"paint","color":true},{"slot":2,"name":"odd","color":"yes"}])"));
 }
 
 // #1553: "type" of a sampler is "2d" or "cube", absent is 2d. A cube is written back with its type, a 2D sampler without one, so

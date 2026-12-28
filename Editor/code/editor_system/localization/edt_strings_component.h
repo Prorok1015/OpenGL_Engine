@@ -93,6 +93,8 @@ namespace edt
 		// `answered` null: the person was not asked yet.
 		void keep_edits(const strings_document::answer* answered);
 		void report(const std::string& why) const;
+		// Said, not an error: something was done and part of it went elsewhere.
+		void notice(const std::string& what) const;
 
 		ports m_ports;
 		std::shared_ptr<strings_panel> m_panel;

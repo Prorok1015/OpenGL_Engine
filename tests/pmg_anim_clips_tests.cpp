@@ -771,6 +771,26 @@ BOOST_AUTO_TEST_CASE(AClipThatMovesOnlyTheRootOfTheModel_StaysInside_AsNothingMo
 	BOOST_TEST(clips_of()[0].as_object().contains("inline"));
 }
 
+// #2128: what no later run can migrate is named, and does not keep the project of the old engine.
+BOOST_AUTO_TEST_CASE(AProjectWithAClipThatCannotMove_BecomesOfThisEngine_AndHasNothingMoreToDo)
+{
+	json::value prefab = json::parse(prefab_json(clip_json("Walk", "RobotRoot") + "," + clip_json("Run")));
+	prefab.at("components").as_object()["animated_node_desc"] = json::object{ { "__type", "animated_node_desc" }, { "__version", 1 } };
+	prefab.as_object()["__id"] = desc::format_node_id(desc::derive_node_id("RobotRoot"));
+	write_text(at(k_prefab), json::serialize(prefab));
+	const pmg::migration_report report = migrate();
+	BOOST_TEST((report.status == pmg::migration_status::partial));
+	BOOST_TEST(json::parse(read_text(at("project.snkproj"))).at("engine_version").as_string()
+		== prj::to_string(prj::current_engine_version()));
+
+	const pmg::migration_plan again = plan();
+	BOOST_TEST(again.empty());
+	BOOST_TEST(!pmg::skipped_by(again).empty());
+	const pmg::apply_outcome outcome = pmg::apply_migration(again, context());
+	BOOST_TEST((outcome.report.status == pmg::migration_status::ok));
+	BOOST_TEST(outcome.report.id.empty());
+}
+
 // A node with a name of its own was moved by the channel of that name, so it still is.
 BOOST_AUTO_TEST_CASE(AClipThatMovesANamedNodeThatHoldsIt_StillMovesIt)
 {

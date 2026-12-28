@@ -529,11 +529,12 @@ edt::desc_file_layout edt::asset_open_component::desc_layout() const
 	return layout;
 }
 
-void edt::asset_open_component::add_to_scene(const res::tag& tag)
+void edt::asset_open_component::add_to_scene(const res::tag& tag, std::string_view name)
 {
 	if (m_ports.refused_during_play("Stop Play to add an asset to the scene.")) return;
 	const std::string stem = fs_paths::utf8_of(fs_paths::path_from_utf8(tag.relative()).stem());
-	start_pending(tag, m_ports.scene.make_unique_key(stem.empty() ? "Asset" : stem), "edt/drop_loading");
+	const std::string wanted = !name.empty() ? std::string(name) : stem.empty() ? "Asset" : stem;
+	start_pending(tag, m_ports.scene.make_unique_key(wanted), "edt/drop_loading");
 }
 
 void edt::asset_open_component::add_exported_to_scene(const res::tag& tag)

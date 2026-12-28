@@ -56,6 +56,7 @@ namespace
 					.set_vertex_shader(rnd::resolve_pass_tag(resources, desc.shader->vertex.value_or(res::tag::null)))
 					.set_fragment_shader(rnd::resolve_pass_tag(resources, desc.shader->fragment.value_or(res::tag::null)));
 			}
+			m_encodes = desc.encodes.value_or(false);
 			if (desc.inputs) {
 				for (std::size_t i = 0; i < desc.inputs->size(); ++i) {
 					const auto& input = (*desc.inputs)[i];
@@ -125,13 +126,16 @@ namespace
 			m_indices->set_data_ptr(indices, std::size(indices));
 
 			// Once: the variant names the program, and a changed shader file rebuilds the program under the same variant.
-			if (!m_variant.is_valid()) {
+			const bool copies = m_encodes && view.packet().linear_output;
+			rnd::variant_id& variant = m_variants[copies ? 1 : 0];
+			if (!variant.is_valid()) {
 				rnd::shader_config config;
 				config.cdata.program = m_program;
 				config.cdata.defines = m_defines;
-				m_variant = context.variants().intern(config.cdata);
+				if (copies) config.cdata.defines.emplace_back("LINEAR_OUTPUT");
+				variant = context.variants().intern(config.cdata);
 			}
-			if (pipelines.bind(m_variant)) {
+			if (pipelines.bind(variant)) {
 				rnd::driver::bind_group_desc group;
 				group.layout = inputs_layout;
 				if (!m_defines.empty()) {
@@ -222,7 +226,9 @@ namespace
 		rnd::driver::bind_group_layout_handle m_layout;
 		rnd::driver::buffer_handle m_param_buffer;
 		rnd::shader_config::shader_program_data m_program = rnd::shader_config::shader_program_data::build();
-		rnd::variant_id m_variant;
+		bool m_encodes = false;
+		// The second: into a view that takes linear light (render_packet_t::linear_output).
+		std::array<rnd::variant_id, 2> m_variants;
 		std::vector<std::uint32_t> m_slots;
 		rnd::driver::pipeline_desc m_state;
 

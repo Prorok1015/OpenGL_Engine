@@ -19,8 +19,9 @@ namespace platform
 		static constexpr std::chrono::milliseconds default_wait{ 10'000 };
 		// run_process: `error` starts with this when Windows refused the start itself, not a step before it.
 		static constexpr std::string_view start_refused = "cannot start confined";
-		// The same when the system was short of memory or handles: that says nothing about the container.
-		static constexpr std::string_view start_short_of_resources = "the system has no resources left to start confined";
+		// The same when the system was short of memory or handles or the program is open for writing (a virus scanner): that
+		// says nothing about the container.
+		static constexpr std::string_view start_not_now = "the system cannot start confined now";
 
 		// Waits at most `wait` for another process that makes the same profile.
 		SNK_API static std::shared_ptr<const app_container> ensure(std::wstring name, std::chrono::milliseconds wait = default_wait,

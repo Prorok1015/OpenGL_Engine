@@ -12,7 +12,9 @@ namespace rnd
 		glm::mat4 projection{};
 		glm::mat4 view{};
 		float time = 0;
-		float pad0[3]{};
+		// Written by the renderer, whatever a pass puts here: 1 where the pass being drawn reads linear colours.
+		float linear_view = 0;
+		float pad0[2]{};
 		glm::vec4 view_position{};
 	};
 
@@ -20,6 +22,7 @@ namespace rnd
 	static_assert(offsetof(global_params, projection) == 0);
 	static_assert(offsetof(global_params, view) == 64);
 	static_assert(offsetof(global_params, time) == 128);
+	static_assert(offsetof(global_params, linear_view) == 132);
 	static_assert(offsetof(global_params, view_position) == 144);
 	static_assert(sizeof(global_params) == 160);
 

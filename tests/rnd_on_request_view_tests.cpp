@@ -665,6 +665,63 @@ BOOST_AUTO_TEST_CASE(AViewDrawnBeforeItsPipelineIsBuilt_IsDrawnAgainWithIt)
 	BOOST_TEST(count().empty());
 }
 
+// #2042: what a linear view decodes is an edit of the shader's desc alone, or of the pipeline's.
+BOOST_AUTO_TEST_CASE(AnEditOfWhatIsAColour_AndOfThePipelinesColor_WakeTheView)
+{
+	auto& resources = storage.require<res::resource_system>();
+	const auto store = [&](const res::tag& tag, const std::string& text) {
+		BOOST_REQUIRE(resources.store(tag, to_bytes(text)));
+		resources.signal_changed(tag);
+	};
+	const res::tag pipeline = res::tag::make("pipelines/__on_request_color__.pipeline.desc");
+	const auto store_pipeline = [&](std::string_view color) {
+		store(pipeline, std::format(R"({{"__type":"pipeline_desc","__version":1,"color":"{}",
+			"targets":{{"lit":{{"format":"RGBA16F","size":"view"}}}},"passes":[
+			{{"__type":"pass_desc","__version":1,"name":"wipe","primitive":"clear","targets":{{"color":[{{"name":"view.color","load":"clear"}}]}}}},
+			{{"__type":"pass_desc","__version":1,"name":"all","primitive":"draw","filter":{{"queue":"opaque"}},"shader":{{"source":"material"}},
+			"targets":{{"color":[{{"name":"lit","load":"clear"}}]}}}}]}})", color));
+	};
+	const res::tag shader = res::tag::make("shaders/__on_request_color__.shader.desc");
+	const auto store_shader = [&](bool color, std::string_view type) {
+		store(shader, std::format(R"({{"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://shaders/scene.frag",
+			"parameters":[{{"name":"albedo","type":"{}"}}],"samplers":[{{"slot":0,"name":"map","color":{}}}]}})", type, color));
+	};
+	store_pipeline("display");
+	store_shader(true, "vec4");
+	auto& world = add_view("ui", 1, k_screen);
+	pipeline_of(world).pipeline = pipeline;
+	add_mesh(world, "own", k_box, 24, 36, make_material("own_color", scn::pass_queue::OPAQUE, "shaders/__on_request_color__.shader.desc"));
+	settle();
+	BOOST_TEST(count().empty());
+
+	store_pipeline("linear");
+	BOOST_TEST(count()[1] >= 1);
+	BOOST_TEST(count().empty());
+	store_shader(false, "vec4");
+	BOOST_TEST(count()[1] >= 1);
+	BOOST_TEST(count().empty());
+	store_shader(false, "color");
+	BOOST_TEST(count()[1] >= 1);
+	BOOST_TEST(count().empty());
+
+	auto& driver = call_recorder().inner();
+	driver.record_bindings(true);
+	const auto decodes = [&] {
+		scn::request_redraw(world.state());
+		BOOST_TEST((next() == layers{ 1 }));
+		bool any = false;
+		for (const auto& bind : driver.bind_log()) {
+			if (bind.set != drv::material_set || bind.frame != driver.bind_log().back().frame) continue;
+			any = any || driver.group_info(bind.group)->entries[2].decode_srgb;
+		}
+		return any;
+	};
+	BOOST_TEST(decodes());
+	store_pipeline("display");
+	BOOST_TEST(count()[1] >= 1);
+	BOOST_TEST(!decodes());
+}
+
 // #1725: the view was drawn without the module's pass; its picture is old once the type is there.
 BOOST_AUTO_TEST_CASE(AModulesPassTypeThatIsRegistered_WakesTheViewItWasLeftOutOf)
 {

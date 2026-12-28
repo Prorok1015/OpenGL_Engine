@@ -15,5 +15,9 @@ void main()
         discard;
     }
 #endif
+    if (linearView > 0.5) {
+        // The view lies over those below it by its alpha: what is opaque hides them.
+        result.a = 1.0;
+    }
     fragColor = result;
 }

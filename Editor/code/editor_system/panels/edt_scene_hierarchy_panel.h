@@ -34,7 +34,7 @@ namespace edt
 		// A shape picked in "Add shape" (the request names the parent); called after the frame's tree is drawn, so the edit may rebuild the world.
 		void set_on_add_shape(std::function<void(const shape_request&)> cb) { m_on_add_shape = std::move(cb); }
 		// A prefab of the engine picked in "Effects": added to the scene.
-		void set_on_add_effect(std::function<void(const res::tag&)> cb) { m_on_add_effect = std::move(cb); }
+		void set_on_add_effect(std::function<void(const res::tag&, const std::string& name)> cb) { m_on_add_effect = std::move(cb); }
 		// "Create Prefab from Node..." on a node of the world (#1824): `check` says why a name cannot be taken, `create` gets the path of the
 		// node from the world root and returns why it was not made. Called after the frame's tree is drawn. Null: no item.
 		using create_prefab_fn = std::function<std::string(const std::vector<uint64_t>& path, const std::string& folder, const std::string& name)>;
@@ -138,7 +138,7 @@ namespace edt
 		std::function<void(uint64_t)>                                m_on_delete_node;
 		std::function<void(const std::vector<uint64_t>&)>            m_on_delete_nodes;
 		std::function<void(const std::string&)>                      m_on_create_node;
-		std::function<void(const res::tag&)> m_on_add_effect;
+		std::function<void(const res::tag&, const std::string&)> m_on_add_effect;
 		std::function<void(const std::string&, const std::string&)>  m_on_rename_node;
 		std::function<void(uint64_t)>                                m_on_duplicate_node;
 		std::function<void(const std::vector<uint64_t>&)>            m_on_duplicate_nodes;

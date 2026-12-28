@@ -110,6 +110,36 @@
                             "speed" : 90.0
                         }
                     }
+                },
+                {
+                    "__id" : "9d4b7a1e3c60f852",
+                    "name" : "Sparks",
+                    "transform" : {
+                        "position" : [0.0, 0.5, -3.0]
+                    },
+                    "components" : {
+                        "Sparks" : "engine://particles/sparks.prefab.desc"
+                    }
+                },
+                {
+                    "__id" : "2a8f05c9b4e7136d",
+                    "name" : "Unlit Ball",
+                    "transform" : {
+                        "position" : [-0.6875, -0.9375, -2.375],
+                        "scale" : [0.375, 0.375, 0.375]
+                    },
+                    "components" : {
+                        "mesh" : {
+                            "__type" : "mesh_node_desc",
+                            "__version" : 1,
+                            "geometry" : "res://shapes/sphere.geom.desc",
+                            "vx_begin" : 0,
+                            "vx_end" : 323,
+                            "ind_begin" : 0,
+                            "ind_end" : 1584,
+                            "material" : "res://materials/ball.mat.desc"
+                        }
+                    }
                 }
             ]
         }

@@ -3,6 +3,7 @@
 #include "rnd_overlay_texture.h"
 #include "rnd_pass_times.h"
 #include "rnd_view_rect.h"
+#include <snk/render/rnd_color_space.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/logger/engine_log_operation.h>
@@ -64,9 +65,10 @@ namespace rnd
 	public:
 		frame_view_context(const pipeline_runtime& runtime, const compiled_pipeline_pass& pass, const render_packet_t& packet,
 			render_context& context, const driver::driver_interface& drv, target_pool& pool, std::span<pipeline_runtime::view_target> targets,
-			bool target_is_texture, glm::ivec2 target_size)
+			bool target_is_texture, glm::ivec2 target_size, bool linear)
 			: m_runtime(runtime), m_pass(pass), m_packet(packet), m_context(context), m_driver(drv), m_pool(pool), m_targets(targets)
 			, m_target_is_texture(target_is_texture)
+			, m_linear(linear)
 			, m_target_size(target_size)
 			, m_area(packet.camera.viewport)
 		{
@@ -106,8 +108,8 @@ namespace rnd
 					sized = texture;
 					clears = clears || color.load != pass_load_op::load;
 					const auto load = holds_nothing(color.name, color.load) ? driver::load_op::clear : color_load(color.load, camera);
-					out.colors.push_back({ .texture = texture, .load = load,
-						.clear_color = color.clear_value.value_or(glm::vec4{ 0.f }) });
+					const glm::vec4 clear = color.clear_value.value_or(glm::vec4{ 0.f });
+					out.colors.push_back({ .texture = texture, .load = load, .clear_color = m_linear ? linear_of(clear) : clear });
 				}
 			}
 			if (targets.depth && targets.depth->name) {
@@ -259,7 +261,8 @@ namespace rnd
 				if (op == pass_load_op::load) {
 					return m_context.find_texture(tag);
 				}
-				return m_context.ensure_render_target(tag, m_target_size, driver::texture_header::TYPE::RGBA8,
+				return m_context.ensure_render_target(tag, m_target_size,
+					m_packet.linear_output ? driver::texture_header::TYPE::RGBA16F : driver::texture_header::TYPE::RGBA8,
 					driver::texture_usage::color_target | driver::texture_usage::sampled);
 			}
 			const auto* target = m_runtime.find_target(name);
@@ -280,6 +283,8 @@ namespace rnd
 		target_pool& m_pool;
 		std::span<pipeline_runtime::view_target> m_targets;
 		bool m_target_is_texture;
+		// The clear colours of the pass are decoded.
+		bool m_linear;
 		bool m_drew_output = false;
 		// Of the targets made for the view: all attachments of a pass are of one size, that of the view's output.
 		glm::ivec2 m_target_size;
@@ -318,6 +323,11 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 			continue;
 		}
 		const std::string primitive = pass.pass.primitive.value_or(std::string{});
+		const bool shows = pass.pass.targets && pass.pass.targets->color
+			&& std::ranges::find(*pass.pass.targets->color, k_view_color, &pass_color_target_desc::name) != pass.pass.targets->color->end();
+		entry.linear = m_pipeline.color == pipeline_color::linear && !shows;
+		entry.draws_objects = primitive == "draw" || is_module_pass_type(primitive);
+		m_shows_objects = m_shows_objects || (m_pipeline.color == pipeline_color::linear && shows && entry.draws_objects);
 		if (is_module_pass_type(primitive)) {
 			entry.instance = make_module_pass(pass, registry);
 			continue;
@@ -447,7 +457,7 @@ const rnd::pipeline_runtime::target* rnd::pipeline_runtime::find_target(std::str
 }
 
 bool rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_context& context, driver::driver_interface& drv, target_pool& pool,
-	const std::function<void()>& under_overlays, pass_times* times)
+	const std::function<void()>& under_overlays, const std::function<void(bool)>& use_colors, pass_times* times)
 {
 	PROFILE_SCOPE("Pipeline.View");
 	if (packet.camera.viewport.z < 1 || packet.camera.viewport.w < 1) {
@@ -495,7 +505,9 @@ bool rnd::pipeline_runtime::execute_view(const render_packet_t& packet, render_c
 			});
 			if (draws && under_overlays) under_overlays();
 		}
-		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size);
+		const bool linear = entry.linear || (m_pipeline.color == pipeline_color::linear && packet.linear_output);
+		if (use_colors && entry.draws_objects) use_colors(linear);
+		frame_view_context view(*this, *entry.pass, packet, context, drv, pool, m_view_targets, target_is_texture, target_size, linear);
 		const engine::log_operation operation("pass", entry.pass->name, "pipeline", m_pipeline.source.view());
 		{
 			const pass_times::scope timed(times, m_pipeline.source.view(), entry.pass->name);
