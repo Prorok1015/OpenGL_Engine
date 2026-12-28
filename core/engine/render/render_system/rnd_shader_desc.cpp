@@ -508,7 +508,7 @@ namespace
 	// "NAME" of "NAME" or "NAME VALUE".
 	bool names_macro(const std::vector<std::string>& defines, std::string_view name)
 	{
-		return std::ranges::any_of(defines, [name](const std::string& define) { return std::string_view{ define }.substr(0, define.find(' ')) == name; });
+		return std::ranges::any_of(defines, [name](const std::string& define) { return std::string_view{ define }.substr(0, define.find_first_of(" \t")) == name; });
 	}
 
 	// Why the define of a map cannot be `name` in this shader, or empty.
