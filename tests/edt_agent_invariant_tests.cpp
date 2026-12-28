@@ -1830,7 +1830,7 @@ BOOST_FIXTURE_TEST_CASE(ANodeWithAPlayer_PickedInTheHierarchy_ShowsThePreviewTog
 BOOST_FIXTURE_TEST_CASE(AnInstanceWithoutAPlayer_ShowsNoPreviewToggle, timeline_toggle_fixture)
 {
 	const std::string text = inspector_text(0xd2);
-	BOOST_TEST(text.find("prefab_desc") != std::string::npos, text);
+	BOOST_TEST(text.find("### Prefab ###") != std::string::npos, text);
 	BOOST_TEST(text.find("Preview") == std::string::npos, text);
 }
 
