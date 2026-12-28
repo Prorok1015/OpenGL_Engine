@@ -33,6 +33,8 @@ namespace
 		// Of the whole cell, not of the text alone.
 		if (hovered) *hovered = ImGui::IsItemHovered();
 		ImGui::SetCursorScreenPos(at);
+		// Moving the cursor back drops the row's baseline: without it the text stands above the key's.
+		ImGui::AlignTextToFramePadding();
 		ImGui::TextUnformatted(text.c_str());
 		return clicked;
 	}
@@ -64,6 +66,11 @@ void edt::strings_panel::on_hidden()
 {
 	end_edit();
 	if (!is_open() && m_ports.document()) m_ports.close();
+}
+
+void edt::strings_panel::on_before_begin()
+{
+	ImGui::SetNextWindowSize(ImVec2(edt::em(900.f), edt::em(560.f)), ImGuiCond_FirstUseEver);
 }
 
 void edt::strings_panel::on_render()
@@ -101,6 +108,7 @@ void edt::strings_panel::draw_toolbar(strings_document& document)
 		m_new_key.clear();
 		m_new_text.clear();
 		m_new_problem.clear();
+		m_new_plural = false;
 		ImGui::OpenPopup("add_string_key");
 	}
 	draw_add_key(document);
