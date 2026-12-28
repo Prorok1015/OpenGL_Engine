@@ -50,6 +50,7 @@ namespace
 		{ "editor_camera", "every camera", "cameras of the game", "cameras of the editor" },
 		{ "has_overlays", "with overlays or not", "views without overlays", "views with overlays" },
 		{ "main_view", "main view or not", "all but the main view", "the main view" },
+		{ "linear_output", "any picture", "views with a finished picture", "monitors that give light" },
 	};
 	static_assert(std::size(k_view_flags) == std::size(rnd::k_view_conditions));
 

@@ -704,13 +704,41 @@ jobs:
           }
           written() { find game_out/home -name "$1" -exec cat {} +; }
 
-          for crash in "segv 139 SIGSEGV" "abort 134 SIGABRT" "throw 134 std::terminate: static_game crash test"; do
+          # The calls of the stack in crash.log, named by the symbol file as docs/guides/crash-recovery.md tells.
+          named_stack() {
+            written crash.log | sed -n 's/^  test_static_game_host+\(0x[0-9A-F]*\)$/\1/p' | xargs addr2line -Cfe "$host.debug"
+          }
+
+          for crash in "segv 139 SIGSEGV" "abort 134 SIGABRT" "throw 134 std::terminate: static_game crash test" \
+              "throw_worker 134 std::terminate: static_game crash test" "throw_pool 134 std::terminate: static_game crash test" \
+              "break_report 139 the report broke before it knew the reason" "hang_report 134 the report hung before it knew the reason"; do
             read -r kind code reason <<<"$crash"
             run_host env -u DISPLAY -u WAYLAND_DISPLAY "$host" --config apps/game/config/game.cfg --headless \
               --project tests/static_game/project "${level[@]}" static_game/crash "$kind"
             [ "$rc" -eq "$code" ] || fail "$kind: expected exit code $code, got $rc"
             written crash.log | grep -qF "crash: $reason" || fail "$kind: crash.log does not say '$reason'"
             written engine.log | grep -q "static game system ran" || fail "$kind: engine.log lost the lines before the crash"
+            # #1867: who died and where, and which build's symbols name it.
+            echo "== $kind"; written crash.log
+            case "$kind" in
+              throw_worker) thread="crash-worker" ;;
+              throw_pool) thread="snk-compute-" ;;
+              *_report) thread="" ;;
+              *) thread="main" ;;
+            esac
+            written crash.log | grep -q "^thread: '$thread" || fail "$kind: crash.log does not name the thread '$thread'"
+            written crash.log | grep -qE "^game: 'StaticGame', engine [0-9]+\.[0-9]+\.[0-9]+$" || fail "$kind: crash.log does not name the game and the engine"
+            id=$(readelf -n "$host" | sed -n 's/.*Build ID: //p' | tr a-f A-F)
+            [ -n "$id" ] || fail "the host has no build id"
+            written crash.log | grep -qF "  test_static_game_host build id $id" || fail "$kind: crash.log does not hold the build id $id"
+            case "$kind" in
+              throw*)
+                # Clang unwinds up to a noexcept function before it ends the process: the stack begins there.
+                [ "$kind" = throw_worker ] && place=throw_crash_test || place=throw_past_a_boundary
+                # Through a file: grep -q leaves early, and pipefail would take the broken pipe for a failure.
+                named_stack >game_out/crash_stack.txt 2>/dev/null
+                grep -q "$place" game_out/crash_stack.txt || { cat game_out/crash_stack.txt; fail "$kind: the stack does not lead to $place"; } ;;
+            esac
           done
 
           run_host env -u DISPLAY -u WAYLAND_DISPLAY "$host" --config apps/game/config/game.cfg --project game_out/no_project
@@ -854,6 +882,27 @@ jobs:
           grep -E "module 'game' (loaded|refused)" headless_out/template/editor.log || true
           grep -q "module 'game' loaded" headless_out/template/editor.log
           grep -q "editor module 'game_editor' loaded" headless_out/template/editor.log
+
+      # #569: a new project shows shadows as it is made. The Scene view of the template and of its copy with the light's
+      # "cast_shadows" off differ only where a shadow falls (about 20000 pixels of 1133x632).
+      - name: The template's scene has shadows
+        run: |
+          rm -rf "${RUNNER_TEMP}/template_unshadowed"
+          cp -r "${RUNNER_TEMP}/template_project" "${RUNNER_TEMP}/template_unshadowed"
+          level="${RUNNER_TEMP}/template_unshadowed/res/levels/main.desc"
+          sed -i 's/"cast_shadows" : true/"cast_shadows" : false/' "$level"
+          grep -q '"cast_shadows" : false' "$level"
+          capture() {
+            tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$2/final.png" \
+              --wait-for-log 'captured viewport' \
+              -- --project "$1" --allow-engine-version-mismatch --trust-project --set capture/on_settled "$PWD/headless_out/$2/scene.png"
+          }
+          capture "${RUNNER_TEMP}/template_project" template_shadows
+          capture "${RUNNER_TEMP}/template_unshadowed" template_no_shadows
+          darker=$(convert headless_out/template_no_shadows/scene.png headless_out/template_shadows/scene.png \
+            -compose MinusSrc -composite -colorspace Gray -threshold 4.7% -format '%[fx:int(mean*w*h+0.5)]' info:)
+          echo "pixels darker with shadows: $darker"
+          if (( darker < 5000 )); then echo "::error::the template's scene shows no shadows"; exit 1; fi
 
       # #1638: the sandbox's own module. Without its build the UI scene opens and the only error is the system the module
       # registers; built against the SDK as Build > Build Game does, the editor loads it and nothing is wrong.

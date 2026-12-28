@@ -72,6 +72,8 @@ namespace edt
 			// Main thread, as a person's export or an agent's import job starts (#1436): which files hold a guid, as the
 			// asset database has them now, callable from the job. Null: not checked.
 			std::function<paths_of_guid_fn()> guid_paths = {};
+			// What a re-imported prefab that moves its animated root breaks in other files (#2139). Null: not checked.
+			std::function<std::string(const res::tag&, const std::vector<std::byte>&, const std::vector<res::tag>&)> reimport_impact = {};
 		};
 
 		explicit import_component(ports from);

@@ -291,6 +291,9 @@ void edt::panels_component::wire_scene_callbacks()
 	m_viewport->set_on_ui_moved([this](std::span<const moved_element> moved) {
 		return m_ports.scene.on_ui_moved(moved);
 	});
+	m_viewport->set_on_light_changed([this](const light_change& change) {
+		return m_ports.scene.on_light_changed(change);
+	});
 	m_viewport->set_on_transform_committed(
 		[this](std::span<const uint64_t> path, glm::vec3 pos, glm::vec3 rot, glm::vec3 scale) {
 			m_ports.scene.on_transform_committed(path, pos, rot, scale);

@@ -1,8 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <thread>
 #include <array>
+#include <mutex>
+#include <string_view>
 #include <vector>
 #include <cstdint>
 #include <snk/common/snk_api.h>
@@ -29,21 +32,31 @@ namespace ds
 		std::thread::id thread_id{};
 	};
 
+	// The frame that runs now, the same for every thread: profiler_mark_frame begins the next one.
+	SNK_API uint64_t profiler_current_frame();
+
+	// The zones of one thread, written by it alone (profiler_forget_entries empties them). The thread reads its own without
+	// the lock.
 	struct profiler_thread_data
 	{
 		std::array<profile_entry, PROFILER_RING_BUFFER_SIZE> entries{};
 		uint32_t write_index = 0;
 		uint8_t current_depth = 0;
+		// Of the last profiler_mark_frame this thread made.
 		uint64_t frame_number = 0;
+		// A snapshot of another thread reads the entries meanwhile.
+		mutable std::mutex mutex;
 
 		void push_entry(const char* name, float duration_us, profiler_timeline tl = profiler_timeline::cpu)
 		{
+			const uint64_t frame = profiler_current_frame();
+			const std::lock_guard lock(mutex);
 			auto& e = entries[write_index % PROFILER_RING_BUFFER_SIZE];
 			e.name = name;
 			e.duration_us = duration_us;
 			e.depth = current_depth;
 			e.timeline = tl;
-			e.frame_number = frame_number;
+			e.frame_number = frame;
 			e.thread_id = std::this_thread::get_id();
 			++write_index;
 		}
@@ -59,17 +72,14 @@ namespace ds
 	// Thread data access (lazy-registers thread on first call)
 	SNK_API profiler_thread_data& profiler_get_thread_data();
 
-	// Mark frame boundary - increments frame counter, records prev frame duration
+	// Begins the next frame, for all threads: the main thread calls it.
 	SNK_API void profiler_mark_frame(const char* name);
 
-	// Copy all entries from all registered threads
+	// Copy the entries of every thread that still runs
 	SNK_API std::vector<profile_entry> profiler_snapshot();
 
-	// Get entries for a specific frame number from all threads
+	// The zones that ended in this frame, thread by thread
 	std::vector<profile_entry> profiler_snapshot_frame(uint64_t frame_number);
-
-	// Get current frame number on calling thread
-	SNK_API uint64_t profiler_current_frame();
 
 	// Aggregate stats for a single zone across a frame
 	struct zone_stats
@@ -88,6 +98,43 @@ namespace ds
 
 	// Get per-zone aggregate stats for the last completed frame
 	std::vector<zone_stats> profiler_last_frame_stats();
+
+	// Drops the entries of every thread: a name may point into a library that was unloaded. Whoever keeps names of entries
+	// drops them when profiler_forgotten_count changes.
+	void profiler_forget_entries();
+	uint64_t profiler_forgotten_count();
+
+	// The thread that begins the frames
+	std::thread::id profiler_frame_thread();
+
+	struct zone_self_time
+	{
+		const char* name = nullptr;
+		float self_us = 0.0f;
+	};
+
+	// The CPU zones of `thread`, each without the zones inside it: together they are the time of its top-level zones.
+	// `entries` stand in the order the zones ended.
+	inline std::vector<zone_self_time> profiler_self_times(const std::vector<profile_entry>& entries, std::thread::id thread)
+	{
+		std::vector<zone_self_time> result;
+		std::array<float, 257> inside{};
+		for (const profile_entry& entry : entries) {
+			if (entry.thread_id != thread || entry.timeline != profiler_timeline::cpu) continue;
+			float& children = inside[entry.depth + 1u];
+			const float self_us = std::max(entry.duration_us - children, 0.0f);
+			children = 0.0f;
+			inside[entry.depth] += entry.duration_us;
+			const auto same = std::find_if(result.begin(), result.end(), [&](const zone_self_time& zone) { return zone.name == entry.name; });
+			if (same != result.end()) same->self_us += self_us;
+			else result.push_back({ entry.name, self_us });
+		}
+		return result;
+	}
+
+	// The same text, kept until the process ends: a zone needs a name that outlives what it names. Takes a lock, so call
+	// it once and keep the pointer.
+	const char* profiler_name(std::string_view text);
 
 	// Dump last frame stats to engine log (category "profiler")
 	void profiler_dump_to_log();

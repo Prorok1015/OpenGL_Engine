@@ -10,6 +10,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+// Last: it brings windows.h.
+#include <snk/common/core_thread_utils.hpp>
 
 namespace
 {
@@ -84,6 +86,7 @@ struct aud::stream_feeder::impl
 
 	void run(const std::stop_token& stop)
 	{
+		core::thread::set_current_name("snk-audio-files");
 		plt::raise_thread_priority();
 		std::unique_lock lock(mutex);
 		while (!stop.stop_requested()) {
