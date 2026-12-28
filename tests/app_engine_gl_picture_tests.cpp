@@ -984,10 +984,10 @@ BOOST_FIXTURE_TEST_CASE(ACardTable_IsKeptForReview, bloom_picture_fixture, * tt:
 	keep_for_review("bloom_card_table");
 }
 
-// A fire, the engine's sparks and a lamp beside a card. Without bloom, 0.15, 0.25 and 0.4.
+// A fire, the engine's sparks and a lamp beside a card. Without bloom, 0.25, 0.5 and 1.
 BOOST_FIXTURE_TEST_CASE(AFireSparksAndALamp_AreKeptForReview, bloom_picture_fixture, * tt::disabled())
 {
-	world->set_time_scale(0.f);
+	storage.require<scn::context_manager>().set_time_scale("level", 0.f);
 	shine(0.9f, 0.25f);
 	add_plate({ 0.f, 0.f, -4.f }, { 4.f, 3.f }, { 0.13f, 0.14f, 0.2f }, false);
 	add_plate({ 0.f, -1.3f, -3.5f }, { 4.f, 0.4f }, { 0.35f, 0.22f, 0.14f }, true);
@@ -1009,7 +1009,7 @@ BOOST_FIXTURE_TEST_CASE(AFireSparksAndALamp_AreKeptForReview, bloom_picture_fixt
 		fire.size = { 0.35f, 0.05f };
 		fire.color_end = { 1.f, 0.15f, 0.02f, 0.f };
 	});
-	keep_for_review("bloom_fire", { { 0.0, 1.5 }, { 0.15, 1.5 }, { 0.25, 1.5 }, { 0.4, 1.5 } });
+	keep_for_review("bloom_fire", { { 0.0, 1.5 }, { 0.25, 1.5 }, { 0.5, 1.5 }, { 1.0, 1.5 } });
 	for (const auto [entity, runtime] : world->state().view<scn::particle_runtime>().each()) {
 		BOOST_TEST(runtime.emitter.living().size() > 50u);
 	}
