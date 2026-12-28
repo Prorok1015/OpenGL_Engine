@@ -1,0 +1,159 @@
+# Приёмка этапа Б (0.4.0): обещание и чем доказано
+
+**Черновик.** Веха: [Этап Б](https://github.com/Prorok1015/OpenGL_Engine/milestone/9). Основание: критерии задач вехи и `docs/releases/v0.4.0.md` (срез main @e69d0ef3, 2026-12-28).
+**Не вошло:** #2169 (карты при смене шейдера), #2174 (стартовый уровень), #2177, #2178 (небо светит). Когда сольются, добавить строки и пройти §5 на общей сборке.
+
+## 1. Итог
+
+- Правила данных, поведение в Play и команды проверяют тесты и шаги CI. Картинку проверяет программный Mesa под Linux.
+- **Не проверено нигде:** звук на слух, вид и скорость на настоящей видеокарте. Это делает владелец: [WINDOWS-0.4.0.md](WINDOWS-0.4.0.md).
+- Отмеченных критериев без полного доказательства: 5 (§3). Обещаний заметок без доказательства: 5 (§3).
+- **Зелёной ночи на main нет с 26 декабря** (3e735d9a). Ночь 28 декабря красная: тесты Windows Release, исправлено в #2162, новой ночи ещё не было. Всё, что вошло после 27 декабря, пакетом Windows не проверено. Выпуск делается только с зелёного коммита.
+
+## 2. Обещание → доказательство
+
+Как читать:
+- **Имя теста** — `tests/`, прошёл на main @2abb474a, [прогон 52261931034](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52261931034) (Coverage, Clang Debug, Windows MSVC Debug, GCC Shared). Тест новее этого среза прошёл в прогоне своего PR: ¹ — [52247816158](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52247816158), ² — [52261575935](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52261575935).
+- **GL** — тест рисует настоящим GL на Mesa, только в Linux Clang Debug.
+- **Шаг** — шаг `build.yml`; **ночь** — `nightly.yml` или `windows-package.yml`. «Проверка пакета Windows» последний раз прошла 27 декабря на a629f5f2 ([52046719122](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52046719122)); в ночь на 28 декабря её пропустили из-за красной сборки.
+- **Снимок** — картинка живого редактора в задаче.
+
+### Звук (#51)
+
+| Обещание | Чем доказано | Чего нет |
+|---|---|---|
+| Эффекты, источники, музыка из `.wav` и `.ogg` | `AShortSound_IsHeardOnce_AndItsVoiceGoes`, `ASourceComesFromItsDesc_AndASnapshotOfTheWorldKeepsIt`, `ASine_KeepsItsLevelAndFrequency` | на слух |
+| Музыка сменяется плавно и переживает смену уровня | `TheMusic_GoesOnInTheNextLevel`, `PlayAndStop_TwentyTimes_LeavesNoMusicBehind` | на слух |
+| Перезагрузка модуля не обрывает музыку | `the_music_goes_on_from_its_place_after_a_reload_in_play` (начало имени) | — |
+| Громкости игрока, без щелчков, сохраняются | `AVolumeChangedWhileASoundPlays_DoesNotClick`, `TheChoiceIsInThePlayersFile_AndTheCommandLineIsStronger`, `WhatTheModuleDeclaredItself_IsReadByItsRange` | на слух |
+| Молчит без фокуса | `AGameWithoutFocus_IsMuted` (начало имени) | настоящее окно |
+| Нет карты, потеря и смена устройства | `WithoutADevice_TheStatusTellsTheRest`, набор `aud_device_output_tests` (поддельное устройство) | настоящие наушники, сон компьютера |
+| Импорт, прослушивание, кнопка «без звука», Problems | `edt_sound_import_tests`, `PlayOfTheGame_StopsTheSound_AndRefusesAnother`, `TheItemOfThePlayMenu_IsThePersonsAlone_AndIsCheckedWhileMuted`; шаг «Smoke run (listening to a sound)» | — |
+| Собранная игра играет звук | ночь [52215618822](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52215618822), Windows, «Packed game headless run (static engine)», Release и Debug; то же на Linux шагом CI | на слух |
+
+### Анимация (#1471)
+
+| Обещание | Чем доказано | Чего нет |
+|---|---|---|
+| Клипы играет `timeline_player`; `play_animation` работает | `scn_timeline_player_tests`, `scn_play_animation_tests` | — |
+| Миграция переносит клипы, стартовый клип, скорость, повтор | `AController_BecomesAPlayer_WithItsClipSpeedLoopAndAutoplay`, `InstancesThatStartWithDifferentClips_KeepThem_InWhateverOrderTheFilesCome`, `ARollback_PutsTheClipBack_AndDeletesItsFile`; шаг «Migration from the command line» | проект владельца |
+| Что не перенесено, названо в отчёте | `AControllerOfAnUnknownClip_Stays_AndIsNamedInTheReport`, `AClipThatCannotMove_StaysInside_AndIsListedWithWhatToDo_WhileTheOthersMove` | — |
+| Клипы с одним именем не сливаются (#1986) | `ClipsOfOneName_AreClipsOfTheirOwn_EachWithItsTracksAndItsLength`, `AModelWithRepeatedNamesImportedAgain_WritesTheSameFiles` | — |
+| Анимированный корень не портит расстановку (#2107) | `AnInstanceOfAModelWithAnAnimatedRoot_KeepsItsPlacementWhileItPlays`; снимок в #2107 | — |
+| Переходы между клипами (#1475) | `Anim_HalfwayThroughABlend` (начало имени), `scn_timeline_player_tests` | — |
+| Окно таймлайна: ключи, кривые, события, копирование, Undo | `DraggingAKey_MovesItOnTheSnapStep_AsOneRecord`, `ADraggedBezierHandle_IsInTheSavedFile`, `CopiedKeys_ArePastedAtTheCursor_AndCutIsOneRecord`, `AnEventAddedAndDraggedInTheWindow_IsInTheSavedFile` | — |
+| Предпросмотр ничего не пишет | `PreviewingAnEditedClip_WritesNoFileOfTheProject_AndClosingTheWindowFreesItsMirrors`, `APreviewPlayedToItsEnd_SavesTheSameBytes_WithNoPreviewField` | — |
+| Импортированный клип только читается, есть своя копия (#1995) | `AnImportedClip_RefusesAddTrackAndAnimate_WithTheReason`, `AReimport_LeavesTheCopyOfAnImportedClipAsItIs` | — |
+| Команды `timeline.*` для агента (#1993) | `EveryEditingCommand_ChangesTheClip_AndAGivenGenerationIsAlwaysChecked`; шаг «MCP timeline» | — |
+| Не медленнее 0.3.0 | замеры в #1474 (1,02 и 0,98), в PR #2027 кадр скелета −48 % | — |
+| Старый снимок мира (`capture_world`) внутри сохранения игры | `AnOlderSnapshotIsMigrated_ANewerOneRefused` | описанное в заметках «модели стоят, пока игра не вызовет `play_timeline`» |
+
+### Свет, тени, материалы, частицы (#569)
+
+| Обещание | Чем доказано | Чего нет |
+|---|---|---|
+| Тень от направленного света (#2038) | GL `ACardLyingOnATable_ShadesIt`, набор `scn_shadow_fit_tests`; шаг «Capture run (shadows)» | видеокарта: дрожь края, скорость |
+| Новый проект сразу с тенью и частицами (#2041) | шаг «The template's scene has shadows», картинка «Upload the new project's first screen» | видеокарта |
+| Точечный свет и прожектор, не больше 12 на камеру (#2043) | GL `APointLight_FadesWithTheDistance_AndASpotLightsItsConeAlone`; `PastTheLimit_ThoseThatReachNearestAreTaken_InTheirOwnOrder`, `AViewWithTooManyLights_SaysSoWhileItSleeps`; снимок в #2043 | скорость |
+| Значки и ручки света в сцене | `ADragOfARadiusOrARange_IsWhereTheMousePoints_AndKeepsItsLimits`, `AClickOnTheIconOfALight_NamesItsNode` | — |
+| Свет поворачивается с узлом (#1878) | `TheTurnOfTheNodeAndOfItsParents_TurnsTheLight_AndScaleDoesNot` | — |
+| Неравномерный масштаб (#1880) | GL `ASlopingFace_ScaledUnevenly` (начало имени) | — |
+| Near 0,1 (#1888) | GL `ADefaultCamera_HidesAPlateRightBehindAnother` | — |
+| «Linear light» в Project Settings (#2042, #2110) | GL `TheLinearPipeline_AddsLightAndBlendsInLinearColour`; `AChoiceIsWrittenAndApplied_AndRevertPutsTheFirstOneBack`; снимок в #2110 | видеокарта, скорость |
+| Bloom (#2045) | GL `AFire_GlowsAllAround_AndLessTheFartherFromIt`, `APictureNoBrighterThanWhite_IsTheSameWithBloom`; `TheBloom_IsPreviewedWithoutWriting_ThenWritten_AndReverted`, `TheBloomOfTheProject_ReachesThePackedGame` | видеокарта, скорость |
+| Готовые unlit и transparent (#2039, #2071) | GL `TheTransparentMaterial_IsDrawnHalfOverWhatIsBehindIt` | — |
+| Металл и шероховатость (#2044) | GL `AMetalRoughSurface_IsLitAsAPhongOne_AndItsHighlightIsAsWideAsItIsRough`¹, `TheMapsOfAMetalRoughMaterial_MultiplyItsNumbers`¹ | видеокарта, скорость |
+| Шесть мест под карты, `define` у `samplers` | `TheDefineOfASampler_IsReadAndWrittenBack_AWrongOneIsAWarningAndNotUsed`¹ | живой снимок окна материала |
+| Любой параметр шейдера на таймлайне (#1676) | `AParameterTheShaderDeclares_IsWrittenForItsObjectAlone`, `AReservedNameOrANumberThatIsNoFloat_IsNoMember` | — |
+| Частицы в редакторе, Play и игре (#2040, #2123) | `EveryEffect_IsAnEmitterWithLiveParticlesInPlay`, `TheSelectedNodeAndItsChildrenPlay_TheOthersRest`, `AWorldHoldsNoMoreThanItsBudget`, GL `AGlowingParticle_IsNotCutAtWhite`; собранная игра рисует частицы: PR #2164, [52238771714](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52238771714); снимок в #2040 | видеокарта, скорость |
+| Испорченная геометрия читается один раз (#1778) | `AGeometryThatDoesNotLoad_IsReadAndSaidOnce_AndDrawnOnceItIsMended` | — |
+| Проход `draw` принимает один вход | ничего (только код, `rnd_draw_primitive.cpp:384`) | тест отказа |
+
+### Языки (#52)
+
+| Обещание | Чем доказано | Чего нет |
+|---|---|---|
+| Ключи, формы числа, подстановки, запасной язык | `APluralStringTakesItsFormByCount_OfTheLanguageThatHasIt`, `TheStringFollowsItsArgumentsAndTheLanguage` | — |
+| Окно Strings, автосохранение, восстановление | `ASaveWritesTheChangedTable_AndNotOverAChangeOnDisk`, `WhatWasNotSavedComesBackFromTheAutosave_TheOpenCellToo`; снимки в #1969, #2034 | — |
+| Предпросмотр языка и псевдоязык | `TheChoiceIsKeptWithTheSettingsOfTheEditor`, `ThePseudoLocaleAccentsAndLengthensWhatIsSeen_NotThePlaceholders`; картинки «Upload the pictures of the languages» | — |
+| CSV для переводчика и обратно | `ACsvComesBackAsItWasWritten_WithTheSeparatorsAndLineBreaksOfExcel`, `APartialFileWritesOnlyItsCells_IntoTheTableThatMatchesTheBaseOne` | настоящий Excel |
+| Собранная игра на русском | шаг «Packed game headless run»: в журнале «the language shown is 'ru'» | — |
+
+### Игрок, сцена, редактор, поставка
+
+| Обещание | Чем доказано | Чего нет |
+|---|---|---|
+| Переназначение клавиш (#1902) | `ALoadedGameModule_RebindsAnAction_AndTheWorldPlaysTheNewKey`, `ASharedKey_IsRefusedOrListed_AndResetAllGivesTheProjectBack` | — |
+| Настройки игрока между запусками (#1910) | `WhatOneRunChose_TheNextRunStartsWith` | — |
+| Короткое нажатие не теряется (#1896) | `AClickWithinOneFrame_IsAPressAndThenAReleaseWithAClick`, `AKeyTappedWithinOneFrame_IsPressedAndThenReleased` | — |
+| Правки вложенных моделей действуют (#2021) | `ARecordOfOneField_IsApplied` (начало имени), `PrefabsThatAddEachOtherWithoutEnd_AreCutByTheInstancesOnOnePath` | — |
+| Поворот и малый масштаб переживают сохранение (#2129) | `ANodeTurnedAboutTwoAxes_SavedAndOpened_IsWhereItWasLeft` | — |
+| Повторный импорт называет теряемые правки (#2139) | `EditsOfNodesAndComponentsThatMove_AreCountedPerFile_AndOthersAreNot` | — |
+| Уровень двойным щелчком; вопрос о правках (#2052, #2067) | `ADoubleClickOnALevel_WithUnsavedChanges_AsksFirst`, `OpenLevel_WhenTheLevelIsDirty_AsksAfterThePick_CancelKeepsItAndItsChanges` | — |
+| Списки вместо скрытых полей (#2062) | `EveryEnumerationFieldOfTheEngine_IsKnownToTheRegistry` | — |
+| Компоненты словами, поиск (#2171) | `ATypeName_IsShownAsWords`², `TheSearch_FindsAComponentByItsWordsAndByItsTypeName`² | живой снимок меню и подсказки |
+| Upgrade Project: сборка, план, миграция, копия | `AFailedStepChangesNothing_AndTheWholeFlowMigratesWithABackup`; шаг «Headless MCP project migration»; на Windows — проверка пакета 27 декабря, раздел 8 (проект из шаблона) | проект владельца, окна мышью |
+| Редактор 0.3.0 не откроет обновлённый проект | шаг «Non-interactive run refuses a newer project (exit 3)» — тем же редактором, не настоящим 0.3.0 | настоящий 0.3.0 |
+| `crash.log` с потоком, стеком и файлом символов (#1867) | шаг «Shipping host log and crash reports»; Windows — [52198255185](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52198255185) | — |
+| DebugGame-игра в редакторе Release на Linux (#1920) | ночь 52215618822, «Package a game with the installed editor and run it» | — |
+| Редактор без окна на Windows убирает временную папку (#1898) | проверка пакета Windows 27 декабря: строки «cannot remove the scratch folder» в журнале нет | — |
+| Новый проект на MSVC собирает русский текст верно, ключ `/utf-8` (#1900) | проверка пакета Windows 27 декабря | — |
+
+## 3. Отмечено или обещано, а доказательства нет
+
+**Отмеченные критерии:**
+
+| Задача | Критерий | Чего не хватает |
+|---|---|---|
+| #1970 | «Символы miniaudio не видны снаружи `snk_engine`» | Только настройка сборки (`C_VISIBILITY_PRESET hidden`). Проверки `nm`, как для FreeType, нет |
+| #1970 | «Без подмодуля configure говорит, какой командой его взять» | Только код (`lib3dparty/miniaudio_lib/CMakeLists.txt:10`) |
+| #1676 | «Запись дорожки — без GPU-аллокаций» | Теста нет, это сказано и в самой задаче: видно по коду |
+| #2114 | «Редактор не удаляет копию другого открытого редактора» | Тест держит два декодера в одном процессе. Два настоящих редактора не запускались |
+| #2123 | «Картинка трёх эффектов в обоих режимах» | Картинки в задаче сняты пробой в шейдере, до поля `glow`. Окончательных цветов на них нет |
+
+**Обещания в заметках:**
+
+| Обещание | Что есть |
+|---|---|
+| Записи автосохранения 0.4.0 редактор 0.3.0 не восстановит, а «Discard all» их удалит | Ничего: настоящий 0.3.0 на них не запускали |
+| Записи ввода `.replay` из 0.3.0 надо сделать заново | Ничего: старую запись в 0.4.0 не открывали |
+| Модели из старого снимка мира стоят до `play_timeline` | Теста на это нет |
+| Проход `draw` с двумя входами не принимается | Только код |
+| Подсказка с именем типа компонента | Только код (#2171) |
+
+## 4. Открытое и неотмеченное
+
+- **Закрыты, но критерии не отмечены, хотя доказательство есть:** #2133 (`SdkPath_ACacheOfAnotherFolderConfiguresFresh`). Проверить и отметить: #2137. #50: критерий перенесён в #1472, отметить или убрать.
+- **Закрыты с открытым остатком:** #2139 (`animated_root_of` не узнаёт узел у корня без имени), #1994 (фильтр «только выбранный узел» отложен решением), #2171 (меню и подсказка живьём).
+- **Критериев нет вообще:** #1867, #2034, #2038, #2040–#2045, #2047, #2107. Приняты по тексту задачи.
+- **#569:** ни один из четырёх критериев не отмечен, доказательства есть в §2. Не хватает одного: частицы проверены в упакованной игре Debug на Linux, а не в Shipping. **#2044:** в тексте назван импорт glTF, но импорт модели материал `pbr` не создаёт. Решить: отдельная задача или убрать из текста.
+- **#1476:** три критерия не отмечены, но доказаны строками «Окно таймлайна» и «Предпросмотр» в §2.
+- **Ждут владельца:** #1974, #1977 (на слух), за ними #51.
+- **Открыты в вехе:** #2049 (подмодуль samples), #2080 (исходная поза), #1981 (релиз libvorbis: проверить перед выпуском), #2168, #2173, #2179.
+
+## 5. Что проверяет команда на общей сборке
+
+После слияния #2177, #2178, #2169 и #2174. Без человека: Xvfb (`tools/run_headless.sh`) и команды агента. Для каждого пункта нужны снимок или строка журнала.
+
+| № | Что сделать | Чем | Ожидаем |
+|---|---|---|---|
+| 1 | Новый проект: первый экран, Play | `play.start`, `viewport.capture` | тень, искры, куб крутится, Problems пуст |
+| 2 | Материалу с картами сменить Phong на metal/rough и обратно, Undo (#2169) | Xvfb, мышь | картинка остаётся; Undo одним шагом |
+| 3 | Уровень: «Set as Start Level», закрыть, открыть; New Level (#2174) | Xvfb, мышь | открылся этот уровень; в новом есть «Game Camera» |
+| 4 | Добавить две лампы и искры через «+ New Entity» | Xvfb, снимок меню | имена словами, «Point light 2» |
+| 5 | Меню «+ Add Component»: поиск `particle` и `particle_emitter_desc`, навести мышь (#2171) | Xvfb, снимок | «Particle emitter» по обоим словам, подсказка с именем типа |
+| 6 | Небо: Ambient 0 и 0,3, обычный и линейный свет (#2178) | `desc.write`, `viewport.capture` | при 0 картинка прежняя, при 0,3 тени светлее и с цветом неба |
+| 7 | Всё вместе в Linear light: тень, 4 лампы, металл, прозрачное, Bloom | `viewport.capture` в Edit и Play | нет чёрных пятен, Edit и Play одинаковы |
+| 8 | Sparks, Smoke, Firework в обоих режимах (#2123) | `viewport.capture` | шесть картинок в задачу |
+| 9 | Упаковать проект из п. 7 и запустить с окном | `project.package`, Xvfb | вид как в Play |
+| 10 | Модель с двумя клипами: импорт, Preview, своя копия, ключ, повторный импорт | `timeline.*`, `editor.save` | копия цела, модель на месте |
+| 11 | Проект 0.3.0 обновить кнопкой **Upgrade Project...**, затем откатить | Xvfb, мышь; `project.migrate_rollback` | отчёт без потерь; после отката файлы байт в байт |
+| 12 | Проект после п. 11 открыть редактором из выпуска 0.3.0; то же с его автосохранением | пакет Linux 0.3.0 | отказ словами, как в заметках |
+| 13 | Открыть запись `.replay` из 0.3.0 | `play.replay` | понятный отказ, без падения |
+| 14 | Песочница: уровень `ui_language` на `ru`, `en`, `qps` | `viewport.preview_language` | тексты не обрезаны |
+| 15 | Экспорт CSV, правка одной ячейки, импорт | Xvfb, мышь | изменилась одна строка |
+| 16 | Два редактора разных сборок импортируют по очереди (#2114) | **Windows**, шаг в ночи | копия первого не удалена |
+
+Без сборки: `nm -D` на `libsnk_engine.so` (нет `ma_*`), configure без подмодуля miniaudio. Оба закрывают строки §3.
+
+**Перед выпуском:** зелёная ночь на коммите выпуска; #1981; `docs/releases/CHECKLIST.md`.
