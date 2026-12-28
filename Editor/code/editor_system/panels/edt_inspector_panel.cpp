@@ -1,4 +1,5 @@
 #include "edt_inspector_panel.h"
+#include "edt_component_names.h"
 #include "edt_instance_overrides_view.h"
 #include <snk/editor/edt_inspector_registry.h>
 #include <snk/desc/desc_system.h>
@@ -7,6 +8,7 @@
 #include "../audio/edt_sound_player_ui.h"
 #include "../audio/edt_sound_preview.h"
 #include "edt_ui_fonts.h"
+#include "edt_ui_metrics.h"
 #include <snk/audio/aud_audio_source.h>
 #include <snk/common/deprecated_use.h>
 #include <snk/model_codec/res_reference.h>
@@ -44,12 +46,18 @@ namespace
 	}
 
 	// A component's header: bold, with the icon of its type when the font has the icons (#1136).
-	bool component_header(const std::string& type, const std::string& shown, const std::string& key)
+	bool component_header(const std::string& type, const std::string& key)
 	{
+		const std::string shown = type.empty() ? key : edt::component_display_name(type);
 		const char* icon = gui::ui_font_has_icons() ? component_icon(type) : nullptr;
 		const std::string label = icon ? std::format("{} {}##{}", icon, shown, key) : std::format("{}##{}", shown, key);
-		const edt::font_scope bold(edt::ui_font::bold);
-		return ImGui::CollapsingHeader(label.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+		bool open = false;
+		{
+			const edt::font_scope bold(edt::ui_font::bold);
+			open = ImGui::CollapsingHeader(label.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+		}
+		if (!type.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", type.c_str());
+		return open;
 	}
 
 	bool transform_header()
@@ -344,8 +352,7 @@ namespace edt
 				effective_type = std::string(comp.parent_desc->get_type());
 			}
 
-			const std::string& header = effective_type.empty() ? key : effective_type;
-			if (component_header(effective_type, header, key)) {
+			if (component_header(effective_type, key)) {
 				if (m_readonly) ImGui::BeginDisabled();
 				// Field labels repeat across components, so scope their IDs per component.
 				ImGui::PushID(key.c_str());
@@ -476,8 +483,7 @@ namespace edt
 			if (effective_type.empty() && comp.parent_desc.is_valid() && comp.parent_desc.is_ready()) {
 				effective_type = std::string(comp.parent_desc->get_type());
 			}
-			const std::string& header = effective_type.empty() ? key : effective_type;
-			if (!component_header(effective_type, header, key))
+			if (!component_header(effective_type, key))
 				continue;
 
 			ImGui::PushID(key.c_str());
@@ -714,15 +720,22 @@ namespace edt
 
 		if (ImGui::BeginPopup("add_comp_desc")) {
 			bool changed = false;
+			if (ImGui::IsWindowAppearing()) {
+				m_component_search[0] = '\0';
+				ImGui::SetKeyboardFocusHere();
+			}
+			ImGui::SetNextItemWidth(edt::em(220.f));
+			ImGui::InputTextWithHint("##search", "Search", m_component_search.data(), m_component_search.size());
 			if (descs()) {
 				for (const auto& type_name : descs()->get_component_type_names()) {
-					if (!m_selected_node->components.count(type_name)) {
-						if (ImGui::MenuItem(type_name.c_str())) {
+					if (!m_selected_node->components.count(type_name) && component_matches(type_name, m_component_search.data())) {
+						if (ImGui::MenuItem(std::format("{}##{}", component_display_name(type_name), type_name).c_str())) {
 							scn::prefab_desc::prefab_comp_node comp;
 							comp.type_name = type_name;
 							m_selected_node->components[type_name] = std::move(comp);
 							changed = true;
 						}
+						if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", type_name.c_str());
 					}
 				}
 			}
