@@ -307,6 +307,24 @@ BOOST_AUTO_TEST_CASE(Parse_DefaultPipelineIsAnOptionalResTag)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(Parse_BloomIsAnOptionalNumber)
+{
+	BOOST_TEST(!prj::parse_manifest(minimal_with("start_scene", R"("res://levels/a.desc")")).bloom.has_value());
+	const auto set = prj::parse_manifest(minimal_with("bloom", "0.25"));
+	BOOST_REQUIRE(set.data.has_value());
+	BOOST_TEST((set.bloom == std::optional<float>(0.25f)));
+	BOOST_TEST(set.warnings.empty());
+	BOOST_TEST((prj::parse_manifest(minimal_with("bloom", "0")).bloom == std::optional<float>(0.f)));
+	for (const std::string_view bad : { R"("much")", "true", "null", "1e300" }) {
+		BOOST_TEST_INFO("bloom: " << bad);
+		const auto refused = prj::parse_manifest(minimal_with("bloom", bad));
+		BOOST_REQUIRE(refused.data.has_value());
+		BOOST_TEST(!refused.bloom.has_value());
+		BOOST_REQUIRE_EQUAL(refused.warnings.size(), 1u);
+		BOOST_TEST(refused.warnings[0].starts_with("$.bloom"));
+	}
+}
+
 BOOST_AUTO_TEST_CASE(Parse_ControlCharactersAreRejectedInEveryStringField)
 {
 	for (const std::string_view bad : { R"("a\u0000b")", R"("a\nb")", R"("a\u007fb")" }) {

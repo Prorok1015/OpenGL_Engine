@@ -15,4 +15,6 @@ namespace edt
 	// Adds, replaces or (nullopt) removes the string member `key` of the object in `text`, keeping every other byte, so a
 	// manifest a person laid out stays as they wrote it.
 	manifest_patch_result set_manifest_string(std::string_view text, std::string_view key, std::optional<std::string_view> value);
+	// The same for a number.
+	manifest_patch_result set_manifest_number(std::string_view text, std::string_view key, std::optional<float> value);
 }

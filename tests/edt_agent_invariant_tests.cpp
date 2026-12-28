@@ -638,7 +638,8 @@ BOOST_FIXTURE_TEST_CASE(OpeningTheAgentsWindow_WritesNoPolicyFile, agent_editor_
 	expect_agent_files_absent();
 }
 
-// #2110: the one agent command that writes the project's manifest changes its default_pipeline and nothing else.
+// #2110: the one agent command that writes the project's manifest changes its default_pipeline, and its bloom when the pipeline
+// has one (#2045), and nothing else.
 BOOST_FIXTURE_TEST_CASE(ProjectLightingSet_ChangesOnlyTheManifestsDefaultPipeline, agent_editor_fixture)
 {
 	const std::string manifest = "{\n  \"format_version\": 1,\n  \"name\": \"Game\",\n  \"engine_version\": \"0.4.0\"\n}\n";
@@ -657,6 +658,9 @@ BOOST_FIXTURE_TEST_CASE(ProjectLightingSet_ChangesOnlyTheManifestsDefaultPipelin
 			BOOST_TEST(!invoke_as_agent("project.lighting.set", { { "lighting", "custom" }, { "pipeline", path } }).ok);
 		}
 	}
+	BOOST_TEST(changes_between(before, take_snapshot()) == std::string{});
+
+	BOOST_TEST(!invoke_as_agent("project.lighting.set", { { "bloom", 0.5 } }).ok);
 	BOOST_TEST(changes_between(before, take_snapshot()) == std::string{});
 
 	const cmd::result set = invoke_as_agent("project.lighting.set",

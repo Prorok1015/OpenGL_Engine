@@ -1,5 +1,4 @@
 #include "edt_project_settings.h"
-#include "edt_manifest_patch.h"
 
 #include <snk/project/prj_json_text.h>
 #include <snk/project/prj_manifest.h>
@@ -11,8 +10,11 @@ namespace edt::project_settings
 	namespace
 	{
 		constexpr std::string_view k_key = "default_pipeline";
+		constexpr std::string_view k_bloom_key = "bloom";
 		constexpr std::string_view k_start_key = "start_scene";
 		constexpr std::string_view k_changed = "project.snkproj changed on disk; it was read again, choose once more";
+
+		constexpr std::string_view k_set_at_launch = "render/default_pipeline was set at launch and wins over the project's setting";
 
 		std::string manifest_name()
 		{
@@ -41,6 +43,7 @@ namespace edt::project_settings
 		reload();
 		apply_outside_change();
 		m_opened = m_state.pipeline;
+		m_opened_bloom = m_state.bloom;
 	}
 
 	void model::reload()
@@ -56,6 +59,7 @@ namespace edt::project_settings
 				m_state.error = std::format("{}: {}", parsed.error->json_path, parsed.error->reason);
 			} else {
 				m_state.pipeline = parsed.default_pipeline;
+				m_state.bloom = parsed.bloom;
 				m_state.start_level = parsed.data->start_scene;
 			}
 		}
@@ -77,6 +81,9 @@ namespace edt::project_settings
 		if (m_state.error.empty() && !m_state.forced && m_state.pipeline != m_ports.drawn()) {
 			m_ports.apply(m_state.pipeline);
 		}
+		if (m_state.error.empty() && m_state.bloom != m_ports.drawn_bloom()) {
+			m_ports.draw_bloom(m_state.bloom);
+		}
 	}
 
 	void model::refresh()
@@ -85,6 +92,8 @@ namespace edt::project_settings
 		m_state.forced = m_ports.forced();
 		m_state.missing = false;
 		m_state.start_level_missing = !m_state.start_level.empty() && !m_ports.exists(m_state.start_level);
+		m_state.takes_bloom = m_ports.bloom_of(m_state.pipeline);
+		m_state.bloom_forced = m_ports.bloom_forced();
 		if (m_state.pipeline.empty() || m_state.pipeline == k_engine_pipeline) {
 			m_state.choice = lighting::classic;
 		} else if (m_state.pipeline == k_linear_pipeline && m_state.linear_available) {
@@ -106,38 +115,47 @@ namespace edt::project_settings
 			if (!pipeline.starts_with("res://") || pipeline.find("..") != std::string::npos) return "a pipeline of a project is a res:// path";
 			if (!m_ports.exists(pipeline)) return std::format("{} does not exist", pipeline);
 		}
-		return write(pipeline);
+		if (m_ports.forced()) return std::string(k_set_at_launch);
+		return write(pipeline, m_state.bloom);
 	}
 
 	std::string model::revert()
 	{
-		return write(m_opened);
+		if (m_opened != m_state.pipeline && m_ports.forced()) return std::string(k_set_at_launch);
+		return write(m_opened, m_opened_bloom);
 	}
 
-	std::string model::write(const std::string& pipeline)
+	std::string model::set_bloom(std::optional<float> strength)
 	{
-		if (!m_state.error.empty()) return m_state.error;
-		if (m_ports.forced()) return "render/default_pipeline was set at launch and wins over the project's setting";
-		if (std::string why = write_member(k_key, pipeline); !why.empty()) return why;
-		m_state.pipeline = pipeline;
-		refresh();
-		m_ports.apply(pipeline);
-		return {};
+		if (m_ports.bloom_forced()) return "render/bloom was set at launch and wins over the project's setting";
+		if (!m_state.takes_bloom) return "the pipeline of the project has no bloom";
+		const bloom_range& takes = *m_state.takes_bloom;
+		if (strength && !(*strength >= takes.min && *strength <= takes.max)) {
+			return std::format("the bloom of this pipeline is {} to {}", takes.min, takes.max);
+		}
+		std::string why = write(m_state.pipeline, strength);
+		if (!why.empty()) end_preview();
+		return why;
+	}
+
+	void model::end_preview()
+	{
+		m_ports.draw_bloom(m_state.bloom);
 	}
 
 	std::string model::set_start_level(const std::string& tag)
 	{
 		if (!tag.starts_with("res://") || tag.find("..") != std::string::npos) return "a level of a project is a res:// path";
 		if (!m_ports.exists(tag)) return std::format("{} does not exist", tag);
-		if (std::string why = write_member(k_start_key, tag); !why.empty()) return why;
+		std::string why = write_manifest([&tag](const std::string& text) { return set_manifest_string(text, k_start_key, tag); });
+		if (!why.empty()) return why;
 		m_state.start_level = tag;
 		refresh();
 		if (m_ports.apply_start_level) m_ports.apply_start_level(tag);
 		return {};
 	}
 
-	// An empty value takes the member out.
-	std::string model::write_member(std::string_view key, const std::string& value)
+	std::string model::write_manifest(const std::function<manifest_patch_result(const std::string& text)>& patch)
 	{
 		if (!m_state.error.empty()) return m_state.error;
 		if (std::optional<std::string> blocked = m_ports.write_blocker()) return std::move(*blocked);
@@ -150,8 +168,7 @@ namespace edt::project_settings
 			return std::string(k_changed);
 		}
 
-		manifest_patch_result patched = set_manifest_string(m_text, key,
-			value.empty() ? std::nullopt : std::optional<std::string_view>(value));
+		manifest_patch_result patched = patch(m_text);
 		if (!patched.error.empty()) return patched.error;
 		if (patched.text != m_text) {
 			if (std::optional<std::string> failed = prj::write_project_file(*m_ports.project_root(), manifest_name(), patched.text)) {
@@ -159,6 +176,25 @@ namespace edt::project_settings
 			}
 			m_text = std::move(patched.text);
 		}
+		return {};
+	}
+
+	std::string model::write(const std::string& pipeline, std::optional<float> bloom)
+	{
+		std::string why = write_manifest([&](const std::string& text) {
+			manifest_patch_result patched = set_manifest_string(text, k_key,
+				pipeline.empty() ? std::nullopt : std::optional<std::string_view>(pipeline));
+			// One a person wrote stays as it is, also one that is not read.
+			if (patched.error.empty() && bloom != m_state.bloom) patched = set_manifest_number(patched.text, k_bloom_key, bloom);
+			return patched;
+		});
+		if (!why.empty()) return why;
+		const bool other_pipeline = m_state.pipeline != pipeline;
+		m_state.pipeline = pipeline;
+		m_state.bloom = bloom;
+		refresh();
+		if (other_pipeline) m_ports.apply(pipeline);
+		m_ports.draw_bloom(bloom);
 		return {};
 	}
 }

@@ -1,11 +1,13 @@
 #pragma once
+#include "edt_manifest_patch.h"
 #include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 
-// The manifest's settings a person edits in the editor: `default_pipeline` (#2110) and `start_scene` (#2173). No ImGui here.
+// The manifest's settings a person edits in the editor: `default_pipeline` (#2110), `bloom` (#2045) and `start_scene`
+// (#2173). No ImGui here.
 namespace edt::project_settings
 {
 	inline constexpr std::string_view k_linear_pipeline = "res://pipelines/linear.pipeline.desc";
@@ -18,6 +20,15 @@ namespace edt::project_settings
 		custom,
 	};
 
+	// The bloom a pipeline takes (#2045).
+	struct bloom_range
+	{
+		float min = 0.f;
+		float max = 1.f;
+		// Without a "bloom" in the manifest.
+		float usual = 0.f;
+	};
+
 	struct ports
 	{
 		std::function<std::optional<std::filesystem::path>()> project_root;
@@ -28,6 +39,13 @@ namespace edt::project_settings
 		std::function<std::string()> drawn;
 		// render/default_pipeline (cfg or --set) wins over the manifest.
 		std::function<bool()> forced;
+		// Nullopt: the pipeline (empty: the engine's) has no bloom.
+		std::function<std::optional<bloom_range>(const std::string& pipeline)> bloom_of;
+		// Draws with this bloom at once; nullopt is the pipeline's own.
+		std::function<void(std::optional<float>)> draw_bloom;
+		std::function<std::optional<float>()> drawn_bloom;
+		// render/bloom (cfg or --set) wins over the manifest.
+		std::function<bool()> bloom_forced;
 		// Why the project may not be written now (a migration); nullopt when it may.
 		std::function<std::optional<std::string>()> write_blocker;
 		// The open project now starts with this level.
@@ -44,6 +62,11 @@ namespace edt::project_settings
 		bool missing = false;
 		bool linear_available = false;
 		bool forced = false;
+		// The manifest's `bloom`; none when it has none.
+		std::optional<float> bloom;
+		// None: the pipeline has no bloom.
+		std::optional<bloom_range> takes_bloom;
+		bool bloom_forced = false;
 		// The manifest's `start_scene`; empty when it has none.
 		std::string start_level;
 		bool start_level_missing = false;
@@ -65,15 +88,26 @@ namespace edt::project_settings
 
 		// `custom` is the path of lighting::custom. Returns why nothing was written, empty when it was.
 		std::string choose(lighting choice, std::string_view custom = {});
-		bool can_revert() const { return m_state.error.empty() && m_opened != m_state.pipeline; }
+		// Writes nothing: the picture while the slider is dragged.
+		void preview_bloom(float strength) { m_ports.draw_bloom(strength); }
+		void end_preview();
+		// Nullopt takes the member out of the manifest. Returns why nothing was written, empty when it was.
+		std::string set_bloom(std::optional<float> strength);
+		bool can_revert() const
+		{
+			if (!m_state.error.empty()) return false;
+			return m_opened != m_state.pipeline ? !m_state.forced : m_opened_bloom != m_state.bloom;
+		}
 		std::string revert();
 		// Returns why nothing was written, empty when it was.
 		std::string set_start_level(const std::string& tag);
 		const std::string& opened() const { return m_opened; }
 
 	private:
-		std::string write(const std::string& pipeline);
-		std::string write_member(std::string_view key, const std::string& value);
+		// Writes the two members and draws with them.
+		std::string write(const std::string& pipeline, std::optional<float> bloom);
+		// Writes what `patch` makes of the manifest, unless the project may not be written or the file changed on disk.
+		std::string write_manifest(const std::function<manifest_patch_result(const std::string& text)>& patch);
 		// Draws what the manifest says after it was changed outside.
 		void apply_outside_change();
 		void refresh();
@@ -82,5 +116,6 @@ namespace edt::project_settings
 		state m_state;
 		std::string m_text;
 		std::string m_opened;
+		std::optional<float> m_opened_bloom;
 	};
 }

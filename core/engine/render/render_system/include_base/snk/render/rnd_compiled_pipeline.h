@@ -57,6 +57,35 @@ namespace rnd
 		std::optional<bool> matched;
 	};
 
+	enum class setting_problem : std::uint8_t
+	{
+		none,
+		no_variable,
+		no_number,
+		out_of_range,
+	};
+
+	struct setting_reading
+	{
+		// The default of the pipeline unless the configuration gives a number in the range.
+		float value = 0.f;
+		setting_problem problem = setting_problem::none;
+	};
+
+	// A number of the pipeline's settings and how it was read when the passes were built.
+	struct number_condition
+	{
+		std::string name;
+		pipeline_setting_desc declared;
+		setting_reading read;
+	};
+
+	// The number now. Allocates nothing. Main thread.
+	SNK_API setting_reading read_number_setting(const pipeline_setting_desc& declared);
+	// Whether passes built with `condition` have to be built again: a number came to 0 or left it, or began or ceased to fit.
+	// Any other change they see by themselves.
+	SNK_API bool switches_passes(const number_condition& condition);
+
 	struct compiled_pipeline
 	{
 		res::tag source;
@@ -68,6 +97,8 @@ namespace rnd
 		std::vector<pipeline_problem> problems;
 		// The conditions on settings the passes were built by, each once.
 		std::vector<setting_condition> settings;
+		// Every number the pipeline declares. Its value is read by the passes each frame, not kept here.
+		std::vector<number_condition> numbers;
 
 		bool ok() const noexcept { return problems.empty(); }
 
