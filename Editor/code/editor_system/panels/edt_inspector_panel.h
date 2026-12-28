@@ -6,6 +6,7 @@
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <functional>
 #include <memory>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -98,6 +99,7 @@ namespace edt
 		void render_generic_json_readonly(const boost::json::object& obj);
 		void render_generic_json_value_readonly(const std::string& key, const boost::json::value& val);
 		void draw_add_component_popup();
+		std::array<char, 64> m_component_search{};
 		void render_override_target();
 		// The data the component's parent desc defines (serialized once per selection); null without a ready parent.
 		const boost::json::object* parent_json(const std::string& key, const scn::prefab_desc::prefab_comp_node& comp);

@@ -12,6 +12,7 @@
 #include <boost/describe.hpp>
 #include <boost/json/value.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -109,10 +110,15 @@ namespace rnd
 		view,
 		// A square of `resolution` pixels whatever the view is: a shadow map.
 		fixed,
+		// A part of the view, made for the view's rectangle alone and drawn whole.
+		scaled,
 	};
-	BOOST_DESCRIBE_ENUM(pipeline_target_size_mode, view, fixed)
+	BOOST_DESCRIBE_ENUM(pipeline_target_size_mode, view, fixed, scaled)
 
 	inline constexpr std::uint32_t k_max_target_resolution = 8192;
+	inline constexpr float k_min_target_scale = 1.f / 64.f;
+	// Targets a scaled one may go through by `of`.
+	inline constexpr std::size_t k_max_target_chain = 16;
 
 	enum class pipeline_camera_target_slot : std::uint8_t
 	{
@@ -177,10 +183,30 @@ namespace rnd
 		std::optional<pipeline_camera_target_slot> camera;
 		std::optional<pipeline_sampler_desc> sampler;
 		std::uint32_t resolution = 0;
+		// Of a scaled target: its part of the side of `of`, another scaled target, or of the view's rectangle when `of` is empty.
+		float scale = 0.f;
+		std::string of;
 
 		bool operator==(const pipeline_target_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pipeline_target_desc, (), (format, size, camera, sampler, resolution))
+	BOOST_DESCRIBE_STRUCT(pipeline_target_desc, (), (format, size, camera, sampler, resolution, scale, of))
+
+	// A number the passes of a pipeline take from the configuration, declared once in its "settings". Params and conditions name it.
+	struct pipeline_setting_desc
+	{
+		// Of a configuration variable of the renderer: "render/...".
+		std::string key;
+		// While the variable is not set, or its value is no number from min to max.
+		float default_value = 0.f;
+		float min = 0.f;
+		float max = 1.f;
+
+		bool operator==(const pipeline_setting_desc&) const = default;
+	};
+	BOOST_DESCRIBE_STRUCT(pipeline_setting_desc, (), (key, default_value, min, max))
+
+	inline constexpr std::string_view k_setting_key_prefix = "render/";
+	inline constexpr float k_max_setting_value = 1e6f;
 
 	struct pass_view_condition_desc
 	{
@@ -188,10 +214,11 @@ namespace rnd
 		std::optional<bool> editor_camera;
 		std::optional<bool> has_overlays;
 		std::optional<bool> main_view;
+		std::optional<bool> linear_output;
 
 		bool operator==(const pass_view_condition_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pass_view_condition_desc, (), (target_is_texture, editor_camera, has_overlays, main_view))
+	BOOST_DESCRIBE_STRUCT(pass_view_condition_desc, (), (target_is_texture, editor_camera, has_overlays, main_view, linear_output))
 
 	struct view_condition_field
 	{
@@ -205,6 +232,7 @@ namespace rnd
 		{ "editor_camera", &pass_view_condition_desc::editor_camera },
 		{ "has_overlays", &pass_view_condition_desc::has_overlays },
 		{ "main_view", &pass_view_condition_desc::main_view },
+		{ "linear_output", &pass_view_condition_desc::linear_output },
 	};
 
 	// What a setting is compared with: a boolean, a number or a string.
@@ -215,15 +243,18 @@ namespace rnd
 		bool operator==(const setting_value&) const = default;
 	};
 
-	// The pass runs only while the configuration variable `key` equals `equals`. Read when the pipeline is built.
+	// The pass runs only while the configuration variable `key` equals `equals`, or while the number `setting` that the pipeline
+	// declares is not 0. Read when the pipeline is built, which it is again when the answer changes.
 	struct pass_setting_condition_desc
 	{
 		std::string key;
 		setting_value equals;
+		std::string setting;
+		bool nonzero = false;
 
 		bool operator==(const pass_setting_condition_desc&) const = default;
 	};
-	BOOST_DESCRIBE_STRUCT(pass_setting_condition_desc, (), (key, equals))
+	BOOST_DESCRIBE_STRUCT(pass_setting_condition_desc, (), (key, equals, setting, nonzero))
 
 	struct pass_when_desc
 	{
@@ -362,17 +393,27 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<rnd::pipeline_target_desc> = attrs(
 		f("format").tooltip("Render target pixel format"),
-		f("size").tooltip("Target extent policy: view, or fixed with a resolution"),
+		f("size").tooltip("Target extent policy: view, fixed with a resolution, or scaled with a scale"),
 		f("camera").tooltip("Optional camera_component target override slot (Step 1 compatibility)"),
 		f("sampler").ref("pipeline_sampler_desc").tooltip("Sampling parameters when read as a pass input"),
-		f("resolution").write_if_not_default().tooltip("The side of a fixed target in pixels"));
+		f("resolution").write_if_not_default().tooltip("The side of a fixed target in pixels"),
+		f("scale").write_if_not_default().tooltip("The side of a scaled target as a part of the view's, 1/64 to 1, rounded up to a pixel. Drawn and read whole"),
+		f("of").write_if_not_default().tooltip("Another scaled target: scale is a part of its side then, so one number resizes them all"));
+
+	template<>
+	inline constexpr auto field_attrs<rnd::pipeline_setting_desc> = attrs(
+		f("key").tooltip("The configuration variable the number is read from, every frame: render/..."),
+		f("default_value").key("/default").tooltip("The number while the variable is not set or does not fit"),
+		f("min").tooltip("The smallest value taken"),
+		f("max").tooltip("The largest value taken"));
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_view_condition_desc> = attrs(
 		f("target_is_texture").tooltip("Run only when the camera renders to a texture (true) or backbuffer (false)"),
 		f("editor_camera").tooltip("Run only for the editor's own cameras, as the Scene View (true), or only for the game's (false)"),
 		f("has_overlays").tooltip("Run only for the view the screen displays are laid over (true), or only for the others (false)"),
-		f("main_view").tooltip("Run only for the window's camera of the lowest layer (true), or only for the others (false)"));
+		f("main_view").tooltip("Run only for the window's camera of the lowest layer (true), or only for the others (false)"),
+		f("linear_output").tooltip("Run only for a view whose picture a material of a linear scene reads as light, a monitor (true), or only for the others (false)"));
 
 	template<>
 	struct json_codec<rnd::setting_value>
@@ -392,7 +433,9 @@ namespace desc
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_setting_condition_desc> = attrs(
 		f("key").tooltip("Name of a configuration variable"),
-		f("equals").tooltip("The value it must have: a boolean, a number or a string"));
+		f("equals").tooltip("The value it must have: a boolean, a number or a string"),
+		f("setting").write_if_not_default().tooltip("Instead of key and equals: a number of the pipeline's settings"),
+		f("nonzero").write_if_not_default().tooltip("With setting: the pass runs while the number is not 0"));
 
 	template<>
 	inline constexpr auto field_attrs<rnd::pass_when_desc> = attrs(
@@ -404,6 +447,8 @@ namespace desc
 	inline constexpr auto field_attrs<rnd::pipeline_desc> = attrs(
 		f("color").write_if_not_default()
 			.tooltip("display: light is computed in the numbers of the screen. linear: colours are decoded, and a pass has to encode the picture for view.color"),
+		f("settings").ref("pipeline_setting_desc").write_if_not_default()
+			.tooltip("Numbers read from the configuration, by the name a param {\"setting\": name} or a condition gives"),
 		f("targets").ref("pipeline_target_desc").write_if_not_default()
 			.tooltip("Temporary per-view render targets declared by this pipeline"),
 		f("passes").kind(field_kind::custom)
@@ -441,8 +486,9 @@ namespace rnd
 		pipeline_color color = pipeline_color::display;
 		std::map<std::string, pipeline_target_desc, std::less<>> targets;
 		std::vector<pipeline_pass_link> passes;
+		std::map<std::string, pipeline_setting_desc, std::less<>> settings;
 
-		BOOST_DESCRIBE_CLASS(pipeline_desc, (), (color, targets, passes), (), ())
+		BOOST_DESCRIBE_CLASS(pipeline_desc, (), (color, settings, targets, passes), (), ())
 	};
 
 	// Problems of the raw file that the parsed pipeline_desc no longer shows (#1620): a root "__parent" (a pipeline has

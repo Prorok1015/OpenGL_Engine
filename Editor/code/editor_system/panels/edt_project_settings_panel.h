@@ -4,6 +4,7 @@
 #include <snk/editor/edt_panel_base.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace edt
@@ -22,10 +23,13 @@ namespace edt
 	protected:
 		void on_before_begin() override;
 		void on_render() override;
+		void on_hidden() override;
 
 	private:
 		void draw_lighting();
 		void draw_custom_pipeline();
+		void draw_bloom();
+		void drop_dragged_bloom();
 
 		project_settings::model m_model;
 		catalog_getter m_catalog;
@@ -33,5 +37,7 @@ namespace edt
 		std::string m_message;
 		double m_read_at = 0.0;
 		bool m_custom_wanted = false;
+		// While the slider is held.
+		std::optional<float> m_dragged_bloom;
 	};
 }

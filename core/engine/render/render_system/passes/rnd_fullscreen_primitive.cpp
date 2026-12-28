@@ -1,4 +1,5 @@
 #include "rnd_pipeline_primitives.h"
+#include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pass_desc.h>
 #include <snk/render/rnd_render_packet.hpp>
 #include <snk/render/rnd_render_context.h>
@@ -10,6 +11,7 @@
 #include <snk/common/eng_profiler.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/res_system.h>
+#include "pipeline/rnd_number_setting.h"
 #include "pipeline/rnd_pipeline_desc_adapter.h"
 #include "pipeline/rnd_view_rect.h"
 #include "rnd_gpu_profiler.h"
@@ -23,6 +25,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -32,7 +35,8 @@ namespace
 	struct screen_vertex
 	{
 		glm::vec3 position;
-		glm::vec3 normal;
+		// xy: the size in texels of the view's rectangle in the first input. Not a vec2: the layout is that of the shapes.
+		glm::vec3 input_size;
 		// In texels of the inputs, not 0..1: the shader reads the input at the fragment's place in the view, whatever the
 		// view's offset in the output is (#1688).
 		glm::vec2 texel;
@@ -67,7 +71,10 @@ namespace
 				const std::size_t slot = m_defines.size();
 				if (slot >= rnd::k_max_pass_params) break;
 				m_defines.push_back(std::format("PASS_PARAM_{} {}", name, slot));
-				// The pipeline is checked: every param of a fullscreen pass is numbers.
+				if (std::optional<rnd::pipeline_setting_desc> declared = rnd::setting_of(value.json)) {
+					m_settings.push_back({ slot, std::move(*declared) });
+				}
+				// The pipeline is checked: every other param of a fullscreen pass is numbers.
 				const std::array<float, 4> numbers = value.numbers().value_or(std::array<float, 4>{});
 				m_params[slot] = glm::vec4{ numbers[0], numbers[1], numbers[2], numbers[3] };
 			}
@@ -107,7 +114,7 @@ namespace
 			state.set_layouts = context.layouts().composite();
 			const rnd::driver::bind_group_layout_handle inputs_layout = layout_of_inputs(drv, context);
 			state.set_layouts[rnd::driver::pass_set] = inputs_layout;
-			if (!m_defines.empty()) ensure_params(drv);
+			if (!m_defines.empty()) write_params(drv);
 			rnd::pass_pipelines pipelines(drv, context, state);
 			drv.set_viewport(view.render_area());
 
@@ -120,6 +127,7 @@ namespace
 			for (screen_vertex& corner : screen) {
 				const glm::vec2 at = (glm::vec2{ corner.position } + 1.f) * 0.5f;
 				corner.texel = glm::vec2{ input.x, input.y } + at * glm::vec2{ input.z, input.w };
+				corner.input_size = glm::vec3{ input.z, input.w, 0.f };
 			}
 			m_vertices->set_data_ptr(screen, 4);
 			const unsigned int indices[]{ 0, 1, 2, 0, 3, 2 };
@@ -151,7 +159,7 @@ namespace
 		}
 
 	private:
-		// The view's rectangle in its inputs; they are all made at one size.
+		// The view's rectangle in its first input: another input may be of another size, the shader finds its place there.
 		static glm::vec4 input_rect(const rnd::view_context& view, const rnd::driver::driver_interface& drv, rnd::driver::texture_handle input)
 		{
 			const glm::ivec4& viewport = view.packet().camera.viewport;
@@ -186,14 +194,23 @@ namespace
 			return m_layout;
 		}
 
-		// The block's values, written once.
-		void ensure_params(rnd::driver::driver_interface& drv)
+		// The block's values: written once, and again when a setting gives another number.
+		void write_params(rnd::driver::driver_interface& drv)
 		{
-			if (m_drv) return;
+			bool changed = false;
+			for (const setting_param& param : m_settings) {
+				const float now = rnd::read_number_setting(param.declared).value;
+				changed = changed || m_params[param.slot].x != now;
+				m_params[param.slot].x = now;
+			}
+			if (m_drv) {
+				if (changed) drv.update_buffer(m_param_buffer, 0, std::as_bytes(std::span(m_params)));
+				return;
+			}
 			rnd::driver::buffer_desc buffer;
 			buffer.size = sizeof(m_params);
 			buffer.usage = rnd::driver::buffer_usage::uniform;
-			buffer.update = rnd::driver::buffer_update::static_data;
+			buffer.update = m_settings.empty() ? rnd::driver::buffer_update::static_data : rnd::driver::buffer_update::dynamic;
 			buffer.debug_name = "PassParams";
 			m_param_buffer = drv.create_buffer(buffer);
 			drv.update_buffer(m_param_buffer, 0, std::as_bytes(std::span(m_params)));
@@ -208,7 +225,7 @@ namespace
 			m_vertices->reserve(4 * sizeof(screen_vertex));
 			m_vertices->set_layout({
 				{rnd::driver::SHADER_DATA_TYPE::VEC3_F, "position"},
-				{rnd::driver::SHADER_DATA_TYPE::VEC3_F, "normal"},
+				{rnd::driver::SHADER_DATA_TYPE::VEC3_F, "input_size"},
 				{rnd::driver::SHADER_DATA_TYPE::VEC2_F, "texture_position"}
 			});
 			m_quad->add_vertex_buffer(m_vertices);
@@ -219,7 +236,14 @@ namespace
 		// SNK_UBO(1, 0): `vec4 pass_params[16]`.
 		static constexpr std::uint32_t k_params_slot = 0;
 
+		struct setting_param
+		{
+			std::size_t slot = 0;
+			rnd::pipeline_setting_desc declared;
+		};
+
 		std::vector<std::string> m_defines;
+		std::vector<setting_param> m_settings;
 		std::array<glm::vec4, rnd::k_max_pass_params> m_params{};
 		rnd::driver::driver_interface* m_drv = nullptr;
 		std::shared_ptr<input_layouts> m_layouts;

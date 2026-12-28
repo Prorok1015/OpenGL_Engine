@@ -9,6 +9,7 @@
 #include "edt_level_load_component.h"
 #include "edt_level_disk_banner.h"
 #include "edt_asset_component.h"
+#include "edt_reimport_impact.h"
 #include "edt_asset_open_component.h"
 #include "edt_asset_ops.h"
 #include "edt_asset_database.h"
@@ -166,6 +167,7 @@
 #include <snk/editor/edt_dialog_service.h>
 #include <snk/editor/edt_problem_list.h>
 #include <snk/render/rnd_capture_service.h>
+#include <snk/render/rnd_pipeline_desc.h>
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/rnd_shader_desc.h>
 #include <snk/render/texture/rnd_texture_manager.h>
@@ -449,6 +451,22 @@ void edt::editor_system::init(ds::app_data_storage& data)
 				for (auto it = first; it != last; ++it) out.paths.push_back(it->second);
 				return out;
 			};
+		},
+		.reimport_impact = [this](const res::tag& prefab, const std::vector<std::byte>& planned,
+			const std::vector<res::tag>& rewritten) -> std::string {
+			scn::ecs_assembler* assembler = m_services.assembler();
+			res::resource_system* writable = m_services.writable_resources();
+			if (!m_asset_component || !assembler || !writable) {
+				return "The project's other files were not checked for edits that lose their nodes.";
+			}
+			usage_index usages;
+			const reimport_impact::referrers referrers = reimport_impact::collect_referrers(prefab, [&](const res::tag& asset) {
+				return usages.find(m_asset_component->database(), m_services.descs(), { asset, std::nullopt });
+			});
+			reimport_impact::report found = reimport_impact::find_losses(*assembler, *writable,
+				{ prefab, planned, referrers.files, rewritten });
+			found.complete = found.complete && referrers.complete;
+			return reimport_impact::describe(found);
 		} });
 	m_context->dialogs().set_registrar([this](std::string_view id, std::function<bool()> draw) {
 		editor_layer->register_implicit(id, std::move(draw));
@@ -1240,11 +1258,11 @@ void edt::editor_system::init(ds::app_data_storage& data)
 			: std::string{ "The settings could not be written: they apply until the editor closes." };
 	};
 	m_asset_open->data_documents().set_timeline_snap([this] { return m_timeline_settings.snap; }, set_timeline_snap);
-	m_asset_open->data_documents().set_timeline_widths(
-		[this] { return std::pair{ m_timeline_settings.names_width, m_timeline_settings.panel_width }; },
-		[this](float names, float panel) -> std::string {
-			m_timeline_settings.names_width = names;
-			m_timeline_settings.panel_width = panel;
+	m_asset_open->data_documents().set_timeline_sizes([this] { return m_timeline_settings; },
+		[this](const timeline_settings& sizes) -> std::string {
+			m_timeline_settings.names_width = sizes.names_width;
+			m_timeline_settings.panel_width = sizes.panel_width;
+			m_timeline_settings.panel_height = sizes.panel_height;
 			return save_timeline_settings(m_res, m_timeline_settings) ? std::string{}
 				: std::string{ "The settings could not be written: they apply until the editor closes." };
 		});
@@ -1822,6 +1840,11 @@ std::vector<std::string> edt::editor_system::unloaded_runtime_modules(ds::app_da
 	return out;
 }
 
+namespace
+{
+	constexpr std::string_view k_bloom_variable = "render/bloom";
+}
+
 edt::project_settings::ports edt::editor_system::project_settings_ports(ds::app_data_storage& data)
 {
 	return {
@@ -1839,6 +1862,26 @@ edt::project_settings::ports edt::editor_system::project_settings_ports(ds::app_
 		},
 		.forced = [] {
 			const cfg::variable_base* launch = cfg::find_variable("render/default_pipeline");
+			return launch && !launch->text().empty();
+		},
+		.bloom_of = [this](const std::string& pipeline) -> std::optional<project_settings::bloom_range> {
+			if (pipeline.empty()) return std::nullopt;
+			const auto read = m_res.require_sync<rnd::pipeline_desc>(res::tag{ pipeline }).get_sync();
+			if (!read) return std::nullopt;
+			for (const auto& [name, setting] : read->settings) {
+				if (setting.key == k_bloom_variable) return project_settings::bloom_range{ setting.min, setting.max, setting.default_value };
+			}
+			return std::nullopt;
+		},
+		.draw_bloom = [&data](std::optional<float> strength) {
+			if (data.has_value<prj::project_context>()) data.require<prj::project_context>().bloom = strength;
+			rnd::set_project_bloom(strength);
+		},
+		.drawn_bloom = [&data] {
+			return data.has_value<prj::project_context>() ? data.require<prj::project_context>().bloom : std::nullopt;
+		},
+		.bloom_forced = [] {
+			const cfg::variable_base* launch = cfg::find_variable(std::string(k_bloom_variable));
 			return launch && !launch->text().empty();
 		},
 		.write_blocker = [this] { return project_write_blocker(); },

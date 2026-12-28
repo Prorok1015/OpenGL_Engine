@@ -42,6 +42,7 @@ prj::open_result prj::open_project(const fs::path& path)
 	context.data = std::move(*loaded.data);
 	context.prefab_limits = loaded.prefab_limits;
 	context.default_pipeline = std::move(loaded.default_pipeline);
+	context.bloom = loaded.bloom;
 	context.engine_match = compare_engine_versions(context.data.engine, current_engine_version());
 
 	for (const auto& rel : context.data.content_roots) {
@@ -76,6 +77,7 @@ prj::open_result prj::open_packed_project(std::string_view manifest_json, const 
 	context.data = std::move(*parsed.data);
 	context.prefab_limits = parsed.prefab_limits;
 	context.default_pipeline = std::move(parsed.default_pipeline);
+	context.bloom = parsed.bloom;
 	context.engine_match = compare_engine_versions(context.data.engine, current_engine_version());
 	result.context = std::move(context);
 	return result;

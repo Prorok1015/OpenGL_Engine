@@ -246,7 +246,8 @@ target_include_directories(unit_tests PRIVATE "$<TARGET_PROPERTY:drv_null,SOURCE
 target_include_directories(unit_tests PRIVATE "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/assets" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/core" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/controller" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/panels" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/edt_component_renderers" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/import" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/gizmo" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/input" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/game_build" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/vcs" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/forge" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/play" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/mesh" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/modeller" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/prefab" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/live" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/shader_editor" "$<TARGET_PROPERTY:editor_system,SOURCE_DIR>/preview")
 
 # Profiler always enabled for tests (so profiler tests can run)
-target_compile_definitions(unit_tests PRIVATE ENGINE_PROFILE_INTERNAL=1)
+target_compile_definitions(unit_tests PRIVATE ENGINE_PROFILE_INTERNAL=1
+	SNK_TEST_ENGINE_HAS_ZONES=$<STREQUAL:${ENGINE_PROFILE_MODE},INTERNAL>)
 if(MSVC)
 	# Test files that describe and register several component schemas exceed the default section count (C1128).
 	target_compile_options(unit_tests PRIVATE /bigobj)

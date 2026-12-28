@@ -316,7 +316,9 @@ namespace ds::detail {
 				lane_queues[lane_index(which)].push_back(std::move(fn));
 				return;
 			}
-			boost::asio::post(*pools[lane_index(which)], std::move(fn));
+			// noexcept: an exception out of `fn` ends the process either way, but the pool catches it first, and by then the
+			// stack that threw is gone; from here crash.log still shows it (#1867).
+			boost::asio::post(*pools[lane_index(which)], [fn = std::move(fn)]() noexcept { fn(); });
 		}
 
 		bool run_one(lane which)

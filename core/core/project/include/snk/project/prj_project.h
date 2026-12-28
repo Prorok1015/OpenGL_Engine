@@ -49,6 +49,8 @@ namespace prj
 		prefab_spawn_limits prefab_limits;
 		// The manifest's "default_pipeline" (empty: the engine's).
 		std::string default_pipeline;
+		// The manifest's "bloom" (none: the pipeline's own).
+		std::optional<float> bloom;
 
 		// <root>/.cache: regenerated data, never committed.
 		std::filesystem::path cache_dir() const { return root / std::filesystem::path(k_cache_dir_name); }

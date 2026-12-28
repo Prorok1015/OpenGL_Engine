@@ -75,6 +75,7 @@ namespace rnd
 			std::vector<pipeline_problem> problems;
 			// What the last build read of the configuration.
 			std::vector<setting_condition> settings;
+			std::vector<number_condition> numbers;
 			// The .shader.desc files of the last build's `shader_override`, watched with this entry as the owner.
 			std::vector<res::tag> overrides;
 			bool pending = true;

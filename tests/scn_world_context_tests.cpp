@@ -8,6 +8,9 @@
 #include <snk/ecs/ecs_entity_changer.hpp>
 #include <snk/ecs/ecs_random.hpp>
 #include <snk/common/eng_frame_metrics.h>
+#include <snk/common/eng_profiler.h>
+#include <set>
+#include <string_view>
 
 namespace {
 
@@ -83,6 +86,32 @@ BOOST_AUTO_TEST_CASE(Frame_RunsPlannedSystemsAccordingToMode)
 
 	run_frame(ctx, ecs::run_mode::edit, ctx.state()); // "tick" is not run_in_edit
 	BOOST_TEST(g_ticks == 1);
+}
+
+// #2154: the profiler window shows the names of zones after the world is closed.
+BOOST_AUTO_TEST_CASE(ZoneNames_OutliveTheWorldAndAreOneForAllWorlds)
+{
+	constexpr std::string_view name = "profiled::a_system_name_too_long_for_the_buffer_inside_a_string";
+	sf.register_system<&sys_tick>(std::string(name));
+	for (uint32_t id = 0; id < 2; ++id) {
+		scn::world_context ctx(id, "w");
+		ctx.set_systems({ std::string(name) });
+		ctx.rebuild_plan(sf.registry());
+		ctx.resolve_slots(sf.registry().phases().ordered());
+		run_frame(ctx, ecs::run_mode::play, ctx.state());
+	}
+	BOOST_TEST(g_ticks == 2);
+
+	int zones = 0;
+	std::set<const char*> pointers;
+	for (const ds::profile_entry& entry : ds::profiler_snapshot()) {
+		if (entry.name && entry.name == name) {
+			++zones;
+			pointers.insert(entry.name);
+		}
+	}
+	BOOST_TEST(zones == (SNK_TEST_ENGINE_HAS_ZONES ? 2 : 0));
+	BOOST_TEST(pointers.size() == (SNK_TEST_ENGINE_HAS_ZONES ? 1u : 0u));
 }
 
 BOOST_AUTO_TEST_CASE(Frame_EmptySystemListStillBuildsAPlan)

@@ -9,6 +9,7 @@
 #include <snk/application/app_module_source.h>
 #include <snk/audio/aud_command_queue.h>
 #include <snk/common/ds/ds_task_system.hpp>
+#include <snk/common/eng_profiler.h>
 #include <snk/common/fs_paths.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/core/core_project_modules.h>
@@ -227,6 +228,22 @@ BOOST_AUTO_TEST_CASE(opening_a_library_seals_what_engine_variables_the_players_f
 	BOOST_TEST(!cfg::allow_user_setting("engine/test/after_open", cfg::user_setting_kind::integer));
 	BOOST_TEST(cfg::user_setting_kind_of("engine/test/before_open").has_value());
 	cfg::reset_layers_for_tests();
+}
+
+BOOST_AUTO_TEST_CASE(no_profiler_zone_keeps_a_name_of_an_unloaded_library)
+{
+	auto source = game_library();
+	BOOST_REQUIRE(source->open().empty());
+	const char* name_in_the_library = reinterpret_cast<const char*>(source->entry().build_info());
+	{
+		ds::scoped_profiler_zone zone(name_in_the_library);
+	}
+	const auto zones_of_the_library = [&] {
+		return std::ranges::count(ds::profiler_snapshot(), name_in_the_library, &ds::profile_entry::name);
+	};
+	BOOST_TEST(zones_of_the_library() == 1);
+	source->close();
+	BOOST_TEST(zones_of_the_library() == 0);
 }
 
 BOOST_AUTO_TEST_CASE(a_module_library_fills_its_layer_and_its_worlds_run)

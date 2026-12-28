@@ -20,7 +20,9 @@
 1. File > New Project... или откройте свой проект.
 2. **Build > Build Game** (Ctrl+B).
 3. Первый раз редактор спросит **Trust this project?**, потому что сборка выполняет код проекта. Соглашайтесь, только если знаете, откуда проект. Ответ меняется в Project > Trust Project Modules...
-4. После сборки модуль перезагружается сам. Нажмите Play.
+4. После сборки модуль перезагружается сам. Нажмите Play (Ctrl+P).
+
+Как сделать в новом проекте свою сцену и собрать игру по шагам: [Первый проект](first-project.md).
 
 Ошибки компилятора попадают в Problems, весь вывод сборки — в [лог](crash-recovery.md#где-логи).
 
@@ -41,7 +43,7 @@
 **Из командной строки** — в `x64 Native Tools Command Prompt for VS 2022`, из папки `code`:
 
 ```bat
-set SNAKE_SDK_DIR=C:\Snake\v0.3.0\lib\cmake\snake_sdk
+set SNAKE_SDK_DIR=C:\Snake\v0.4.0\lib\cmake\snake_sdk
 cmake --preset debuggame
 cmake --build --preset debuggame
 ```

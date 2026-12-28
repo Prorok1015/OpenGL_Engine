@@ -22,10 +22,10 @@ namespace
 	std::optional<std::pair<std::string, std::string>> param_problem(std::string_view primitive, std::string_view name,
 		const rnd::pass_param_value& value)
 	{
-		if (rnd::is_module_pass_type(primitive) || value.numbers()) {
+		if (rnd::is_module_pass_type(primitive) || value.numbers() || !value.setting().empty()) {
 			return std::nullopt;
 		}
-		return std::pair{ "/params/" + res::json_pointer_token(name), std::format("param '{}' is a number or a list of 1 to 4 numbers", name) };
+		return std::pair{ "/params/" + res::json_pointer_token(name), std::format("param '{}' is a number, a list of 1 to 4 numbers or {{\"setting\": name}}", name) };
 	}
 }
 
@@ -145,6 +145,13 @@ std::optional<std::pair<std::string, std::string>> rnd::check_pass_params(const 
 		}
 	}
 	return std::nullopt;
+}
+
+std::string_view rnd::pass_param_value::setting() const
+{
+	const json::object* object = json.if_object();
+	const json::value* name = object && object->size() == 1 ? object->if_contains("setting") : nullptr;
+	return name && name->is_string() ? std::string_view{ name->get_string() } : std::string_view{};
 }
 
 std::optional<std::array<float, 4>> rnd::pass_param_value::numbers() const
