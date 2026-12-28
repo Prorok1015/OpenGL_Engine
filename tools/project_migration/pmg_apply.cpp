@@ -806,8 +806,8 @@ namespace
 		}
 
 		// project.snkproj after the project steps, stamped with the engine that migrated it and every project step that
-		// ever ran on it (EPIC-58 2, 4.1). Only a complete migration writes this engine's engine_version, which ends the
-		// version dialog: files of a module that is not loaded are still to migrate.
+		// ever ran on it (EPIC-58 2, 4.1). Only a complete migration (migration_plan::completes) writes this engine's
+		// engine_version, which ends the version dialog.
 		std::string manifest_form(applied_file& file, json::object& manifest, bool complete)
 		{
 			const std::string engine = prj::to_string(prj::current_engine_version());
@@ -1221,7 +1221,8 @@ prj::migration::apply_outcome prj::migration::apply_migration(const migration_pl
 	report.engine_before = manifest.engine_version;
 	report.engine_after = prj::to_string(prj::current_engine_version());
 	if (plan.empty()) {
-		report.status = report.skipped.empty() ? migration_status::ok : migration_status::partial;
+		// Nothing left for a later run is nothing to report as unfinished.
+		report.status = plan.completes() ? migration_status::ok : migration_status::partial;
 		return outcome;
 	}
 
@@ -1314,7 +1315,7 @@ prj::migration::apply_outcome prj::migration::apply_migration(const migration_pl
 			stop_at(context, apply_checkpoint::commit);
 
 			applied_file& manifest_file = report.files.back();
-			const bool complete = report.skipped.empty();
+			const bool complete = plan.completes();
 			const std::string text = apply.manifest_form(manifest_file, manifest_json.as_object(), complete);
 			manifest_file.hash_after = hash_of(text);
 			apply.journal();

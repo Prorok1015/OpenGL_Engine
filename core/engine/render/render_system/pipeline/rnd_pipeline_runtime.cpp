@@ -138,8 +138,8 @@ namespace rnd
 			if (sized && !out.backbuffer) {
 				const auto& extent = m_driver.info(sized).data.extent;
 				const glm::ivec2 size{ static_cast<int>(extent.width), static_cast<int>(extent.height) };
-				// A fixed target is drawn whole: the view's rectangle is one of its own targets.
-				m_area = has_fixed_attachment(targets) ? glm::ivec4{ 0, 0, size } : view_rect_in(size, camera.viewport);
+				// A target of its own size is drawn whole, no other view has a part of it.
+				m_area = draws_own_size(targets) ? glm::ivec4{ 0, 0, size } : view_rect_in(size, camera.viewport);
 			}
 			if (clears) {
 				out.render_area = m_area;
@@ -173,19 +173,25 @@ namespace rnd
 	private:
 		using view_target = pipeline_runtime::view_target;
 
-		bool has_fixed_attachment(const pass_targets_desc& targets) const
+		bool draws_own_size(const pass_targets_desc& targets) const
 		{
-			const auto fixed = [this](std::string_view name) {
+			const auto own = [this](std::string_view name) {
 				const auto* target = named_target(name);
-				return target && target->side > 0;
+				return target && target->has_own_size();
 			};
-			return (targets.depth && targets.depth->name && fixed(*targets.depth->name))
-				|| (targets.color && std::ranges::any_of(*targets.color, fixed, &pass_color_target_desc::name));
+			return (targets.depth && targets.depth->name && own(*targets.depth->name))
+				|| (targets.color && std::ranges::any_of(*targets.color, own, &pass_color_target_desc::name));
 		}
 
 		glm::ivec2 size_of(const pipeline_runtime::target& target) const
 		{
-			return target.side > 0 ? glm::ivec2{ target.side } : m_target_size;
+			if (target.side > 0) return glm::ivec2{ target.side };
+			if (target.scale <= 0.f) return m_target_size;
+			const glm::ivec4& viewport = m_packet.camera.viewport;
+			const glm::vec2 whole{ target.of ? size_of(m_runtime.m_targets[*target.of]) : glm::ivec2{ viewport.z, viewport.w } };
+			// 0.1 of 300 is a little more than 30 in floats, and no 31.
+			constexpr float rounding = 1e-3f;
+			return glm::max(glm::ivec2{ glm::ceil(whole * target.scale - rounding) }, glm::ivec2{ 1 });
 		}
 
 		view_target& state_of(const pipeline_runtime::target& target) const
@@ -310,7 +316,14 @@ rnd::pipeline_runtime::pipeline_runtime(compiled_pipeline pipeline, const pipeli
 			: read ? driver::texture_usage::depth_target | driver::texture_usage::sampled : driver::texture_usage::depth_target;
 		t.sampling = desc.sampler.value_or(pipeline_sampler_desc{}).to_sampling();
 		t.side = desc.size == pipeline_target_size_mode::fixed ? static_cast<int>(desc.resolution) : 0;
-		t.sampling.fixed_extent = t.side > 0;
+		t.scale = desc.size == pipeline_target_size_mode::scaled ? desc.scale : 0.f;
+		t.sampling.fixed_extent = t.has_own_size();
+	}
+	// The pipeline is checked: `of` names a scaled target and no chain of them closes.
+	for (target& t : m_targets) {
+		const std::string& of = m_pipeline.targets.at(t.name).of;
+		if (t.scale <= 0.f || of.empty()) continue;
+		t.of = static_cast<std::size_t>(std::ranges::find(m_targets, of, &target::name) - m_targets.begin());
 	}
 
 	m_view_targets.resize(m_targets.size());

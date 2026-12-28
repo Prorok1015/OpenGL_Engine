@@ -560,14 +560,17 @@ animated_root animated_root_of(const json::value& prefab)
 	const json::value* name = child ? child->if_contains("name") : nullptr;
 	const json::value* id = child ? child->if_contains("__id") : nullptr;
 	if (!name || !name->is_string() || !id || !id->is_string()) return {};
-	const std::string of_name = std::string(name->as_string()) + "/#animated";
-	if (id->as_string() != desc::format_node_id(desc::derive_node_id(of_name))) return {};
+	const auto is_id_of = [id](std::string_view of_name) {
+		return id->as_string() == desc::format_node_id(desc::derive_node_id(std::string(of_name) + "/#animated"));
+	};
+	// A root of the file without a name is called "root", and its id is made of the empty name.
+	if (!is_id_of(name->as_string()) && !(name->as_string() == "root" && is_id_of(""))) return {};
 	const bool posed_below = child->contains("transform");
 	const json::value* rest = posed_below ? child->if_contains("transform") : root->if_contains("transform");
 	return { std::string(name->as_string()), posed_below, rest ? *rest : json::value{} };
 }
 
-std::string root_layout_note(const std::filesystem::path& file, const std::vector<std::byte>& planned)
+std::string root_layout_note(const std::filesystem::path& file, const std::vector<std::byte>& planned, bool& moved)
 {
 	// A skeleton is deeper than Boost.JSON reads by default; the loader's own limit (#2107).
 	json::parse_options options;
@@ -584,9 +587,9 @@ std::string root_layout_note(const std::filesystem::path& file, const std::vecto
 	const animated_root had = animated_root_of(was);
 	const animated_root has = animated_root_of(now);
 	constexpr std::string_view copies = " Your copies of its clips do not follow: check them.";
-	if (had.name.empty() != has.name.empty()) {
-		return std::format("This import {} the movement of the model's root in a node '{}' below the prefab's root. Overrides made in "
-			"levels on nodes inside the model will not find those nodes: Problems lists them when such a level is open.{}",
+	moved = had.name.empty() != has.name.empty();
+	if (moved) {
+		return std::format("This import {} the movement of the model's root in a node '{}' below the prefab's root.{}",
 			has.name.empty() ? "no longer puts" : "puts", has.name.empty() ? had.name : has.name, copies);
 	}
 	if (has.name.empty() || (had.posed_below == has.posed_below && had.rest == has.rest)) return {};
@@ -648,7 +651,11 @@ edt::reimport_scan edt::asset_exporter::scan_reimport(const std::unordered_map<r
 			// A geometry pair is written by rnd::write_geometry_files: its bytes are not compared here.
 			if (const std::optional<std::vector<std::byte>> planned = planned_bytes(from, remap, why, ids)) {
 				check.same_as_new = sha256_hex(*planned) == sha256;
-				if (to.relative().ends_with(".prefab.desc")) out.note = root_layout_note(top / fs_paths::path_from_utf8(to.relative()), *planned);
+				if (to.relative().ends_with(".prefab.desc")) {
+					bool moved = false;
+					out.note = root_layout_note(top / fs_paths::path_from_utf8(to.relative()), *planned, moved);
+					if (moved) out.moved_root_prefab = *planned;
+				}
 			}
 		}
 		if (!check.exists) check.state = edit_state::unchanged;

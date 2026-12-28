@@ -1934,6 +1934,49 @@ BOOST_AUTO_TEST_CASE(PassParams_AsAFullscreenShaderReadsThem, * tt::disabled())
 	check_at({ 0.f, 0.f, 0.f }, { 1.f, 0.5f }, { 102, 76, 51 });
 }
 
+// #2045: the shader is told where the view ends in its input. The two halves of one texture are drawn by a view each; what
+// their shader finds left of its view is the end of the view, not the neighbour.
+BOOST_AUTO_TEST_CASE(TheRectangleOfTheInput_AsAFullscreenShaderReadsIt, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	BOOST_REQUIRE(rs.store(res::tag::make("shaders/__rect__.frag"), test_util::to_bytes(std::string{
+		"#version 450 core\nin vec2 texel;\nflat in vec4 inputRect;\nlayout (location = 0) out vec4 frag;\n"
+		"SNK_TEX(1, 0) uniform sampler2D source;\nvoid main()\n{\n"
+		"    vec2 place = (texel - inputRect.xy) / inputRect.zw;\n"
+		"    frag = vec4(place, inputRect.z == 64.0 && inputRect.w == 128.0 ? texelFetch(source, ivec2(inputRect.xy), 0).b : 0.0, 1.0);\n}\n" })));
+	const res::tag tag = res::tag::make("pipelines/__rect__.pipeline.desc");
+	BOOST_REQUIRE(rs.store(tag, test_util::to_bytes(std::string{
+		R"({"__type":"pipeline_desc","__version":1,"targets":{"ping":{"format":"RGBA8","size":"view"}},"passes":[)"
+		R"({"__type":"pass_desc","__version":1,"name":"source","primitive":"clear",)"
+		R"("targets":{"color":[{"name":"ping","load":"clear","clear_value":[0.0,0.0,1.0,1.0]}]}},)"
+		R"({"__type":"pass_desc","__version":1,"name":"placed","primitive":"fullscreen",)"
+		R"("shader":{"vertex":"res://shaders/composition.vert","fragment":"res://shaders/__rect__.frag"},)"
+		R"("inputs":[{"name":"ping","slot":0}],"targets":{"color":[{"name":"view.color","load":"clear"}]}}]})" })));
+	const auto handle = rs.require_sync<rnd::pipeline_desc>(tag);
+	BOOST_REQUIRE(handle.get_sync());
+	const rnd::compiled_pipeline pipeline = rnd::compile_pipeline(rs, storage.require<desc::desc_system>(), handle);
+	BOOST_REQUIRE(pipeline.ok());
+	BOOST_TEST(storage.require<rnd::render_system>().set_pipeline(pipeline).empty());
+	const res::tag halves = res::tag::make("gl_picture/rects.desc");
+	BOOST_REQUIRE(rs.store(halves, test_util::to_bytes(std::string{
+		R"({"__type":"texture_2d_desc","name":"rects","header":{"usage":["color_target","sampled"],)"
+		R"("data":{"extent":{"width":128,"height":128},"format":"RGBA8"}}})" })));
+	auto& reg = world->state();
+	auto& left = reg.get<scn::camera_component>(reg.view<scn::camera_component>().front());
+	left.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, k_side / 2, k_side } };
+	left.color_targets[0] = halves;
+	add_shown_world("right", halves, { k_side / 2, 0, k_side / 2, k_side });
+
+	draw(halves);
+	for (const int start : { 0, k_side / 2 }) {
+		BOOST_TEST_CONTEXT("the half from " << start) {
+			check_pixel(start, k_side - 1, { 2, 1, 255, 255 });
+			check_pixel(start + k_side / 2 - 1, 0, { 253, 254, 255, 255 });
+			check_pixel(start + k_side / 4, k_side / 2, { 129, 127, 255, 255 });
+		}
+	}
+}
+
 // #1371: one texture at two bindings of one draw, as it is and as sRGB colours: linear at the second, its mips too, with the
 // alpha as it was.
 BOOST_AUTO_TEST_CASE(ATextureReadAsSrgb_IsLinearThere_AndAsItIsElsewhere, * tt::disabled())

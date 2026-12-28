@@ -1,7 +1,11 @@
 #include <boost/test/unit_test.hpp>
 #include <snk/common/eng_profiler.h>
-#include <thread>
+#include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <string_view>
+#include <thread>
+#include <vector>
 
 BOOST_AUTO_TEST_SUITE(ProfilerTests)
 
@@ -108,6 +112,94 @@ BOOST_AUTO_TEST_CASE(Snapshot_ReturnsEntries)
 		}
 	}
 	BOOST_TEST(found);
+}
+
+namespace {
+
+bool holds(const std::vector<ds::profile_entry>& entries, std::string_view name)
+{
+	return std::ranges::any_of(entries, [&](const ds::profile_entry& entry) { return entry.name && entry.name == name; });
+}
+
+void wait_for(const std::atomic<bool>& flag)
+{
+	while (!flag) std::this_thread::yield();
+}
+
+}
+
+// #1810: its entries lie in the memory of the thread, which goes with it.
+BOOST_AUTO_TEST_CASE(Snapshot_ReadsAThreadWhileItRuns_NotAfterItEnded)
+{
+	std::atomic<bool> zone_ended{ false };
+	std::atomic<bool> may_end{ false };
+	std::jthread worker([&] {
+		{
+			ds::scoped_profiler_zone zone("Short life");
+		}
+		zone_ended = true;
+		wait_for(may_end);
+	});
+	wait_for(zone_ended);
+	BOOST_TEST(holds(ds::profiler_snapshot(), "Short life"));
+	may_end = true;
+	worker.join();
+	BOOST_TEST(!holds(ds::profiler_snapshot(), "Short life"));
+}
+
+// For the TSan run: threads write and end while another one reads.
+BOOST_AUTO_TEST_CASE(Snapshot_WhileOtherThreadsWriteAndEnd)
+{
+	std::atomic<bool> stop{ false };
+	std::atomic<bool> writes{ false };
+	std::vector<std::jthread> threads;
+	for (int i = 0; i < 3; ++i) {
+		threads.emplace_back([&] {
+			while (!stop) {
+				std::jthread([] { ds::scoped_profiler_zone zone("Brief"); }).join();
+				ds::scoped_profiler_zone zone("Busy");
+				writes = true;
+			}
+		});
+	}
+	wait_for(writes);
+	bool whole = true;
+	for (int i = 0; i < 50; ++i) {
+		for (const ds::profile_entry& entry : ds::profiler_snapshot()) whole = whole && entry.name != nullptr && entry.duration_us >= 0.f;
+	}
+	stop = true;
+	threads.clear();
+	BOOST_TEST(whole);
+}
+
+BOOST_AUTO_TEST_CASE(AZoneOfAWorker_IsInTheFrameItEndedIn)
+{
+	std::atomic<bool> zone_open{ false };
+	std::atomic<bool> may_close{ false };
+	std::atomic<bool> zone_ended{ false };
+	std::atomic<bool> may_end{ false };
+	std::jthread worker([&] {
+		{
+			ds::scoped_profiler_zone zone("Worker over a frame");
+			zone_open = true;
+			wait_for(may_close);
+		}
+		zone_ended = true;
+		wait_for(may_end);
+	});
+	wait_for(zone_open);
+	const uint64_t began = ds::profiler_current_frame();
+	ds::profiler_mark_frame("Frame");
+	may_close = true;
+	wait_for(zone_ended);
+	ds::profiler_mark_frame("Frame");
+	const std::vector<ds::profile_entry> entries = ds::profiler_snapshot();
+	may_end = true;
+	const auto ended = std::ranges::find_if(entries, [](const ds::profile_entry& entry) {
+		return entry.name && std::string_view(entry.name) == "Worker over a frame";
+	});
+	BOOST_REQUIRE((ended != entries.end()));
+	BOOST_TEST(ended->frame_number == began + 1);
 }
 
 BOOST_AUTO_TEST_CASE(Macro_ProfileScope_Compiles)

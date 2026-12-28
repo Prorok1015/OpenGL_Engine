@@ -900,7 +900,7 @@ namespace
 
 		std::string migrate_command() const
 		{
-			return std::format("editor --headless --project \"{}\" --migrate", fs_paths::utf8_of(m_request.project));
+			return std::format("editor --headless --project \"{}\" --trust-project --migrate", fs_paths::utf8_of(m_request.project));
 		}
 
 		// The binary file of a desc (EPIC-79) lies beside it under a name nothing refers to.
