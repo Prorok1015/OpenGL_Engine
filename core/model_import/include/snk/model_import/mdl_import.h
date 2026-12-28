@@ -33,6 +33,8 @@ namespace mdl
 	// The same for import_result::map_warnings.
 	inline constexpr std::size_t k_max_map_warnings = 256;
 	inline constexpr std::size_t k_max_material_name_bytes = 1024;
+	// How many of import_result::unstated_metals are named.
+	inline constexpr std::size_t k_max_unstated_metals = 3;
 
 	// What a model may hold (#1119): a scene past any of these is refused with failure::too_large before anything is written.
 	inline constexpr std::uint64_t k_max_scene_nodes = 65536;
@@ -220,6 +222,10 @@ namespace mdl
 		// Once for each map of a material; at most k_max_map_warnings, the rest only counted.
 		std::vector<map_warning> map_warnings;
 		std::size_t map_warnings_not_listed = 0;
+		// Metal/rough materials with nothing but glTF's defaults of metal and roughness, imported as no metals (#2209): the
+		// first k_max_unstated_metals by name, the rest only counted.
+		std::vector<std::string> unstated_metals;
+		std::size_t unstated_metals_not_listed = 0;
 	};
 
 	enum class normals_mode
