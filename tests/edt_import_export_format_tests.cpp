@@ -3,6 +3,7 @@
 #include "test_scene_env.hpp"
 #include "test_manual_tasks.hpp"
 #include "edt_asset_database.h"
+#include "edt_imported_clip.h"
 #include "edt_asset_exporter.h"
 #include "edt_async_import_task.h"
 #include "edt_model_import_meta.h"
@@ -789,6 +790,38 @@ BOOST_AUTO_TEST_CASE(TrianglesTheLoaderRefuses_AreRefusedByTheImportAndTheExport
 	BOOST_TEST(written.empty());
 	BOOST_TEST(!rs->exists(remap.at(memory_tag)));
 	rs->erase(memory_tag);
+}
+
+// #1995: the person's copy of an imported clip is left alone by the next import of the model.
+BOOST_AUTO_TEST_CASE(AReimport_LeavesMyCopyOfAClipAsItIs)
+{
+	engine::render::register_render_descs(*descs);
+	model = dir / "walker.gltf";
+	std::ofstream(model, std::ios::binary) << k_animated_triangle;
+	std::vector<res::tag> written;
+	import_and_export(written);
+	const auto clip = std::ranges::find_if(written, [](const res::tag& tag) { return tag.view().ends_with(".anim.desc"); });
+	BOOST_REQUIRE(clip != written.end());
+	const std::filesystem::path top = std::filesystem::absolute("res");
+	const std::filesystem::path clip_file = top / std::string(clip->relative());
+
+	edt::desc_file_layout layout;
+	layout.top_layer = [top] { return top; };
+	layout.layers = [top] { return std::vector<std::filesystem::path>{ top }; };
+	layout.open_level_files = [] { return std::vector<std::string>{}; };
+	const edt::clip_copy copy = edt::copy_imported_clip(*rs, *descs, layout, *clip, json::parse(read(clip_file)).as_object());
+	BOOST_REQUIRE_MESSAGE(copy.error.empty(), copy.error);
+	const std::filesystem::path copy_file = top / std::string(copy.file.relative());
+	// The person's edit.
+	const std::string mine = read(copy_file) + "\n";
+	std::ofstream(copy_file, std::ios::binary | std::ios::trunc) << mine;
+	std::ofstream(clip_file, std::ios::binary | std::ios::trunc) << "{}";
+
+	written.clear();
+	import_and_export(written);
+
+	BOOST_TEST(read(copy_file) == mine);
+	BOOST_TEST(read(clip_file) != "{}");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

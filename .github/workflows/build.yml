@@ -879,6 +879,27 @@ jobs:
           grep -q "module 'game' loaded" headless_out/template/editor.log
           grep -q "editor module 'game_editor' loaded" headless_out/template/editor.log
 
+      # #569: a new project shows shadows as it is made. The Scene view of the template and of its copy with the light's
+      # "cast_shadows" off differ only where a shadow falls (about 20000 pixels of 1133x632).
+      - name: The template's scene has shadows
+        run: |
+          rm -rf "${RUNNER_TEMP}/template_unshadowed"
+          cp -r "${RUNNER_TEMP}/template_project" "${RUNNER_TEMP}/template_unshadowed"
+          level="${RUNNER_TEMP}/template_unshadowed/res/levels/main.desc"
+          sed -i 's/"cast_shadows" : true/"cast_shadows" : false/' "$level"
+          grep -q '"cast_shadows" : false' "$level"
+          capture() {
+            tools/run_headless.sh --editor build/ci-linux-gcc-debug/Editor/editor --frames 30 --shot "headless_out/$2/final.png" \
+              --wait-for-log 'captured viewport' \
+              -- --project "$1" --allow-engine-version-mismatch --trust-project --set capture/on_settled "$PWD/headless_out/$2/scene.png"
+          }
+          capture "${RUNNER_TEMP}/template_project" template_shadows
+          capture "${RUNNER_TEMP}/template_unshadowed" template_no_shadows
+          darker=$(convert headless_out/template_no_shadows/scene.png headless_out/template_shadows/scene.png \
+            -compose MinusSrc -composite -colorspace Gray -threshold 4.7% -format '%[fx:int(mean*w*h+0.5)]' info:)
+          echo "pixels darker with shadows: $darker"
+          if (( darker < 5000 )); then echo "::error::the template's scene shows no shadows"; exit 1; fi
+
       # #1638: the sandbox's own module. Without its build the UI scene opens and the only error is the system the module
       # registers; built against the SDK as Build > Build Game does, the editor loads it and nothing is wrong.
       - name: The sandbox's game module against the build tree SDK
