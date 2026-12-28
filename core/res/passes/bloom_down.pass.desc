@@ -1,0 +1,29 @@
+{
+    "__type" : "pass_desc",
+    "__version" : 1,
+    "primitive" : "fullscreen",
+    "shader" : {
+        "vertex" : "engine://shaders/composition.vert",
+        "fragment" : "engine://shaders/bloom_down.frag"
+    },
+    "inputs" : [
+        {
+            "name" : "bloom1"
+        }
+    ],
+    "state" : {
+        "depth" : {
+            "test" : false,
+            "write" : false
+        },
+        "polygon" : "fill"
+    },
+    "targets" : {
+        "color" : [
+            {
+                "name" : "bloom2",
+                "load" : "clear"
+            }
+        ]
+    }
+}

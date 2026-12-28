@@ -821,6 +821,141 @@ struct linear_picture_fixture : gl_picture_fixture
 	}
 };
 
+struct bloom_picture_fixture : linear_picture_fixture
+{
+	void use_bloom(double strength)
+	{
+		use_edited("bloom", [strength](json::object& pipeline) {
+			for (json::value& pass : pipeline.at("passes").as_array()) {
+				if (std::string_view(pass.at("name").as_string()).starts_with("bloom")) pass.as_object()["enabled"] = true;
+			}
+			pass_of(pipeline, "bloom_add")["params"] = json::object{ { "strength", strength } };
+		});
+	}
+
+	// 16 pixels of light 25 times as bright as white.
+	void add_fire(const glm::vec3& place)
+	{
+		scn::material_desc fire = unlit(0.f, 0.f, 0.f);
+		fire.set_uniform("emissive", json::array{ 4.f, 4.f, 4.f, 1.f });
+		face_the_camera(add_quad(place, std::move(fire)), 0.25f, 0.25f);
+	}
+
+	std::vector<color> grid() const
+	{
+		std::vector<color> out;
+		for (float y = -0.95f; y < 1.f; y += 0.1f) {
+			for (float x = -0.95f; x < 1.f; x += 0.1f) out.push_back(pixel_at({ x, y }));
+		}
+		return out;
+	}
+};
+
+// #2045: only light above white glows.
+BOOST_FIXTURE_TEST_CASE(APictureNoBrighterThanWhite_IsTheSameWithBloom, bloom_picture_fixture, * tt::disabled())
+{
+	add_quad(k_bottom_left, unlit(1.f, 1.f, 1.f));
+	add_quad(k_bottom_right, unlit(0.75f, 0.2f, 0.f));
+	face_the_camera(add_quad(k_bottom_right + glm::vec3{ -0.3f, 0.3f, 0.5f }, res::tag::make("materials/transparent.mat.desc")), 1.f, 1.f);
+	use_linear(*world);
+	draw();
+	const std::vector<color> without = grid();
+	use_bloom(1.0);
+	draw();
+	BOOST_TEST((grid() == without));
+}
+
+BOOST_FIXTURE_TEST_CASE(AFire_GlowsAllAround_AndLessTheFartherFromIt, bloom_picture_fixture, * tt::disabled())
+{
+	constexpr float pixel = 2.f / static_cast<float>(k_side);
+	add_fire({ 0.f, 0.f, -2.f });
+	use_linear(*world);
+	draw();
+	BOOST_TEST_CONTEXT("without bloom") { check_point({ 16.5f * pixel, 0.f }, { 0, 0, 0 }); }
+	use_bloom(0.25);
+	draw();
+	int nearer = 255;
+	for (const float distance : { 12.5f, 20.5f, 32.5f, 48.5f }) {
+		BOOST_TEST_CONTEXT(distance << " pixels from the middle") {
+			const float at = distance * pixel;
+			const float half = 0.5f * pixel;
+			const int right = pixel_at({ at, half })[0];
+			BOOST_TEST(right < nearer);
+			BOOST_TEST(right > 10);
+			for (const glm::vec2& side : { glm::vec2{ -at, half }, glm::vec2{ half, at }, glm::vec2{ half, -at } }) {
+				BOOST_TEST(std::abs(pixel_at(side)[0] - right) <= 2);
+			}
+			nearer = right;
+		}
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(TwoViewsOfOneTexture_DoNotGlowIntoEachOther, bloom_picture_fixture, * tt::disabled())
+{
+	const res::tag halves = res::tag::make("gl_picture/bloom_halves.desc");
+	BOOST_REQUIRE(storage.require<res::resource_system>().store(halves, test_util::to_bytes(std::string{
+		R"({"__type":"texture_2d_desc","name":"halves","header":{"usage":["color_target","sampled"],)"
+		R"("data":{"extent":{"width":128,"height":128},"format":"RGBA8"}}})" })));
+	auto& reg = world->state();
+	auto& left = reg.get<scn::camera_component>(reg.view<scn::camera_component>().front());
+	left.m_viewport = scn::viewport{ glm::ivec4{ 0, 0, k_side / 2, k_side } };
+	left.color_targets[0] = halves;
+	use_bloom(1.0);
+	add_fire({ 0.35f, 0.f, -2.f });
+	in_world(add_shown_world("right", halves, { k_side / 2, 0, k_side / 2, k_side }), [&] { use_bloom(1.0); });
+	draw(halves);
+	BOOST_TEST(pixel_at({ -0.4f, 0.f })[0] > 100);
+	for (const int x : { k_side / 2, k_side / 2 + 2, k_side - 1 }) {
+		BOOST_TEST_CONTEXT("column " << x) { check_pixel(x, k_side / 2, { 0, 0, 0, 0 }); }
+	}
+}
+
+BOOST_FIXTURE_TEST_CASE(AFireOfAnUpperLayer_GlowsOverTheLowerOne, bloom_picture_fixture, * tt::disabled())
+{
+	use_linear(*world);
+	face_the_camera(add_quad({ 0.f, 0.f, -2.5f }, unlit(0.5f, 0.5f, 0.5f)), 2.f, 2.f);
+	in_world(add_layer(scn::camera_clear::depth, true), [&] {
+		use_bloom(0.25);
+		add_fire({ 0.f, 0.f, -2.f });
+	});
+	draw();
+	BOOST_TEST(pixel_at({ 0.2f, 0.f })[0] > pixel_at({ 0.8f, 0.f })[0] + 20);
+	for (const color& found : grid()) BOOST_TEST(found[0] >= 126);
+}
+
+// A shader that divides by nothing spoils its own pixels, not the picture around them.
+BOOST_FIXTURE_TEST_CASE(PixelsThatAreNoNumbers_DoNotSpread, bloom_picture_fixture, * tt::disabled())
+{
+	auto& rs = storage.require<res::resource_system>();
+	const auto broken = [&](std::string_view name, std::string_view value) {
+		const std::string path = std::format("shaders/__broken_{}__", name);
+		BOOST_REQUIRE(rs.store(res::tag::make(path + ".frag"), test_util::to_bytes(std::format(
+			"#version 450 core\nout vec4 frag;\nvoid main() {{ frag = vec4(vec3(uintBitsToFloat({}u)), 1.0); }}\n", value))));
+		BOOST_REQUIRE(rs.store(res::tag::make(path + ".shader.desc"), test_util::to_bytes(std::format(
+			R"({{"__type":"shader_desc","__version":1,"vertex":"res://shaders/scene.vert","fragment":"res://{}.frag"}})", path))));
+		return material({}, path + ".shader.desc");
+	};
+	face_the_camera(add_quad({ -0.5f, 0.f, -2.f }, broken("nan", "0x7FC00000")), 0.25f, 0.25f);
+	face_the_camera(add_quad({ 0.5f, 0.f, -2.f }, broken("infinity", "0x7F800000")), 0.25f, 0.25f);
+	use_bloom(1.0);
+	draw();
+	for (const float middle : { -0.5f, 0.5f }) {
+		for (const glm::vec2& beside : { glm::vec2{ 0.15f, 0.f }, glm::vec2{ -0.15f, 0.f }, glm::vec2{ 0.f, 0.3f }, glm::vec2{ 0.f, -0.8f } }) {
+			check_point(glm::vec2{ middle, 0.f } + beside, { 0, 0, 0 });
+		}
+	}
+}
+
+// What is laid over the finished picture is no light of the scene.
+BOOST_FIXTURE_TEST_CASE(ALayerOverTheFinishedPicture_DoesNotGlow, bloom_picture_fixture, * tt::disabled())
+{
+	use_bloom(1.0);
+	in_world(add_layer(scn::camera_clear::depth, false), [&] { add_fire({ 0.f, 0.f, -2.f }); });
+	draw();
+	check_point({ 0.05f, 0.05f }, { 255, 255, 255 });
+	check_point({ 0.2f, 0.f }, { 0, 0, 0 });
+}
+
 // #2042: the layers of one picture, each with its own pipeline: they meet as finished pictures.
 BOOST_FIXTURE_TEST_CASE(ALinearLayer_LiesOverALinearOneByItsAlpha, linear_picture_fixture, * tt::disabled()) { check_layers(true, true); }
 BOOST_FIXTURE_TEST_CASE(ALinearLayer_LiesOverADisplayOneByItsAlpha, linear_picture_fixture, * tt::disabled()) { check_layers(false, true); }
