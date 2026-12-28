@@ -26,3 +26,13 @@ Tried on an editor of 28.12 before #2169/#2172/#2174:
 Coordinates of unprobed widgets are constants at the top of each script; a window that moved shows in its screenshot.
 
 Run on the shared build 143f95010e on 28.12: screenshots in `shots/`.
+
+## The second shared build
+
+| script | what | on 143f9501 (without the fixes) |
+|---|---|---|
+| s12 | #2090: a shape and two dropped prefabs, the big one moved away, one Undo | steps work; FAIL on position |
+| s13 | #2190: New Material | steps work; FAIL "lit" |
+| s14 | #2200: a held drag, Esc, one Undo | steps work; Esc commits there, so all three FAIL |
+| s15 | #2199: the CSV question | reaches the question; set CANCEL from question.png |
+| s16 | #2188: glTF with default settings | FAIL: nothing is written |
