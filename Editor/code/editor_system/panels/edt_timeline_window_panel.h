@@ -152,7 +152,6 @@ namespace edt
 		void follow_preview();
 		void draw_rows(float names_width, bool read_only);
 		void filter_tracks();
-		// A handle of `width` x `height` at the cursor; dragging it right adds `sign` times the distance to `column`.
 		struct edge_size
 		{
 			float& stored;
