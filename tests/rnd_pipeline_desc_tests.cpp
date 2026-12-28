@@ -399,7 +399,7 @@ BOOST_AUTO_TEST_CASE(AParamOfAPassFile_IsJudgedByTheTypeOfItsParent)
 	};
 	const auto wide = child_of("wide.pass.desc", blur);
 	BOOST_REQUIRE(wide.has_error());
-	BOOST_TEST(wide.error_text().find("param 'radius' is a number or a list of 1 to 4 numbers") != std::string::npos, wide.error_text());
+	BOOST_TEST(wide.error_text().find("param 'radius' is a number, a list of 1 to 4 numbers or") != std::string::npos, wide.error_text());
 
 	const auto outline = child_of("wide_outline.pass.desc", put("outline.pass.desc", R"({"__type":"pass_desc","__version":1,"primitive":"game.outline"})"));
 	BOOST_TEST(!outline.has_error(), outline.error_text());
