@@ -700,13 +700,41 @@ jobs:
           }
           written() { find game_out/home -name "$1" -exec cat {} +; }
 
-          for crash in "segv 139 SIGSEGV" "abort 134 SIGABRT" "throw 134 std::terminate: static_game crash test"; do
+          # The calls of the stack in crash.log, named by the symbol file as docs/guides/crash-recovery.md tells.
+          named_stack() {
+            written crash.log | sed -n 's/^  test_static_game_host+\(0x[0-9A-F]*\)$/\1/p' | xargs addr2line -Cfe "$host.debug"
+          }
+
+          for crash in "segv 139 SIGSEGV" "abort 134 SIGABRT" "throw 134 std::terminate: static_game crash test" \
+              "throw_worker 134 std::terminate: static_game crash test" "throw_pool 134 std::terminate: static_game crash test" \
+              "break_report 139 the report broke before it knew the reason" "hang_report 134 the report hung before it knew the reason"; do
             read -r kind code reason <<<"$crash"
             run_host env -u DISPLAY -u WAYLAND_DISPLAY "$host" --config apps/game/config/game.cfg --headless \
               --project tests/static_game/project "${level[@]}" static_game/crash "$kind"
             [ "$rc" -eq "$code" ] || fail "$kind: expected exit code $code, got $rc"
             written crash.log | grep -qF "crash: $reason" || fail "$kind: crash.log does not say '$reason'"
             written engine.log | grep -q "static game system ran" || fail "$kind: engine.log lost the lines before the crash"
+            # #1867: who died and where, and which build's symbols name it.
+            echo "== $kind"; written crash.log
+            case "$kind" in
+              throw_worker) thread="crash-worker" ;;
+              throw_pool) thread="snk-compute-" ;;
+              *_report) thread="" ;;
+              *) thread="main" ;;
+            esac
+            written crash.log | grep -q "^thread: '$thread" || fail "$kind: crash.log does not name the thread '$thread'"
+            written crash.log | grep -qE "^game: 'StaticGame', engine [0-9]+\.[0-9]+\.[0-9]+$" || fail "$kind: crash.log does not name the game and the engine"
+            id=$(readelf -n "$host" | sed -n 's/.*Build ID: //p' | tr a-f A-F)
+            [ -n "$id" ] || fail "the host has no build id"
+            written crash.log | grep -qF "  test_static_game_host build id $id" || fail "$kind: crash.log does not hold the build id $id"
+            case "$kind" in
+              throw*)
+                # Clang unwinds up to a noexcept function before it ends the process: the stack begins there.
+                [ "$kind" = throw_worker ] && place=throw_crash_test || place=throw_past_a_boundary
+                # Through a file: grep -q leaves early, and pipefail would take the broken pipe for a failure.
+                named_stack >game_out/crash_stack.txt 2>/dev/null
+                grep -q "$place" game_out/crash_stack.txt || { cat game_out/crash_stack.txt; fail "$kind: the stack does not lead to $place"; } ;;
+            esac
           done
 
           run_host env -u DISPLAY -u WAYLAND_DISPLAY "$host" --config apps/game/config/game.cfg --project game_out/no_project

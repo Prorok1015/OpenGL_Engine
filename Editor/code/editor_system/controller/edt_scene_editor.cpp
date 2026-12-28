@@ -6,6 +6,7 @@
 #include <snk/editor/edt_editor_services.h>
 #include "edt_override_edit.h"
 #include "edt_node_patch.h"
+#include "edt_node_transform.h"
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_node_index.h>
@@ -13,7 +14,6 @@
 #include <snk/scene/scn_model.h>
 #include <snk/desc/desc_node_id.h>
 #include <snk/common/logger/engine_log.h>
-#include <snk/common/eng_transform_3d.hpp>
 #include <entt/entt.hpp>
 #include <algorithm>
 #include <utility>
@@ -197,6 +197,9 @@ void edt::scene_editor::on_transform_committed(
 	std::span<const uint64_t> path, glm::vec3 pos, glm::vec3 rot, glm::vec3 scale)
 {
 	if (edits_locked()) return;
+	for (const glm::vec3& part : { pos, rot, scale }) {
+		if (glm::any(glm::isinf(part)) || glm::any(glm::isnan(part))) return;
+	}
 	auto* world = m_state.active_world_desc();
 	if (!world) return;
 	auto address = resolve_node_path(world->get_root().children, path);
@@ -204,9 +207,12 @@ void edt::scene_editor::on_transform_committed(
 
 	if (address.target.empty()) {
 		auto& node = *address.owner;
-		node.position = pos;
-		node.rotation = rot;
-		node.scale    = scale;
+		// The gizmo's numbers come from the matrix: what it did not move keeps the node's own.
+		prefab_node moved = node;
+		moved.position = pos;
+		moved.rotation = rot;
+		moved.scale    = scale;
+		take_placement(node, moved.get_local_transform());
 		node.has_transform = true;
 	} else {
 		if (!m_services.assembler()) return;
@@ -381,10 +387,7 @@ void edt::scene_editor::write_live_transform(prefab_node& node, const glm::mat4&
 	if (references_desc && !node.has_transform) {
 		return;
 	}
-	eng::transform3d tr{ local };
-	node.position = tr.get_pos();
-	node.rotation = tr.get_angles_degrees();
-	node.scale    = tr.get_scale();
+	take_placement(node, local);
 }
 
 // ─── Desc tree helpers ───────────────────────────────────────────────────────
