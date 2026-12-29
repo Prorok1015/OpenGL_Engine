@@ -1,4 +1,5 @@
 name: Tests with slow res:// reads (#2220)
+# Control: the test of #2220 without its fix must fail here.
 
 # Branch wip/2220-slow-reads only, never merged: every file the vfs resolver reads on its thread takes 20 ms more, so a
 # test that counts frames instead of waiting for the file fails here.
