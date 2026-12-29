@@ -476,6 +476,10 @@ BOOST_AUTO_TEST_CASE(AnInstanceOfAModelWithAnAnimatedRoot_KeepsItsPlacementWhile
 	entt::registry& world = level.get("w").state();
 	scn::attach_timeline_services(world, { &catalog, rs.get(), descs.get(), nullptr });
 
+	// Held from here on: the resolver's own thread reads res:// files, and pump() does not wait for it.
+	const auto clip = rs->require_sync<scn::timeline_desc>(res::tag{ "res://" + folder + "/walker.Move.anim.desc" });
+	BOOST_REQUIRE_MESSAGE(clip.is_ready(), clip.error_text());
+
 	eng::transform3d placed;
 	placed.set_pos({ 5.0f, 0.0f, 0.0f });
 	const entt::entity root = scn::spawn_prefab(world, prefab, placed);
