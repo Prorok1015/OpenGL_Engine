@@ -1,0 +1,102 @@
+name: Trial of the night check (#2179)
+
+# Branch wip/2179-night-trial only, never merged. The jobs of release.yml with a tiny archive for the package: `publish`
+# only downloads and lists it. Nothing here writes: no release, no draft, no tag.
+on:
+  push:
+    branches: [wip/2179-night-trial]
+    paths: [.github/workflows/night-trial.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "attempt ${GITHUB_RUN_ATTEMPT}" > Snake-trial.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snake-windows-x64-Release
+          path: Snake-*.zip
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+  night-a:
+    name: Night a (red night)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: a29a67cede57c3a71bce36768f3e997cdf539901
+        run: python3 tools/ci/check_release_night.py "$SHA"
+
+  publish-a:
+    name: Publish a
+    needs: [package, night-a]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: snake-windows-x64-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist && test -f dist/Snake-trial.zip && cat dist/Snake-trial.zip
+
+  night-b:
+    name: Night b (green night)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: 1f9999a50bc1cf3feba25b3c2ac42f56c34fe3fe
+        run: python3 tools/ci/check_release_night.py "$SHA"
+
+  publish-b:
+    name: Publish b
+    needs: [package, night-b]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: snake-windows-x64-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist && test -f dist/Snake-trial.zip && cat dist/Snake-trial.zip
+
+  night-c:
+    name: Night c (red night, then a green one)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.run_attempt == 1 && 'a29a67cede57c3a71bce36768f3e997cdf539901' || '1f9999a50bc1cf3feba25b3c2ac42f56c34fe3fe' }}
+        run: python3 tools/ci/check_release_night.py "$SHA"
+
+  publish-c:
+    name: Publish c
+    needs: [package, night-c]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: snake-windows-x64-*
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist && test -f dist/Snake-trial.zip && cat dist/Snake-trial.zip
