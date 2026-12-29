@@ -226,6 +226,7 @@ core::res::res_resolver_interface::async_raw_data res::vfs_resolver::resolve(con
 		return data_sp;
 	}
 
+	boost::asio::post(io.get_executor(), [] { std::this_thread::sleep_for(std::chrono::milliseconds(20)); });
 	boost::asio::post(io.get_executor(), std::bind(&vfs_resolver::read_from_disk, this, data_sp, std::move(found->first),
 		std::move(found->second)));
 	return data_sp;

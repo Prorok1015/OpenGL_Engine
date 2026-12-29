@@ -1,0 +1,48 @@
+name: Tests with slow res:// reads (#2220)
+
+# Branch wip/2220-slow-reads only, never merged: every file the vfs resolver reads on its thread takes 20 ms more, so a
+# test that counts frames instead of waiting for the file fails here.
+on:
+  push:
+    branches: [wip/2220-slow-reads]
+    paths: [.github/workflows/slow-reads.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Release unit tests (Linux, slow reads)
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+      - uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-release
+      - uses: ./.github/actions/boost-tarball
+      - run: cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+      - run: cmake --build build/ci-linux-gcc-release --target unit_tests --parallel
+      - name: Run unit tests
+        timeout-minutes: 90
+        working-directory: build/ci-linux-gcc-release
+        run: |
+          rc=0
+          ./unit_tests --log_level=test_suite > unit_tests.log 2>&1 || rc=$?
+          grep -aE '(fatal )?error: in "' unit_tests.log || true
+          tail -5 unit_tests.log
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slow-reads-log
+          path: build/ci-linux-gcc-release/unit_tests.log
+          retention-days: 7
+          if-no-files-found: warn
