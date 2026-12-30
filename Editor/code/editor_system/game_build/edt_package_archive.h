@@ -20,7 +20,7 @@ namespace edt
 		// A file of a zip above this is stored: a zip entry is one deflate stream, which cannot be cut.
 		std::size_t deflate_whole = 128 * 1024 * 1024;
 		// Before each piece is written; null: nothing.
-		std::function<void()> on_piece;
+		std::function<void()> on_piece = {};
 	};
 
 	// The one a player of this platform opens without another program; tar.gz keeps the right to run.
