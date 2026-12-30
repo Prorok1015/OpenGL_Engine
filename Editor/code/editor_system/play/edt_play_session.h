@@ -28,7 +28,7 @@ namespace inp { class input_router; }
 namespace res { class resource_system; class save_service; }
 namespace gs { class saves; }
 
-namespace scn { class context_set; }
+namespace scn { class context_manager; class context_set; }
 
 namespace edt
 {
@@ -229,6 +229,9 @@ namespace edt
 		void on_play_frame(scn::context_set& play, const std::optional<std::string>& pause_reason);
 		void pause_for(play_reason by, std::string reason, std::uint64_t frame);
 		void unwatch_play();
+		// The set "play" and its worlds from the copies of the document; may throw what a system or a spawner does.
+		void build_play_set(scn::context_manager& contexts);
+		void drop_play_set();
 		// The editor camera into the play twin of the active world, out of the twin it was in.
 		void follow_active_world();
 		void mount_user(const std::vector<std::filesystem::path>& roots, bool fresh);

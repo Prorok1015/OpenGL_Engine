@@ -137,8 +137,6 @@ bool edt::play_session::start(play_reason reason)
 	// Copies of the document, never the files: Play shows the level as it is edited, saved or not.
 	m_worlds_copy = m_document.world_descs;
 	m_world_tags_copy = m_document.world_tags;
-	const std::vector<std::string> names = m_document.world_names;
-	const std::vector<std::vector<std::string>> systems = m_document.worlds_systems_list;
 	// What was injected into "play" or asked of its stack before it started is not for this session.
 	if (m_options.input) {
 		m_options.input->forget_injected(k_play_set);
@@ -148,44 +146,13 @@ bool edt::play_session::start(play_reason reason)
 	m_breaks.restart();
 	m_checked_frame = 0;
 	m_seen_frame = 0;
-	// Before the set: what its systems and spawners load and save as they are made is this session's (#2262).
-	mount_user({ m_options.play_profile }, true);
-	// Before the set: what its spawners ask for is heard too.
-	contexts->watch_set(k_play_set, [this](scn::context_set& set, const std::optional<std::string>& pause_reason) {
-		on_play_frame(set, pause_reason);
-	});
-	contexts->set_on_quit_requested([this](scn::context_set& set) {
-		if (!active() || set.name() != k_play_set) return;
-		egLOG_INFO("play", "the game asked to quit");
-		stop(play_reason::game);
-	});
-	scn::context_set& play = contexts->create_set(k_play_set, contexts->game_layer(), scn::set_options{ .hot_reload = false });
-	// Before the contexts: a context takes the mode, seed and time scale of its set when it is created.
-	play.set_mode(ecs::run_mode::play);
-	play.set_seed(m_seed);
-	play.set_time_scale(m_time_scale);
-	m_time_scale = play.time_scale();
 	try {
-		// The tasks the systems and spawners start while the worlds are built belong to the set: Stop cancels them.
-		const scn::context_set::current_scope as_current(play);
-		for (std::size_t i = 0; i < m_worlds_copy.size(); ++i) {
-			const scn::world_desc& copy = m_worlds_copy[i];
-			const std::string name = i < names.size() ? names[i] : std::string{ copy.get_name() };
-			scn::world_context& world = contexts->create_context(k_play_set, name, scn::context_kind::play,
-				i < systems.size() ? systems[i] : copy.get_systems());
-			world.set_time_mode(copy.get_time());
-			world.set_input_layer(copy.get_input_layer());
-			world.set_input_stack(copy.get_input_stack());
-			keep_bus_journal(world);
-			const entt::entity root = world.state().create();
-			// With the world's file open, as a level load builds it: a record may add an instance of a prefab it is inside.
-			const res::tag tag = i < m_world_tags_copy.size() ? m_world_tags_copy[i] : res::tag{};
-			scn::spawn_world(*m_services.assembler(), world.state(), root, copy, name, tag);
-		}
+		// Before the set: what its systems and spawners load and save as they are made is this session's (#2262).
+		mount_user({ m_options.play_profile }, true);
+		build_play_set(*contexts);
 	} catch (...) {
 		// The half-built worlds go before user:// is the editor's again: they must not write there.
-		unwatch_play();
-		contexts->destroy_set(k_play_set);
+		drop_play_set();
 		mount_user(m_options.editor_profile, false);
 		throw;
 	}
@@ -205,21 +172,63 @@ bool edt::play_session::start(play_reason reason)
 	return true;
 }
 
+void edt::play_session::build_play_set(scn::context_manager& contexts)
+{
+	const std::vector<std::string> names = m_document.world_names;
+	const std::vector<std::vector<std::string>> systems = m_document.worlds_systems_list;
+	// Before the set: what its spawners ask for is heard too.
+	contexts.watch_set(k_play_set, [this](scn::context_set& set, const std::optional<std::string>& pause_reason) {
+		on_play_frame(set, pause_reason);
+	});
+	contexts.set_on_quit_requested([this](scn::context_set& set) {
+		if (!active() || set.name() != k_play_set) return;
+		egLOG_INFO("play", "the game asked to quit");
+		stop(play_reason::game);
+	});
+	scn::context_set& play = contexts.create_set(k_play_set, contexts.game_layer(), scn::set_options{ .hot_reload = false });
+	// Before the contexts: a context takes the mode, seed and time scale of its set when it is created.
+	play.set_mode(ecs::run_mode::play);
+	play.set_seed(m_seed);
+	play.set_time_scale(m_time_scale);
+	m_time_scale = play.time_scale();
+	// The tasks the systems and spawners start while the worlds are built belong to the set: Stop cancels them.
+	const scn::context_set::current_scope as_current(play);
+	for (std::size_t i = 0; i < m_worlds_copy.size(); ++i) {
+		const scn::world_desc& copy = m_worlds_copy[i];
+		const std::string name = i < names.size() ? names[i] : std::string{ copy.get_name() };
+		scn::world_context& world = contexts.create_context(k_play_set, name, scn::context_kind::play,
+			i < systems.size() ? systems[i] : copy.get_systems());
+		world.set_time_mode(copy.get_time());
+		world.set_input_layer(copy.get_input_layer());
+		world.set_input_stack(copy.get_input_stack());
+		keep_bus_journal(world);
+		const entt::entity root = world.state().create();
+		// With the world's file open, as a level load builds it: a record may add an instance of a prefab it is inside.
+		const res::tag tag = i < m_world_tags_copy.size() ? m_world_tags_copy[i] : res::tag{};
+		scn::spawn_world(*m_services.assembler(), world.state(), root, copy, name, tag);
+	}
+}
+
+void edt::play_session::drop_play_set()
+{
+	unwatch_play();
+	if (const auto contexts = m_services.ctx_manager.lock(); contexts && contexts->find_set(k_play_set)) {
+		// The set stops its own tasks before its registries go; the level's tasks of the same layer go on.
+		contexts->destroy_set(k_play_set);
+	}
+	// The copies hold descs of the module's types: they must not outlive its binary.
+	m_worlds_copy.clear();
+	m_world_tags_copy.clear();
+	if (m_options.input) m_options.input->forget_set(k_play_set);
+}
+
 void edt::play_session::stop(play_reason reason)
 {
 	if (!active() || m_stopping) return;
 	// The state changes (and is announced) last: until then a handler of an event raised here sees Play stopping.
 	m_stopping = true;
 	if (m_options.before_worlds_go) m_options.before_worlds_go(reason);
-	unwatch_play();
-	if (const auto contexts = m_services.ctx_manager.lock()) {
-		if (contexts->find_set(k_play_set)) {
-			// The set stops its own tasks before its registries go; the level's tasks of the same layer go on.
-			contexts->destroy_set(k_play_set);
-		}
-	}
-	m_worlds_copy.clear();
-	m_world_tags_copy.clear();
+	drop_play_set();
 	m_camera_world.clear();
 	m_reload.reset();
 	m_suspended = false;
@@ -230,7 +239,6 @@ void edt::play_session::stop(play_reason reason)
 	// The poll of a wait stops at its next frame; it never reaches the set that is gone.
 	m_waiting.reset();
 	++m_wait_generation;
-	if (m_options.input) m_options.input->forget_set(k_play_set);
 	m_document.set_edits_locked(false);
 	mount_user(m_options.editor_profile, false);
 	restore_editor();

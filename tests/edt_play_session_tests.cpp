@@ -1630,6 +1630,37 @@ BOOST_AUTO_TEST_CASE(a_system_the_new_build_lacks_and_a_system_with_fields_are_n
 	loader.unload("play_game", root);
 }
 
+// #2262: a start that throws keeps nothing of the module, so its binary may go; the next build plays.
+BOOST_AUTO_TEST_CASE(a_start_that_throws_keeps_no_copy_of_the_level_and_play_starts_after_a_reload)
+{
+	loader.load(build_of(v2_entry()), root);
+	open_level(SYSTEMS_LEVEL);
+	const res::tag stat = put("held_stat.desc", R"({"__type":"stat_desc","hp":7})");
+	scn::prefab_desc::prefab_comp_node held;
+	held.type_name = "stat_desc";
+	held.parent_desc = rs->require_sync<desc::desc_base>(stat);
+	BOOST_REQUIRE(held.parent_desc.is_ready());
+	const auto block = held.parent_desc.get_control_block();
+	state.world_descs[0].get_root().components["held"] = std::move(held);
+	pump();
+	const long holders = block.use_count();
+
+	g_keeper_trap = true;
+	BOOST_CHECK_THROW(play.start(), std::runtime_error);
+	g_keeper_trap = false;
+	BOOST_TEST(!play.active());
+	BOOST_TEST(play_set() == nullptr);
+	BOOST_TEST(block.use_count() == holders);
+
+	const auto report = host.reload("play_game", build_of(v1_entry()), [] { return build_of(v2_entry()); }, gate.hooks());
+	BOOST_TEST((report.status == core::reload_status::reloaded));
+	BOOST_REQUIRE(play.start());
+	BOOST_TEST(play_set() != nullptr);
+	play.stop();
+	BOOST_TEST(play_set() == nullptr);
+	loader.unload("play_game", root);
+}
+
 namespace {
 
 // A play_session that asks for a revert when a restore fails (the editor's), routed through the fixture's gate; the
@@ -2155,7 +2186,7 @@ struct constructor_saver : ecs::system_interface
 	void run(entt::view<entt::get_t<play_marker>>) {}
 };
 
-// The editor's profile holds the slot "slot"; a system of the level uses the saves in its constructor, a node's component as
+// The check before Play is the editor's own. The editor's profile holds the slot "slot"; a system of the level uses the saves in its constructor, a node's component as
 // it is spawned.
 struct saves_in_play_fixture : play_fixture
 {
@@ -2189,7 +2220,12 @@ struct saves_in_play_fixture : play_fixture
 	edt::play_session session{ state, services, world_ctrl, selection, events,
 		{ .profile_resources = &profile_rs,
 			.finish_user_writes = [this] { edt::finish_user_saves(&saves_service, &game_saves); },
-			.play_profile = play_profile, .editor_profile = { editor_profile }, .project_root = base.path() } };
+			.play_profile = play_profile, .editor_profile = { editor_profile }, .project_root = base.path(),
+			.preflight = [this] {
+				edt::play_preflight_services checked;
+				checked.systems = &contexts().game_layer()->systems().registry();
+				return edt::run_play_preflight(state, checked);
+			} } };
 };
 
 // US-66-C: what the game saves through gs::saves during Play lands in the play profile, never in the editor's; the tickets
@@ -4115,6 +4151,45 @@ BOOST_AUTO_TEST_CASE(a_component_given_as_a_tag_has_the_type_of_the_desc_it_refe
 	crate().components["skybox"] = std::move(given);
 
 	BOOST_TEST(edt::run_play_preflight(state, checks()).empty());
+}
+
+// #2262: a constructor is code of the game: the check reads the registrations, the layer's and its parent's, with its phases
+// and orders, and makes nothing.
+BOOST_AUTO_TEST_CASE(the_check_of_the_systems_makes_none_and_finds_what_it_found)
+{
+	open_level();
+	int made = 0;
+	const auto make = [&made] {
+		++made;
+		return ecs::system_instance{};
+	};
+	const auto run = [](void*, const ecs::runtime_context&) {};
+	ecs::system_registry base;
+	base.phases().add_game_phase("test::base_phase", ecs::phase::update, ecs::phase_side::before);
+	BOOST_REQUIRE(base.add("test::of_base", { .phase = "test::base_phase" }, run, make, {}));
+	ecs::system_registry layer(&base);
+	layer.phases().add_game_phase("test::late", ecs::phase::late_update, ecs::phase_side::after);
+	BOOST_REQUIRE(layer.add("test::unlisted", {}, run, make, {}));
+	BOOST_REQUIRE(layer.add("test::fine", { .phase = "test::late", .after = { "test::unlisted" } }, run, make, {}));
+	BOOST_REQUIRE(layer.add("test::a", { .after = { "test::b" } }, run, make, {}));
+	BOOST_REQUIRE(layer.add("test::b", { .after = { "test::a" } }, run, make, {}));
+	BOOST_REQUIRE(layer.add("test::lost_phase", { .phase = "test::gone" }, run, make, {}));
+	BOOST_REQUIRE(layer.add("test::wrong", { .before = { "test::of_base" } }, run, make, {}));
+	edt::play_preflight_services services;
+	services.systems = &layer;
+	const auto codes = [&](std::vector<std::string> listed) {
+		state.worlds_systems_list[0] = std::move(listed);
+		std::vector<std::string> out;
+		for (const edt::preflight_problem& p : edt::run_play_preflight(state, services)) out.push_back(p.item.code);
+		return out;
+	};
+	using list = std::vector<std::string>;
+	BOOST_TEST(codes({ "test::of_base", "test::fine" }) == list{}, boost::test_tools::per_element());
+	BOOST_TEST(codes({ "test::a", "test::b" }) == list{ "cycle" }, boost::test_tools::per_element());
+	BOOST_TEST(codes({ "test::lost_phase" }) == list{ "unknown_phase" }, boost::test_tools::per_element());
+	BOOST_TEST(codes({ "test::of_base", "test::wrong" }) == list{ "wrong_phase_constraint" }, boost::test_tools::per_element());
+	BOOST_TEST(codes({ "test::nobody" }) == list{ "unknown_system" }, boost::test_tools::per_element());
+	BOOST_TEST(made == 0);
 }
 
 BOOST_AUTO_TEST_CASE(a_parent_that_did_not_load_is_an_error)
