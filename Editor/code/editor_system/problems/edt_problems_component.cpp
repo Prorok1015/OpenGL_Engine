@@ -509,7 +509,10 @@ void edt::problems_component::go_to_package_problem(const problem& item)
 	const res::tag tag{ item.file };
 	const bool prefab = item.file.ends_with(".prefab.desc");
 	const bool level = !prefab && item.file == m_ports.state.level_tag.string();
-	if ((prefab || level) && !pointer.empty()) {
+	// A world's file is changed at the node of the open level that embeds it.
+	const std::optional<desc_target> embedded = !level && item.file.ends_with(".world.desc")
+		? embedding_node(m_ports.state, tag) : std::nullopt;
+	if ((prefab || level || embedded) && !pointer.empty()) {
 		const std::optional<res::disk_file> on_disk = m_ports.context.resources().disk_file_of(tag);
 		std::ifstream in(on_disk ? on_disk->file : std::filesystem::path{}, std::ios::binary);
 		const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -517,12 +520,25 @@ void edt::problems_component::go_to_package_problem(const problem& item)
 		const boost::json::value document = boost::json::parse(text, ec);
 		if (!ec) {
 			const package_node node = package_node_of(document, pointer);
+			bool reached = true;
 			target.path = node.path;
 			if (level && node.world && *node.world < m_ports.state.world_names.size()) {
 				target.level = item.file;
 				target.world = m_ports.state.world_names[*node.world];
 			} else if (level) {
 				target.path.clear();
+				reached = false;
+			} else if (embedded) {
+				target = *embedded;
+				target.path.insert(target.path.end(), node.path.begin(), node.path.end());
+			}
+			if (reached && !node.component.empty() && m_ports.reveal_field) {
+				m_ports.reveal_field(node.node_id, node.component, node.field);
+				// The root of a prefab has an empty path, which go_to takes for the file alone.
+				if (prefab && node.path.empty() && m_ports.open_prefab_node) {
+					m_ports.open_prefab_node(tag, node.path);
+					return;
+				}
 			}
 		}
 	} else if (!pointer.empty() && m_ports.open_field && m_ports.open_field(tag, std::string(pointer))) {

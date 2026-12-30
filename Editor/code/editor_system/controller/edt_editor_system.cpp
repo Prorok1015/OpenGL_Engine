@@ -518,6 +518,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.open_field = [this](const res::tag& tag, std::string pointer) {
 			return m_asset_open && m_asset_open->open(tag, false) && m_asset_open->data_documents().reveal(tag, std::move(pointer));
 		},
+		.reveal_field = [this](std::uint64_t node_id, std::string component, std::string pointer) {
+			if (m_panels && m_panels->inspector()) m_panels->inspector()->reveal_field(node_id, std::move(component), std::move(pointer));
+		},
 		.rebuild_modules = [this] { if (m_rebuild) m_rebuild->start(); },
 		.code_dir = [&data]() -> std::optional<std::filesystem::path> {
 			if (!data.has_value<prj::project_context>()) return std::nullopt;
