@@ -1,5 +1,8 @@
 #include "wnd_glfw_window_system.h"
 #include <GLFW/glfw3.h>
+#ifdef __EMSCRIPTEN__
+#include <GLFW/emscripten_glfw3.h>
+#endif
 #include "wnd_input_keycode_convert.hpp"
 #include <snk/core_input/inp_keyboard_event.hpp>
 #include <snk/core_input/inp_input_event.hpp>
@@ -171,12 +174,26 @@ namespace {
     }
 }
 
+#ifdef __EMSCRIPTEN__
+namespace {
+    // The game gets every key all the same; these also stay the browser's: reload, full screen, tools, zoom, search, tabs.
+    bool is_browser_key(GLFWwindow*, int key, int, int, int mods)
+    {
+        const int shortcut = emscripten::glfw3::IsRuntimePlatformApple() ? GLFW_MOD_SUPER : GLFW_MOD_CONTROL;
+        return key == GLFW_KEY_F5 || key == GLFW_KEY_F11 || key == GLFW_KEY_F12 || (mods & shortcut) != 0;
+    }
+}
+#endif
+
 wnd::glfw_window_system::glfw_window_system()
 {
     glfwSetErrorCallback([](int code, const char* description) {
         egLOG_ERROR("window", "GLFW error {}: {}", code, description);
     });
     glfwInit();
+#ifdef __EMSCRIPTEN__
+    emscripten::glfw3::AddBrowserKeyCallback(is_browser_key);
+#endif
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
     m_active_window = make_window()->get_glfw_handle();
