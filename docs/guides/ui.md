@@ -94,6 +94,11 @@ for (const auto [card, item] : reg.view<const scn::ui_item>().each()) {
 struct card_info { std::string name; int power = 0; int color = 0; };
 BOOST_DESCRIBE_STRUCT(card_info, (), (name, power, color))
 
+class deck_desc;
+
+template<>
+inline constexpr auto desc::field_attrs<deck_desc> = desc::attrs(desc::f("cards").ref("cards.card"));
+
 class deck_desc final : public desc::schema_desc<deck_desc>
 {
 public:
@@ -103,10 +108,12 @@ public:
 	BOOST_DESCRIBE_CLASS(deck_desc, (), (cards), (), ())
 };
 
-layer.descs().register_desc<deck_desc>("cards.deck");
+layer.descs().register_schema(desc::schema_generator<cards::card_info>::make("cards.card", 1, desc::schema_kind::structure));
+layer.descs().register_document<deck_desc>("cards.deck");
 ```
 
-`register_document` для типа с массивом структур сейчас не проходит (#2251), поэтому в инспекторе такой файл не правится.
+`register_document` вместо `register_desc` открывает файл в инспекторе. Поле с вашей структурой (или массивом структур)
+должно назвать её схему: `ref` в `field_attrs` и `register_schema` под тем же именем до регистрации документа.
 
 Привязки «из коробки» нет: система сама пишет значения в компоненты и только тогда, когда они изменились.
 
