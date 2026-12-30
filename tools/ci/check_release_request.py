@@ -10,7 +10,8 @@ SNK_SDK_VERSION of the commit. The run is on main or release/*, and the commit i
 workflow, the notes and the commit are of one line of development.
 
 GitHub takes the workflows for the event of a tag from the tagged commit. A commit without release-published.yml is refused:
-nothing would check its tag, and its own release.yml may still start a second build on the tag.
+nothing would check its tag, and its own release.yml may still start a second build on the tag. One without
+linux-package.yml lacks what the Linux package is built and checked with.
 """
 import os
 import re
@@ -22,6 +23,7 @@ BRANCH = re.compile(r'refs/heads/(main|release/[0-9A-Za-z._-]+)')
 NUMBER = r'(?:0|[1-9][0-9]*)'
 VERSION = re.compile(rf'v({NUMBER}\.{NUMBER}\.{NUMBER})(-rc\.[1-9][0-9]*)?')
 PUBLISHED_WORKFLOW = '.github/workflows/release-published.yml'
+LINUX_WORKFLOW = '.github/workflows/linux-package.yml'
 SDK_VERSION = re.compile(r'^set\(SNK_SDK_VERSION ([0-9.]*)\)', re.MULTILINE)
 
 
@@ -38,8 +40,9 @@ def problem(ref, sha, version, type_of, in_history, file_at, tag_exists):
         return f'{sha} is not a commit (the sha of a tag object is not the sha of its commit)'
     if not in_history(sha):
         return f'{sha} is not in the history of {ref}'
-    if not file_at(sha, PUBLISHED_WORKFLOW):
-        return f'{sha} has no {PUBLISHED_WORKFLOW}: bring the release workflows to its branch first'
+    for workflow in (PUBLISHED_WORKFLOW, LINUX_WORKFLOW):
+        if not file_at(sha, workflow):
+            return f'{sha} has no {workflow}: bring the release workflows to its branch first'
     sdk = SDK_VERSION.search(file_at(sha, 'cmake/SnkInstall.cmake'))
     if not sdk or sdk[1] != asked[1]:
         return f'{version} is not the version of {sha}: its SNK_SDK_VERSION is {sdk[1] if sdk else "missing"}'
@@ -75,7 +78,7 @@ def github_has_tag(version):
 
 def self_test():
     sha = 'a' * 40
-    files = {'cmake/SnkInstall.cmake': 'x\nset(SNK_SDK_VERSION 0.4.1)\n', PUBLISHED_WORKFLOW: 'name: x\n'}
+    files = {'cmake/SnkInstall.cmake': 'x\nset(SNK_SDK_VERSION 0.4.1)\n', PUBLISHED_WORKFLOW: 'name: x\n', LINUX_WORKFLOW: 'name: y\n'}
 
     def without(path):
         return lambda s, asked: '' if asked == path else files[asked]
@@ -99,6 +102,7 @@ def self_test():
         ('the sha of a tag object', {'type_of': lambda s: 'tag'}, 'is not a commit'),
         ('an unknown sha', {'type_of': lambda s: ''}, 'is not a commit'),
         ('a commit from before the release workflows', {'file_at': without(PUBLISHED_WORKFLOW)}, 'bring the release workflows'),
+        ('a commit from before the Linux package', {'file_at': without(LINUX_WORKFLOW)}, 'linux-package.yml'),
         ('a foreign commit', {'in_history': lambda s: False}, 'not in the history'),
         ('another version', {'version': 'v0.5.0'}, 'SNK_SDK_VERSION is 0.4.1'),
         ('no version in the commit', {'file_at': without('cmake/SnkInstall.cmake')}, 'is missing'),
