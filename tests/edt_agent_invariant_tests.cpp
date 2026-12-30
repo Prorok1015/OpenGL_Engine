@@ -3589,5 +3589,65 @@ BOOST_FIXTURE_TEST_CASE(AnAgentsDescWrite_OfTheBaseMaterial_IsSeenByTheOpenInsta
 	BOOST_TEST(window->is_dirty());
 }
 
+// #2252: play_component hands play.input what happens to Play and to the agents' sessions.
+struct play_input_allowed
+{
+	play_input_allowed()
+	{
+		cfg::set_variable("project/trust", "true");
+		cfg::set_variable("editor/agent_play_input", "true");
+	}
+	~play_input_allowed()
+	{
+		cfg::set_variable("project/trust", "false");
+		cfg::set_variable("editor/agent_play_input", "false");
+	}
+};
+
+struct play_input_editor_fixture : play_input_allowed, desc_problems_fixture
+{
+	cmd::result play_input()
+	{
+		return invoke_as_agent("play.input", boost::json::object{ { "width", 100 }, { "height", 100 },
+			{ "steps", boost::json::array{ boost::json::object{ { "type", "move" }, { "x", 1 }, { "y", 1 } } } } });
+	}
+
+	void person(const std::string& id)
+	{
+		gui().run_without_drawing([&] {
+			const edt::action_result outcome = editor().context()->actions().invoke(id, boost::json::object{});
+			BOOST_REQUIRE_MESSAGE(outcome.ok, outcome.error);
+			editor().run_implicit_callbacks();
+		});
+		test_util::pump(tasks);
+	}
+};
+
+BOOST_FIXTURE_TEST_CASE(PlayInput_HearsThePersonAndTheClosedSession_ThroughTheEditor, play_input_editor_fixture)
+{
+	open_level(k_clean_level);
+	// The command needs a display, which only its picture would use: none is drawn here, so the input waits.
+	registry().set_headless(false);
+	person("play.start");
+
+	const cmd::result first = play_input();
+	BOOST_REQUIRE_MESSAGE(first.ok, first.error);
+	person("play.stop");
+	BOOST_REQUIRE(invoke_as_agent("play.start", boost::json::object{}).ok);
+	BOOST_TEST(play_input().code == std::string(cmd::codes::denied));
+
+	person("play.stop");
+	person("play.start");
+	const cmd::result second = play_input();
+	BOOST_REQUIRE_MESSAGE(second.ok, second.error);
+	const auto job = second.value.as_object().at("job").to_number<std::uint64_t>();
+	BOOST_TEST(editor().context()->jobs().is_running(job));
+
+	gui().run_without_drawing([&] { editor().context()->events().agent_session_closed.emit("agent-invariant-test"); });
+
+	BOOST_TEST(!editor().context()->jobs().is_running(job));
+	person("play.stop");
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
