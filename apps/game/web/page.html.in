@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width">
 <title>@SNK_WEB_TITLE@</title>
 <style>
-	body { margin: 0; background: #16181d; color: #e8eaf0; font: 16px sans-serif }
+	body { margin: 0; overflow: hidden; background: #16181d; color: #e8eaf0; font: 16px sans-serif }
 	canvas { display: block }
 	#state { position: fixed; left: 24px; bottom: 24px }
 </style>
 </head>
 <body>
-<canvas id="canvas" width="1920" height="1080"></canvas>
+<canvas id="canvas"></canvas>
 <div id="state">Loading…</div>
 <script>
 const state = document.getElementById('state');

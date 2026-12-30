@@ -1,7 +1,8 @@
 // check_page.js <folder of the build> <page.html> <output folder> <browser>...
-// Opens the page of a game in each browser (chromium, firefox, webkit of Playwright), waits for its level and takes a
-// picture. Fails on an error of the engine or of WebGL, on a page that does not load its level, and on a picture without
-// content. The pictures and the consoles stay in the output folder.
+// Opens the sandbox's page in each browser (chromium, firefox, webkit of Playwright), waits for its UI scene, takes a
+// picture, makes the page smaller and clicks a button. Fails on an error of the engine or of WebGL, on a page that does
+// not load its level, on a picture without content and on a click without an answer. The pictures and the consoles stay
+// in the output folder.
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
@@ -68,8 +69,15 @@ async function check(name, url, out) {
 		const seconds = (Date.now() - started) / 1000;
 		await page.waitForTimeout(SETTLE_MS);
 		const picture = await page.screenshot({ path: path.join(out, name + '.png') });
+		await page.setViewportSize({ width: 1280, height: 720 });
+		await page.waitForTimeout(1000);
+		// The button that opens the dialog, in the scene's 1920 x 1080.
+		await page.mouse.click(510 * 2 / 3, 40 * 2 / 3);
+		await page.waitForTimeout(3000);
+		await page.screenshot({ path: path.join(out, name + '_dialog.png') });
 		const errors = lines.filter(line => BAD.some(bad => bad.test(line)));
 		if (errors.length > 0) throw new Error(`${errors.length} error lines, the first: ${errors[0]}`);
+		if (!lines.some(line => line.includes('ui/dialog.prefab.desc'))) throw new Error('a click on the button opened no dialog');
 		const found = await colours(page, picture);
 		if (found < 16) throw new Error(`the picture shows ${found} colours`);
 		console.log(`${name} ${browser.version()}: the level loaded in ${seconds.toFixed(1)} s, ${found} colours`);

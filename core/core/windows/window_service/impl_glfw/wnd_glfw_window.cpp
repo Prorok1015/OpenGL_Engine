@@ -42,7 +42,10 @@ void wnd::glfw_window::swap_buffers()
 
 void wnd::glfw_window::set_swap_interval(int interval)
 {
+#ifndef __EMSCRIPTEN__
+    // A page is called once a frame of the display, there is nothing to choose.
     glfwSwapInterval(interval);
+#endif
 }
 
 void* wnd::glfw_window::get_proc_address(const char* name) const

@@ -143,7 +143,7 @@ namespace {
         }
     }
 
-    void window_refresh_callback(GLFWwindow* window) {
+    [[maybe_unused]] void window_refresh_callback(GLFWwindow* window) {
         auto& wndCreator = *(wnd::glfw_window_system*)glfwGetWindowUserPointer(window);
 
         if (auto win = wndCreator.find_window(window)) {
@@ -153,7 +153,7 @@ namespace {
         }
     }
 
-    void window_close_callback(GLFWwindow* window) {
+    [[maybe_unused]] void window_close_callback(GLFWwindow* window) {
         auto& wndCreator = *(wnd::glfw_window_system*)glfwGetWindowUserPointer(window);
         if (auto win = wndCreator.find_window(window)) {
             wndCreator.request_close(*win);
@@ -222,8 +222,11 @@ std::shared_ptr<wnd::glfw_window> wnd::glfw_window_system::make_window()
     glfwSetFramebufferSizeCallback(wid, framebuffer_size_callback);
     glfwSetWindowContentScaleCallback(wid, content_scale_callback);
 
+#ifndef __EMSCRIPTEN__
+    // A page is redrawn every frame, and nobody asks it before its tab closes.
     glfwSetWindowRefreshCallback(wid, window_refresh_callback);
     glfwSetWindowCloseCallback(wid, window_close_callback);
+#endif
     glfwSetWindowPosCallback(wid, window_move_callback);
     glfwSetWindowSizeCallback(wid, window_size_callback);
     glfwSetWindowFocusCallback(wid, window_focus_callback);
