@@ -205,6 +205,27 @@ BOOST_AUTO_TEST_CASE(EachFormatNamesItsFilesBelowTheGamesFolder)
 	BOOST_TEST(edt::write_package_archive(packed, "Игра", "Игра", root / "no.zip", edt::archive_format::zip, {}) != "");
 }
 
+BOOST_AUTO_TEST_CASE(AFileOfSeveralPiecesIsWrittenAndACancelBetweenThemStops)
+{
+	const fs::path packed = root / "packed";
+	write(packed / "Game.pak", std::string(10000, 'a'));
+	for (const auto format : { edt::archive_format::zip, edt::archive_format::tar_gz }) {
+		edt::archive_limits limits{ .chunk = 1024, .deflate_whole = 4096 };
+		int pieces = 0;
+		limits.on_piece = [&pieces] { ++pieces; };
+		const fs::path file = root / edt::package_archive_name("game", "", "any", format);
+		BOOST_TEST(edt::write_package_archive(packed, "Game", "Game", file, format, {}, limits) == "");
+		BOOST_TEST(edt::is_package_archive(file, "Game"));
+		BOOST_TEST(pieces >= 10);
+
+		std::stop_source halfway;
+		pieces = 0;
+		limits.on_piece = [&] { if (++pieces == 5) halfway.request_stop(); };
+		BOOST_TEST(edt::write_package_archive(packed, "Game", "Game", file, format, halfway.get_token(), limits) == "cancelled");
+		BOOST_TEST(pieces == 5);
+	}
+}
+
 BOOST_AUTO_TEST_CASE(TheCppRuntimeIsEveryReleaseDllOfItBesideTheEditor)
 {
 	const fs::path bin = root / "editor" / "bin";

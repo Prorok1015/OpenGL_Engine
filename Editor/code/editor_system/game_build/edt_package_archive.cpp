@@ -11,6 +11,7 @@
 #include <fstream>
 #include <optional>
 #include <system_error>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -42,7 +43,7 @@ namespace
 {
 	using bytes = std::vector<std::uint8_t>;
 
-	// stb takes the length as an int; a game of this size needs another writer.
+	// A zip has 32-bit offsets; a game near this needs another writer.
 	constexpr std::uint64_t k_max_total = 1ull << 31;
 	constexpr std::string_view k_gzip_mark = "snk package: ";
 	constexpr std::uint16_t k_utf8_names = 0x0800;
@@ -64,40 +65,41 @@ namespace
 		out.insert(out.end(), text.begin(), text.end());
 	}
 
+	class crc32
+	{
+	public:
+		void add(const bytes& data)
+		{
+			static const std::array<std::uint32_t, 256> table = [] {
+				std::array<std::uint32_t, 256> made{};
+				for (std::uint32_t i = 0; i < made.size(); ++i) {
+					std::uint32_t value = i;
+					for (int bit = 0; bit < 8; ++bit) value = (value >> 1) ^ ((value & 1u) ? 0xEDB88320u : 0u);
+					made[i] = value;
+				}
+				return made;
+			}();
+			for (const std::uint8_t byte : data) m_value = table[(m_value ^ byte) & 0xFFu] ^ (m_value >> 8);
+		}
+		std::uint32_t value() const { return ~m_value; }
+
+	private:
+		std::uint32_t m_value = 0xFFFFFFFFu;
+	};
+
 	std::uint32_t crc32_of(const bytes& data)
 	{
-		static const std::array<std::uint32_t, 256> table = [] {
-			std::array<std::uint32_t, 256> made{};
-			for (std::uint32_t i = 0; i < made.size(); ++i) {
-				std::uint32_t value = i;
-				for (int bit = 0; bit < 8; ++bit) value = (value >> 1) ^ ((value & 1u) ? 0xEDB88320u : 0u);
-				made[i] = value;
-			}
-			return made;
-		}();
-		std::uint32_t crc = 0xFFFFFFFFu;
-		for (const std::uint8_t byte : data) crc = table[(crc ^ byte) & 0xFFu] ^ (crc >> 8);
-		return ~crc;
+		crc32 crc;
+		crc.add(data);
+		return crc.value();
 	}
 
-	// A raw deflate stream: stb's, or stored blocks when stb's fixed codes made it longer than that.
-	bytes deflate_of(const bytes& data)
+	// A raw deflate stream of stored blocks.
+	bytes stored_of(const bytes& data)
 	{
 		constexpr std::size_t k_block = 0xFFFF;
-		const std::size_t stored_size = data.size() + 5 * (data.size() / k_block + 1);
-		if (!data.empty()) {
-			int length = 0;
-			unsigned char* zlib = stbi_zlib_compress(const_cast<unsigned char*>(data.data()), static_cast<int>(data.size()), &length, 8);
-			// Two bytes of zlib header before the stream, four of its checksum after.
-			if (zlib && length > 6 && static_cast<std::size_t>(length - 6) < stored_size) {
-				bytes out(zlib + 2, zlib + length - 4);
-				std::free(zlib);
-				return out;
-			}
-			std::free(zlib);
-		}
 		bytes out;
-		out.reserve(stored_size);
+		out.reserve(data.size() + 5 * (data.size() / k_block + 1));
 		std::size_t at = 0;
 		do {
 			const std::size_t size = (std::min)(k_block, data.size() - at);
@@ -110,14 +112,23 @@ namespace
 		return out;
 	}
 
-	std::optional<bytes> read_all(const fs::path& file)
+	// What a pack compressed already gains from a second pass is not worth its time.
+	bool shrank(std::size_t from, std::size_t to)
 	{
-		std::ifstream in(file, std::ios::binary | std::ios::ate);
-		if (!in) return std::nullopt;
-		bytes data(static_cast<std::size_t>(in.tellg()));
-		in.seekg(0);
-		if (!data.empty() && !in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(data.size()))) return std::nullopt;
-		return data;
+		return to < from - from / 20;
+	}
+
+	// A raw deflate stream: stb's, or stored blocks when stb's fixed codes made it longer than that.
+	bytes deflate_of(const bytes& data)
+	{
+		if (data.empty()) return stored_of(data);
+		int length = 0;
+		unsigned char* zlib = stbi_zlib_compress(const_cast<unsigned char*>(data.data()), static_cast<int>(data.size()), &length, 8);
+		bytes out;
+		// Two bytes of zlib header before the stream, four of its checksum after.
+		if (zlib && length > 6 && static_cast<std::size_t>(length - 6) < data.size()) out.assign(zlib + 2, zlib + length - 4);
+		std::free(zlib);
+		return out.empty() ? stored_of(data) : out;
 	}
 
 	bool write_all(std::ofstream& out, const bytes& data)
@@ -126,10 +137,43 @@ namespace
 		return static_cast<bool>(out);
 	}
 
+	struct job
+	{
+		std::ofstream& out;
+		std::stop_token stop;
+		const edt::archive_limits& limits;
+
+		// Why the next piece is not to be written, or empty.
+		std::string next_piece() const
+		{
+			if (limits.on_piece) limits.on_piece();
+			return stop.stop_requested() ? std::string("cancelled") : std::string{};
+		}
+	};
+
+	// Gives `use` the bytes of `file`, `size` of them, a piece at a time; why it stopped, or empty.
+	template<class Use>
+	std::string for_pieces(const job& work, const fs::path& file, std::uint64_t size, Use&& use)
+	{
+		std::ifstream in(file, std::ios::binary);
+		bytes piece;
+		for (std::uint64_t left = size; left > 0;) {
+			if (std::string why = work.next_piece(); !why.empty()) return why;
+			piece.resize(static_cast<std::size_t>((std::min<std::uint64_t>)(left, work.limits.chunk)));
+			if (!in.read(reinterpret_cast<char*>(piece.data()), static_cast<std::streamsize>(piece.size()))) {
+				return std::format("'{}' cannot be read", edt::utf8_of(file));
+			}
+			left -= piece.size();
+			if (std::string why = use(piece); !why.empty()) return why;
+		}
+		return {};
+	}
+
 	struct entry
 	{
 		std::string name;
 		fs::path file;
+		std::uint64_t size = 0;
 		bool runs = false;
 	};
 
@@ -141,8 +185,9 @@ namespace
 		for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
 			const std::string name = edt::utf8_of(it->path().filename());
 			if (!it->is_regular_file(ec)) return std::format("'{}' is not a file: the archive takes files only", name);
-			total += it->file_size(ec);
-			out.push_back({ name, it->path(), name == executable });
+			const std::uint64_t size = it->file_size(ec);
+			total += size;
+			out.push_back({ name, it->path(), size, name == executable });
 		}
 		if (ec) return std::format("'{}' cannot be read: {}", edt::utf8_of(folder), ec.message());
 		if (total >= k_max_total) return std::string("the package is over 2 GiB: no archive of it is made");
@@ -167,18 +212,16 @@ namespace
 				| (static_cast<unsigned>(date.month()) << 5) | static_cast<unsigned>(date.day())) };
 	}
 
-	std::string write_zip(const std::vector<entry>& files, const std::string& top, std::ofstream& out, std::stop_token stop)
+	std::string write_zip(const job& work, const std::vector<entry>& files, const std::string& top)
 	{
+		const std::string failed = "the archive cannot be written";
 		const dos_time when = dos_now();
 		bytes directory;
 		std::uint32_t offset = 0;
 		std::uint16_t count = 0;
-		const auto add = [&](const std::string& name, const bytes& data, std::uint32_t mode) {
-			const bytes packed = data.empty() ? bytes{} : deflate_of(data);
-			// A file the deflate did not shorten is stored as it is.
-			const bool deflated = !data.empty() && packed.size() < data.size();
-			const bytes& body = deflated ? packed : data;
-			const std::uint32_t crc = crc32_of(data);
+		// The local header of an entry and its row of the directory; the body follows.
+		const auto begin = [&](const std::string& name, std::uint32_t mode, bool deflated, std::uint32_t crc, std::uint64_t packed,
+			std::uint64_t size) {
 			const auto common = [&](bytes& to) {
 				put16(to, 20);
 				put16(to, k_utf8_names);
@@ -186,8 +229,8 @@ namespace
 				put16(to, when.time);
 				put16(to, when.date);
 				put32(to, crc);
-				put32(to, static_cast<std::uint32_t>(body.size()));
-				put32(to, static_cast<std::uint32_t>(data.size()));
+				put32(to, static_cast<std::uint32_t>(packed));
+				put32(to, static_cast<std::uint32_t>(size));
 				put16(to, static_cast<std::uint32_t>(name.size()));
 				put16(to, 0);
 			};
@@ -207,16 +250,43 @@ namespace
 			put32(directory, offset);
 			put_text(directory, name);
 
-			offset += static_cast<std::uint32_t>(local.size() + body.size());
+			offset += static_cast<std::uint32_t>(local.size() + packed);
 			++count;
-			return write_all(out, local) && write_all(out, body);
+			return write_all(work.out, local);
 		};
-		if (!add(top + "/", {}, 040755)) return "the archive cannot be written";
+
+		if (!begin(top + "/", 040755, false, 0, 0, 0)) return failed;
 		for (const entry& file : files) {
-			if (stop.stop_requested()) return "cancelled";
-			const std::optional<bytes> data = read_all(file.file);
-			if (!data) return std::format("'{}' cannot be read", edt::utf8_of(file.file));
-			if (!add(top + "/" + file.name, *data, file.runs ? 0100755 : 0100644)) return "the archive cannot be written";
+			const std::string name = top + "/" + file.name;
+			const std::uint32_t mode = file.runs ? 0100755 : 0100644;
+			// A file that may be deflated is held whole; one that is large and does not shrink is told by its first piece.
+			if (file.size <= work.limits.deflate_whole) {
+				bytes data;
+				bytes packed;
+				bool shrinks = true;
+				const std::string why = for_pieces(work, file.file, file.size, [&](const bytes& piece) -> std::string {
+					if (data.empty() && piece.size() < file.size) shrinks = shrank(piece.size(), deflate_of(piece).size());
+					data.insert(data.end(), piece.begin(), piece.end());
+					return {};
+				});
+				if (!why.empty()) return why;
+				if (shrinks && !data.empty()) packed = deflate_of(data);
+				const bool deflated = !packed.empty() && packed.size() < data.size();
+				const bytes& body = deflated ? packed : data;
+				if (!begin(name, mode, deflated, crc32_of(data), body.size(), data.size()) || !write_all(work.out, body)) return failed;
+				continue;
+			}
+			crc32 crc;
+			std::string why = for_pieces(work, file.file, file.size, [&](const bytes& piece) -> std::string {
+				crc.add(piece);
+				return {};
+			});
+			if (!why.empty()) return why;
+			if (!begin(name, mode, false, crc.value(), file.size, file.size)) return failed;
+			why = for_pieces(work, file.file, file.size, [&](const bytes& piece) {
+				return write_all(work.out, piece) ? std::string{} : failed;
+			});
+			if (!why.empty()) return why;
 		}
 		bytes end;
 		put32(end, 0x06054b50);
@@ -227,7 +297,7 @@ namespace
 		put32(end, static_cast<std::uint32_t>(directory.size()));
 		put32(end, offset);
 		put16(end, 0);
-		return write_all(out, directory) && write_all(out, end) ? std::string{} : "the archive cannot be written";
+		return write_all(work.out, directory) && write_all(work.out, end) ? std::string{} : failed;
 	}
 
 	void tar_header(bytes& tar, std::string_view name, std::uint64_t size, std::uint32_t mode, char type, std::uint64_t mtime)
@@ -253,14 +323,52 @@ namespace
 		tar.insert(tar.end(), block.begin(), block.end());
 	}
 
-	void tar_body(bytes& tar, const bytes& data)
+	// Members of one gzip file, one after another: tar and 7-Zip read them as one stream.
+	class gzip_members
 	{
-		tar.insert(tar.end(), data.begin(), data.end());
-		tar.resize((tar.size() + 511) / 512 * 512, 0);
-	}
+	public:
+		gzip_members(const job& work, std::string_view top) : m_work(work), m_mark(std::string(k_gzip_mark) + std::string(top)) {}
 
-	void tar_entry(bytes& tar, const std::string& name, const bytes& data, std::uint32_t mode, char type, std::uint64_t mtime)
+		std::string add(const bytes& data)
+		{
+			m_pending.insert(m_pending.end(), data.begin(), data.end());
+			return m_pending.size() >= m_work.limits.chunk ? flush() : std::string{};
+		}
+
+		std::string flush()
+		{
+			if (m_pending.empty()) return {};
+			const std::string why = member(m_pending, deflate_of(m_pending));
+			m_pending.clear();
+			return why;
+		}
+
+		std::string member(const bytes& data, const bytes& body)
+		{
+			// The comment of the first header says whose archive this is.
+			bytes head{ 0x1f, 0x8b, 8, static_cast<std::uint8_t>(m_marked ? 0 : 0x10), 0, 0, 0, 0, 0, 3 };
+			if (!m_marked) {
+				put_text(head, m_mark);
+				head.push_back(0);
+				m_marked = true;
+			}
+			bytes tail;
+			put32(tail, crc32_of(data));
+			put32(tail, static_cast<std::uint32_t>(data.size()));
+			return write_all(m_work.out, head) && write_all(m_work.out, body) && write_all(m_work.out, tail)
+				? std::string{} : std::string("the archive cannot be written");
+		}
+
+	private:
+		const job& m_work;
+		std::string m_mark;
+		bytes m_pending;
+		bool m_marked = false;
+	};
+
+	bytes tar_entry_start(const std::string& name, std::uint64_t size, std::uint32_t mode, char type, std::uint64_t mtime)
 	{
+		bytes tar;
 		const bool plain = name.size() <= 100 && std::ranges::all_of(name, [](char c) { return c >= 0x20 && c < 0x7F; });
 		if (!plain) {
 			// A pax record is "<its own length> path=<name>\n", the name in UTF-8.
@@ -269,37 +377,38 @@ namespace
 			while (std::to_string(length).size() + record.size() != length) length = std::to_string(length).size() + record.size();
 			const std::string pax = std::to_string(length) + record;
 			tar_header(tar, "pax", pax.size(), 0644, 'x', mtime);
-			tar_body(tar, bytes(pax.begin(), pax.end()));
+			put_text(tar, pax);
+			tar.resize((tar.size() + 511) / 512 * 512, 0);
 		}
-		tar_header(tar, name, data.size(), mode, type, mtime);
-		tar_body(tar, data);
+		tar_header(tar, name, size, mode, type, mtime);
+		return tar;
 	}
 
-	std::string write_tar_gz(const std::vector<entry>& files, const std::string& top, std::ofstream& out, std::stop_token stop)
+	std::string write_tar_gz(const job& work, const std::vector<entry>& files, const std::string& top)
 	{
 		const auto mtime = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
 			std::chrono::system_clock::now().time_since_epoch()).count());
-		bytes tar;
-		tar_entry(tar, top + "/", {}, 0755, '5', mtime);
+		gzip_members gzip(work, top);
+		if (std::string why = gzip.add(tar_entry_start(top + "/", 0, 0755, '5', mtime)); !why.empty()) return why;
 		for (const entry& file : files) {
-			if (stop.stop_requested()) return "cancelled";
-			const std::optional<bytes> data = read_all(file.file);
-			if (!data) return std::format("'{}' cannot be read", edt::utf8_of(file.file));
-			tar_entry(tar, top + "/" + file.name, *data, file.runs ? 0755 : 0644, '0', mtime);
+			std::string why = gzip.add(tar_entry_start(top + "/" + file.name, file.size, file.runs ? 0755 : 0644, '0', mtime));
+			if (!why.empty()) return why;
+			// A file of several pieces gets members of its own: when its first one does not shrink, none is tried again.
+			const bool large = file.size > work.limits.chunk;
+			if (large && !(why = gzip.flush()).empty()) return why;
+			bool first = true;
+			bool shrinks = true;
+			why = for_pieces(work, file.file, file.size, [&](const bytes& piece) -> std::string {
+				if (!large) return gzip.add(piece);
+				bytes body = shrinks ? deflate_of(piece) : stored_of(piece);
+				if (std::exchange(first, false)) shrinks = shrank(piece.size(), body.size());
+				return gzip.member(piece, body);
+			});
+			if (!why.empty()) return why;
+			if (!(why = gzip.add(bytes((512 - file.size % 512) % 512, 0))).empty()) return why;
 		}
-		tar.resize(tar.size() + 1024, 0);
-		if (tar.size() >= k_max_total) return "the package is over 2 GiB: no archive of it is made";
-
-		// The comment of the gzip header says whose archive this is.
-		bytes head{ 0x1f, 0x8b, 8, 0x10, 0, 0, 0, 0, 0, 3 };
-		put_text(head, k_gzip_mark);
-		put_text(head, top);
-		head.push_back(0);
-		bytes tail;
-		put32(tail, crc32_of(tar));
-		put32(tail, static_cast<std::uint32_t>(tar.size()));
-		const bytes body = deflate_of(tar);
-		return write_all(out, head) && write_all(out, body) && write_all(out, tail) ? std::string{} : "the archive cannot be written";
+		if (std::string why = gzip.add(bytes(1024, 0)); !why.empty()) return why;
+		return gzip.flush();
 	}
 }
 
@@ -322,14 +431,15 @@ std::string edt::package_archive_name(std::string_view name, std::string_view ve
 }
 
 std::string edt::write_package_archive(const fs::path& folder, const std::string& top, const std::string& executable,
-	const fs::path& file, archive_format format, std::stop_token stop)
+	const fs::path& file, archive_format format, std::stop_token stop, const archive_limits& limits)
 {
 	auto listed = entries_of(folder, executable);
 	if (const std::string* why = std::get_if<std::string>(&listed)) return *why;
 	const std::vector<entry>& files = std::get<std::vector<entry>>(listed);
 	std::ofstream out(file, std::ios::binary | std::ios::trunc);
 	if (!out) return std::format("'{}' cannot be written", utf8_of(file));
-	std::string why = format == archive_format::zip ? write_zip(files, top, out, stop) : write_tar_gz(files, top, out, stop);
+	const job work{ out, std::move(stop), limits };
+	std::string why = format == archive_format::zip ? write_zip(work, files, top) : write_tar_gz(work, files, top);
 	if (why.empty()) {
 		out.close();
 		if (out.fail()) why = std::format("'{}' cannot be written", utf8_of(file));
