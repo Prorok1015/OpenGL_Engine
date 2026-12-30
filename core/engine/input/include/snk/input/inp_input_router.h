@@ -149,6 +149,8 @@ namespace inp
 		std::span<const inp::text_event> text_of(std::string_view set) const;
 		// The host (the editor) says when its own UI takes what is typed: no world gets text then.
 		void set_host_typing(std::function<bool()> typing) { m_host_typing = std::move(typing); }
+		// To the host's clipboard; a replayed set writes none.
+		void copy(std::string_view set, std::string_view text);
 		bool host_types() const { return m_host_typing && m_host_typing(); }
 		// Until the next call or clear_substitute() of its owner; one set at a time.
 		void substitute(substituted_input input) { m_substitute = std::move(input); }

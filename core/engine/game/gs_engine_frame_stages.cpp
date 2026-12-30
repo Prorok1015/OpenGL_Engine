@@ -129,6 +129,9 @@ void gs::register_platform_frame_stages(app::frame_stage_registry& registry)
 				const auto window = windows.get_active_window();
 				return window ? window->get_clipboard_text() : std::string{};
 			});
+			storage.require<inp::ecs_input_manager>().set_clipboard_writer([&windows](std::string_view text) {
+				if (const auto window = windows.get_active_window()) window->set_clipboard_text(text);
+			});
 		}
 	});
 	registry.set_body(app::builtin_stage::input, [](app::stage_context& c) {

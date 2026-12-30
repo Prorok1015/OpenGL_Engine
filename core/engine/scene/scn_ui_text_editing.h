@@ -15,6 +15,8 @@ namespace scn::detail
 		bool changed = false;
 		bool submitted = false;
 		bool cancelled = false;
+		// What Ctrl+C or Ctrl+X took.
+		std::string copied;
 	};
 
 	inline bool is_continuation(char byte) { return (static_cast<unsigned char>(byte) & 0xC0) == 0x80; }
@@ -57,6 +59,22 @@ namespace scn::detail
 	{
 		while (at < text.size() && text[at] != ' ') ++at;
 		while (at < text.size() && text[at] == ' ') ++at;
+		return at;
+	}
+
+	// The character boundary of `value` nearest to `x` from its start; `width` measures a part of the value from the start.
+	template<class Width>
+	std::size_t boundary_nearest(std::string_view value, float x, const Width& width)
+	{
+		std::size_t at = 0;
+		float before = 0.f;
+		while (at < value.size()) {
+			const std::size_t next = next_character(value, at);
+			const float after = width(value.substr(0, next));
+			if (x < (before + after) * 0.5f) break;
+			at = next;
+			before = after;
+		}
 		return at;
 	}
 
@@ -164,10 +182,18 @@ namespace scn::detail
 					place(value.size(), true);
 				}
 				break;
+			case KEYBOARD_BUTTONS::C:
+			case KEYBOARD_BUTTONS::X: {
+				if (!control || !selected) break;
+				const auto [first, last] = std::minmax(edit.cursor, edit.anchor);
+				result.copied = value.substr(first, last - first);
+				if (event.key == KEYBOARD_BUTTONS::X) result.changed = erase_selection(value, edit) || result.changed;
+				break;
+			}
 			case KEYBOARD_BUTTONS::ENTER:
 			case KEYBOARD_BUTTONS::KP_ENTER: result.submitted = true; break;
 			case KEYBOARD_BUTTONS::ESCAPE: result.cancelled = true; break;
-			// Paste comes as characters from the host; copy and cut are not done yet.
+			// Paste comes as characters from the host.
 			default: break;
 			}
 		}

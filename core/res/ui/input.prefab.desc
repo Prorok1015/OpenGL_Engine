@@ -11,7 +11,8 @@
         "capture" : {
             "__type" : "ui_capture_desc",
             "__version" : 1,
-            "focusable" : true
+            "focusable" : true,
+            "draggable" : true
         },
         "clip" : {
             "__type" : "ui_clip_desc",

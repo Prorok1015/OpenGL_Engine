@@ -103,6 +103,26 @@ BOOST_AUTO_TEST_CASE(EnterSubmits_AndEscapeCancels)
 	BOOST_TEST(value == "a");
 }
 
+BOOST_AUTO_TEST_CASE(CtrlCCopiesTheSelection_AndCtrlXCutsIt)
+{
+	feed({ typed("abc"), pressed(KEYBOARD_BUTTONS::LEFT, shift) });
+	BOOST_TEST(feed({ pressed(KEYBOARD_BUTTONS::C, control) }).copied == "c");
+	BOOST_TEST(value == "abc");
+	BOOST_TEST(feed({ pressed(KEYBOARD_BUTTONS::X, control) }).copied == "c");
+	BOOST_TEST(value == "ab");
+	BOOST_TEST(feed({ pressed(KEYBOARD_BUTTONS::X, control) }).copied.empty());
+}
+
+BOOST_AUTO_TEST_CASE(APointStandsForTheNearestCharacterBoundary)
+{
+	const auto width = [](std::string_view part) { return static_cast<float>(scn::detail::characters_in(part)) * 10.f; };
+	const std::string_view text = "a\xD0\xB6" "b";
+	BOOST_TEST(scn::detail::boundary_nearest(text, -3.f, width) == 0u);
+	BOOST_TEST(scn::detail::boundary_nearest(text, 14.f, width) == 1u);
+	BOOST_TEST(scn::detail::boundary_nearest(text, 16.f, width) == 3u);
+	BOOST_TEST(scn::detail::boundary_nearest(text, 100.f, width) == 4u);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 namespace {
@@ -176,6 +196,29 @@ BOOST_AUTO_TEST_CASE(TheCaretStandsAfterTheSpacesTypedAtTheEnd)
 	BOOST_TEST(after_letter > 0.f);
 	frame({ typed(" ") });
 	BOOST_TEST(reg().get<scn::ui_anchor>(node("caret")).offset_min.x > after_letter);
+}
+
+BOOST_AUTO_TEST_CASE(ALineLongerThanTheFieldFollowsTheCaret_AndComesBackWithoutTheFocus)
+{
+	const res::tag font = put("a.tfont", "glyph 65 600\nglyph 124 200\n");
+	reg().patch<scn::text_component>(node("text"), [&font](scn::text_component& text) {
+		text.font = font;
+		text.size = 10.f;
+	});
+	// The line's rect, as the layout writes it.
+	reg().emplace<scn::ui_anchor>(node("text"));
+	reg().emplace<scn::ui_rect>(node("text"), scn::ui_rect{ { 0.f, 0.f }, { 20.f, 10.f } });
+	const entt::entity field = node("field");
+	reg().ctx().emplace<scn::ui_focus>(field);
+	frame({ typed("AAAAAAAA") });
+	frame();
+	const float scroll = reg().get<scn::ui_text_edit>(field).scroll;
+	BOOST_TEST(scroll > 0.f);
+	BOOST_TEST(std::abs(reg().get<scn::ui_anchor>(node("text")).offset_min.x + scroll) < 1e-3f);
+	reg().ctx().erase<scn::ui_focus>();
+	frame();
+	BOOST_TEST(reg().get<scn::ui_text_edit>(field).scroll == 0.f);
+	BOOST_TEST(std::abs(reg().get<scn::ui_anchor>(node("text")).offset_min.x) < 1e-3f);
 }
 
 BOOST_AUTO_TEST_CASE(AValueTheGameWritesLosesLineBreaksAndBrokenBytes)

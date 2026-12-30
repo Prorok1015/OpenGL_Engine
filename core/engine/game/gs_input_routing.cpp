@@ -762,6 +762,10 @@ namespace
 			const auto* reached = resolved.find(e.context->get_name());
 			const bool types = e.context == typing && reached && reached->keyboard_focus && !router.host_types()
 				&& !bound.frozen && e.context->get_name() != lost;
+			if (auto* input = e.context->state().ctx().find<inp::text_input>(); input && !input->copied.empty()) {
+				router.copy(set_name, input->copied);
+				input->copied.clear();
+			}
 			write_text(*e.context, types ? router.text_of(set_name) : std::span<const inp::text_event>{});
 			auto& ctx = e.context->state().ctx();
 			const auto world = shown_of(e.context);

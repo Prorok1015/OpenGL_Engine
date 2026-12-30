@@ -13,7 +13,8 @@
 
 namespace ds { class app_data_storage; }
 
-// A line of text the player edits (#2249). The node takes the focus by a ui_capture with `focusable`; while it has it, the
+// A line of text the player edits (#2249). The node takes the focus by a ui_capture with `focusable` (with `draggable` the
+// mouse selects by dragging); while it has it, the
 // typed text of the world goes into `value` and the game's actions are silent. Its children show it: "text" (a text),
 // "caret" and "selection" (ui_image nodes with a ui_anchor), each optional.
 
@@ -49,6 +50,8 @@ namespace scn
 	{
 		std::uint32_t cursor = 0;
 		std::uint32_t anchor = 0;
+		// How far a line longer than the field is shifted left, in UI units, so the caret stays in sight.
+		float scroll = 0.f;
 		std::array<std::uint64_t, 2> reserved{};
 
 		bool operator==(const ui_text_edit&) const = default;
