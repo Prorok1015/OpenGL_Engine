@@ -1628,10 +1628,10 @@ BOOST_FIXTURE_TEST_CASE(TheCurveAndTheExposure_AreParamsOfThePass, linear_pictur
 
 struct sky_picture_fixture : linear_picture_fixture
 {
-	entt::entity add_sky(std::string_view name, const test_util::sky_colors& colors, float ambient)
+	entt::entity add_sky(std::string_view name, const test_util::sky_colors& colors, float ambient, int channels = 4)
 	{
 		auto& rs = storage.require<res::resource_system>();
-		const res::tag sky = test_util::store_sky(rs, name, colors);
+		const res::tag sky = test_util::store_sky(rs, name, colors, channels);
 		BOOST_REQUIRE(sky.is_valid());
 		return test_util::add_sky(*world, rs, sky, ambient);
 	}
@@ -1681,6 +1681,22 @@ BOOST_FIXTURE_TEST_CASE(AWhiteSurfaceUnderASkyOfOneColour_HasThatColour, sky_pic
 	draw();
 	BOOST_TEST_CONTEXT("phong, linear") { check_point(glm::vec2{ k_bottom_left }, sky); }
 	BOOST_TEST_CONTEXT("metal/rough, linear") { check_point(glm::vec2{ k_bottom_right }, sky); }
+}
+
+// #2181: a grey picture may have one channel, which the driver alone would show as red.
+BOOST_FIXTURE_TEST_CASE(ASkyOfOneChannel_IsGrey_AsIsItsLight, sky_picture_fixture, * tt::disabled())
+{
+	face_the_camera(add_quad(k_bottom_left, white(material({ "LIGHTS_ENABLED" }))), 1.f, 1.f);
+	add_sky("grey", test_util::sky_of({ 153, 0, 0 }), 1.f, 1);
+	const color grey{ 153, 153, 153 };
+	const auto check = [&] {
+		draw();
+		BOOST_TEST_CONTEXT("the sky") { check_point({ 0.5f, 0.5f }, grey); }
+		BOOST_TEST_CONTEXT("its light") { check_point(glm::vec2{ k_bottom_left }, grey); }
+	};
+	check();
+	use_linear(*world);
+	BOOST_TEST_CONTEXT("linear") { check(); }
 }
 
 // The camera goes round with a quad before it and sees the sky beside it: what a side is lit with is compared with what is seen there.

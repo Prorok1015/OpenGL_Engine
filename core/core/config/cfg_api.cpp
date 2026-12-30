@@ -27,6 +27,7 @@ bool is_initialized = false;
 namespace {
 	std::filesystem::path loaded_config_file;
 	std::vector<std::filesystem::path> loaded_config_chain;
+	std::vector<std::pair<std::string, std::string>> given_sets;
 	// Deeper is a mistake, not a configuration: a chain of links that leads back to itself under other names ends here.
 	constexpr std::size_t k_max_extends_depth = 16;
 }
@@ -478,6 +479,11 @@ void cfg::initialize_configs(std::filesystem::path init_file)
 	load_config_file_with_extends(init_file, visiting, &loaded_config_chain);
 }
 
+std::vector<std::pair<std::string, std::string>> cfg::command_line_sets()
+{
+	return given_sets;
+}
+
 std::filesystem::path cfg::loaded_config_path()
 {
 	return loaded_config_file;
@@ -749,10 +755,12 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		set_registered("render/backend", "null");
 	}
 
+	given_sets.clear();
 	if (vm.count("set")) {
 		auto& tokens = vm["set"].as<std::vector<std::string>>();
 		for (std::size_t i = 1; i < tokens.size(); i += 2) {
 			cfg::set_variable(tokens[i - 1], tokens[i]);
+			given_sets.emplace_back(tokens[i - 1], tokens[i]);
 		}
 	}
 

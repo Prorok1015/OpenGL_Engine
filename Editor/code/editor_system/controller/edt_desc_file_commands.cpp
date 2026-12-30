@@ -637,7 +637,7 @@ namespace {
 			}
 			json::value content = call.args.as_object().at("desc");
 			if (content.is_object()) edt::add_material_defaults(content.as_object());
-			const prepared_file ready = prepare(m_files.deps().descs, m_files.deps().res, m_files.index_wait(), path.relative, content);
+			const prepared_file ready = prepare(m_files.deps().current_descs(), m_files.deps().res, m_files.index_wait(), path.relative, content);
 			if (!ready.problems.empty()) return invalid_content(ready.problems);
 			if (!ready.busy.empty()) return cmd::result::failure(cmd::codes::busy, ready.busy);
 			if (!ready.error.empty()) return cmd::result::failure(cmd::codes::invalid_args, ready.error);
@@ -677,7 +677,7 @@ namespace {
 			if (!current.ok()) return cmd::result::failure(cmd::codes::failed, current.error);
 			const std::string version = edt::code_version_of(current.bytes);
 			if (view_of(call.args.as_object().at("version").as_string()) != version) return stale(path.relative, version);
-			const prepared_file ready = prepare(m_files.deps().descs, m_files.deps().res, m_files.index_wait(), path.relative, call.args.as_object().at("desc"),
+			const prepared_file ready = prepare(m_files.deps().current_descs(), m_files.deps().res, m_files.index_wait(), path.relative, call.args.as_object().at("desc"),
 				edt::desc_root_guid(current.bytes), current.bytes);
 			if (!ready.problems.empty()) return invalid_content(ready.problems);
 			if (!ready.busy.empty()) return cmd::result::failure(cmd::codes::busy, ready.busy);
@@ -725,7 +725,7 @@ namespace {
 			if (view_of(call.args.as_object().at("version").as_string()) != edt::code_version_of(current.bytes)) {
 				return refused_message("the file changed since that version was read");
 			}
-			const prepared_file ready = prepare(m_files.deps().descs, m_files.deps().res, m_files.index_wait(), path.relative, call.args.as_object().at("desc"),
+			const prepared_file ready = prepare(m_files.deps().current_descs(), m_files.deps().res, m_files.index_wait(), path.relative, call.args.as_object().at("desc"),
 				edt::desc_root_guid(current.bytes), current.bytes);
 			if (!ready.problems.empty()) return refused(one_line(ready.problems));
 			if (!ready.error.empty()) return refused(ready.error);

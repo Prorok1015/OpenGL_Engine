@@ -35,7 +35,7 @@
   - **ночь** — `nightly.yml`; пакет Windows (`windows-package.yml`) собирается ночью и при выпуске.
 - Почти все тесты работают без окна, на нулевом рендере. Настоящий GL в CI — программный Mesa под Linux. Реальные видеокарта, мышь и окно Windows не проверены нигде.
 - **Состояние CI:** на коммите выпуска 0.3.0 (9c34b686) зелёная вся [ночь 51712782704](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/51712782704), вместе с проверкой пакета Windows и упаковкой игры на Linux.
-- **Условие выпуска:** выпуск делается с коммита, на котором ночь зелёная. `release.yml` этого сам не проверяет, проверяет тот, кто выпускает.
+- **Условие выпуска:** выпуск делается с коммита, на котором ночь зелёная. Без зелёной ночи на этом коммите `release.yml` не создаст черновик.
 
 ## 3. Критерии приёмки
 
@@ -126,13 +126,13 @@
 - `prj_version_tests.cpp:74` Action_PerMatchWithAndWithoutTheMismatchFlag, `edt_engine_version_prompt_tests.cpp:123` OpenAnyway_IsNotOfferedForANewerProject, `prj_manifest_tests.cpp:145` Parse_Format2_KnowsTheMigrationStamp_Format1StillReads.
 - Более новый проект отклоняется процессом редактора: `build.yml:1463` «Non-interactive run refuses a newer project (exit 3)», PR.
 - Обновление проекта новым редактором: сборка модуля, перезагрузка, миграция с копией — `edt_project_upgrade_tests.cpp:198` AFailedStepChangesNothing_AndTheWholeFlowMigratesWithABackup; отказ ничего не меняет — `edt_project_upgrade_tests.cpp:105` ADeclinedProjectIsNotBuiltNorAskedAbout; старый SDK в кэше CMake — `edt_game_builder_tests.cpp:630` SdkPath_ACacheOfAnotherSdkConfiguresFresh.
-- Замечание: обновление между двумя выпущенными версиями не проверено, выпуск пока один (#1906).
+- Обновление 0.3.0 → 0.4.0 и откат проверены вручную 30.12.2026 на пакетах Windows (0.4.0 — ночь main @30bf82a0): шаблон с модулем C++ и песочница, откат байт в байт, 0.3.0 снова собирает и открывает проект ([отчёт](https://github.com/Prorok1015/OpenGL_Engine/issues/1906#issuecomment-8212699926)). Окно редактора на Windows не пройдено.
 
 **PRJ06 один проект в готовом и локальном редакторе — закрыто**
 - Sandbox открывает и установленный редактор (`build.yml:966` «The installed editor opens a project without --config», ABI; Windows — `check_windows_package.sh`, ночь), и собранный из исходников (`build.yml:1522` «Headless run (no display)», PR).
 - Проект с игровым модулем: каждый редактор собирает модуль сам, состояние мира после 60 кадров и файлы проекта совпадают побайтно: `build.yml:1005` «One project in the installed editor and in the build tree's editor», ABI, Linux.
 - На Windows установленный редактор проходит то же один: `check_windows_package.sh`, раздел 7, ночь ([51712782704](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/51712782704)). Сравнение двух редакторов делается только на Linux (#1813).
-- Замечание: две версии SDK рядом не проверены, выпуск пока один (#1906).
+- Две версии рядом, 0.3.0 и 0.4.0, проверены вручную 30.12.2026 на Windows: свой SDK и декодер у каждой, папка сборки другой версии настраивается заново ([отчёт](https://github.com/Prorok1015/OpenGL_Engine/issues/1906#issuecomment-8212699926)). Настройки пользователя у версий общие.
 
 **BLD01 игра без редактора — закрыто**
 - Хост запускает стартовую сцену: `build.yml:468` «Game host headless run», PR; Windows — `windows-package.yml:91` «Game host headless run (static engine)», ночь. Модуль внутри хоста: `build.yml:621` «Static game module headless run», PR.

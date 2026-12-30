@@ -51,6 +51,8 @@ namespace prj
 		std::string default_pipeline;
 		// The manifest's "bloom" (none: the pipeline's own).
 		std::optional<float> bloom;
+		// The manifest's "first_picture_wait" (none: the game host's own).
+		std::optional<float> first_picture_wait;
 		// The manifest's "package.version" (empty: none), the game's own version (#2131).
 		std::string game_version;
 

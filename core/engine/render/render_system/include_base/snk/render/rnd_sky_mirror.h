@@ -14,6 +14,11 @@
 
 // What a metal/rough surface mirrors of a sky (#2185): a small cubemap turned as the sky's own, each level of it but the first blurred for
 // a roughness (sky_mirror::roughness_of); snk_mirroredSky of pbr_lib.glsl picks the level.
+namespace ds
+{
+	class memory_rows;
+}
+
 namespace res
 {
 	class resource_system;
@@ -37,6 +42,12 @@ namespace rnd
 		std::vector<std::uint8_t> texels;
 
 		static constexpr std::size_t face_bytes(int level) { return std::size_t{ 4 } * (side >> level) * (side >> level); }
+		static constexpr std::size_t bytes()
+		{
+			std::size_t sum = 0;
+			for (int level = 0; level < levels; ++level) sum += 6 * face_bytes(level);
+			return sum;
+		}
 		SNK_API std::span<const std::uint8_t> face(int level, std::size_t number) const;
 	};
 
@@ -67,6 +78,7 @@ namespace rnd
 		bool is_loading(const res::tag& tag) const;
 		// The pictures did not load again: tried anew when a file of the cubemap changes.
 		bool has_failed(const res::tag& tag) const;
+		void report_memory(ds::memory_rows& rows) const;
 
 	private:
 		struct entry

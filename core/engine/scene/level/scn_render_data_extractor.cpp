@@ -15,6 +15,7 @@
 #include "scn_texture_views.h"
 #include "scn_view_refresh.h"
 #include "scn_view_rows.h"
+#include "scn_bone_problem_rows.h"
 #include "scn_ui_draw.h"
 #include <snk/scene/scn_light_picking.h>
 #include <snk/render/rnd_compiled_pipeline.h>
@@ -613,6 +614,24 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         }
     }
 
+    // One row a world: each of its skies that is ready takes the place of the one before it, as the views draw them.
+    void report_other_skies(const scn::world_context& world, std::vector<scn::detail::view_row>& rows)
+    {
+        std::string left_out;
+        entt::entity drawn = entt::null;
+        for (const auto [entity, sky, mat] : world.state().view<const scn::sky_component, const scn::material_desc_component, const scn::renderable>().each()) {
+            if (!mat.mlt_desc.get()) continue;
+            if (drawn != entt::null) {
+                if (!left_out.empty()) left_out += ", ";
+                left_out += scn::detail::node_path_text(world.state(), drawn);
+            }
+            drawn = entity;
+        }
+        if (left_out.empty()) return;
+        rows.push_back({ &world, std::format("world '{}' has more than one sky: {} is drawn, {} left out",
+            world.get_name(), scn::detail::node_path_text(world.state(), drawn), left_out) });
+    }
+
     // One row a world, at the first emitter that a limit cut short.
     void report_particle_limits(const entt::registry& reg, const scn::world_context& world, std::vector<scn::detail::view_row>& rows)
     {
@@ -1146,7 +1165,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                         auto skel_ent = skin->skeleton_entity;
                         if (skel_ent != entt::null &&
                             reg.valid(skel_ent) &&
-                            reg.all_of<scn::bone_matrices_component>(skel_ent)) {
+                            reg.all_of<scn::bone_matrices_component>(skel_ent) &&
+                            // Without a matrix the mesh is drawn without its skeleton: a count of 0 would check nothing.
+                            !reg.get<scn::bone_matrices_component>(skel_ent).matrices.empty()) {
 
                             auto& matrices = reg.get<scn::bone_matrices_component>(skel_ent);
 
@@ -1354,6 +1375,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             if (view) {
                 view->redraw = waits;
             }
+            context.waits = context.waits || waits;
             if (context.content) {
                 m_view_refresh->remember(w, ent, packet, !reg.view<scn::text_component>().empty(), sees_too_many_lights, context);
             }
@@ -1367,6 +1389,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     m_contexts.for_each([&](scn::world_context& w) {
         if (!w.extract()) return;
         if (context.textures) report_dark_skies(w, context, view_rows);
+        report_other_skies(w, view_rows);
         for (const entt::entity camera : w.state().view<scn::camera_component>()) {
             const bool drawn_so = std::ranges::find(lights_left_out, std::pair{ static_cast<const scn::world_context*>(&w), camera }) != lights_left_out.end();
             if (drawn_so || m_view_refresh->keeps_lights_left_out(w, camera)) {
@@ -1391,6 +1414,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     }
     if (context.textures) {
         m_contexts.for_each([&](world_context& world) {
+            if (const auto* bones = world.state().ctx().find<scn::bone_place_problems>()) {
+                for (const std::string& row : bones->rows) view_rows.push_back({ &world, row });
+            }
             if (const auto* sizes = world.state().ctx().find<scn::display_fit_problems>()) {
                 for (const std::string& row : sizes->rows) view_rows.push_back({ &world, row });
             }

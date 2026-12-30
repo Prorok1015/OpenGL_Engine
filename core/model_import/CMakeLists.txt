@@ -8,6 +8,8 @@ project(model_import_assimp)
 
 # The ASSIMP_* options are set in cmake/ThirdParty.cmake, before this.
 add_subdirectory(${THIRD_PARTY_PATH}/assimp assimp)
+include(SnkPatchAssimp)
+snk_patch_assimp("${THIRD_PARTY_PATH}/assimp/code")
 
 if(SNK_ENGINE_SHARED)
 	set(_mdl_type SHARED)

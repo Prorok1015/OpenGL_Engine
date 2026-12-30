@@ -74,6 +74,14 @@ namespace edt {
 	{
 		const std::string map = text_escape::escaped_text(warning.map, 64);
 		const std::string material = text_escape::escaped_text(warning.material, 256);
+		if (warning.fault == import_intermediate::map_fault::transformed) {
+			return std::format("'{}': the {} map of the material '{}' has a texture transform (KHR_texture_transform), which is not applied: "
+				"the map may lie wrong. Bake the transform into the uv coordinates in the modelling program", model_name, map, material);
+		}
+		if (warning.fault == import_intermediate::map_fault::no_glow) {
+			return std::format("'{}': the glow of the material '{}' is off: its emissive strength reads 0 (an empty "
+				"KHR_materials_emissive_strength reads so too). If it should glow, set Emissive strength to 1", model_name, material);
+		}
 		if (warning.fault == import_intermediate::map_fault::no_tangents) {
 			return std::format("'{}': the {} map of the material '{}' is off: a mesh with it has no tangents (turn on Tangents in the import "
 				"settings; the mesh needs uv coordinates too)", model_name, map, material);

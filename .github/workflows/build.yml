@@ -165,9 +165,12 @@ jobs:
           python3 tools/ci/check_old_compiler_caches.py --repo .
       - name: Check what the plan asks for
         run: python3 tools/ci/check_build_plan.py
-      # #2179: release.yml runs it only on a tag, too late to learn that it is wrong.
-      - name: Check what counts as a green night for a release
-        run: python3 tools/ci/check_release_night.py --self-test
+      # #2179, #226: release.yml runs them only for a release, too late to learn that they are wrong.
+      - name: Check what lets a release be made
+        run: |
+          python3 tools/ci/check_release_night.py --self-test
+          python3 tools/ci/check_release_request.py --self-test
+          python3 tools/ci/check_release_published.py --self-test
       - name: Check the pinned vtables of the module interfaces
         env:
           EVENT: ${{ github.event_name }}
@@ -755,6 +758,21 @@ jobs:
           if grep -E '\[(info|warning|error)\]' game_out/shipping.out game_out/shipping.err; then fail "a shipping host logged to the console"; fi
           written engine.log | grep -q "static game system ran" || fail "engine.log is not in the player's folder"
           [ -z "$(written crash.log)" ] || fail "a run that did not crash left a crash.log"
+
+          # #2195: the window is black until the level is whole. The log is flushed every second; the run ends with the line.
+          rm -rf game_out/home && mkdir -p game_out/home
+          env -u XDG_STATE_HOME -u XDG_DATA_HOME HOME="$PWD/game_out/home" LIBGL_ALWAYS_SOFTWARE=1 setsid timeout 90 \
+            xvfb-run -a "$host" --config apps/game/config/game.cfg --project tests/static_game/project \
+            --set game/exit_after_level_loaded false game/first_picture_wait_seconds 60 >game_out/shipping.out 2>game_out/shipping.err &
+          run=$!
+          shown() { written engine.log | grep "the first picture of the level is ready after" >/dev/null; }
+          for ((i = 0; i < 80; ++i)); do
+            if shown || ! kill -0 "$run" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          kill -- "-$run" 2>/dev/null || true
+          wait "$run" || true
+          shown || fail "the level was not shown whole"
 
       # #1870: a compiled-in module that is refused ends the host with 6 (k_exit_missing_module) even when the manifest
       # calls it optional; an optional module the game was built without is a warning.
@@ -2060,7 +2078,7 @@ jobs:
   # alone), so it has no checkout and no action, and its text is checked in Plan. CI summary does not wait for it.
   old-caches:
     name: Old compiler caches
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: false && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 180
     continue-on-error: true

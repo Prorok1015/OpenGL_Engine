@@ -344,6 +344,21 @@ void loc::localization::update()
 	if (state.loading) state.show_loaded_tables();
 }
 
+void loc::localization::finish_loading()
+{
+	impl& state = *m_impl;
+	update();
+	if (state.manifest.is_valid() && !state.manifest.is_ready() && !state.manifest.has_error()) {
+		static_cast<void>(state.resources.require_sync<localization_desc>(state.manifest_tag));
+		update();
+	}
+	if (!state.loading) return;
+	for (const requested_table& table : state.requested) {
+		static_cast<void>(state.resources.require_sync<string_table_desc>(table.tag));
+	}
+	update();
+}
+
 std::uint64_t loc::localization::generation() const
 {
 	return m_impl->generation;
