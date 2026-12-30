@@ -13,3 +13,11 @@ add_subdirectory(host)
 add_executable(${PROJECT_NAME} main.cpp)
 snk_utf8_code_page(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PRIVATE snk::game_host PRIVATE snk::sanitizers)
+
+if(EMSCRIPTEN)
+	# The sandbox with its module, for the UI scene in a browser (#2264).
+	set(_sandbox ${CMAKE_SOURCE_DIR}/projects/sandbox/code/src)
+	add_library(sandbox_objects OBJECT ${_sandbox}/card_pictures.cpp ${_sandbox}/field_debug.cpp ${_sandbox}/generator.cpp
+		${_sandbox}/sound_desk.cpp ${_sandbox}/ui_language.cpp ${_sandbox}/ui_scene.cpp ${_sandbox}/ui_scene_module.cpp)
+	snk_add_game_host(sandbox MODULE sandbox_objects NAME sandbox_ui_scene)
+endif()
