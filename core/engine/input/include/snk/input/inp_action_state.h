@@ -109,6 +109,8 @@ namespace inp
 			// With action_input: the bindings (by index) that were down when the map came in; they give no press until seen up.
 			// An action has few bindings; those from the 65th on are never suppressed.
 			std::uint64_t suppressed = 0;
+			// The bindings (by index) that were down at the last update: an axis is let go lower than it is pressed.
+			std::uint64_t was_down = 0;
 		};
 
 		const slot* at(action_id id) const;

@@ -75,6 +75,20 @@ namespace inp
 	static_assert(sizeof(action_binding) == 8 && alignof(action_binding) == 4 && std::is_trivially_copyable_v<action_binding>,
 		"action_binding is built and read by modules: its layout is part of the module layout key");
 
+	// A gamepad button or directed axis as a bit of a 64-bit mask: the buttons first, the axes after them.
+	inline constexpr std::size_t pad_input_count = core::inp::gamepad_button_capacity + static_cast<std::size_t>(core::inp::GAMEPAD_AXES::COUNT);
+	static_assert(pad_input_count <= 64, "pad inputs are kept in a 64-bit mask");
+
+	constexpr std::optional<std::size_t> pad_input(const action_binding& binding) noexcept
+	{
+		if (binding.gamepad_button()) return binding.code();
+		if (binding.gamepad_axis()) return core::inp::gamepad_button_capacity + binding.code();
+		return std::nullopt;
+	}
+
+	// An axis pressed at a threshold is let go below it less this: a stick resting at the threshold does not chatter.
+	inline constexpr float gamepad_release_gap = 0.1f;
+
 	struct action
 	{
 		std::string name;

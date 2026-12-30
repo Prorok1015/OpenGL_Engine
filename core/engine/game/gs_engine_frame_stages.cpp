@@ -151,7 +151,7 @@ void gs::register_platform_frame_stages(app::frame_stage_registry& registry)
 			const inp::gamepad_config config = c.storage.has_value<gs::input_actions>()
 				? c.storage.require<gs::input_actions>().gamepad_config() : inp::gamepad_config{};
 			core::inp::apply_dead_zone(pad, config.deadzone);
-			c.storage.require<inp::ecs_input_manager>().set_gamepad(pad);
+			c.storage.require<inp::ecs_input_manager>().set_gamepad(pad, config.press_threshold);
 		}
 	});
 	// begin_frame injects the render managers into the frame_context before the extractors read

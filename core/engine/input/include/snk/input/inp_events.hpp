@@ -28,8 +28,11 @@ namespace inp
 		// The first gamepad, its axes past the project's dead zone: all zero and not connected without a device, without
 		// the focus of the window, and in a world the keys do not reach.
 		gamepad_state gamepad{};
-		// Room for what a gamepad is yet to say (#2267): the type is in the module layout key.
-		std::array<std::uint64_t, 4> reserved{};
+		// Where a gamepad axis counts as pressed for a binding that names no threshold (gamepad_config of the project). Takes
+		// the place of a reserved word: aligned as one, so the type keeps its size for the module layout key.
+		alignas(8) float gamepad_press_threshold = gamepad_config{}.press_threshold;
+		std::uint32_t reserved_word = 0;
+		std::array<std::uint64_t, 3> reserved{};
 	};
 
 	// World ctx written by the game: hide the cursor and keep it in the window, so the mouse turns a view (#2248). Kept while

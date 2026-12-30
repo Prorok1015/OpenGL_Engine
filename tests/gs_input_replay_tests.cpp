@@ -878,6 +878,7 @@ BOOST_AUTO_TEST_CASE(TheGamepadIsRecordedAndReplayed)
 		tape->finish("done");
 	}
 	BOOST_TEST(text.find("\"pad\":null") != std::string::npos, text);
+	BOOST_TEST(text.find("\"press\":0.5") != std::string::npos, text);
 	BOOST_TEST(std::ranges::count(recorded, 0.5f) == 3);
 
 	host second;

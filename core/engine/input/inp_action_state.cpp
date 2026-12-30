@@ -5,24 +5,30 @@
 
 namespace
 {
-	// A gamepad binding is never down, reached or armed here: nothing polls a device into input_state yet (US-542-B0), and
-	// the mouse branch must not take it (its value would index the mouse buttons).
-	bool binding_down(const inp::action_binding& binding, const inp::input_state& state)
+	bool pad_down(const inp::action_binding& binding, const inp::input_state& state, bool was_down)
+	{
+		const inp::gamepad_state& pad = state.gamepad;
+		if (binding.gamepad_button()) return binding.code() < pad.buttons.size() && pad.buttons[binding.code()];
+		const auto axis = binding.gamepad_axis();
+		if (!axis || *axis >= inp::GAMEPAD_AXES::COUNT) return false;
+		const float value = pad.axes[static_cast<std::size_t>(inp::gamepad_axis_id(*axis))] * static_cast<float>(inp::gamepad_axis_direction(*axis));
+		const float press = binding.threshold() > 0.f ? binding.threshold() : state.gamepad_press_threshold;
+		return value > 0.f && value >= (was_down ? press - inp::gamepad_release_gap : press);
+	}
+
+	bool binding_down(const inp::action_binding& binding, const inp::input_state& state, bool was_down)
 	{
 		const std::size_t index = binding.code();
 		switch (binding.kind()) {
 		case inp::binding_kind::keyboard: return index < state.keyboard.size() && state.keyboard[index];
 		case inp::binding_kind::mouse: return index < state.mouse.size() && state.mouse[index];
-		default: return false;
+		default: return pad_down(binding, state, was_down);
 		}
 	}
 
-	bool action_down(const inp::action& action, const inp::input_state& state)
+	bool has_bit(std::uint64_t mask, std::size_t i)
 	{
-		for (const auto& binding : action.bindings) {
-			if (binding_down(binding, state)) return true;
-		}
-		return false;
+		return i < 64 && (mask & (std::uint64_t{ 1 } << i)) != 0;
 	}
 
 	bool binding_reached(const inp::action_binding& binding, const inp::action_reach& reach)
@@ -31,7 +37,7 @@ namespace
 		switch (binding.kind()) {
 		case inp::binding_kind::keyboard: return index < reach.keys.size() && reach.keys.test(index);
 		case inp::binding_kind::mouse: return reach.buttons;
-		default: return false;
+		default: return inp::pad_input(binding) && has_bit(reach.pad, *inp::pad_input(binding));
 		}
 	}
 
@@ -41,13 +47,13 @@ namespace
 		switch (binding.kind()) {
 		case inp::binding_kind::keyboard: return index < reach.armed_keys.size() && reach.armed_keys.test(index);
 		case inp::binding_kind::mouse: return index < inp::mouse_count && reach.armed_buttons.test(index);
-		default: return false;
+		default: return inp::pad_input(binding) && has_bit(reach.armed_pad, *inp::pad_input(binding));
 		}
 	}
 
 	struct binding_view
 	{
-		// Some binding is down and reached a layer of the world that declares the action.
+		// Some binding is down and, with a reach, reached a layer of the world that declares the action.
 		bool down = false;
 		// ...and is armed there (the memory of fronts) and was not down when the map came in.
 		bool may_press = false;
@@ -55,17 +61,19 @@ namespace
 		std::uint64_t down_bits = 0;
 	};
 
-	binding_view evaluate(const inp::action& action, const inp::input_state& state, const inp::action_reach& reach, std::uint64_t suppressed)
+	// Without a reach the keys, buttons and axes alone decide.
+	binding_view evaluate(const inp::action& action, const inp::input_state& state, const inp::action_reach* reach,
+		std::uint64_t was_down, std::uint64_t suppressed)
 	{
 		binding_view view;
+		view.may_press = reach == nullptr;
 		for (std::size_t i = 0; i < action.bindings.size(); ++i) {
 			const auto& binding = action.bindings[i];
-			if (!binding_down(binding, state)) continue;
+			if (!binding_down(binding, state, has_bit(was_down, i))) continue;
 			if (i < 64) view.down_bits |= std::uint64_t{ 1 } << i;
-			if (!binding_reached(binding, reach)) continue;
+			if (reach && !binding_reached(binding, *reach)) continue;
 			view.down = true;
-			const bool fresh_binding = i >= 64 || (suppressed & (std::uint64_t{ 1 } << i)) == 0;
-			if (fresh_binding && binding_armed(binding, reach)) view.may_press = true;
+			if (reach && !has_bit(suppressed, i) && binding_armed(binding, *reach)) view.may_press = true;
 		}
 		return view;
 	}
@@ -143,21 +151,16 @@ void inp::action_state::update(const action_map_ref& actions, const input_state&
 		if (!bound.bound && bound.frozen) continue;
 
 		const bool with_reach = reached && !reached->reach.empty();
-		bool down = false;
-		bool may_press = true;
-		std::uint64_t down_bits = 0;
+		binding_view view{ false, true, 0 };
 		if (bound.bound) {
-			if (with_reach) {
-				const action_reach none{};
-				const action_reach& reach = id < reached->reach.size() ? reached->reach[id] : none;
-				const binding_view view = evaluate(list[id], state, reach, s.suppressed);
-				down = view.down;
-				may_press = view.may_press;
-				down_bits = view.down_bits;
-			} else {
-				down = action_down(list[id], state);
-			}
+			const action_reach none{};
+			const action_reach* reach = !with_reach ? nullptr : id < reached->reach.size() ? &reached->reach[id] : &none;
+			view = evaluate(list[id], state, reach, s.was_down, s.suppressed);
 		}
+		s.was_down = view.down_bits;
+		const bool down = view.down;
+		const bool may_press = view.may_press;
+		const std::uint64_t down_bits = view.down_bits;
 		// Only a binding that gives the action a press (reached, armed, not suppressed) holds it against an injected release.
 		const bool held_by_keys = down && (with_reach ? may_press : s.armed);
 		if (fresh) {

@@ -650,6 +650,7 @@ namespace
 				e->routed = { inp::input_router::neutral(raw), true };
 				e->routed.state.keyboard = raw.keyboard;
 				e->routed.state.gamepad = raw.gamepad;
+				e->routed.state.gamepad_press_threshold = raw.gamepad_press_threshold;
 			}
 			const bool pointed = (world.inside || world.held) && world.display->world->get_name() != lost;
 			cursors.push_back({ world.display->world->get_name(), pointed ? std::optional{ world.layout_at } : std::nullopt });
@@ -753,6 +754,10 @@ namespace
 				drop_held_keys(*e.context, raw);
 				for (std::size_t k = 0; k < raw.keyboard.size(); ++k) {
 					if (k != escape) hide_key(*in, k);
+				}
+				for (inp::action_reach& action : in->actions) {
+					action.pad = 0;
+					action.armed_pad = 0;
 				}
 			}
 			const bool had_it = std::ranges::find(focused, e.context) != focused.end();

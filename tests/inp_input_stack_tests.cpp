@@ -910,4 +910,60 @@ BOOST_AUTO_TEST_CASE(Restore_GivesAHeldKeyNoPress_TheLayerStartsWithPreviousEqua
 	BOOST_TEST(!armed(resolved, "game", JUMP, KEYBOARD_BUTTONS::SPACE));
 }
 
+BOOST_AUTO_TEST_CASE(PadInputs_GoDownTheLayersLikeKeys_AndAModalLayerHoldsTheGamepad)
+{
+	inp::action_map map;
+	map.add("Jump", { inp::GAMEPAD_BUTTONS::A });
+	map.add("Back", { inp::GAMEPAD_BUTTONS::B });
+	constexpr inp::action_id PAD_JUMP = 0;
+	constexpr inp::action_id PAD_BACK = 1;
+	const std::uint64_t a = std::uint64_t{ 1 } << static_cast<std::size_t>(inp::GAMEPAD_BUTTONS::A);
+	const std::uint64_t b = std::uint64_t{ 1 } << static_cast<std::size_t>(inp::GAMEPAD_BUTTONS::B);
+
+	inp::input_stack stack;
+	stack.put("game", 0, declaring("base", 0, { "Jump", "Back" }));
+	stack.put("ui", 1, declaring("menu", 5, { "Back" }));
+	auto resolved = inp::resolve(stack, both, outside, false, {}, &map);
+	BOOST_TEST(resolved.find("ui")->actions[PAD_BACK].pad == b);
+	BOOST_TEST(resolved.find("game")->actions[PAD_BACK].pad == 0u);
+	BOOST_TEST(resolved.find("game")->actions[PAD_JUMP].pad == a);
+
+	inp::stack_layer_desc modal = declaring("menu", 5, {});
+	modal.block_below = true;
+	stack.put("ui", 1, modal);
+	resolved = inp::resolve(stack, both, outside, false, {}, &map);
+	BOOST_TEST(resolved.find("game")->actions[PAD_JUMP].pad == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(AStickHeldWhenAMenuCloses_GivesNoPressUntilItComesBack)
+{
+	inp::action_map map;
+	map.add("Right", { inp::GAMEPAD_AXES::LEFT_X_POS });
+	const std::uint64_t right = std::uint64_t{ 1 }
+		<< (core::inp::gamepad_button_capacity + static_cast<std::size_t>(inp::GAMEPAD_AXES::LEFT_X_POS));
+
+	inp::input_stack stack;
+	stack.put("game", 0, declaring("base", 0, { "Right" }));
+	inp::stack_layer_desc modal = declaring("menu", 5, {});
+	modal.block_below = true;
+	stack.put("ui", 1, modal);
+
+	physical_state physical;
+	auto& x = physical.state.gamepad.axes[static_cast<std::size_t>(inp::GAMEPAD_AXIS_IDS::LEFT_X)];
+	frame_of(stack, both, outside, false, physical, map);
+	x = 0.9f;
+	frame_of(stack, both, outside, false, physical, map);
+
+	stack.remove("ui", "menu");
+	auto resolved = frame_of(stack, both, outside, false, physical, map);
+	BOOST_TEST(resolved.find("game")->actions[0].pad == right);
+	BOOST_TEST(resolved.find("game")->actions[0].armed_pad == 0u);
+
+	x = 0.f;
+	frame_of(stack, both, outside, false, physical, map);
+	x = 0.9f;
+	resolved = frame_of(stack, both, outside, false, physical, map);
+	BOOST_TEST(resolved.find("game")->actions[0].armed_pad == right);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

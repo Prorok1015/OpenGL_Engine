@@ -110,6 +110,7 @@ namespace inp
 		bool initialized = false;
 		std::bitset<key_count> armed_keys;
 		std::bitset<mouse_count> armed_buttons;
+		std::uint64_t armed_pad = 0;
 	};
 
 	struct world_ref
@@ -227,8 +228,9 @@ namespace inp
 		// or never held through a layer that took them since (INPUT_STACK.md 5). A press needs a binding that is armed.
 		std::bitset<key_count> armed_keys;
 		std::bitset<mouse_count> armed_buttons;
-		// For the gamepad bindings of the action (#2267): the type is in the module layout key.
-		std::array<std::uint64_t, 2> reserved{};
+		// The same for the gamepad inputs of the action (pad_input).
+		std::uint64_t pad = 0;
+		std::uint64_t armed_pad = 0;
 	};
 
 	// What of the keys and the buttons reached one layer of the walk (the layer sees what it takes).
@@ -238,6 +240,7 @@ namespace inp
 		std::string layer;
 		std::bitset<key_count> keys;
 		bool buttons = false;
+		std::uint64_t pad = 0;
 	};
 
 	// What reaches a world after the stack has been walked.

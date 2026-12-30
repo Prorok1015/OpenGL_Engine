@@ -577,7 +577,14 @@ namespace
 		if (const json::object* run = from.object("run")) frame.run = run_of(*run, bad);
 		frame.views = views_of(from, "views", bad);
 		frame.text = typed_of(from, "text");
-		if (const json::value* pad = line.if_contains("pad"); pad && !pad_of(*pad, frame.input.gamepad)) from.fail<int>("pad");
+		if (const json::value* pad = line.if_contains("pad")) {
+			if (!pad_of(*pad, frame.input.gamepad)) from.fail<int>("pad");
+			if (const json::object* object = pad->if_object(); object && object->contains("press")) {
+				const auto press = fields::real_of(object->at("press"));
+				if (press) frame.input.gamepad_press_threshold = static_cast<float>(*press);
+				else from.fail<int>("pad");
+			}
+		}
 		return bad;
 	}
 
@@ -750,7 +757,11 @@ std::string gs::recording_writer::add(const recorded_frame& frame)
 	}
 	if (!frame.views.empty()) line["views"] = json_of(frame.views);
 	if (!frame.text.empty()) line["text"] = json_of(frame.text);
-	if (!same_pad(m_last.input.gamepad, frame.input.gamepad)) line["pad"] = json_of(frame.input.gamepad);
+	if (!same_pad(m_last.input.gamepad, frame.input.gamepad) || m_last.input.gamepad_press_threshold != frame.input.gamepad_press_threshold) {
+		json::value pad = json_of(frame.input.gamepad);
+		if (auto* object = pad.if_object()) (*object)["press"] = static_cast<double>(frame.input.gamepad_press_threshold);
+		line["pad"] = std::move(pad);
+	}
 	const std::uint64_t index = m_frames++;
 	if (line.empty()) {
 		return put({ { "dt", static_cast<double>(frame.dt) } });

@@ -41,6 +41,35 @@ namespace
 			|| std::ranges::find(layer.keys, key) != layer.keys.end();
 	}
 
+	// What counts as held in the memory of fronts: a button that is down, and a directed axis until it is below the lowest
+	// level any binding of the map lets go of it at.
+	std::uint64_t held_pad_inputs(const inp::input_state& physical, const inp::action_map* actions)
+	{
+		std::uint64_t held = 0;
+		const inp::gamepad_state& pad = physical.gamepad;
+		for (std::size_t b = 0; b < pad.buttons.size(); ++b) {
+			if (pad.buttons[b]) held |= std::uint64_t{ 1 } << b;
+		}
+		std::array<float, static_cast<std::size_t>(inp::GAMEPAD_AXES::COUNT)> press;
+		press.fill(physical.gamepad_press_threshold);
+		if (actions) {
+			for (const inp::action& action : actions->actions()) {
+				for (const inp::action_binding& binding : action.bindings) {
+					const auto axis = binding.gamepad_axis();
+					if (!axis || *axis >= inp::GAMEPAD_AXES::COUNT || binding.threshold() <= 0.f) continue;
+					float& lowest = press[static_cast<std::size_t>(*axis)];
+					lowest = std::min(lowest, binding.threshold());
+				}
+			}
+		}
+		for (std::size_t a = 0; a < press.size(); ++a) {
+			const auto axis = static_cast<inp::GAMEPAD_AXES>(a);
+			const float value = pad.axes[static_cast<std::size_t>(inp::gamepad_axis_id(axis))] * static_cast<float>(inp::gamepad_axis_direction(axis));
+			if (value > 0.f && value >= press[a] - inp::gamepad_release_gap) held |= std::uint64_t{ 1 } << (core::inp::gamepad_button_capacity + a);
+		}
+		return held;
+	}
+
 	bool is_fed(const std::vector<std::string>& fed, const std::string& world)
 	{
 		return std::ranges::find(fed, world) != fed.end();
@@ -70,6 +99,7 @@ namespace
 		inp::action_id id = inp::invalid_action;
 		std::bitset<inp::key_count> keys;
 		std::bitset<inp::mouse_count> buttons;
+		std::uint64_t pad = 0;
 		bool mouse = false;
 	};
 
@@ -86,6 +116,8 @@ namespace
 				} else if (const auto button = binding.mouse_button()) {
 					declared.mouse = true;
 					if (static_cast<std::size_t>(*button) < inp::mouse_count) declared.buttons.set(static_cast<std::size_t>(*button));
+				} else if (const auto input = inp::pad_input(binding); input && *input < inp::pad_input_count) {
+					declared.pad |= std::uint64_t{ 1 } << *input;
 				}
 			}
 			out.push_back(declared);
@@ -313,6 +345,22 @@ inp::stack_resolution inp::resolve(const input_stack& stack, const std::vector<s
 		}
 	}
 
+	// A gamepad input goes down the layers like a key; a layer that blocks or holds the whole keyboard holds the gamepad too.
+	for (std::size_t p = 0; p < pad_input_count; ++p) {
+		const std::uint64_t mask = std::uint64_t{ 1 } << p;
+		for (std::size_t i = 0; i < layers.size(); ++i) {
+			const stack_entry* entry = layers[i];
+			out.layers[i].pad |= mask;
+			bool takes_action = false;
+			for (const declared_action& action : declared[i]) {
+				if (!(action.pad & mask)) continue;
+				out.worlds[entry->world].actions[action.id].pad |= mask;
+				takes_action = true;
+			}
+			if (takes_action || entry->layer.block_below || entry->layer.whole_keyboard) break;
+		}
+	}
+
 	std::vector<std::string> live_worlds;
 	for (const stack_entry* entry : layers) {
 		if (std::ranges::find(live_worlds, entry->world) == live_worlds.end()) live_worlds.push_back(entry->world);
@@ -410,6 +458,7 @@ void inp::arm_actions(input_stack& stack, stack_resolution& resolved, const inpu
 	for (std::size_t k = 0; k < key_count && k < physical.keyboard.size(); ++k) held[k] = physical.keyboard[k];
 	std::bitset<mouse_count> held_buttons;
 	for (std::size_t b = 0; b < mouse_count && b < physical.mouse.size(); ++b) held_buttons[b] = physical.mouse[b];
+	const std::uint64_t held_pad = held_pad_inputs(physical, actions);
 
 	for (const stack_entry* entry : stack.ordered()) {
 		layer_memory& memory = stack.memory(entry->world, entry->layer.name);
@@ -417,22 +466,26 @@ void inp::arm_actions(input_stack& stack, stack_resolution& resolved, const inpu
 			memory.initialized = true;
 			memory.armed_keys = ~held;
 			memory.armed_buttons = ~held_buttons;
+			memory.armed_pad = ~held_pad;
 		}
 
 		std::bitset<key_count> reached_keys;
 		bool reached_buttons = false;
+		std::uint64_t reached_pad = 0;
 		const auto reach = std::ranges::find_if(resolved.layers, [entry](const layer_reach& item) {
 			return item.world == entry->world && item.layer == entry->layer.name;
 		});
 		if (reach != resolved.layers.end()) {
 			reached_keys = reach->keys;
 			reached_buttons = reach->buttons;
+			reached_pad = reach->pad;
 			if (world_input* world = resolved.find(entry->world)) {
 				for (const declared_action& action : declared_by(entry->layer, actions)) {
 					if (action.id >= world->actions.size()) continue;
 					action_reach& armed = world->actions[action.id];
 					armed.armed_keys |= action.keys & reached_keys & memory.armed_keys;
 					if (reached_buttons) armed.armed_buttons |= action.buttons & memory.armed_buttons;
+					armed.armed_pad |= action.pad & reached_pad & memory.armed_pad;
 				}
 			}
 		}
@@ -440,6 +493,7 @@ void inp::arm_actions(input_stack& stack, stack_resolution& resolved, const inpu
 		const std::bitset<mouse_count> reached_mask = reached_buttons ? ~std::bitset<mouse_count>() : std::bitset<mouse_count>();
 		memory.armed_keys = ~held | (held & reached_keys & memory.armed_keys);
 		memory.armed_buttons = ~held_buttons | (held_buttons & reached_mask & memory.armed_buttons);
+		memory.armed_pad = ~held_pad | (held_pad & reached_pad & memory.armed_pad);
 	}
 }
 

@@ -797,4 +797,93 @@ BOOST_AUTO_TEST_CASE(TheTraceKeepsTheUpdateOfEachActionsLastEdge)
 	BOOST_TEST(inp::action_event_json({ JUMP, inp::action_edge::pressed }) == R"json({"action":0,"edge":"pressed"})json");
 }
 
+BOOST_AUTO_TEST_CASE(APadButton_PressesAndReleasesLikeAKey)
+{
+	auto map = std::make_shared<inp::action_map>();
+	map->add("Jump", { inp::GAMEPAD_BUTTONS::A });
+	ref = inp::action_map_ref{ map };
+	frame();
+	keys.gamepad.buttons[static_cast<std::size_t>(inp::GAMEPAD_BUTTONS::A)] = true;
+	frame();
+	BOOST_TEST(state.pressed(JUMP));
+	keys.gamepad = {};
+	frame();
+	BOOST_TEST(state.released(JUMP));
+}
+
+BOOST_AUTO_TEST_CASE(AnAxis_IsPressedAtTheThresholdAndLetGoBelowItByTheGap)
+{
+	auto map = std::make_shared<inp::action_map>();
+	map->add("Right", { inp::GAMEPAD_AXES::LEFT_X_POS });
+	map->add("Gas", { { inp::GAMEPAD_AXES::RIGHT_TRIGGER, 0.8f } });
+	ref = inp::action_map_ref{ map };
+	auto& x = keys.gamepad.axes[static_cast<std::size_t>(inp::GAMEPAD_AXIS_IDS::LEFT_X)];
+	auto& trigger = keys.gamepad.axes[static_cast<std::size_t>(inp::GAMEPAD_AXIS_IDS::RIGHT_TRIGGER)];
+	frame();
+
+	x = 0.45f;
+	trigger = 0.75f;
+	frame();
+	BOOST_TEST(!state.held(0));
+	BOOST_TEST(!state.held(1));
+
+	x = 0.5f;
+	trigger = 0.8f;
+	frame();
+	BOOST_TEST(state.pressed(0));
+	BOOST_TEST(state.pressed(1));
+
+	x = 0.45f;
+	trigger = 0.75f;
+	frame();
+	BOOST_TEST(state.held(0));
+	BOOST_TEST(state.held(1));
+
+	x = 0.39f;
+	trigger = 0.69f;
+	frame();
+	BOOST_TEST(state.released(0));
+	BOOST_TEST(state.released(1));
+
+	x = -0.9f;
+	frame();
+	BOOST_TEST(!state.held(0));
+}
+
+BOOST_AUTO_TEST_CASE(AnAxis_TakesTheThresholdOfTheDeviceFromTheState)
+{
+	auto map = std::make_shared<inp::action_map>();
+	map->add("Right", { inp::GAMEPAD_AXES::LEFT_X_POS });
+	ref = inp::action_map_ref{ map };
+	keys.gamepad_press_threshold = 0.9f;
+	auto& x = keys.gamepad.axes[static_cast<std::size_t>(inp::GAMEPAD_AXIS_IDS::LEFT_X)];
+	frame();
+	x = 0.85f;
+	frame();
+	BOOST_TEST(!state.held(0));
+	x = 0.9f;
+	frame();
+	BOOST_TEST(state.pressed(0));
+}
+
+BOOST_AUTO_TEST_CASE(WithReach_APadBindingNeedsToReachAndBeArmed)
+{
+	auto map = std::make_shared<inp::action_map>();
+	map->add("Jump", { inp::GAMEPAD_BUTTONS::A });
+	ref = inp::action_map_ref{ map };
+	use_reach = true;
+	reach.reach.resize(1);
+	const std::uint64_t a = std::uint64_t{ 1 } << static_cast<std::size_t>(inp::GAMEPAD_BUTTONS::A);
+	frame();
+	keys.gamepad.buttons[static_cast<std::size_t>(inp::GAMEPAD_BUTTONS::A)] = true;
+	frame();
+	BOOST_TEST(!state.held(0));
+	reach.reach[0].pad = a;
+	frame();
+	BOOST_TEST(!state.held(0));
+	reach.reach[0].armed_pad = a;
+	frame();
+	BOOST_TEST(state.pressed(0));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

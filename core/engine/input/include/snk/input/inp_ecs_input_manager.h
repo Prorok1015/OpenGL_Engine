@@ -44,7 +44,11 @@ namespace inp
 		// What was typed since the end of the last frame, in the order it came.
 		std::span<const inp::text_event> text() const { return m_text; }
 		// The state of the device now, set by a host that polls one, after its dead zone.
-		void set_gamepad(const inp::gamepad_state& state) { m_raw.gamepad = state; }
+		void set_gamepad(const inp::gamepad_state& state, float press_threshold = inp::gamepad_config{}.press_threshold)
+		{
+			m_raw.gamepad = state;
+			m_raw.gamepad_press_threshold = press_threshold;
+		}
 		// Whether a window lost the focus since the end of the last frame.
 		bool focus_lost() const { return m_focus_lost; }
 		// The cursor jumped by itself (it was captured or let go): where it is next is no step.
