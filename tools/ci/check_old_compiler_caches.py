@@ -28,7 +28,7 @@ JOB = 'old-caches'
 INDENT = ' ' * 10
 HEADER = '''  old-caches:
     name: Old compiler caches
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    if: %sgithub.event_name == 'push' && github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 180
     continue-on-error: true
@@ -56,7 +56,8 @@ def source_in_job(source):
 
 
 def job_text(source, dry_run):
-    return HEADER % dry_run + source_in_job(source)
+    # Until it may delete, the job does not run: a dry run held a machine for an hour on every push (#2066).
+    return HEADER % ('false && ' if dry_run == 'true' else '', dry_run) + source_in_job(source)
 
 
 class Loader(yaml.SafeLoader):
@@ -266,7 +267,8 @@ def self_test():
 
     def bad_other(permissions, job='    name: A\n'):
         return repo_errors(source, {**good, 'x.yml': f'{permissions}jobs:\n  a:\n{job}'})
-    assert bad("if: github.event_name == 'push' && ", 'if: ')
+    assert bad("github.event_name == 'push' && ", '')
+    assert bad('false && ', '')
     assert bad(' && github.run_attempt == 1', '')
     assert bad('      actions: write\n', '      actions: write\n      contents: write\n')
     assert bad('    steps:\n', '    steps:\n      - uses: actions/checkout@v4\n')
