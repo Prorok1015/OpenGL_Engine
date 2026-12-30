@@ -40,6 +40,14 @@ namespace edt
 
 		res::resource_system& res;
 		const desc::desc_system& descs;
+		// The types of the game module that is loaded now, over `descs`; asked at each call, since a reload replaces them.
+		// Unset or null: `descs` alone.
+		std::function<const desc::desc_system*()> layer_descs;
+		const desc::desc_system& current_descs() const
+		{
+			const desc::desc_system* layer = layer_descs ? layer_descs() : nullptr;
+			return layer ? *layer : descs;
+		}
 		// The folder res:// writes into (the top layer of the project that is open now).
 		std::function<std::filesystem::path()> top_layer;
 		// Every folder res:// is read from, the top one last. Null: only top_layer.
