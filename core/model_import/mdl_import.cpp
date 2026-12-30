@@ -797,11 +797,33 @@ private:
 		return m_options.textures == mdl::texture_mode::copy ? copied_texture(name) : referenced_texture(name);
 	}
 
+	static std::string_view map_fault_text(mdl::map_fault fault)
+	{
+		switch (fault) {
+		case mdl::map_fault::other_uv_set: return "map is left out: it lies by another uv set than the first";
+		case mdl::map_fault::no_tangents: return "map is off: a mesh with it has no tangents";
+		case mdl::map_fault::transformed: return "map has a texture transform, which is not applied";
+		case mdl::map_fault::no_glow: return "is off: its strength reads 0";
+		}
+		return {};
+	}
+
+	void warn_if_transformed(aiMaterial* material, std::string_view name, aiTextureType type, std::string_view kind)
+	{
+		aiUVTransform transform;
+		if (material->Get(AI_MATKEY_UVTRANSFORM(type, 0), transform) != AI_SUCCESS) return;
+		constexpr float k_same = 1e-5f;
+		const bool identity = std::abs(transform.mTranslation.x) < k_same && std::abs(transform.mTranslation.y) < k_same
+			&& std::abs(transform.mScaling.x - 1.f) < k_same && std::abs(transform.mScaling.y - 1.f) < k_same
+			&& std::abs(transform.mRotation) < k_same;
+		if (!identity) warn_of_map(name, kind, mdl::map_fault::transformed);
+	}
+
 	void warn_of_map(std::string_view material, std::string_view map, mdl::map_fault fault)
 	{
-		if (!m_maps_warned.insert(std::format("{}/{}", map, material)).second) return;
-		egLOG_WARN(k_log, "model '{}': the {} map of the material '{}' {}", logged(m_options.display_name), map, logged(material),
-			fault == mdl::map_fault::no_tangents ? "is off: a mesh with it has no tangents" : "is left out: it lies by another uv set than the first");
+		if (!m_maps_warned.insert(std::format("{}/{}/{}", static_cast<int>(fault), map, material)).second) return;
+		egLOG_WARN(k_log, "model '{}': the {} of the material '{}' {}", logged(m_options.display_name), map, logged(material),
+			map_fault_text(fault));
 		if (m_out.map_warnings.size() >= mdl::k_max_map_warnings) {
 			++m_out.map_warnings_not_listed;
 			return;
@@ -931,16 +953,20 @@ private:
 		json::array defines{ "LIGHTS_ENABLED" };
 		json::value diffuse = material_texture(material, aiTextureType_DIFFUSE);
 		if (diffuse.is_null()) diffuse = material_texture(material, aiTextureType_BASE_COLOR);
+		const std::string name = jsmaterial.at("name").as_string().c_str();
 		if (!diffuse.is_null()) {
+			warn_if_transformed(material, name, aiTextureType_DIFFUSE, "diffuse");
 			samplers.push_back(diffuse);
 			defines.push_back("USE_TXM_AS_DIFFUSE");
 		}
 		if (json::value spec = material_texture(material, aiTextureType_SPECULAR); !spec.is_null()) {
+			warn_if_transformed(material, name, aiTextureType_SPECULAR, "specular");
 			samplers.resize(2);
 			samplers[1] = spec;
 			defines.push_back("USE_SPECULAR_MAP");
 		}
 		if (json::value normal = material_texture(material, aiTextureType_NORMALS); !normal.is_null()) {
+			warn_if_transformed(material, name, aiTextureType_NORMALS, "normal");
 			samplers.resize(3);
 			samplers[2] = normal;
 			defines.push_back("USE_NORMAL_MAP");
@@ -982,6 +1008,7 @@ private:
 			if (uv_set != 0) return warn_of_map(name, kind, mdl::map_fault::other_uv_set);
 			json::value map = material_texture(material, type);
 			if (map.is_null()) return;
+			warn_if_transformed(material, name, type, kind);
 			if (samplers.size() <= slot) samplers.resize(slot + 1);
 			samplers[slot] = std::move(map);
 			if (type == aiTextureType_NORMALS && !tangents) return warn_of_map(name, kind, mdl::map_fault::no_tangents);
@@ -1005,6 +1032,11 @@ private:
 		add_number("metallic", AI_MATKEY_METALLIC_FACTOR);
 		add_number("roughness", AI_MATKEY_ROUGHNESS_FACTOR);
 		add_number("emissive_strength", AI_MATKEY_EMISSIVE_INTENSITY);
+		float strength = 1.f;
+		if (material->Get(AI_MATKEY_EMISSIVE_INTENSITY, strength) == AI_SUCCESS && strength == 0.f
+			&& material->Get(AI_MATKEY_COLOR_EMISSIVE, color) == AI_SUCCESS && (color.r > 0.f || color.g > 0.f || color.b > 0.f)) {
+			warn_of_map(name, "glow", mdl::map_fault::no_glow);
+		}
 		add_number("normal_scale", AI_MATKEY_GLTF_TEXTURE_SCALE(aiTextureType_NORMALS, 0));
 		// The glTF importer writes the strength under this key, not under AI_MATKEY_GLTF_TEXTURE_STRENGTH.
 		add_number("occlusion_strength", "$tex.file.strength", aiTextureType_LIGHTMAP, 0);
