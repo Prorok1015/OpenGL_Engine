@@ -155,7 +155,7 @@ namespace {
 	}
 	void bind_buffer_range(GLenum target, GLuint index, GLuint id, GLintptr offset, GLsizeiptr size)
 	{
-		// Every draw binds the bones, also of what has none: a shader that reads them is told of in shader_source.
+		// Every draw binds the bones, also of what has none: a shader that reads them does not compile, and the log says so.
 		if (target == k_storage_buffer) return;
 		decide_buffer(id, target);
 		glBindBufferRange(target, index, id, offset, size);
@@ -438,7 +438,6 @@ namespace {
 		static const std::regex sampler(R"(layout\s*\(\s*binding\s*=\s*(\d+)\s*\)\s*(uniform\s+(?:(?:lowp|mediump|highp)\s+)?\w+)\s+(\w+))");
 		static const std::regex sampler_array(R"(uniform\s+(?:(?:lowp|mediump|highp)\s+)?[iu]?sampler\w+\s+\w+\s*\[)");
 		std::string source = parts[0];
-		if (source.find("std430") != std::string::npos) unsupported("storage buffers: a skinned mesh is not drawn");
 		if (std::regex_search(source, sampler_array)) unsupported("bindings of sampler arrays: only the first texture is bound");
 		declared_bindings declared;
 		declared.blocks = take_bindings(source, block, "layout(std140)$2uniform $3");
