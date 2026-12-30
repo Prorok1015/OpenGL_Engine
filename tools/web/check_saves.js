@@ -40,6 +40,10 @@ const paths = page => page.evaluate(() => new Promise(resolve => {
 	const request = playerFiles.db.transaction('files').objectStore('files').getAllKeys();
 	request.onsuccess = () => resolve(request.result);
 }));
+const sizeOf = (page, path) => page.evaluate(path => new Promise(resolve => {
+	const request = playerFiles.db.transaction('files').objectStore('files').get(path);
+	request.onsuccess = () => resolve(request.result?.length);
+}), path);
 const put = (page, path, value) => page.evaluate(([path, value]) => new Promise(resolve => {
 	const transaction = playerFiles.db.transaction('files', 'readwrite');
 	transaction.objectStore('files').put(value ?? new Uint8Array([1, 2, 3]), path);
@@ -108,6 +112,22 @@ const CASES = {
 		const kept = await paths(page);
 		expect(kept.includes(lost), 'the record that was not put back was deleted');
 		expect(kept.includes(other), 'the record of another tab was deleted');
+	},
+
+	async 'a slot another tab wrote stays when the storage is opened again'(context, url) {
+		const page = await play(context, url);
+		const slot = FOLDER + 'Sandbox/saves/slot.sav';
+		await put(page, slot);
+		page.lines = [];
+		await page.reload();
+		await said(page, 'save_check: loaded');
+		await put(page, slot, new Uint8Array([9, 9]));
+		await page.evaluate(() => playerFiles.db.close());
+		await save(page, 1);
+		expect((await sizeOf(page, slot)) === 2, 'the page wrote its old slot over that of the other tab');
+		await page.evaluate(path => FS.writeFile(path, new Uint8Array(5)), slot);
+		await save(page, 2);
+		expect((await sizeOf(page, slot)) === 5, 'the slot the page itself wrote was not kept');
 	},
 
 	async 'a file the game deletes goes from the storage'(context, url) {
