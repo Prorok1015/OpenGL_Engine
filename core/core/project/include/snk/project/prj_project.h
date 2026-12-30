@@ -51,6 +51,10 @@ namespace prj
 		std::string default_pipeline;
 		// The manifest's "bloom" (none: the pipeline's own).
 		std::optional<float> bloom;
+		// The manifest's "first_picture_wait" (none: the game host's own).
+		std::optional<float> first_picture_wait;
+		// The manifest's "package.version" (empty: none), the game's own version (#2131).
+		std::string game_version;
 
 		// <root>/.cache: regenerated data, never committed.
 		std::filesystem::path cache_dir() const { return root / std::filesystem::path(k_cache_dir_name); }
@@ -70,6 +74,8 @@ namespace prj
 		std::filesystem::path build_dir() const { return root / std::filesystem::path(k_build_dir_name); }
 		// Never content: no content root may be, contain or lie inside one of them.
 		std::vector<std::filesystem::path> private_dirs() const { return { cache_dir(), snk_dir(), build_dir() }; }
+		// How a log names the game: 'MyGame', or 'MyGame' 1.2.0.
+		std::string named() const { return "'" + data.name + (game_version.empty() ? "'" : "' " + game_version); }
 	};
 
 	struct open_result

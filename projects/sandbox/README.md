@@ -48,4 +48,4 @@ the engine.
 
 What a game does with sound from its code (`code/src/sound_desk.cpp`): Space plays an effect, M changes the music with a crossfade, S
 fades it out, Up and Down move the player's music volume, which is kept. Build the module, open the level and press Play. The guide is
-`docs/guides/sound.md`.
+`data/help/guides/sound.html` of the editor, `docs/guides/sound.md` in the repository of the engine.

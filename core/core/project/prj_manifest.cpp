@@ -1,4 +1,5 @@
 #include <snk/project/prj_manifest.h>
+#include <snk/project/prj_game_version.h>
 #include <snk/project/prj_project.h>
 #include <cctype>
 #include <cstdint>
@@ -306,14 +307,29 @@ namespace
 		return result;
 	}
 
+	// The rest of "package" is read by the cook and the packager, which refuse a wrong version.
+	std::string parse_package_version(const json::object& root, std::vector<std::string>& warnings)
+	{
+		const json::value* package = root.if_contains("package");
+		const json::value* version = package && package->is_object() ? package->get_object().if_contains("version") : nullptr;
+		if (!version) return {};
+		const std::string_view text = version->is_string() ? std::string_view{ version->get_string() } : std::string_view{};
+		if (prj::parse_game_version(text)) return std::string{ text };
+		if (!version->is_string() || !text.empty()) {
+			warnings.push_back(std::format("$.package.version: expected {}, ignored", prj::k_game_version_form));
+		}
+		return {};
+	}
+
 	prj::manifest parse_object(const json::object& root, std::vector<std::string>& warnings,
-		prj::prefab_spawn_limits& prefab_limits, std::string& default_pipeline, std::optional<float>& bloom)
+		prj::prefab_spawn_limits& prefab_limits, std::string& default_pipeline, std::optional<float>& bloom,
+		std::optional<float>& first_picture_wait)
 	{
 		warn_unknown_fields(root,
 			// migrated_with and applied_steps belong to project migration (tools/project_migration), package to the cook
 			// (tools/game_cook), not to struct manifest.
 			{ "format_version", "name", "engine_version", "start_scene", "input_actions", "content_roots", "modules", "platforms",
-				"prefab_limits", "default_pipeline", "bloom", "migrated_with", "applied_steps", "package" },
+				"prefab_limits", "default_pipeline", "bloom", "first_picture_wait", "migrated_with", "applied_steps", "package" },
 			"$", warnings);
 
 		const auto required = [&root](std::string_view key) -> const json::value& {
@@ -377,6 +393,15 @@ namespace
 				bloom = static_cast<float>(strength->to_number<double>());
 			} else {
 				warnings.push_back("$.bloom: expected a number, ignored");
+			}
+		}
+
+		if (const auto* wait = root.if_contains("first_picture_wait")) {
+			constexpr double longest = 60.0;
+			if (wait->is_number() && wait->to_number<double>() >= 0.0 && wait->to_number<double>() <= longest) {
+				first_picture_wait = static_cast<float>(wait->to_number<double>());
+			} else {
+				warnings.push_back(std::format("$.first_picture_wait: expected a number of seconds from 0 to {}, ignored", longest));
 			}
 		}
 
@@ -483,7 +508,9 @@ prj::manifest_result prj::parse_manifest(std::string_view text)
 	}
 
 	try {
-		result.data = parse_object(root.get_object(), result.warnings, result.prefab_limits, result.default_pipeline, result.bloom);
+		result.data = parse_object(root.get_object(), result.warnings, result.prefab_limits, result.default_pipeline, result.bloom,
+			result.first_picture_wait);
+		result.game_version = parse_package_version(root.get_object(), result.warnings);
 	} catch (const manifest_failure& failure) {
 		result.error = manifest_error{ failure.json_path, failure.reason };
 	}

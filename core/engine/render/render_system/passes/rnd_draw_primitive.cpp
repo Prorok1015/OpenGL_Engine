@@ -83,6 +83,16 @@ namespace
 		return params;
 	}
 
+	bool turns_inside_out(const glm::mat4& matrix) { return glm::determinant(glm::mat3{ matrix }) < 0.f; }
+
+	// Whether the matrices of the draw turn its triangles inside out. The shader takes those of the bones in place of its own;
+	// the first one speaks for the whole skeleton.
+	bool is_mirrored(const rnd::render_packet_t& packet, const rnd::draw_call_t& draw)
+	{
+		const bool skinned = draw.skin.is_valid() && draw.bone_count > 0 && draw.bone_offset < packet.bones.matrices.size();
+		return turns_inside_out(skinned ? packet.bones.matrices[draw.bone_offset] : draw.transform);
+	}
+
 	class draw_pass final : public rnd::pass_instance
 	{
 	public:
@@ -241,6 +251,8 @@ namespace
 				const rnd::variant_id own = opaque ? material.opaque : material.base;
 				return m_override && own.is_valid() ? context.variants().with_program(own, *m_override) : own;
 			};
+			const bool sided = pipelines.culls_one_side();
+			const bool view_mirrors = sided && turns_inside_out(m_queue == rnd::pass_filter_queue::shadow ? packet.shadow->view : packet.camera.view_matrix);
 			std::optional<glm::ivec4> scissor_set;
 			const auto draw = [&](const rnd::draw_call_t& dc, std::uint32_t object, bool opaque) {
 				if (!wanted(dc)) return;
@@ -266,7 +278,8 @@ namespace
 					m_instances.report_left_out(dc.material, *m_mode);
 					return;
 				}
-				if (!pipelines.bind(variant)) return;
+				const bool mirrored = sided && is_mirrored(packet, dc) != view_mirrors;
+				if (!(mirrored ? pipelines.bind_mirrored(variant) : pipelines.bind(variant))) return;
 				if (scissor && scissor != scissor_set) {
 					drv.set_scissor(*scissor);
 					scissor_set = scissor;
@@ -357,7 +370,9 @@ namespace
 			const rnd::compiled_material& material = context.material(packet.skybox_material->material);
 			const rnd::driver::texture_handle cubemap = material.runtime.samplers.empty() ? rnd::driver::texture_handle{}
 				: context.texture(material.runtime.samplers[0]);
-			if (cubemap && pipelines.bind(material.base)) {
+			// The cube stands around the eye: only the view may mirror it.
+			const bool mirrored = turns_inside_out(packet.camera.view_matrix);
+			if (cubemap && (mirrored ? pipelines.bind_mirrored(material.base) : pipelines.bind(material.base))) {
 				bind_sky(cubemap, packet.linear_color && (material.color_slots & 1u) != 0, context, drv);
 				drv.draw_indices(m_cube, 36);
 			}

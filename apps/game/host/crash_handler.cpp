@@ -384,7 +384,7 @@ namespace
 void snk::game_host::detail::install_crash_handler(const std::filesystem::path& file, const char* program, const char* engine)
 {
 	prepare_header(program);
-	set_crash_game(engine, "");
+	set_crash_game(engine, "''");
 	prepare_crash_report();
 	move_crash_file(file);
 	s_previous_terminate = std::set_terminate(&on_terminate);
@@ -413,10 +413,10 @@ void snk::game_host::detail::install_crash_handler(const std::filesystem::path& 
 #endif
 }
 
-void snk::game_host::detail::set_crash_game(const char* engine, const char* project)
+void snk::game_host::detail::set_crash_game(const char* engine, const char* game)
 {
 	char* const next = s_game_line == s_game[0] ? s_game[1] : s_game[0];
-	std::snprintf(next, sizeof(s_game[0]), "game: '%.120s', engine %.60s\n", project, engine);
+	std::snprintf(next, sizeof(s_game[0]), "game: %.170s, engine %.60s\n", game, engine);
 	s_game_line = next;
 }
 

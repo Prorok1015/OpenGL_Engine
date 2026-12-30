@@ -80,7 +80,13 @@ install(DIRECTORY "${CMAKE_SOURCE_DIR}/projects/sandbox/" DESTINATION projects/s
 	PATTERN ".cache" EXCLUDE
 	PATTERN "build" EXCLUDE
 	PATTERN ".snk" EXCLUDE)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/package/README.txt" "${CMAKE_SOURCE_DIR}/LICENSE" DESTINATION . COMPONENT editor)
+if(WIN32)
+	set(_edt_readme README.txt)
+else()
+	set(_edt_readme README-linux.txt)
+endif()
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/package/${_edt_readme}" DESTINATION . RENAME README.txt COMPONENT editor)
+install(FILES "${CMAKE_SOURCE_DIR}/LICENSE" DESTINATION . COMPONENT editor)
 # THIRD_PARTY_NOTICES.md and the licence texts of what the package carries (#1390, #1651: FreeType's acknowledgement).
 snk_install_third_party_notices(editor)
 

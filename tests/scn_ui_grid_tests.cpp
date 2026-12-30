@@ -85,6 +85,21 @@ void count_end(entt::registry&)
 #endif
 }
 
+struct grid_to_add
+{
+	entt::entity node;
+	scn::ui_grid value;
+};
+
+// A game system that spawns a grid after "scn::ui_grid" ran in the frame.
+void add_grid(entt::registry& reg)
+{
+	if (const auto* add = reg.ctx().find<grid_to_add>()) {
+		reg.emplace<scn::ui_grid>(add->node, add->value);
+		reg.ctx().erase<grid_to_add>();
+	}
+}
+
 // What a game does: fills an element when it is made and when it takes another item.
 struct filler
 {
@@ -137,6 +152,8 @@ struct grid_fixture : test_util::scene_env
 		scn::init_ui_layout_system(sf);
 		sf.register_system<&count_begin>("test::count_begin", { .phase = ecs::phase::post_update, .before = { "scn::ui_grid" } });
 		sf.register_system<&count_end>("test::count_end", { .phase = ecs::phase::post_update, .after = { "scn::ui_layout" } });
+		sf.register_system<&add_grid>("test::add_grid",
+			{ .phase = ecs::phase::post_update, .after = { "scn::ui_grid" }, .before = { "scn::ui_layout" } });
 		set.set_base_services(sf, *assembler, *rs);
 		put("card.prefab.desc", card(1));
 	}
@@ -549,6 +566,23 @@ BOOST_AUTO_TEST_CASE(a_world_without_the_grid_system_says_so)
 	frames(2);
 	check_row("not the system 'scn::ui_grid'");
 	BOOST_TEST(elements().empty());
+}
+
+BOOST_AUTO_TEST_CASE(a_grid_spawned_after_the_grid_system_ran_is_no_row)
+{
+	std::string text = grid_level(k_thousand);
+	const std::string system = R"("scn::ui_grid",)";
+	text.insert(text.find(system) + system.size(), R"("test::add_grid",)");
+	load_text(text);
+	const entt::entity cards = node("cards");
+	const scn::ui_grid value = grid();
+	reg().remove<scn::ui_grid>(cards);
+	frames(2);
+	reg().ctx().emplace<grid_to_add>(cards, value);
+	frames(1);
+	BOOST_TEST(rows().empty());
+	frames(2);
+	BOOST_TEST(!elements().empty());
 }
 
 BOOST_AUTO_TEST_CASE(removed_elements_leave_no_capture)

@@ -1,0 +1,116 @@
+# The Linux release package (#2247), built and checked the same way every night (nightly.yml) and for releases
+# (release.yml): Snake-<ver>-linux-x64.tar.gz with the editor, the SDK with both engines and the guides, all Release.
+name: Linux package
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: What to check out; empty for the event's own ref
+        type: string
+        default: ""
+      version:
+        description: The version in the names, vX.Y.Z or vX.Y.Z-rc.N (release.yml checked it); empty for the short SHA
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Linux package (GCC 13)
+    # The oldest Ubuntu and GCC the package promises: the editor starts on that glibc and loads modules of that compiler.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      # For the projects the check builds; the presets name GCC 15, so the engine takes TOOLCHAIN.
+      CC: gcc-13
+      CXX: g++-13
+      # The code is kept clean of warnings for GCC 15 only. The presets turn the internal profiler on, a package has none.
+      TOOLCHAIN: -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13 -DSNK_WARNINGS_AS_ERRORS=OFF -DENGINE_PROFILE_MODE=NONE
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: recursive
+
+      # No compiler cache: those of main are of GCC 15, and one of its own would take their place in the 10 GB (#2066).
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: gcc-13 g++-13 ninja-build libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick jq
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          version="${VERSION:-$(git rev-parse --short=8 HEAD)}"
+          echo "SNK_VERSION=${version}" >> "$GITHUB_ENV"
+          echo "PREFIX=${GITHUB_WORKSPACE}/out/Snake/${version}" >> "$GITHUB_ENV"
+
+      # The shared tree first: it fills FC_DIR, the static one takes the Boost sources from there.
+      - name: Build the SDK (shared) and the editor
+        run: |
+          cmake --preset ci-linux-gcc-release ${TOOLCHAIN} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+          compiler="$(grep -E '^CMAKE_CXX_COMPILER:' build/ci-linux-gcc-release/CMakeCache.txt)"
+          [[ "$compiler" == *g++-13 ]] || { echo "::error::the engine is configured with ${compiler}"; exit 1; }
+          cmake --build build/ci-linux-gcc-release --target snk_sdk editor --parallel
+
+      - name: Build the SDK (static)
+        run: |
+          cmake --preset ci-linux-static ${TOOLCHAIN} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}/ci-linux-static" \
+            "-DFETCHCONTENT_SOURCE_DIR_BOOST=${FC_DIR}/boost-src"
+          cmake --build build/ci-linux-static --target snk_sdk --parallel
+
+      # Static first, as the Windows package is put together.
+      - name: Install and pack
+        run: |
+          cmake --install build/ci-linux-static --prefix "${PREFIX}" --component snake_sdk
+          cmake --install build/ci-linux-gcc-release --prefix "${PREFIX}" --component snake_sdk
+          tools/ci/check_sdk_headers.sh "${PREFIX}"
+          tools/ci/check_sdk_abs_paths.sh "${PREFIX}"
+          if grep -rn ENGINE_PROFILE_INTERNAL "${PREFIX}/lib/cmake"; then echo "::error::the package has the internal profiler"; exit 1; fi
+          cmake --install build/ci-linux-gcc-release --prefix "${PREFIX}" --component editor
+          # The editor leaves its cache in the project it opens, so it opens a copy.
+          cp -a "${PREFIX}/projects/sandbox" "${RUNNER_TEMP}/reference_project"
+          python3 tools/write_desc_reference.py --editor "${PREFIX}/bin/editor" --output "${PREFIX}/docs/desc-types.md" \
+            -- --project "${RUNNER_TEMP}/reference_project"
+          git rev-parse HEAD > "${PREFIX}/COMMIT"
+          python3 tools/ci/check_third_party_notices.py --installed "${PREFIX}"
+          for f in bin/editor README.txt COMMIT data/help/guides/linux.html docs/desc-types.md projects/sandbox/project.snkproj lib/cmake/snake_sdk/snake_sdkConfig.cmake; do
+            [[ -f "${PREFIX}/${f}" ]] || { echo "::error::the package has no ${f}"; exit 1; }
+          done
+          tar -C out -czf "Snake-${SNK_VERSION}-linux-x64.tar.gz" Snake
+          ls -l Snake-*.tar.gz
+
+      # Before the check, which leaves the package to look at when it fails.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snake-linux-x64-Release
+          path: Snake-*-linux-x64.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+
+      # From the archive, as a person gets it.
+      - name: Package a game with the installed editor and run it
+        timeout-minutes: 45
+        run: |
+          mkdir "${RUNNER_TEMP}/unpacked"
+          tar -C "${RUNNER_TEMP}/unpacked" -xzf "Snake-${SNK_VERSION}-linux-x64.tar.gz"
+          tools/ci/check_linux_package.sh "${RUNNER_TEMP}/unpacked/Snake/${SNK_VERSION}" "${RUNNER_TEMP}/linux_package" \
+            "${GITHUB_WORKSPACE}/package_out" core apps Editor build out
+
+      - name: Upload the pictures and logs of the packaged game
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-package-check
+          path: package_out
+          if-no-files-found: ignore
+          overwrite: true

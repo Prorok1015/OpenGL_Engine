@@ -41,7 +41,7 @@ namespace aud
 	SNK_API bool stop(const entt::registry& world, voice_id voice, float fade_seconds = 0.f);
 	// The music of the set: one at a time (EPIC-75 section 7, #1973). It goes on over a change of the level and over a reload of the
 	// module in the editor's Play, follows the player's music volume whatever the category of the sound, and is not stopped by a
-	// time scale of 0. `sound` that plays already, or is about to: nothing. Else the music that plays goes on until the new one is
+	// time scale of 0, nor while a game waits for the first picture of its next level. `sound` that plays already, or is about to: nothing. Else the music that plays goes on until the new one is
 	// loaded, then one fades out while the other fades in; when the new one cannot be loaded, the old one stays. That holds after a
 	// stop_music() in the same frame too, unless both name one sound: it starts from the beginning.
 	// A fade takes 60 seconds at most. In a pause both calls wait for its end, and only then does the new music begin to load:

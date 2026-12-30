@@ -11,13 +11,16 @@ namespace scn { class context_manager; }
 
 namespace gs
 {
+	class first_picture;
+
 	// Hands every set of worlds that is not edited to the sound (EPIC-75 section 8, #1972): its state, what its worlds asked for
 	// and their audio_source components. After the frame's update; `seconds` is the time of the frame, not of the worlds.
 	class SNK_API audio_frame
 	{
 	public:
 		// Null `audio`: what the worlds asked for is dropped.
-		void run(scn::context_manager& contexts, aud::audio_system* audio, float seconds);
+		// `picture`: of a game that waits for its pictures, else null.
+		void run(scn::context_manager& contexts, aud::audio_system* audio, float seconds, const first_picture* picture = nullptr);
 
 		// In the last run() a set played, for the first time since none did.
 		bool begins_to_play() const { return m_begins; }

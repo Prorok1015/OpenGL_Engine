@@ -17,7 +17,8 @@ namespace res { class save_service; }
 // or 0. At most k_max_tickets are alive at a time; a call over that gets the ticket 0 and does nothing (no file is
 // touched). A load that finds no bytes (missing, corrupt, ...) is not released by itself: its ticket goes with the first
 // poll_load that returns true, or with drop. The engine drops every ticket when a Play session starts or ends (drop_all),
-// so what a game forgets does not pile up; a game must not keep a ticket across it.
+// so what a game forgets does not pile up. A ticket kept across it answers its next poll once (#2262): a write or a discard
+// that had finished with its result, anything else with io_error; the bytes of a load are gone.
 //
 // Writes and discards of one slot run one after the other in the order of the calls: the last call wins (a discard then a
 // save leaves the save, a save then a discard leaves the slot free). A load sees what is on disk when it runs.
@@ -124,7 +125,8 @@ namespace gs {
 		std::size_t take_loaded(save_ticket ticket, void* destination, std::size_t capacity);
 		// Forgets a ticket whatever it holds: the result (and the bytes) are dropped, a write that is running still finishes.
 		void drop(save_ticket ticket);
-		// Forgets every ticket. For the engine, which calls it when a Play session starts or ends: a module never calls it.
+		// Ends every ticket: none is alive, and each answers one more poll (above; the 256 newest of them). For the engine,
+		// which calls it when a Play session starts or ends: a module never calls it.
 		void drop_all();
 		// The tickets alive now.
 		std::size_t live() const;

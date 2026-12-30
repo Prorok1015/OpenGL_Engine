@@ -23,7 +23,7 @@ namespace {
 
 	// The switches of the game host under game/ (game_host_module.cpp): a player's file that set them would close the game or
 	// change its first level (#1902). --set and the config files still do.
-	constexpr std::string_view k_host_names[] = { "start_level", "exit_after_level_loaded" };
+	constexpr std::string_view k_host_names[] = { "start_level", "exit_after_level_loaded", "first_picture_wait_seconds" };
 
 	// The kinds of the variable alternatives, in their order.
 	cfg::user_setting_kind kind_of(std::size_t index)

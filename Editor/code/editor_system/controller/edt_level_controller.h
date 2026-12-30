@@ -98,6 +98,10 @@ namespace edt
 		bool desc_lists_worlds,
 		const std::function<bool(const scn::world_desc&)>& is_alive);
 
+	// The file of Editor/data/templates that New Level makes a level of. Light numbers that suit the classic pipeline look
+	// dim in linear light, so a project in linear light has a template of its own (#2208).
+	std::string_view new_level_template(std::string_view project_pipeline);
+
 	class level_controller
 	{
 	public:
@@ -209,6 +213,8 @@ namespace edt
 		// The worlds of the level were replaced or dropped (a new level, a game layer change, a hot reload): what is
 		// derived from their plans has to be read again.
 		std::function<void()> on_worlds_replaced;
+		// The default pipeline of the project's manifest; unset or empty, the engine's.
+		std::function<std::string()> project_pipeline;
 		// The level was read again in a new game layer, or failed to: what its load reports depends on the types of that layer.
 		std::function<void(const res::res_handle<scn::level_desc>&)> on_level_rebuilt;
 		// A save wrote the level over a file of an older version; the text says so (it is in the log as a WARN already).

@@ -11,17 +11,19 @@ namespace edt::mesh
 	namespace
 	{
 		constexpr std::uint32_t round_segments = 24;
-		constexpr std::uint32_t round_rings = 12;
 		constexpr std::uint32_t capsule_rings = 6;
+		// Twice the others: a smooth metal shows the outline of a sphere and the facets of its reflection (#2205).
+		constexpr std::uint32_t sphere_segments = 48;
+		constexpr std::uint32_t sphere_rings = 24;
 
 		const std::array<base_shape, 7> k_base_shapes = { {
-			{ "box", box_params{ { 1.f, 1.f, 1.f } } },
-			{ "plane", plane_params{ { 1.f, 1.f }, 1, 1 } },
-			{ "sphere", sphere_params{ 0.5f, round_segments, round_rings } },
-			{ "cylinder", cylinder_params{ 0.5f, 1.f, round_segments } },
-			{ "capsule_s", capsule_params{ 0.5f, 0.5f, round_segments, capsule_rings } },
-			{ "capsule_m", capsule_params{ 0.5f, 1.f, round_segments, capsule_rings } },
-			{ "capsule_l", capsule_params{ 0.5f, 2.f, round_segments, capsule_rings } },
+			{ "box", "box", box_params{ { 1.f, 1.f, 1.f } } },
+			{ "plane", "plane", plane_params{ { 1.f, 1.f }, 1, 1 } },
+			{ "sphere", "sphere_smooth", sphere_params{ 0.5f, sphere_segments, sphere_rings } },
+			{ "cylinder", "cylinder", cylinder_params{ 0.5f, 1.f, round_segments } },
+			{ "capsule_s", "capsule_s", capsule_params{ 0.5f, 0.5f, round_segments, capsule_rings } },
+			{ "capsule_m", "capsule_m", capsule_params{ 0.5f, 1.f, round_segments, capsule_rings } },
+			{ "capsule_l", "capsule_l", capsule_params{ 0.5f, 2.f, round_segments, capsule_rings } },
 		} };
 
 		baked_mesh bake_of(const base_shape& shape)
@@ -49,7 +51,7 @@ namespace edt::mesh
 
 	std::string base_shape_path(const base_shape& shape)
 	{
-		return "res://shapes/" + std::string(shape.name) + ".geom.desc";
+		return "res://shapes/" + std::string(shape.file) + ".geom.desc";
 	}
 
 	base_shape_pair base_shape_files(const base_shape& shape)

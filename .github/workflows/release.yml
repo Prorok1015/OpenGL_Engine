@@ -1,35 +1,49 @@
 name: Release
 
+# Makes a draft release of one commit (#226). A person publishes it, and GitHub puts the tag on that commit then. Not
+# started by a tag: the tag of a published draft would start it again.
 on:
-  push:
-    tags: ['v*']
-  # On a branch: a trial of the package and, on request, of the check a tag passes. No draft release: only a tag makes one.
   workflow_dispatch:
     inputs:
-      night:
-        description: Also check that this commit has a green night, as a tag does
-        type: boolean
-        default: false
+      sha:
+        description: Full SHA of the commit, in the history of the branch above (main or release/*)
+        type: string
+        required: true
+      version:
+        description: vX.Y.Z, or vX.Y.Z-rc.N for a candidate (published as a pre-release)
+        type: string
+        required: true
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.version }}
   cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  # The editor on the shared engine and the SDK with both engines (#223), built and checked by the same workflow as
-  # the pull-request CI: Snake-<ver>-windows-x64.zip (Release with PDBs, the MSVC runtime) and
-  # Snake-<ver>-windows-x64-debug.zip (the Debug engine, unpacked over it). The import formats are the ones CI tests.
-  package:
-    uses: ./.github/workflows/windows-package.yml
+  request:
+    name: Release request
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 tools/ci/check_release_request.py "$SHA" "$VERSION"
+          test -s "docs/releases/${VERSION%-rc.*}.md" || { echo "::error::no docs/releases/${VERSION%-rc.*}.md on this branch"; exit 1; }
 
-  # The package above runs no unit tests; the night on the same commit does (#2179). Beside the package, not after it: a
+  # The package runs no unit tests; the night on the same commit does (#2179). Beside the package, not after it: a
   # refusal is seen at once, and a green night started later needs only "Re-run failed jobs".
   night:
     name: Green night on this commit
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.night
+    needs: request
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -39,33 +53,66 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python3 tools/ci/check_release_night.py "$(git rev-parse HEAD)"
+          SHA: ${{ inputs.sha }}
+        run: python3 tools/ci/check_release_night.py "$SHA"
 
-  publish:
+  # The editor on the shared engine and the SDK with both engines (#223), built and checked by the same workflow as
+  # the night: Snake-<ver>-windows-x64.zip (Release with PDBs, the MSVC runtime) and
+  # Snake-<ver>-windows-x64-debug.zip (the Debug engine, unpacked over it). The import formats are the ones CI tests.
+  package:
+    needs: request
+    uses: ./.github/workflows/windows-package.yml
+    with:
+      ref: ${{ inputs.sha }}
+      version: ${{ inputs.version }}
+
+  linux-package:
+    needs: request
+    uses: ./.github/workflows/linux-package.yml
+    with:
+      ref: ${{ inputs.sha }}
+      version: ${{ inputs.version }}
+
+  # The only job that may write. It checks out the branch of the run, not the commit, and runs nothing of either.
+  draft:
     name: Draft GitHub Release
-    needs: [package, night]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [package, linux-package, night]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      # The notes of the branch: they name the limitations found after the commit too.
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: docs/releases
+          persist-credentials: false
 
       - uses: actions/download-artifact@v4
         with:
-          pattern: snake-windows-x64-*
+          pattern: snake-*-x64-*
           path: dist
           merge-multiple: true
 
-      # A draft: a person checks the archives and publishes it.
       - name: Create the draft release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
         run: |
-          ls -l dist
-          test -f "dist/Snake-${GITHUB_REF_NAME}-windows-x64.zip"
-          test -f "dist/Snake-${GITHUB_REF_NAME}-windows-x64-debug.zip"
-          notes="docs/releases/${GITHUB_REF_NAME}.md"
-          test -s "${notes}"
-          gh release create "${GITHUB_REF_NAME}" dist/*.zip --draft --verify-tag --title "Snake Engine ${GITHUB_REF_NAME#v}" --notes-file "${notes}"
+          set -euo pipefail
+          files=("Snake-${VERSION}-windows-x64.zip" "Snake-${VERSION}-windows-x64-debug.zip" "Snake-${VERSION}-linux-x64.tar.gz")
+          # release-published.yml compares the first line with the commit the tag got.
+          (cd dist && { echo "# commit ${SHA}"; sha256sum "${files[@]}"; } | tee SHA256SUMS.txt)
+          # GitHub takes a second draft of one version without a word. Each answer is kept first: in a pipe an early match of
+          # grep -q breaks gh, and pipefail would read that, or no answer, as "none".
+          releases="$(gh api --paginate "repos/${GH_REPO}/releases" --jq '.[].tag_name')"
+          if grep -qxF -- "${VERSION}" <<<"${releases}"; then echo "::error::a release or a draft ${VERSION} exists"; exit 1; fi
+          # Again, hours after the request was checked: publishing a draft would take a tag that exists as it is.
+          tags="$(gh api --paginate "repos/${GH_REPO}/git/matching-refs/tags/${VERSION}" --jq '.[].ref')"
+          if grep -qxF -- "refs/tags/${VERSION}" <<<"${tags}"; then echo "::error::the tag ${VERSION} exists"; exit 1; fi
+          title="Snake Engine ${VERSION#v}"
+          pre=()
+          if [[ "${VERSION}" == *-rc.* ]]; then pre=(--prerelease); fi
+          gh release create "${VERSION}" "${files[@]/#/dist/}" dist/SHA256SUMS.txt --draft \
+            --target "${SHA}" "${pre[@]}" --title "${title}" --notes-file "docs/releases/${VERSION%-rc.*}.md"

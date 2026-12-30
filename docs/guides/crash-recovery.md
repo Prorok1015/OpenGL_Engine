@@ -71,7 +71,7 @@
 
 ```
 run: MyGame.exe, process 4242, started 2026-12-28 10:15:00 UTC
-game: 'MyGame', engine 0.4.0
+game: 'MyGame' 1.2.0, engine 0.4.1
 thread: 'snk-compute-2' (id 5476)
 stack:
   MyGame.exe+0x1A2B3C
@@ -82,6 +82,7 @@ crash: std::terminate: vector subscript out of range
 ```
 
 - `crash` — причина: текст исключения, код Windows или сигнал. Исключение фонового потока на Windows записано как `abort, uncaught exception: …`. Строка может стоять и сразу после `game`.
+- `game` — имя игры и её версия из `package.version` проекта. Версии нет, если её [не задали](package-game.md#настройки-в-projectsnkproj).
 - `thread` — поток, который упал. `main` — главный, `snk-compute-*` и `snk-io-*` — фоновые задачи.
 - `stack` — вызовы, последний сверху. Верхние строки — сам отчёт и библиотеки C++, место ошибки ниже. В сборке Clang для Linux исключение, дошедшее до функции с `noexcept` (так вызываются и фоновые задачи), показывает эту функцию, а не место броска.
 - `symbols` — какой файл символов нужен. Храните `.pdb` (Linux: `.debug`) каждой выпущенной сборки: файл другой сборки назовёт не те функции.
@@ -103,5 +104,3 @@ addr2line -Cfe MyGame.debug 0x1A2B3C
 Игру, собранную Clang, `addr2line` может читать с ошибками `DWARF error`; тогда берите `llvm-symbolizer --obj=MyGame.debug 0x1A2B3C`.
 
 Если причины нет, а стоит `the report hung…` или `the report broke…`, отчёт сам не смог закончиться: память процесса была испорчена. При порче кучи (`0xc0000374`) Windows завершает игру без нашего отчёта, причина тогда только в журнале событий Windows.
-
-Устройство: [EPIC-60](../epics/editor/EPIC-60.md), автосохранение и восстановление.

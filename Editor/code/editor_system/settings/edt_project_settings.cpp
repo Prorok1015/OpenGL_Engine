@@ -1,8 +1,10 @@
 #include "edt_project_settings.h"
 
+#include <snk/project/prj_game_version.h>
 #include <snk/project/prj_json_text.h>
 #include <snk/project/prj_manifest.h>
 
+#include <algorithm>
 #include <format>
 
 namespace edt::project_settings
@@ -61,6 +63,9 @@ namespace edt::project_settings
 				m_state.pipeline = parsed.default_pipeline;
 				m_state.bloom = parsed.bloom;
 				m_state.start_level = parsed.data->start_scene;
+				m_state.game_version = parsed.game_version;
+				m_state.game_version_wrong = std::ranges::any_of(parsed.warnings,
+					[](const std::string& warning) { return warning.starts_with("$.package.version"); });
 			}
 		}
 		refresh();
@@ -152,6 +157,20 @@ namespace edt::project_settings
 		m_state.start_level = tag;
 		refresh();
 		if (m_ports.apply_start_level) m_ports.apply_start_level(tag);
+		return {};
+	}
+
+	std::string model::set_game_version(const std::string& version)
+	{
+		if (!version.empty() && !prj::parse_game_version(version)) {
+			return std::format("the version of the game is {}, each number up to 65535", prj::k_game_version_form);
+		}
+		std::string why = write_manifest([&version](const std::string& text) {
+			return set_manifest_string_in(text, "package", "version", version.empty() ? std::nullopt : std::optional<std::string_view>(version));
+		});
+		if (!why.empty()) return why;
+		m_state.game_version = version;
+		m_state.game_version_wrong = false;
 		return {};
 	}
 

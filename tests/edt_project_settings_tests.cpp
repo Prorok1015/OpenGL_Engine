@@ -114,6 +114,29 @@ BOOST_AUTO_TEST_CASE(AMemberOfANestedObject_IsLeftAlone)
 		== "{\"package\": {\"default_pipeline\": \"keep\", \"s\": \"}\\\"\"}, \"name\": \"x\", \"default_pipeline\": \"res://a\"}");
 }
 
+BOOST_AUTO_TEST_CASE(AMemberOfAnObject_IsWrittenInIt_AndTheObjectComesAndGoesWithIt)
+{
+	const auto version = [](std::string_view text, std::optional<std::string_view> value) {
+		const edt::manifest_patch_result result = edt::set_manifest_string_in(text, "package", "version", value);
+		BOOST_REQUIRE_MESSAGE(result.error.empty(), result.error);
+		return result.text;
+	};
+	const std::string bare = "{\n    \"name\": \"x\"\n}\n";
+	const std::string made = "{\n    \"name\": \"x\",\n    \"package\": {\"version\":\"1.2.0\"}\n}\n";
+	BOOST_TEST(version(bare, "1.2.0") == made);
+	BOOST_TEST(version(made, std::nullopt) == bare);
+	BOOST_TEST(version(bare, std::nullopt) == bare);
+
+	const std::string laid_out = "{ \"package\": { \"icon\": \"a.ico\" }, \"name\": \"x\" }";
+	const std::string with = "{ \"package\": { \"icon\": \"a.ico\", \"version\": \"1.2.0\" }, \"name\": \"x\" }";
+	BOOST_TEST(version(laid_out, "1.2.0") == with);
+	BOOST_TEST(version(with, "1.3.0") == "{ \"package\": { \"icon\": \"a.ico\", \"version\": \"1.3.0\" }, \"name\": \"x\" }");
+	BOOST_TEST(version(with, std::nullopt) == laid_out);
+
+	BOOST_TEST(edt::set_manifest_string_in("{\"package\": 1}", "package", "version", "1.2.0").error != "");
+	BOOST_TEST(edt::set_manifest_string_in("[]", "package", "version", "1.2.0").error != "");
+}
+
 BOOST_AUTO_TEST_CASE(AnEmptyObject_TakesTheFirstMember)
 {
 	BOOST_TEST(patched("{}", "res://a") == "{\n    \"default_pipeline\": \"res://a\"\n}");
@@ -162,6 +185,32 @@ BOOST_AUTO_TEST_CASE(TheStartLevel_IsWrittenAndApplied_UnlessItIsBadOrTheFileCha
 	write(manifest());
 	BOOST_TEST(settings.set_start_level("res://levels/other.desc") != "");
 	BOOST_TEST(read() == manifest());
+}
+
+BOOST_AUTO_TEST_CASE(TheVersionOfTheGame_IsWritten_AndTakenOut_AndAWrongOneIsNot)
+{
+	write(manifest());
+	model settings(make_ports());
+	settings.open();
+	BOOST_TEST(settings.view().game_version == "");
+
+	BOOST_TEST(settings.set_game_version("1.2") != "");
+	BOOST_TEST(read() == manifest());
+	BOOST_TEST(settings.set_game_version("1.2.0") == "");
+	BOOST_TEST(read() == manifest(",\n\t\"package\": {\"version\":\"1.2.0\"}"));
+	BOOST_TEST(settings.view().game_version == "1.2.0");
+	settings.reload();
+	BOOST_TEST(settings.view().game_version == "1.2.0");
+	BOOST_TEST(settings.set_game_version("") == "");
+	BOOST_TEST(read() == manifest());
+
+	write(manifest(", \"package\": { \"version\": \"one\" }"));
+	settings.follow_disk();
+	BOOST_TEST(settings.view().game_version == "");
+	BOOST_TEST(settings.view().game_version_wrong);
+	BOOST_TEST(settings.set_game_version("2.0.0") == "");
+	BOOST_TEST(!settings.view().game_version_wrong);
+	BOOST_TEST(read() == manifest(", \"package\": { \"version\": \"2.0.0\" }"));
 }
 
 BOOST_AUTO_TEST_CASE(AChoiceIsWrittenAndApplied_AndRevertPutsTheFirstOneBack)
