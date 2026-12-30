@@ -1,20 +1,31 @@
 name: Web
 
 # The browser build (#2281): the static engine as WebAssembly (preset web-release) and the sandbox's page, opened in
-# Chromium, Firefox and WebKit. Not a required check: on a PR that touches what is built only for a browser, and by hand.
+# Chromium, Firefox and WebKit. Not a required check: on a PR that touches what a browser needs, every night on main, and by
+# hand. Only the night saves the SDK's cache: the copies of the PRs would push the compiler caches out of the 10 GB.
 # WebKit of Playwright is not Safari: Safari itself is checked by hand.
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '53 1 * * *'
   pull_request:
     paths:
       - '.github/workflows/web.yml'
+      - 'CMakeLists.txt'
       - 'CMakePresets.json'
       - 'apps/game/**'
+      - 'cmake/SnkGameHost.cmake'
       - 'cmake/SnkWebPage.cmake'
       - 'cmake/ThirdParty.cmake'
+      - 'core/core/common/**'
+      - 'core/core/core_module.cpp'
+      - 'core/core/platform/**'
+      - 'core/core/resource/**'
       - 'core/core/video/drivers/impls/opengl/**'
       - 'core/core/windows/window_service/**'
+      - 'core/engine/gui/gui_system/gui_gui_service_init.cpp'
+      - 'projects/sandbox/**'
       - 'tools/web/**'
 
 concurrency:
@@ -48,7 +59,7 @@ jobs:
 
       - name: Emscripten SDK
         id: emsdk
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ env.EMSDK }}
           key: emsdk-${{ env.EMSDK_VERSION }}-${{ hashFiles('cmake/ThirdParty.cmake', 'core/core/windows/window_service/CMakeLists.txt') }}
@@ -68,6 +79,13 @@ jobs:
           source "$EMSDK/emsdk_env.sh"
           cmake --preset web-release
           cmake --build "$BUILD" --target sandbox
+
+      - name: Save the Emscripten SDK
+        if: github.event_name == 'schedule' && steps.emsdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.EMSDK }}
+          key: ${{ steps.emsdk.outputs.cache-primary-key }}
 
       - name: Sizes
         run: |
@@ -99,7 +117,7 @@ jobs:
       - name: Open the page
         env:
           NODE_PATH: ${{ runner.temp }}/browsers/node_modules
-        run: node tools/web/check_page.js "$BUILD/apps/game" sandbox.html web_out chromium firefox webkit
+        run: node tools/web/check_page.js "$BUILD/apps/game" sandbox_dev.html web_out chromium firefox webkit
 
       - name: Upload the pictures and consoles
         if: always()

@@ -1,7 +1,7 @@
 // check_page.js <folder of the build> <page.html> <output folder> <browser>...
 // Opens the page of a game in each browser (chromium, firefox, webkit of Playwright), waits for its level and takes a
 // picture. Fails on an error of the engine or of WebGL, on a page that does not load its level, and on a picture without
-// content. The pictures and the consoles stay in the output folder.
+// the texts and the pictures of the scene. The pictures and the consoles stay in the output folder.
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
@@ -11,7 +11,15 @@ const LEVEL_MS = 90000;
 const SETTLE_MS = 5000;
 const QUERY = 'game/start_level=levels/ui_scene.desc';
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
-const BAD = [/\[(error|critical)\]/, /GL_INVALID/, /WebGL: INVALID/, /^page: (?!exit 0)/];
+const BAD = [/\[(error|critical)\]/, /GL_INVALID/, /WebGL: INVALID/, /WebGL warning/, /WebGL2 has no/, /Error (compiling|Linking)/, /is not loaded/,
+	/^page: /];
+// Parts of the UI scene at 1920 x 1080, and how many pixels of them must be bright or differ from the most frequent one.
+const PARTS = [
+	{ name: 'the title', box: [24, 24, 246, 36], bright: 600 },
+	{ name: 'the text of the panel', box: [1524, 400, 346, 136], bright: 1500 },
+	{ name: 'the picture of the first card', box: [60, 116, 152, 128], other: 5000 },
+	{ name: 'the picture of the sixth card', box: [1140, 116, 152, 128], other: 5000 },
+];
 
 function serve(root) {
 	const server = http.createServer((request, response) => {
@@ -26,20 +34,29 @@ function serve(root) {
 	return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-// How many colours a coarse grid over the canvas shows.
-async function colours(page, picture) {
-	return page.evaluate(async data => {
+// What is missing in the picture of the scene; empty when nothing is.
+async function missing(page, picture) {
+	return page.evaluate(async ({ data, parts }) => {
 		const image = new Image();
 		image.src = 'data:image/png;base64,' + data;
 		await image.decode();
 		const canvas = document.createElement('canvas');
-		canvas.width = 64;
-		canvas.height = 36;
+		canvas.width = image.width;
+		canvas.height = image.height;
 		const context = canvas.getContext('2d');
-		context.imageSmoothingEnabled = false;
-		context.drawImage(image, 0, 0, 64, 36);
-		return new Set(new Uint32Array(context.getImageData(0, 0, 64, 36).data.buffer)).size;
-	}, picture.toString('base64'));
+		context.drawImage(image, 0, 0);
+		return parts.filter(({ box, bright = 0, other = 0 }) => {
+			const pixels = context.getImageData(...box).data;
+			const counts = new Map();
+			let lit = 0;
+			for (let i = 0; i < pixels.length; i += 4) {
+				if (Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) > 160) ++lit;
+				const colour = (pixels[i] >> 4) << 8 | (pixels[i + 1] >> 4) << 4 | pixels[i + 2] >> 4;
+				counts.set(colour, (counts.get(colour) ?? 0) + 1);
+			}
+			return lit < bright || pixels.length / 4 - Math.max(...counts.values()) < other;
+		}).map(part => part.name);
+	}, { data: picture.toString('base64'), parts: PARTS });
 }
 
 async function check(name, url, out) {
@@ -70,9 +87,9 @@ async function check(name, url, out) {
 		const picture = await page.screenshot({ path: path.join(out, name + '.png') });
 		const errors = lines.filter(line => BAD.some(bad => bad.test(line)));
 		if (errors.length > 0) throw new Error(`${errors.length} error lines, the first: ${errors[0]}`);
-		const found = await colours(page, picture);
-		if (found < 16) throw new Error(`the picture shows ${found} colours`);
-		console.log(`${name} ${browser.version()}: the level loaded in ${seconds.toFixed(1)} s, ${found} colours`);
+		const absent = await missing(page, picture);
+		if (absent.length > 0) throw new Error(`the picture lacks ${absent.join(', ')}`);
+		console.log(`${name} ${browser.version()}: the level loaded in ${seconds.toFixed(1)} s`);
 	} finally {
 		fs.writeFileSync(path.join(out, name + '.log'), lines.join('\n') + '\n');
 		await browser.close();
