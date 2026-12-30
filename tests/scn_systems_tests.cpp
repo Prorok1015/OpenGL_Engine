@@ -627,7 +627,7 @@ struct placed_models : systems_fixture
 	{
 		model placed;
 		placed.root = node(*reg, parent, { x, 0, 0 });
-		reg->emplace<scn::prefab_instance>(placed.root, scn::prefab_instance{ res::tag{ instance_of }, {}, res::tag{} });
+		reg->emplace<scn::prefab_instance>(placed.root, scn::prefab_instance{ res::tag{ instance_of }, {}, res::tag{ "res://level.desc" } });
 		// As the model's skin_weights_desc leaves it, before its meshes are assembled.
 		reg->emplace<scn::skeleton_component>(placed.root, scn::skeleton_component{ .skinning_tag = res::tag{ skinning } });
 		placed.bone = node(*reg, placed.root, {});
@@ -725,7 +725,7 @@ BOOST_FIXTURE_TEST_CASE(Anim_AMeshThatIsAPrefabInsideItsModel_UsesTheSkeletonOfT
 {
 	const model hero = place(group, "res://hero.desc", "res://hero.desc", 1.f);
 	const entt::entity cloak = node(*reg, hero.root, {});
-	reg->emplace<scn::prefab_instance>(cloak, scn::prefab_instance{ res::tag{ "res://cloak.desc" }, {}, res::tag{} });
+	reg->emplace<scn::prefab_instance>(cloak, scn::prefab_instance{ res::tag{ "res://cloak.desc" }, {}, res::tag{ "res://hero.desc" } });
 	skin(cloak, "res://hero.desc");
 	frame(anchor);
 

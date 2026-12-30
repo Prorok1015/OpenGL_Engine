@@ -336,8 +336,9 @@ BOOST_AUTO_TEST_CASE(AVariantOfASkinnedModel_KeepsASkeletonOfItsOwn_WithAMeshTha
 {
 	put("cloak.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":3,"components":{{"skinning_desc":{{
 		"__type":"skinning_desc","bone_count":1,"skinning_tag":"memory://t/hero.prefab.desc"}}}}}})"));
-	put("hero.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":3,"components":{{{}}},"children":[{},{}]}})",
-		HERO_WEIGHTS, skinned_mesh("00000000000000b1", "body"), reference("00000000000000b2", "cloak", "cloak.prefab.desc")));
+	const std::string hero_file = std::format(R"({{"__type":"prefab_desc","__version":3,"components":{{{}}},"children":[{},{}]}})",
+		HERO_WEIGHTS, skinned_mesh("00000000000000b1", "body"), reference("00000000000000b2", "cloak", "cloak.prefab.desc"));
+	put("hero.prefab.desc", hero_file);
 	put("elite.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":3,"components":{{"prefab_desc":{{
 		"__type":"prefab_desc","__parent":"memory://t/hero.prefab.desc"}}}}}})"));
 	const auto tag = put("group.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":3,"children":[{},{}]}})",
@@ -357,6 +358,16 @@ BOOST_AUTO_TEST_CASE(AVariantOfASkinnedModel_KeepsASkeletonOfItsOwn_WithAMeshTha
 		BOOST_TEST((skeleton_of(reg, model, "body") == model));
 		BOOST_TEST((skeleton_of(reg, model, "cloak") == model));
 	}
+
+	// The Prefab Editor opens a file under a working tag of its own, which the instance then names.
+	const auto working = put("working.prefab.desc", hero_file);
+	auto edited = load<scn::prefab_desc>(working);
+	BOOST_REQUIRE(edited);
+	entt::registry editor;
+	const entt::entity opened = editor.create();
+	scn::assemble_prefab(*assembler, editor, opened, *edited, "hero", working);
+	BOOST_TEST((skeleton_of(editor, opened, "body") == opened));
+	BOOST_TEST((skeleton_of(editor, opened, "cloak") == opened));
 }
 
 // Nodes that are no instance of anything, as a model unpacked into its level.
