@@ -7,8 +7,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <format>
 #include <map>
 #include <regex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -21,6 +23,7 @@ namespace {
 	constexpr GLenum k_storage_offset_alignment = 0x90DF;
 	constexpr GLenum k_storage_buffer = 0x90D2;
 	constexpr GLenum k_clamp_to_border = 0x812D;
+	constexpr GLenum k_fill = 0x1B02;
 
 	struct attribute
 	{
@@ -36,6 +39,7 @@ namespace {
 	{
 		GLuint buffer = 0;
 		GLsizei stride = 0;
+		GLuint divisor = 0;
 	};
 
 	struct vertex_layout
@@ -58,9 +62,10 @@ namespace {
 	GLuint s_framebuffer = 0;
 	GLuint s_program = 0;
 
-	void unsupported(const char* what)
+	void unsupported(const std::string& what)
 	{
-		egLOG_WARN("opengl/web", "WebGL2 has no {}", what);
+		static std::set<std::string> told;
+		if (told.insert(what).second) egLOG_WARN("opengl/web", "WebGL2 has no {}", what);
 	}
 
 	// The last unit is the shim's own: the driver's bindings stay.
@@ -150,6 +155,7 @@ namespace {
 	}
 	void bind_buffer_range(GLenum target, GLuint index, GLuint id, GLintptr offset, GLsizeiptr size)
 	{
+		// Every draw binds the bones, also of what has none: a shader that reads them does not compile, and the log says so.
 		if (target == k_storage_buffer) return;
 		decide_buffer(id, target);
 		glBindBufferRange(target, index, id, offset, size);
@@ -169,7 +175,7 @@ namespace {
 	void vertex_buffer(GLuint array, GLuint binding, GLuint buffer, GLintptr, GLsizei stride)
 	{
 		decide_buffer(buffer, GL_ARRAY_BUFFER);
-		s_layouts[array].bindings[binding] = { buffer, stride };
+		s_layouts[array].bindings[binding] = { buffer, stride, 0 };
 	}
 	void attribute_format(GLuint array, GLuint index, GLint count, GLenum type, GLboolean normalized, GLuint offset)
 	{
@@ -206,6 +212,7 @@ namespace {
 	}
 	void binding_divisor(GLuint array, GLuint binding, GLuint divisor)
 	{
+		s_layouts[array].bindings[binding].divisor = divisor;
 		glBindVertexArray(array);
 		for (const auto& [index, a] : s_layouts[array].attributes) {
 			if (a.binding == binding) glVertexAttribDivisor(index, divisor);
@@ -216,7 +223,10 @@ namespace {
 	{
 		const vertex_layout& layout = s_layouts[s_vertex_array];
 		const auto point_all = [&](GLuint base) {
-			for (const auto& [index, a] : layout.attributes) point_attribute(layout, index, a, base);
+			for (const auto& [index, a] : layout.attributes) {
+				// The base vertex moves what goes by vertices, not by instances.
+				if (layout.bindings.at(a.binding).divisor == 0) point_attribute(layout, index, a, base);
+			}
 		};
 		if (base_vertex != 0) point_all(static_cast<GLuint>(base_vertex));
 		glDrawElements(mode, count, type, indices);
@@ -371,7 +381,10 @@ namespace {
 	{
 		if (target == 0) glBlendEquation(equation);
 	}
-	void polygon_mode(GLenum, GLenum) {}
+	void polygon_mode(GLenum, GLenum mode)
+	{
+		if (mode != k_fill) unsupported("polygon modes: a wireframe is drawn filled");
+	}
 
 	void enable(GLenum what) { if (what != k_debug_output) glEnable(what); }
 	void debug_callback(void*, const void*) {}
@@ -400,21 +413,37 @@ namespace {
 		return found;
 	}
 
+	// ESSL has no default precision for these, and the precision goes after every #extension.
+	std::string to_essl(std::string source)
+	{
+		const auto version = source.find("#version");
+		if (version == std::string::npos) return source;
+		source.replace(version, source.find('\n', version) - version, "#version 300 es");
+		std::size_t at = source.find('\n', version) + 1;
+		if (const auto extension = source.rfind("#extension"); extension != std::string::npos) at = source.find('\n', extension) + 1;
+		std::string precision = "precision highp float;\nprecision highp int;\n";
+		for (const std::string_view sampler : { "sampler2D", "sampler3D", "samplerCube", "sampler2DArray", "sampler2DShadow", "samplerCubeShadow",
+				 "sampler2DArrayShadow", "isampler2D", "isampler3D", "isamplerCube", "isampler2DArray", "usampler2D", "usampler3D",
+				 "usamplerCube", "usampler2DArray" }) {
+			precision += std::format("precision highp {};\n", sampler);
+		}
+		const auto lines_above = std::count(source.begin(), source.begin() + static_cast<std::ptrdiff_t>(at), '\n');
+		source.insert(at, std::format("{}#line {}\n", precision, lines_above + 1));
+		return source;
+	}
+
 	void shader_source(GLuint shader, GLsizei, const GLchar* const* parts, const GLint*)
 	{
-		static const std::regex block(R"(layout\(std140, binding = (\d+)\)(\s*)uniform\s+(\w+))");
-		static const std::regex sampler(R"(layout\(binding = (\d+)\)\s*(uniform\s+\w+)\s+(\w+))");
+		static const std::regex block(R"(layout\s*\(\s*std140\s*,\s*binding\s*=\s*(\d+)\s*\)(\s*)uniform\s+(\w+))");
+		static const std::regex sampler(R"(layout\s*\(\s*binding\s*=\s*(\d+)\s*\)\s*(uniform\s+(?:(?:lowp|mediump|highp)\s+)?\w+)\s+(\w+))");
+		static const std::regex sampler_array(R"(uniform\s+(?:(?:lowp|mediump|highp)\s+)?[iu]?sampler\w+\s+\w+\s*\[)");
 		std::string source = parts[0];
+		if (std::regex_search(source, sampler_array)) unsupported("bindings of sampler arrays: only the first texture is bound");
 		declared_bindings declared;
 		declared.blocks = take_bindings(source, block, "layout(std140)$2uniform $3");
 		declared.samplers = take_bindings(source, sampler, "$2 $3");
 		s_shader_bindings[shader] = std::move(declared);
-		if (const auto at = source.find("#version"); at != std::string::npos) {
-			const auto end = source.find('\n', at);
-			source.replace(at, end - at, "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
-				"precision highp samplerCube;\nprecision highp sampler2DShadow;\nprecision highp sampler2DArrayShadow;\n"
-				"precision highp sampler2DArray;\n#line 2");
-		}
+		source = to_essl(std::move(source));
 		const char* text = source.c_str();
 		glShaderSource(shader, 1, &text, nullptr);
 	}

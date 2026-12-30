@@ -153,7 +153,7 @@
       "name": "web-release",
       "inherits": "base",
       "displayName": "Browser (Emscripten, Release)",
-      "description": "The static engine and the game hosts as WebAssembly on one thread (#2281): no editor, assimp or tests. Needs an activated emsdk (EMSDK). Boost is told of pthread: Emscripten has its functions as stubs",
+      "description": "The static engine and the game hosts as WebAssembly on one thread (#2281): no editor, assimp or tests. Needs an activated emsdk (EMSDK). Boost is told of pthread: Emscripten has its functions as stubs. Warnings are no errors: its clang is newer than the one CI pins and has more of them",
       "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",

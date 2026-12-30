@@ -27,6 +27,7 @@ const texts = {
 		not_loaded: 'The game could not be loaded.',
 		over: 'The game is over.',
 		stopped: 'The game stopped: ',
+		no_graphics: 'The browser took the graphics away from the game. Reload the page.',
 	},
 	ru: {
 		loading: 'Загрузка…',
@@ -37,12 +38,39 @@ const texts = {
 		not_loaded: 'Не удалось загрузить игру.',
 		over: 'Игра окончена.',
 		stopped: 'Игра остановилась: ',
+		no_graphics: 'Браузер отключил игре графику. Перезагрузите страницу.',
 	},
 }[navigator.language.startsWith('ru') ? 'ru' : 'en'];
+const canvas = document.getElementById('canvas');
 const state = document.getElementById('state');
 const note = document.getElementById('note');
-const settings = [...new URLSearchParams(location.search)].flatMap(([name, value]) => ['--set', name, value]);
-const failed = text => { state.textContent = text; console.error('page: ' + text); };
+// The first end is the one told: what Emscripten reports after it (its own "" a moment later) does not wipe it.
+let ended = false;
+const end = text => {
+	if (ended) return false;
+	ended = true;
+	state.textContent = text;
+	return true;
+};
+const failed = text => { if (end(text)) console.error('page: ' + text); };
+const stopped = error => {
+	if (error?.name !== 'ExitStatus') failed(texts.stopped + (error?.message ?? error));
+};
+
+const level = '@SNK_WEB_LEVEL@';
+const settings = level ? ['--set', 'game/start_level', level] : [];
+if (@SNK_WEB_ADDRESS_SETTINGS@) {
+	for (const [name, value] of new URLSearchParams(location.search)) {
+		if (/^\w+(\/\w+)+$/.test(name) && !value.startsWith('-')) settings.push('--set', name, value);
+		else console.warn('not a setting: ' + name);
+	}
+}
+
+addEventListener('error', event => stopped(event.error ?? event.message));
+addEventListener('unhandledrejection', event => stopped(event.reason));
+// The right button is the game's.
+canvas.addEventListener('contextmenu', event => event.preventDefault());
+canvas.addEventListener('webglcontextlost', () => failed(texts.no_graphics));
 
 function load() {
 	state.textContent = texts.loading;
@@ -72,10 +100,10 @@ function start() {
 }
 
 var Module = {
-	canvas: document.getElementById('canvas'),
+	canvas,
 	gameName: '@SNK_WEB_GAME@',
 	arguments: ['--config', '/engine/apps/game/config/game.cfg', '--project', '/project', ...settings],
-	setStatus: text => { state.textContent = text; },
+	setStatus: text => { if (!ended) state.textContent = text; },
 	onSavesUnavailable: () => {
 		note.textContent = texts.no_saves;
 		note.hidden = false;
@@ -83,7 +111,7 @@ var Module = {
 	},
 	onExit: code => {
 		console.log('page: exit ' + code);
-		state.textContent = code === 0 ? texts.over : texts.stopped + code;
+		end(code === 0 ? texts.over : texts.stopped + code);
 	},
 	onAbort: reason => failed(texts.stopped + reason),
 };
