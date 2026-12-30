@@ -500,11 +500,11 @@ BOOST_FIXTURE_TEST_CASE(Editor_DuplicateManyAndReparentKeepIds, editor_fixture)
 // whose reference component is keyed "model_key".
 struct instance_fixture : node_id_fixture
 {
-	instance_fixture()
+	explicit instance_fixture(std::string_view arm_transform = R"({"position":[5,0,0]})")
 	{
-		auto rig = put("rig.prefab.desc", R"({"__type":"prefab_desc","__version":3,"children":[
-			{"__id":"00000000000000a1","name":"arm","transform":{"position":[5,0,0]},
-				"components":{"stat":{"__type":"stat_desc","hp":3}}}]})");
+		auto rig = put("rig.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":3,"children":[
+			{{"__id":"00000000000000a1","name":"arm","transform":{},
+				"components":{{"stat":{{"__type":"stat_desc","hp":3}}}}}}]}})", arm_transform));
 		load<scn::prefab_desc>(rig); // resolves the reference handle of robot before it is parsed
 		state.world_descs.emplace_back();
 		state.world_names.push_back("w");
@@ -524,6 +524,27 @@ struct instance_fixture : node_id_fixture
 	edt::scene_document state;
 	std::unique_ptr<edt::scene_editor> editor;
 };
+
+struct mirrored_instance_fixture : instance_fixture
+{
+	mirrored_instance_fixture() : instance_fixture(R"({"position":[5,0,0],"scale":[-1,1,1]})") {}
+};
+
+BOOST_FIXTURE_TEST_CASE(Editor_MovingAMirroredNodeOfAnInstanceWritesOnlyItsPosition, mirrored_instance_fixture)
+{
+	const std::vector<uint64_t> arm{ 0xc1ull, 0xa1ull };
+	const auto base = edt::override_edit::find_base_node(*assembler, nodes()[2], std::vector<uint64_t>{ 0xa1ull }, res::tag{});
+	BOOST_REQUIRE(base);
+	const eng::transform3d held{ base->get_local_transform() };
+
+	editor->on_transform_committed(arm, glm::vec3{ 6, 0, 0 }, held.get_angles_degrees(), held.get_scale());
+
+	BOOST_REQUIRE_EQUAL(nodes()[2].overrides.size(), 1u);
+	const json::object& changed = nodes()[2].overrides[0].value.as_object();
+	BOOST_TEST(changed.contains("position"));
+	BOOST_TEST(!changed.contains("rotation"));
+	BOOST_TEST(!changed.contains("scale"));
+}
 
 BOOST_FIXTURE_TEST_CASE(Editor_AnOverrideOfAMillimetreFarAway_IsWritten_AndAFlatOneKeepsItsRotation, instance_fixture)
 {
