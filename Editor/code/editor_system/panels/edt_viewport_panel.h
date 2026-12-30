@@ -51,7 +51,7 @@ namespace edt
 		void forget_runtime_entities() { m_rotate.reset(); }
 
 		// The viewport feeds the context `target` names (the active world of the level) while hovered.
-		// Whether the person used the Scene view since the last call while an agent drove the game (#2252).
+		// Whether the person used the Scene view since the last call (#2252: it takes the game back from an agent).
 		bool take_person_acted() { return std::exchange(m_person_acted, false); }
 		void set_input_router(inp::input_router* router, input_target_getter target) {
 			m_router = router;

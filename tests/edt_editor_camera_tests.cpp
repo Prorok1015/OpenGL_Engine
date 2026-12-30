@@ -191,4 +191,11 @@ BOOST_FIXTURE_TEST_CASE(AGameCameraInTheSameWorldStaysWhereItsNodePutIt, camera_
 	BOOST_TEST((glm::vec3(reg->get<scn::local_transform>(game).local[3]) == glm::vec3(0.f, 5.f, 0.f)));
 }
 
+BOOST_AUTO_TEST_CASE(TheCameraStaysPutWhileAnAgentDrivesTheGame)
+{
+	static_assert(edt::editor_camera_takes_input(true, false, false, true));
+	BOOST_TEST(!edt::editor_camera_takes_input(true, false, true, true));
+	BOOST_TEST(!edt::editor_camera_takes_input(false, false, false, true));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

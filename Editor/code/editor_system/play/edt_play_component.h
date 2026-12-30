@@ -138,7 +138,6 @@ namespace edt
 		connection m_replay_follows_play;
 		connection m_input_session_closed;
 		connection m_input_play_changed;
-		play_state m_input_saw = play_state::stopped;
 		// A module runs from a copy nobody writes, a new one for each load: hashed once.
 		std::map<std::filesystem::path, std::string> m_module_hashes;
 	};

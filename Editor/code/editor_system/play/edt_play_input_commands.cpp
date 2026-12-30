@@ -22,6 +22,7 @@ edt::registration edt::register_play_input_command(action_registry& actions, pla
 	command.mutates = true;
 	command.needs_display = true;
 	command.long_running = true;
+	command.starts_job = true;
 	command.args_schema = json::parse(R"json({
 		"type": "object",
 		"properties": {
@@ -51,7 +52,7 @@ edt::registration edt::register_play_input_command(action_registry& actions, pla
 	command.invoke = [&input = deps.input, &jobs = deps.jobs, events = deps.events, refusal = std::move(deps.refusal),
 			follow = std::move(deps.follow)](const cmd::call& call) {
 		if (call.from.kind != cmd::origin_kind::ui && call.from.kind != cmd::origin_kind::test) {
-			if (input.taken_over()) {
+			if (input.refused()) {
 				return cmd::result::failure(cmd::codes::denied, "the person took over: play.input is refused until they start Play again");
 			}
 			if (const std::optional<std::string> why = refusal()) return cmd::result::failure(cmd::codes::denied, *why);

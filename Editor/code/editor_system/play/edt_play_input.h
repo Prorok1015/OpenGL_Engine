@@ -1,4 +1,5 @@
 #pragma once
+#include <snk/editor/edt_editor_events.h>
 #include <snk/input/inp_events.hpp>
 #include <boost/json/array.hpp>
 #include <glm/glm.hpp>
@@ -71,22 +72,28 @@ namespace edt
 		const std::string& session() const { return m_call.session; }
 		// Running, or ended less than k_shown_after ago.
 		bool shown() const;
-		// The person took the game from an agent: nothing starts until allow_again().
-		bool taken_over() const { return m_taken_over; }
-		void allow_again() { m_taken_over = false; }
+		// Whether the person took the game from the agents: once one has played in this Play, anything they do, also between
+		// calls, refuses the next ones until they start Play again. Asked before start().
+		bool refused();
 		void start(call what);
+		void on_play_changed(play_state state, play_reason reason);
+		void on_session_closed(const std::string& session);
 		// Once a frame; false once nothing runs.
 		bool tick();
 		// Lets go of the input; `why` is what the agent is told. Nothing while nothing runs.
 		void stop(const std::string& why);
-		// As stop(), for what the person did: taken_over() from now on.
-		void take_over(const std::string& why);
+		// Drops the input without telling who waits for it: the editor is torn down, their job service may be gone.
+		void abandon();
 
 	private:
+		void take_over(const std::string& why);
+
 		ports m_ports;
 		call m_call;
 		bool m_running = false;
 		bool m_taken_over = false;
+		bool m_agent_played = false;
+		play_state m_play_state = play_state::stopped;
 		glm::vec2 m_at{ 0.f };
 		std::size_t m_next = 0;
 		clock::time_point m_started{};

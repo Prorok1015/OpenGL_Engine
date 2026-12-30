@@ -141,6 +141,19 @@ BOOST_AUTO_TEST_CASE(ThePersonalLayer_CannotLoosenWhatTheProjectGives)
 	BOOST_TEST(model->set_command(edt::policy_scope::personal, "code.create", policy_mode::deny));
 }
 
+BOOST_AUTO_TEST_CASE(ThePersonalLayer_GivesWhatOnlyThePersonOpens_UnlessTheProjectForbids)
+{
+	cmd::command_desc play = create;
+	play.id = "play.input";
+	play.category = cmd::agent_category::play;
+	policy->set_command_source([&play] { return std::vector<const cmd::command_desc*>{ &play }; });
+
+	BOOST_TEST(model->set_command(edt::policy_scope::personal, "play.input", policy_mode::allow));
+	BOOST_TEST(model->set_command(edt::policy_scope::project, "play.input", policy_mode::deny));
+	BOOST_REQUIRE(!model->apply().has_value());
+	BOOST_TEST(!model->set_command(edt::policy_scope::personal, "play.input", policy_mode::allow));
+}
+
 BOOST_AUTO_TEST_CASE(ThePersonalLayer_MaySwitchAGitFlagOffNeverOn)
 {
 	BOOST_TEST(!model->set_vcs_flag(edt::policy_scope::personal, edt::vcs_flag_key::allow_hooks, true));

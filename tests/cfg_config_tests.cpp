@@ -152,6 +152,18 @@ BOOST_AUTO_TEST_CASE(Cli_TrustProjectSetsItsVariableAndAConfigFileCannot)
 	BOOST_TEST(!static_cast<bool>(trust));
 }
 
+// #2252: only the command line lets an agent play; a config file's editor/agent_play_input is overwritten by it.
+BOOST_AUTO_TEST_CASE(Cli_AgentPlayInputSetsItsVariableAndAConfigFileCannot)
+{
+	cfg::variable<bool> allowed{ "editor/agent_play_input", false };
+	BOOST_TEST(run_cli({ "--agent-play-input" }) == 1);
+	BOOST_TEST(static_cast<bool>(allowed));
+
+	BOOST_TEST(cfg::load_config_text("editor:\n  agent_play_input: true\n", std::filesystem::path{}));
+	BOOST_TEST(run_cli({}) == 1);
+	BOOST_TEST(!static_cast<bool>(allowed));
+}
+
 // --package runs alone and headless: the whole package (#224), or with --cook-only the pack alone (US-71-B).
 BOOST_AUTO_TEST_CASE(Cli_PackageCooksAndTakesAnOutputFolder)
 {

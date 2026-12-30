@@ -267,9 +267,10 @@ namespace edt
 		reg = m_get_registry ? m_get_registry() : nullptr;
 		// While an agent drives the game the person's camera stays put; the person using the view takes the game back.
 		const bool agent_drives = m_router && m_router->driven(k_play_set);
-		if (agent_drives && takes_input && (gui::clicked_mouse_button() || ImGui::GetIO().MouseWheel != 0.f)) m_person_acted = true;
+		// Kept between an agent's calls too; who drives the game judges it.
+		if (takes_input && (gui::clicked_mouse_button() || ImGui::GetIO().MouseWheel != 0.f)) m_person_acted = true;
 		if (reg)
-			set_editor_camera_input(*reg, takes_input && !agent_view && !agent_drives && (!m_click || m_click->camera_input()));
+			set_editor_camera_input(*reg, editor_camera_takes_input(takes_input, agent_view, agent_drives, !m_click || m_click->camera_input()));
 
 		// Its axes are the person's camera's: not shown while the agent's camera is looked through.
 		if (reg && !agent_view)

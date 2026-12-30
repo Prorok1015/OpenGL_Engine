@@ -136,7 +136,8 @@ BOOST_AUTO_TEST_CASE(ThePersonTheEndOfPlayOrACancelLetsGoAtOnce_AndAfterThePerso
 	for (const int by : { 0, 1, 2 }) {
 		world = "main";
 		wanted = true;
-		input.allow_again();
+		input.on_play_changed(edt::play_state::stopped, edt::play_reason::agent);
+		input.on_play_changed(edt::play_state::playing, edt::play_reason::user);
 		const auto outcome = start(R"([{"type":"down","x":1,"y":1},{"type":"wait","ms":1000}])");
 		input.tick();
 		if (by == 0) person = true;
@@ -146,8 +147,64 @@ BOOST_AUTO_TEST_CASE(ThePersonTheEndOfPlayOrACancelLetsGoAtOnce_AndAfterThePerso
 		BOOST_TEST(!input.tick());
 		BOOST_TEST(!router.driven("play"));
 		BOOST_TEST(!outcome->stopped_by.empty());
-		BOOST_TEST(input.taken_over() == (by == 0));
+		BOOST_TEST(input.refused() == (by == 0));
 	}
+}
+
+BOOST_AUTO_TEST_CASE(WhatThePersonDoesBetweenCallsRefusesTheNext_UntilTheyStartPlayAgain)
+{
+	using edt::play_reason;
+	using edt::play_state;
+	const auto run = [&] {
+		start(R"([{"type":"move","x":1,"y":1}])");
+		while (input.tick()) {}
+	};
+	const auto person_plays = [&] {
+		input.on_play_changed(play_state::stopped, play_reason::user);
+		input.on_play_changed(play_state::playing, play_reason::user);
+	};
+	person = true;
+	BOOST_TEST(!input.refused());
+	person_plays();
+
+	run();
+	person = true;
+	BOOST_TEST(input.refused());
+
+	person_plays();
+	BOOST_TEST(!input.refused());
+	run();
+	input.on_play_changed(play_state::stopped, play_reason::user);
+	input.on_play_changed(play_state::playing, play_reason::agent);
+	BOOST_TEST(input.refused());
+
+	person_plays();
+	run();
+	input.on_play_changed(play_state::paused, play_reason::user);
+	input.on_play_changed(play_state::playing, play_reason::user);
+	BOOST_TEST(input.refused());
+
+	// A module reload stops and starts Play by itself: what the person said stays.
+	input.on_play_changed(play_state::stopped, play_reason::stopped_for_reload);
+	input.on_play_changed(play_state::playing, play_reason::module_reloaded);
+	BOOST_TEST(input.refused());
+}
+
+BOOST_AUTO_TEST_CASE(TheClosedSessionOfTheCallerLetsGo_AndATornDownEditorTellsNobody)
+{
+	const auto first = start(R"([{"type":"down","x":1,"y":1},{"type":"wait","ms":1000}])");
+	input.tick();
+	input.on_session_closed("another");
+	BOOST_TEST(input.running());
+	input.on_session_closed("agent");
+	BOOST_TEST(!router.driven("play"));
+	BOOST_TEST(first->finished);
+
+	const auto second = start(R"([{"type":"down","x":1,"y":1}])");
+	input.tick();
+	input.abandon();
+	BOOST_TEST(!router.driven("play"));
+	BOOST_TEST(!second->finished);
 }
 
 BOOST_AUTO_TEST_CASE(TheProjectAndACategoryOpenNothing_ThePersonsWordDoes_AndTheirDenyWins)
@@ -198,6 +255,8 @@ BOOST_AUTO_TEST_CASE(TheCommand_RefusesWithoutTrustOrPlay_ASecondCall_AndAfterTh
 	input.tick();
 	BOOST_TEST(call("s2").code == std::string(cmd::codes::failed));
 	const auto job = first.value.as_object().at("job").to_number<std::uint64_t>();
+	// A JavaScript client reads it as a double.
+	BOOST_TEST(job < (std::uint64_t{ 1 } << 53));
 	BOOST_TEST(jobs.cancel(job));
 	BOOST_TEST(!input.tick());
 	BOOST_TEST(!router.driven("play"));

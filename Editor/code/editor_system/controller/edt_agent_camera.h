@@ -45,6 +45,8 @@ namespace edt
 		bool renders(double now) const;
 		// Whether the last tick had a world to put the camera in: without one no picture comes.
 		bool has_world() const { return !m_no_world; }
+		// A picture is on the way: asked a short while ago. A window that draws nothing does not keep a caller waiting.
+		bool coming(double now) const { return has_world() && renders(now) && !pose_rendered() && now - m_asked_at < k_warm_seconds; }
 		std::uint64_t pose_serial() const { return m_serial; }
 		// What the agent just did, for the indicator: empty after k_activity_seconds. `text` is already one short line.
 		void note_activity(std::string text, double now);
@@ -82,6 +84,7 @@ namespace edt
 		std::uint64_t m_set_at_frame = 0;
 		bool m_was_rendering = false;
 		bool m_no_world = false;
+		double m_asked_at = 0.0;
 		bool m_slept = false;
 		std::string m_activity;
 		double m_activity_until = -1.0;

@@ -292,7 +292,7 @@ void edt::play_component::shutdown(bool context_alive)
 	} else {
 		m_play->abandon();
 		if (m_replay) m_replay->abandon();
-		if (m_input) m_input->stop("the editor is closing");
+		if (m_input) m_input->abandon();
 	}
 	m_replay_follows_play.disconnect();
 	if (m_replay && context_alive) m_ports.resources.unsubscribe_changes(m_replay.get());
@@ -321,21 +321,11 @@ void edt::play_component::create_input(std::vector<registration>& out)
 			return game || scene;
 		} });
 	m_ports.game_view.set_note([this] { return m_input && m_input->shown() ? std::string{ "An agent is playing the game" } : std::string{}; });
-	m_input_play_changed = m_ports.context.events().play_state_changed.subscribe([this](play_state state, play_reason reason) {
-		const play_state was = std::exchange(m_input_saw, state);
-		if (!m_input) return;
-		if (state == play_state::playing) {
-			// A Play the person starts gives the agents their turn back.
-			if (was == play_state::stopped && reason == play_reason::user) m_input->allow_again();
-		} else if (reason == play_reason::user) {
-			m_input->take_over("the person paused or stopped Play");
-		} else {
-			// At once: a Stop and a Start in one frame must not carry the steps into the new worlds.
-			m_input->stop("Play stopped or paused");
-		}
-	});
 	m_input_session_closed = m_ports.context.events().agent_session_closed.subscribe([this](const std::string& session) {
-		if (m_input && m_input->session() == session) m_input->stop("the agent went away");
+		if (m_input) m_input->on_session_closed(session);
+	});
+	m_input_play_changed = m_ports.context.events().play_state_changed.subscribe([this](play_state state, play_reason reason) {
+		if (m_input) m_input->on_play_changed(state, reason);
 	});
 	out.push_back(register_play_input_command(m_ports.context.actions(), { .input = *m_input, .jobs = m_ports.context.jobs(),
 		.events = &m_ports.context.events(),

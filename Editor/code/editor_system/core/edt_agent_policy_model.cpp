@@ -238,8 +238,10 @@ namespace edt
 		if (scope == policy_scope::personal && mode && m_commands) {
 			for (const cmd::command_desc* command : m_commands()) {
 				if (command == nullptr || command->id != id) continue;
-				const cmd::policy_mode floor = effective_mode(*command, base_of(policy_scope::project), policy_layer{},
-					m_policy.project_error(), {}, true).mode;
+				// What only the person opens has its floor in the project's layer alone: the default is what their own word lifts.
+				const cmd::policy_mode floor = needs_persons_word(*command)
+					? base_of(policy_scope::project).resolve(*command).value_or(cmd::policy_mode::allow)
+					: effective_mode(*command, base_of(policy_scope::project), policy_layer{}, m_policy.project_error(), {}, true).mode;
 				if (*mode < floor) return false;
 			}
 		}

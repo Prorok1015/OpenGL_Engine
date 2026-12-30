@@ -118,25 +118,32 @@ namespace edt
 		m_picture_size = cam.m_viewport.size;
 		const glm::vec2 fit = game_view::fit_letterbox(avail, glm::vec2(cam.m_viewport.size));
 		const ImVec2 origin = ImGui::GetCursorPos();
+		const ImVec2 area = ImGui::GetCursorScreenPos();
 		ImGui::SetCursorPos({ origin.x + (avail.x - fit.x) * 0.5f, origin.y + (avail.y - fit.y) * 0.5f });
 		ImTextureID tex_id = m_gui.get_backend_interface()->to_imgui(texture);
 		// UV (0,1)->(1,0) flips Y for OpenGL convention
 		ImGui::Image(tex_id, { fit.x, fit.y }, ImVec2(0, 1), ImVec2(1, 0));
-		// The bars around the picture too, and the wheel.
-		if ((ImGui::IsWindowHovered() && (gui::clicked_mouse_button() || ImGui::GetIO().MouseWheel != 0.f))
+		// The bars around the picture too, and the wheel; not the title, the camera picker or the sound button above.
+		const ImVec2 area_end{ area.x + avail.x, area.y + avail.y };
+		if ((ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(area, area_end)
+				&& (gui::clicked_mouse_button() || ImGui::GetIO().MouseWheel != 0.f))
 			|| (ImGui::IsWindowFocused() && gui::pressed_key())) {
 			m_person_acted = true;
 		}
 		return true;
 	}
 
-	void game_view_panel::draw_note()
+	float game_view_panel::draw_overlay(float top, const std::string& text, const ImVec4& color)
 	{
-		const std::string note = m_note ? m_note() : std::string{};
-		if (note.empty()) return;
-		ImGui::PushStyleColor(ImGuiCol_Text, colors().agent);
-		ImGui::TextUnformatted(note.c_str());
-		ImGui::PopStyleColor();
+		if (text.empty()) return top;
+		const ImVec2 pad{ edt::em(8.f), edt::em(4.f) };
+		const ImVec2 at{ ImGui::GetWindowPos().x + pad.x, top };
+		const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+		const ImVec2 end{ at.x + size.x + pad.x * 2.f, at.y + size.y + pad.y * 2.f };
+		ImDrawList* draw = ImGui::GetWindowDrawList();
+		draw->AddRectFilled(at, end, ImGui::GetColorU32(colors().backdrop));
+		draw->AddText(ImVec2(at.x + pad.x, at.y + pad.y), ImGui::GetColorU32(color), text.c_str());
+		return end.y + pad.y;
 	}
 
 	void game_view_panel::draw_sound_button()
@@ -165,7 +172,6 @@ namespace edt
 			ImGui::TextWrapped("%s", banner.c_str());
 			ImGui::PopStyleColor();
 		}
-		draw_note();
 		const char* why = nullptr;
 		entt::registry* reg = pick_registry(why);
 		m_offscreen_impossible = reg == nullptr;
@@ -191,8 +197,10 @@ namespace edt
 		ImGui::Separator();
 
 		const ImVec2 avail = ImGui::GetContentRegionAvail();
-		if (draw_picked_camera(*reg, { avail.x, avail.y }) && m_input_target)
-			bind_item_game_view(m_router, m_input_target());
+		if (!draw_picked_camera(*reg, { avail.x, avail.y })) return;
+		if (m_input_target) bind_item_game_view(m_router, m_input_target());
+		// Over the picture: a line above it would move it from under an agent's pointer.
+		draw_overlay(ImGui::GetItemRectMin().y + edt::em(4.f), m_note ? m_note() : std::string{}, colors().agent);
 	}
 
 	void game_view_panel::render_fullscreen()
@@ -233,20 +241,9 @@ namespace edt
 			} else {
 				ImGui::TextDisabled("%s", why);
 			}
-			const ImVec2 pad{ edt::em(8.f), edt::em(4.f) };
-			float top = viewport->WorkPos.y + pad.y;
-			const auto overlay = [&](const std::string& text, const ImVec4& color) {
-				if (text.empty()) return;
-				const ImVec2 at{ viewport->WorkPos.x + pad.x, top };
-				const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-				const ImVec2 end{ at.x + size.x + pad.x * 2.f, at.y + size.y + pad.y * 2.f };
-				ImDrawList* draw = ImGui::GetWindowDrawList();
-				draw->AddRectFilled(at, end, ImGui::GetColorU32(colors().backdrop));
-				draw->AddText(ImVec2(at.x + pad.x, at.y + pad.y), ImGui::GetColorU32(color), text.c_str());
-				top = end.y + pad.y;
-			};
-			overlay(m_banner ? m_banner() : std::string{}, colors().warning);
-			overlay(m_note ? m_note() : std::string{}, colors().agent);
+			float top = viewport->WorkPos.y + edt::em(4.f);
+			top = draw_overlay(top, m_banner ? m_banner() : std::string{}, colors().warning);
+			draw_overlay(top, m_note ? m_note() : std::string{}, colors().agent);
 			m_input_rect = glm::vec4{ viewport->WorkPos.x, viewport->WorkPos.y, viewport->WorkSize.x, viewport->WorkSize.y };
 		} else {
 			on_hidden();

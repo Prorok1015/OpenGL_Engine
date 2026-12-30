@@ -23,6 +23,7 @@ glm::mat4 edt::agent_camera_matrix(const agent_camera_pose& pose)
 
 void edt::agent_camera::set_pose(const agent_camera_pose& pose, double now)
 {
+	m_asked_at = now;
 	m_pose = pose;
 	++m_serial;
 	wake(now);
@@ -32,6 +33,7 @@ void edt::agent_camera::wake(double now)
 {
 	// What it rendered before it slept is an older picture of the scene: a capture waits for a frame rendered after this.
 	if (!renders(now)) m_rendered_serial = 0;
+	if (!renders(now)) m_asked_at = now;
 	m_awake_until = now + k_warm_seconds;
 }
 

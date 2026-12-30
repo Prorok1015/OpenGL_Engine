@@ -84,8 +84,8 @@ bool edt::job_service::cancel(job_id id)
 edt::job_service::job_id edt::job_service::start_external(std::string label)
 {
 	ASSERT_MSG(m_tasks.on_main(), "job_service::start_external: main thread only");
-	// Far above the ids of tasks, which count up from one.
-	static job_id next = job_id{ 1 } << 62;
+	// Far above the ids of tasks, which count up from one, and below 2^53: a JavaScript client reads the id as a double.
+	static job_id next = job_id{ 1 } << 52;
 	const job_id id = next++;
 	m_jobs.emplace(id, record{ {}, label, 0.f, {}, nullptr });
 	if (m_events) m_events->job_started.emit(id, label);

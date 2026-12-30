@@ -122,7 +122,7 @@ edt::play_input::play_input(ports from)
 
 edt::play_input::~play_input()
 {
-	stop("the editor is closing");
+	abandon();
 }
 
 bool edt::play_input::shown() const
@@ -136,8 +136,43 @@ void edt::play_input::start(call what)
 	m_running = true;
 	m_next = 0;
 	m_started = m_ports.now();
-	// What the person did before the call is not an interruption of it.
-	m_ports.person_acted();
+	// What the person did before any agent played is their own game, not an interruption; later refused() has judged it.
+	if (!m_agent_played) m_ports.person_acted();
+	m_agent_played = true;
+}
+
+bool edt::play_input::refused()
+{
+	if (m_agent_played && !m_running && m_ports.person_acted()) take_over("the person at the editor took over");
+	return m_taken_over;
+}
+
+void edt::play_input::on_play_changed(play_state state, play_reason reason)
+{
+	const play_state was = std::exchange(m_play_state, state);
+	if (state != play_state::playing) {
+		// At once: a Stop and a Start in one frame must not carry the steps into the new worlds.
+		if (reason == play_reason::user) take_over("the person paused or stopped Play");
+		stop("Play stopped or paused");
+	} else if (was == play_state::stopped && reason == play_reason::user) {
+		// A Play the person starts gives the agents their turn back.
+		m_taken_over = false;
+		m_agent_played = false;
+		m_ports.person_acted();
+	}
+}
+
+void edt::play_input::on_session_closed(const std::string& session)
+{
+	if (m_running && m_call.session == session) stop("the agent went away");
+}
+
+void edt::play_input::abandon()
+{
+	if (!m_running) return;
+	m_running = false;
+	m_ports.router.clear_drive(this);
+	m_call = {};
 }
 
 bool edt::play_input::tick()
@@ -187,7 +222,7 @@ void edt::play_input::stop(const std::string& why)
 
 void edt::play_input::take_over(const std::string& why)
 {
-	if (!m_running) return;
+	if (!m_agent_played) return;
 	m_taken_over = true;
 	stop(why);
 }

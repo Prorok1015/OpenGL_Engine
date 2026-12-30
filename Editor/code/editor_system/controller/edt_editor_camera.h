@@ -43,4 +43,10 @@ namespace edt {
 	// Lets the editor camera of `reg` read the mouse (true) or not.
 	void set_editor_camera_input(entt::registry& reg, bool enabled);
 
+	// Whether the person's camera takes the mouse of the Scene view; not while an agent drives the game (#2252).
+	constexpr bool editor_camera_takes_input(bool view_takes_input, bool agent_view, bool agent_drives, bool click_allows)
+	{
+		return view_takes_input && !agent_view && !agent_drives && click_allows;
+	}
+
 } // namespace edt

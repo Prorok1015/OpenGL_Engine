@@ -140,7 +140,8 @@ namespace inp
 		const inp::input_state& raw_state() const { return m_source->raw(); }
 		// What `set` is routed by: the substituted state when it has one.
 		const inp::input_state& raw_state(std::string_view set) const;
-		// The state the keys and buttons all the sets share are judged by: the substituted one while there is one.
+		// The state the keys and buttons all the sets share are judged by: the substituted one while there is one, else what
+		// drives a set. Only the set of Play is active then, and its Escape and buttons must be the ones gs::route_input judges.
 		const inp::input_state& shared_raw_state() const;
 
 		input_feed feed_of(std::string_view set) const;

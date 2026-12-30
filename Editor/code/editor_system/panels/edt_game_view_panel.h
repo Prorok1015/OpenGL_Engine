@@ -11,6 +11,7 @@
 
 namespace rnd { class render_system; }
 namespace gui { class gui_system; }
+struct ImVec4;
 
 namespace edt
 {
@@ -101,7 +102,8 @@ namespace edt
 		// cursor; true when the image was drawn.
 		bool draw_picked_camera(entt::registry& reg, glm::vec2 avail);
 		void draw_sound_button();
-		void draw_note();
+		// A line on a backdrop over the picture at `top` (screen units); where the next one goes.
+		float draw_overlay(float top, const std::string& text, const ImVec4& color);
 
 		std::function<entt::registry*()> m_get_registry;
 		std::function<std::string()> m_get_world_name;
