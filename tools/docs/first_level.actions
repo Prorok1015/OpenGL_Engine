@@ -1,0 +1,154 @@
+# The pictures of docs/editor/first-level.md: the steps of the page on a new project, 1920x1080, by tools/docs/shots.sh.
+# The Inspector has no probed items yet: its fields are clicked by coordinates.
+wait_log 60 level loaded: res://levels/main.desc
+sleep 6
+# Console without Info lines: the editor's own log of the probe is there.
+click 1029 820
+click 988 820
+click_item hierarchy Metal Ball
+sleep 2
+shot start.png
+
+click_item menu File
+click_item menu New Level
+wait_log 20 Created a new level
+sleep 2
+
+# + New Entity > Add shape > plane
+click 46 175
+sleep 0.6
+click 86 356
+sleep 0.6
+move 180 356
+sleep 0.4
+move 185 376
+sleep 0.6
+shot add_shape.png
+click 185 376
+sleep 1.5
+click_item hierarchy plane
+sleep 1.5
+# Position Y, Scale X, Scale Z
+dclick 1668 167
+sleep 0.5
+key ctrl+a
+type -0.5
+key Return
+sleep 0.5
+dclick 1583 223
+sleep 0.5
+key ctrl+a
+type 10
+key Return
+sleep 0.5
+dclick 1753 223
+sleep 0.5
+key ctrl+a
+type 10
+key Return
+sleep 1
+dclick_item hierarchy plane
+sleep 0.7
+key ctrl+a
+type Floor
+key Return
+sleep 1
+
+# box
+click 46 175
+sleep 0.6
+click 86 356
+sleep 0.6
+move 180 356
+sleep 0.4
+move 185 356
+sleep 0.4
+click 185 356
+sleep 1.5
+click_item hierarchy box
+sleep 1
+# the red arrow
+drag 1028 452 888 452
+sleep 1
+shot move.png
+# sphere
+click 46 175
+sleep 0.6
+click 86 356
+sleep 0.6
+move 180 356
+sleep 0.4
+move 185 396
+sleep 0.4
+click 185 396
+sleep 1.5
+click_item hierarchy sphere
+sleep 1
+drag 1028 452 1168 452
+sleep 1
+
+# materials: ... of the field Material, search, the only file found
+click_item hierarchy box
+sleep 1
+click 1582 424
+sleep 1
+type cube
+sleep 0.7
+shot material.png
+click 1520 487
+sleep 1.5
+click_item hierarchy sphere
+sleep 1
+click 1582 424
+sleep 1
+type metal
+sleep 0.7
+click 1520 487
+sleep 1.5
+
+# Skybox
+click 46 175
+sleep 0.6
+click 72 290
+sleep 1.5
+click_item hierarchy Skybox
+sleep 1
+click 1563 281
+sleep 1
+type sky
+sleep 0.7
+click 1520 344
+sleep 2
+dclick 1674 313
+sleep 0.5
+key ctrl+a
+type 0.3
+key Return
+sleep 0.5
+dclick 1674 341
+sleep 0.5
+key ctrl+a
+type 1
+key Return
+sleep 1
+# Cast shadows
+click_item hierarchy Directional Light
+sleep 1.5
+click 1562 397
+sleep 1
+move 1700 700
+sleep 1
+shot light.png
+
+key ctrl+s
+sleep 1.5
+shot save.png
+click 888 584
+sleep 2
+click_item menu View
+click_item menu Game view
+sleep 2
+key ctrl+p
+wait_log 30 Play started
+sleep 3
+shot play.png

@@ -310,7 +310,7 @@ if [[ -n "$ACTIONS" ]]; then
 				xdotool mousemove "$fx" "$fy" sleep 0.4 mousedown 1 sleep 0.2 mousemove "$c" "$d" sleep 0.2 mouseup 1 ;;
 			move) xdotool mousemove "$a" "$b" ;;
 			key) focus_editor "before key $a"; xdotool key --delay 50 "$a" ;;
-			type) focus_editor "before type"; xdotool type --delay 30 "${line#*type }" ;;
+			type) focus_editor "before type"; xdotool type --delay 30 -- "${line#*type }" ;;
 			shot) mkdir -p "$(dirname "$a")"; import -window root "$a" ;;
 			*) echo "unknown action: $cmd" >&2 ;;
 		esac
