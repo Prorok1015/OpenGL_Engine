@@ -14,6 +14,7 @@ import sys
 from check_release_request import SDK_VERSION, VERSION
 
 TOOL = 'check_release_published'
+ARCHIVES = ('windows-x64.zip', 'windows-x64-debug.zip', 'linux-x64.tar.gz')
 
 
 def problem(tag, head, sums, install_cmake):
@@ -27,9 +28,10 @@ def problem(tag, head, sums, install_cmake):
         return 'SHA256SUMS.txt does not say which commit was built'
     if built[1] != head:
         return f'{tag} is on {head}, but its archives are built from {built[1]}'
-    package = f'Snake-{tag}-windows-x64.zip'
-    if not any(re.fullmatch(rf'[0-9a-f]{{64}} [ *]{re.escape(package)}', line) for line in lines[1:]):
-        return f'SHA256SUMS.txt does not list {package}: the archives are of another version'
+    for kind in ARCHIVES:
+        archive = f'Snake-{tag}-{kind}'
+        if not any(re.fullmatch(rf'[0-9a-f]{{64}} [ *]{re.escape(archive)}', line) for line in lines[1:]):
+            return f'SHA256SUMS.txt does not list {archive}: it is missing or of another version'
     sdk = SDK_VERSION.search(install_cmake)
     if not sdk or sdk[1] != named[1]:
         return f'{tag} is on a commit of {sdk[1] if sdk else "no version"}'
@@ -40,7 +42,7 @@ def self_test():
     head, other = 'a' * 40, 'b' * 40
 
     def sums(commit=head, version='v0.4.1'):
-        return f'# commit {commit}\n{"c" * 64}  Snake-{version}-windows-x64.zip\n{"d" * 64}  Snake-{version}-windows-x64-debug.zip\n'
+        return f'# commit {commit}\n' + ''.join(f'{"c" * 64}  Snake-{version}-{kind}\n' for kind in ARCHIVES)
 
     good = {'tag': 'v0.4.1', 'head': head, 'sums': sums(), 'install_cmake': 'set(SNK_SDK_VERSION 0.4.1)\n'}
     cases = [
@@ -50,7 +52,7 @@ def self_test():
         ('a renamed tag', {'tag': 'v0.4.1-rc.foo'}, 'is not vX.Y.Z'),
         ('a candidate published as the release', {'sums': sums(version='v0.4.1-rc.1')}, 'of another version'),
         ('a release published as a candidate', {'tag': 'v0.4.1-rc.1'}, 'of another version'),
-        ('only the debug archive', {'sums': f'# commit {head}\n{"d" * 64}  Snake-v0.4.1-windows-x64-debug.zip\n'}, 'of another version'),
+        *[(f'no {kind}', {'sums': sums().replace(f'Snake-v0.4.1-{kind}\n', 'other\n')}, kind) for kind in ARCHIVES],
         ('sums without the commit', {'sums': sums().split('\n', 1)[1]}, 'which commit'),
         ('empty sums', {'sums': ''}, 'which commit'),
         ('a commit of another version', {'install_cmake': 'set(SNK_SDK_VERSION 0.5.0)\n'}, 'a commit of 0.5.0'),

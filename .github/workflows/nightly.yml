@@ -67,7 +67,7 @@ jobs:
                 }
               };
               const other = [];
-              for (const path of ['.github/workflows/nightly.yml', '.github/workflows/windows-package.yml']) {
+              for (const path of ['.github/workflows/nightly.yml', '.github/workflows/windows-package.yml', '.github/workflows/linux-package.yml']) {
                 if (await blob(path, sha) !== await blob(path, context.sha)) other.push(path);
               }
               const text = other.length > 0

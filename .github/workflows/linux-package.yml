@@ -27,8 +27,8 @@ jobs:
       # For the projects the check builds; the presets name GCC 15, so the engine takes TOOLCHAIN.
       CC: gcc-13
       CXX: g++-13
-      # The code is kept clean of warnings for GCC 15 only.
-      TOOLCHAIN: -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13 -DSNK_WARNINGS_AS_ERRORS=OFF
+      # The code is kept clean of warnings for GCC 15 only. The presets turn the internal profiler on, a package has none.
+      TOOLCHAIN: -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13 -DSNK_WARNINGS_AS_ERRORS=OFF -DENGINE_PROFILE_MODE=NONE
       FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
     steps:
       - uses: actions/checkout@v4
@@ -74,6 +74,7 @@ jobs:
           cmake --install build/ci-linux-gcc-release --prefix "${PREFIX}" --component snake_sdk
           tools/ci/check_sdk_headers.sh "${PREFIX}"
           tools/ci/check_sdk_abs_paths.sh "${PREFIX}"
+          if grep -rn ENGINE_PROFILE_INTERNAL "${PREFIX}/lib/cmake"; then echo "::error::the package has the internal profiler"; exit 1; fi
           cmake --install build/ci-linux-gcc-release --prefix "${PREFIX}" --component editor
           git rev-parse HEAD > "${PREFIX}/COMMIT"
           python3 tools/ci/check_third_party_notices.py --installed "${PREFIX}"
