@@ -413,6 +413,31 @@ BOOST_AUTO_TEST_CASE(WithoutTheEditorsNames_NoMaterialIsCreated_OtherDescsAre)
 	BOOST_TEST(table.ok, table.error);
 }
 
+BOOST_AUTO_TEST_CASE(ATypeOfTheGameModule_IsCreatedAndWritten)
+{
+	std::unique_ptr<desc::desc_system> module_descs;
+	cmd::command_registry with_module;
+	edt::desc_file_deps deps{ *rs, *descs };
+	deps.layer_descs = [&module_descs] { return module_descs.get(); };
+	deps.top_layer = [this] { return res_root; };
+	deps.layers = [this] { return std::vector<fs::path>{ lower, res_root }; };
+	const std::vector<edt::registration> held = edt::register_desc_file_commands(with_module, std::move(deps));
+	const auto create = [&] {
+		return with_module.invoke("desc.create", desc_args("materials/m.desc", R"({"__type":"test.module_table"})"), cmd::origin::agent("s1"));
+	};
+	BOOST_TEST(!create().ok);
+
+	module_descs = std::make_unique<desc::desc_system>(*rs, descs.get());
+	module_descs->register_desc<texture_table_desc>("test.module_table");
+	const auto made = create();
+	BOOST_TEST_REQUIRE(made.ok, made.error);
+	const auto read = with_module.invoke("desc.read", json::object{ { "path", "materials/m.desc" } }, cmd::origin::agent("s1"));
+	BOOST_TEST_REQUIRE(read.ok, read.error);
+	const auto written = with_module.invoke("desc.write", write_args("materials/m.desc",
+		std::string(read.value.at("version").as_string()), R"({"__type":"test.module_table","textures":{}})"), cmd::origin::agent("s1"));
+	BOOST_TEST(written.ok, written.error);
+}
+
 BOOST_AUTO_TEST_CASE(AnAgentsMaterial_WhoseNameALowerLayerHolds_IsRefusedAsTheMenuRefusesIt)
 {
 	std::ofstream(lower / "materials" / "Stone.mat.desc", std::ios::binary) << k_material;
