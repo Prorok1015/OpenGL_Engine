@@ -3,6 +3,7 @@
 #include <snk/common/logger/engine_log.h>
 #include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <utility>
 
@@ -12,10 +13,11 @@ namespace
 	constexpr std::size_t k_longest_in_memory = std::size_t{ 2 } << 20;
 }
 
-aud::sound_bank::sound_bank(res::resource_system& resources, ds::task_system& tasks, std::size_t budget)
+aud::sound_bank::sound_bank(res::resource_system& resources, ds::task_system& tasks, std::size_t pcm_budget, std::size_t clip_budget)
 	: m_resources(resources)
 	, m_tasks(tasks)
-	, m_budget(budget)
+	, m_budget(pcm_budget)
+	, m_clip_budget(clip_budget)
 {
 }
 
@@ -24,18 +26,18 @@ aud::sound_bank::~sound_bank()
 	clear();
 }
 
-aud::sound_bank::sound& aud::sound_bank::get(const res::tag& tag)
+aud::sound_bank::sound_ptr aud::sound_bank::get(const res::tag& tag)
 {
-	auto& slot = m_sounds[tag];
+	sound_ptr& slot = m_sounds[tag];
 	if (!slot) {
-		slot = std::make_unique<sound>();
+		slot = std::make_shared<sound>();
 		slot->tag = tag;
 		// Before the load: a change during it is not missed. The dependencies are kept, so a repaired file of a failed sound
 		// is heard of too.
 		m_resources.watch(tag, this, [changed = slot.get()](const res::tag&) { changed->stale = true; }, true);
 		slot->handle = m_resources.require<sound_resource>(tag);
 	}
-	return *slot;
+	return slot;
 }
 
 aud::sound_bank::state aud::sound_bank::poll(sound& which)
@@ -46,10 +48,10 @@ aud::sound_bank::state aud::sound_bank::poll(sound& which)
 	}
 	if (which.status != state::loading) return which.status;
 	if (which.handle.is_ready()) {
-		which.loaded = which.handle.get();
+		set_loaded(which, which.handle.get());
 		which.status = state::ready;
 	} else if (which.handle.has_error()) {
-		which.loaded = nullptr;
+		set_loaded(which, nullptr);
 		which.status = state::failed;
 		egLOG_ERROR("audio", "the sound '{}' does not play: {}", which.tag.view(), which.handle.error_text());
 	}
@@ -80,6 +82,85 @@ aud::sound_bank::pcm_result aud::sound_bank::pcm_of(const std::shared_ptr<const 
 	file.last_used = ++m_uses;
 	if (file.status == pcm_state::decoding && file.task.done()) finish(file);
 	return { file.status, file.pcm };
+}
+
+void aud::sound_bank::set_loaded(sound& which, std::shared_ptr<const sound_resource> loaded)
+{
+	const std::shared_ptr<const sound_resource> old = std::exchange(which.loaded, std::move(loaded));
+	if (which.loaded) {
+		for (const auto& clip : which.loaded->clips()) {
+			if (++m_clip_users[clip.get()] == 1) m_clip_bytes += clip->file()->size();
+		}
+	}
+	if (!old) return;
+	for (const auto& clip : old->clips()) {
+		const auto users = m_clip_users.find(clip.get());
+		if (--users->second > 0) continue;
+		m_clip_bytes -= clip->file()->size();
+		m_clip_users.erase(users);
+	}
+}
+
+void aud::sound_bank::drop(sounds::iterator which)
+{
+	set_loaded(*which->second, nullptr);
+	m_resources.unwatch(which->first, this);
+	m_sounds.erase(which);
+}
+
+void aud::sound_bank::forget_preloads(std::uint64_t set)
+{
+	for (const auto& [tag, slot] : m_sounds) {
+		if (slot->preloaded_by == set) slot->preloaded_by.reset();
+	}
+}
+
+void aud::sound_bank::trim()
+{
+	++m_frame;
+	const auto is_held = [](const sound_ptr& slot) { return slot.use_count() > 1; };
+	for (const auto& [tag, slot] : m_sounds) {
+		if (is_held(slot)) {
+			slot->last_held = m_frame;
+		} else if (slot->status == state::loading) {
+			// Whoever asked for it is gone; its size counts once it is known.
+			poll(*slot);
+		}
+	}
+	if (m_clip_bytes <= m_clip_budget) return;
+	bool dropped = false;
+	while (m_clip_bytes > m_clip_budget) {
+		const auto leaves_before = [](const sound& a, const sound& b) {
+			if (a.preloaded_by.has_value() != b.preloaded_by.has_value()) return !a.preloaded_by.has_value();
+			return a.last_held < b.last_held;
+		};
+		auto first = m_sounds.end();
+		for (auto it = m_sounds.begin(); it != m_sounds.end(); ++it) {
+			if (is_held(it->second) || !it->second->loaded) continue;
+			if (first == m_sounds.end() || leaves_before(*it->second, *first->second)) first = it;
+		}
+		if (first == m_sounds.end()) {
+			if (!std::exchange(m_clips_full_said, true)) {
+				egLOG_WARN("audio", "the files of the sounds in use take {} KB, more than the {} KB of audio/clip_budget_mb: any other sound is loaded again at each start",
+					m_clip_bytes >> 10, m_clip_budget >> 10);
+			}
+			break;
+		}
+		if (first->second->preloaded_by && !std::exchange(m_preload_dropped_said, true)) {
+			egLOG_WARN("audio", "'{}' was preloaded and goes before its first start: the {} KB of audio/clip_budget_mb are full",
+				first->first.view(), m_clip_budget >> 10);
+		}
+		drop(first);
+		dropped = true;
+	}
+	if (dropped) drop_orphans();
+}
+
+void aud::sound_bank::drop_orphans()
+{
+	for (auto file = m_decoded.begin(); file != m_decoded.end();) {
+		file = file->first.expired() && !held(file->second) ? drop(file) : std::next(file);
+	}
 }
 
 void aud::sound_bank::finish_decoded()
@@ -158,9 +239,7 @@ bool aud::sound_bank::fits(const std::shared_ptr<const clip_resource>& clip)
 bool aud::sound_bank::make_room(std::size_t bytes)
 {
 	finish_decoded();
-	for (auto file = m_decoded.begin(); file != m_decoded.end();) {
-		file = file->first.expired() && !held(file->second) ? drop(file) : std::next(file);
-	}
+	drop_orphans();
 	if (bytes > m_budget || bytes_in_use() > m_budget - bytes) return false;
 	while (m_bytes > m_budget - bytes) {
 		auto oldest = m_decoded.end();
@@ -178,6 +257,10 @@ void aud::sound_bank::clear()
 {
 	for (const auto& [tag, slot] : m_sounds) m_resources.unwatch(tag, this);
 	m_sounds.clear();
+	m_clip_users.clear();
+	m_clip_bytes = 0;
+	m_clips_full_said = false;
+	m_preload_dropped_said = false;
 	for (auto file = m_decoded.begin(); file != m_decoded.end();) {
 		file = !held(file->second) ? drop(file) : std::next(file);
 	}

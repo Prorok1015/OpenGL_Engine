@@ -490,6 +490,7 @@ BOOST_AUTO_TEST_CASE(WithoutADevice_TheStatusTellsTheRest)
 	BOOST_TEST(answer.value.at("muted").as_bool());
 	BOOST_TEST(answer.value.at("volumes").at("master").to_number<double>() == 0.5);
 	BOOST_TEST(answer.value.at("voices").to_number<int>() == 0);
+	BOOST_TEST(answer.value.at("clip_bytes").to_number<int>() == 0);
 	BOOST_TEST(answer.value.at("preview").as_string() == "playing");
 }
 

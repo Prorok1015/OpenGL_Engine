@@ -186,6 +186,24 @@ struct audio_env : test_util::scene_env
 
 	std::size_t voices() const { return audio->stats().voices; }
 
+	// `name`.wav as the sounds share it; expired once none of them is loaded.
+	std::weak_ptr<const aud::clip_resource> loaded_file(std::string_view name)
+	{
+		return std::shared_ptr<const aud::clip_resource>(rs->require<aud::clip_resource>(tag_of(std::format("{}.wav", name))).get());
+	}
+
+	// One short sound after another, each in a file of its own and heard to its end.
+	void play_in_turn(entt::registry& reg, std::string_view prefix, int count)
+	{
+		for (int i = 0; i < count; ++i) {
+			const std::string name = std::format("{}{}", prefix, i);
+			aud::play(reg, sound(name, name, 0.1f, 0.1f));
+			settle();
+			frames(10);
+		}
+	}
+	static std::size_t file_bytes(float seconds) { return wav_of(0.1f, seconds).size(); }
+
 	// A music of stairs(); stair() is the one heard at the end of the last frame, counted from 1.
 	res::tag climb(std::string_view name, std::string_view load)
 	{
@@ -513,6 +531,138 @@ BOOST_AUTO_TEST_CASE(PastTheBudget_WhatDoesNotPlayGoesFirst_AndWhatDoesNotFitIsD
 	aud::play(w, named("d"));
 	BOOST_TEST(near(settle(), 0.1f));
 	BOOST_TEST(audio->stats().streams == 0u);
+}
+
+// #2002
+BOOST_AUTO_TEST_CASE(ManySoundsInTurn_StayWithinTheClipBudget_AndTheirFilesAreUnloaded)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	const std::size_t one = file_bytes(0.1f);
+	audio->set_clip_budget(3 * one);
+	play_in_turn(w, "s", 1);
+	BOOST_TEST(audio->stats().clip_bytes == one);
+	const auto first = loaded_file("s0");
+	BOOST_REQUIRE(!first.expired());
+	for (int i = 0; i < 8; ++i) {
+		play_in_turn(w, std::format("more{}_", i), 1);
+		BOOST_TEST(audio->stats().clip_bytes <= 3 * one);
+	}
+	BOOST_TEST(audio->stats().clip_bytes == 3 * one);
+	BOOST_TEST(audio->stats().pcm_bytes == 3 * 9'600u);
+	BOOST_TEST(first.expired());
+	BOOST_TEST(logs.count("audio/clip_budget_mb") == 0u);
+
+	aud::play(w, named("s0"));
+	BOOST_TEST(near(settle(), 0.1f));
+}
+
+BOOST_AUTO_TEST_CASE(APreloadedSound_OutlastsTheOthers_UntilItsFirstStart)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	audio->set_clip_budget(3 * file_bytes(0.1f));
+	aud::preload(w, sound("kept", "kept", 0.3f, 0.1f));
+	settle();
+	const auto file = loaded_file("kept");
+	play_in_turn(w, "a", 5);
+	BOOST_TEST(!file.expired());
+	aud::play(w, named("kept"));
+	BOOST_TEST(near(frames(1), 0.3f));
+	frames(10);
+	play_in_turn(w, "b", 3);
+	BOOST_TEST(file.expired());
+	BOOST_TEST(logs.count("was preloaded") == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(PreloadsPastTheClipBudget_LoseTheOldest_WithOneWarning)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	const std::size_t one = file_bytes(0.1f);
+	audio->set_clip_budget(2 * one);
+	for (const char* name : { "a", "b", "c", "d" }) {
+		aud::preload(w, sound(name, name, 0.1f, 0.1f));
+		settle();
+	}
+	BOOST_TEST(audio->stats().clip_bytes == 2 * one);
+	BOOST_TEST(logs.count("was preloaded") == 1u);
+	aud::play(w, named("d"));
+	BOOST_TEST(near(frames(1), 0.1f));
+}
+
+BOOST_AUTO_TEST_CASE(APreloadOfTheOldLevel_IsNotKeptInTheNext)
+{
+	const res::tag next = put("next.desc", R"({"__type":"level_desc","name":"next","worlds":[{"__type":"world_desc","name":"n","systems":[]}]})");
+	entt::registry& w = world();
+	audio->set_clip_budget(3 * file_bytes(0.1f));
+	aud::preload(w, sound("kept", "kept", 0.3f, 0.1f));
+	settle();
+	const auto file = loaded_file("kept");
+	BOOST_REQUIRE(!file.expired());
+	BOOST_REQUIRE(scn::request_level(w, next));
+	settle();
+	BOOST_REQUIRE(play_set().has("n"));
+	BOOST_TEST(!file.expired());
+	play_in_turn(play_set().get("n").state(), "a", 3);
+	BOOST_TEST(file.expired());
+}
+
+BOOST_AUTO_TEST_CASE(SoundsInUse_StayWhateverTheClipBudget_WithOneWarning)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	audio->set_clip_budget(1);
+	sound("rain", "rain", 0.1f, 1.f, R"("loop":true)");
+	const entt::entity rain = source(w, named("rain"));
+	sound("told", "told", 0.05f, 3.f, R"("load":"stream","loop":true)");
+	aud::play(w, named("told"));
+	aud::play_music(w, sound("theme", "theme", 0.2f, 1.f, R"("loop":true)"), 0.f);
+	BOOST_TEST(near(settle(), 0.35f));
+	const auto of_source = loaded_file("rain");
+	const auto of_stream = loaded_file("told");
+	const auto of_music = loaded_file("theme");
+	play_in_turn(w, "s", 3);
+	BOOST_TEST(near(heard, 0.35f));
+	BOOST_TEST(audio->stats().clip_bytes == 2 * file_bytes(1.f) + file_bytes(3.f));
+	BOOST_TEST((!of_source.expired() && !of_stream.expired() && !of_music.expired()));
+	BOOST_TEST(logs.count("audio/clip_budget_mb") == 1u);
+
+	w.destroy(rain);
+	aud::stop_music(w, 0.f);
+	frames(5);
+	BOOST_TEST((of_source.expired() && of_music.expired()));
+	BOOST_TEST(audio->stats().clip_bytes == file_bytes(3.f));
+}
+
+BOOST_AUTO_TEST_CASE(ASoundLeftWhileItLoads_CountsToo_AndGoes)
+{
+	aud::play(world("w", "other"), named("hum"));
+	settle();
+	audio->set_clip_budget(1);
+	aud::play(world(), sound("late", "late", 0.1f, 0.5f));
+	mgr->update(std::chrono::duration<float>(k_frame));
+	frame.run(*mgr, audio.get(), k_frame);
+	BOOST_TEST_REQUIRE(audio->stats().waiting == 1u);
+	mgr->destroy_set("play");
+	settle();
+	BOOST_TEST(audio->stats().clip_bytes == file_bytes(1.f));
+	BOOST_TEST(loaded_file("late").expired());
+}
+
+BOOST_AUTO_TEST_CASE(ASoundThatWent_IsHeardAsItsFileIsNow)
+{
+	entt::registry& w = world();
+	audio->set_clip_budget(1);
+	aud::play(w, named("step"));
+	settle();
+	frames(10);
+	BOOST_TEST_REQUIRE(audio->stats().clip_bytes == 0u);
+	const res::tag file = tag_of("short.wav");
+	rs->store(file, wav_of(0.125f, 0.1f));
+	rs->signal_changed(file);
+	aud::play(w, named("step"));
+	BOOST_TEST(near(settle(), 0.125f));
 }
 
 BOOST_AUTO_TEST_CASE(WhatCannotFitAnyway_TakesNothingOut)
@@ -910,6 +1060,7 @@ BOOST_AUTO_TEST_CASE(TwoSoundsOfOneFile_ShareWhatIsDecoded)
 	aud::play(w, named("high"));
 	BOOST_TEST(near(settle(), 0.75f));
 	BOOST_TEST(audio->stats().pcm_bytes == 48'000u);
+	BOOST_TEST(audio->stats().clip_bytes == file_bytes(0.5f));
 }
 
 BOOST_AUTO_TEST_CASE(AChangedFile_IsHeardFromTheNextStart_TheOldVoiceGoesOn)
