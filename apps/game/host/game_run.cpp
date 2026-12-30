@@ -74,7 +74,8 @@ bool snk::game_host::detail::game_run::start()
 	// Before the configs are parsed, so the first line already goes there.
 	engine::init_logger(m_shipping.console());
 	m_shipping.start();
-	return configure() && guarded([this] { return open_project(); });
+	m_running = configure() && guarded([this] { return open_project(); });
+	return m_running;
 }
 
 bool snk::game_host::detail::game_run::configure()
@@ -169,7 +170,10 @@ bool snk::game_host::detail::game_run::open_project()
 
 bool snk::game_host::detail::game_run::step()
 {
-	return guarded([this] {
+	if (!m_running) {
+		return false;
+	}
+	m_running = guarded([this] {
 		if (m_frames->step()) {
 			return true;
 		}
@@ -177,6 +181,7 @@ bool snk::game_host::detail::game_run::step()
 		read_outcome();
 		return false;
 	});
+	return m_running;
 }
 
 // Before shutdown, which removes what it reads.
@@ -202,6 +207,7 @@ void snk::game_host::detail::game_run::read_outcome()
 
 int snk::game_host::detail::game_run::finish()
 {
+	m_running = false;
 	m_frames.reset();
 	if (m_initialized) {
 		if (m_storage->require<run_outcome>().started) m_shipping.game_started();

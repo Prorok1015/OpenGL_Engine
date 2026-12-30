@@ -21,7 +21,7 @@ namespace snk::game_host::detail
 
 		// Opens the project with its modules. False: the game cannot run, call finish().
 		bool start();
-		// One frame. False: the game is over, call finish().
+		// One frame. False: the game is over, call finish(); a further call does nothing.
 		bool step();
 		// Closes everything, once. The exit code of the process.
 		int finish();
@@ -47,5 +47,6 @@ namespace snk::game_host::detail
 		std::optional<app::loop_run> m_frames;
 		int m_result = -1;
 		bool m_initialized = false;
+		bool m_running = false;
 	};
 }

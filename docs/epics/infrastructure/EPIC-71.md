@@ -25,8 +25,8 @@
 
 | Есть | Где |
 |---|---|
-| Статический хост, модуль игры вкомпилирован | `apps/game/host/game_host.cpp:30`, `cmake/SnkGameHost.cmake:14` |
-| Файлы не отслеживаются, проект только для чтения, hot reload выключен | `game_host.cpp:62-66` |
+| Статический хост, модуль игры вкомпилирован | `apps/game/host/game_run.cpp` (`game_run`), `cmake/SnkGameHost.cmake:14` |
+| Файлы не отслеживаются, проект только для чтения, hot reload выключен | `game_run.cpp`, `game_run::configure` |
 | Таблица монтирования Shipping: нет `cache://`, `code://`, `edt://` | `core/core/resource/res_system.cpp:3065` |
 | Пресет `shipping` в шаблоне проекта, вывод `build/shipping/<имя>` | `Editor/data/templates/projects/empty/code/CMakeLists.txt:44-54` |
 | CI: хост проходит стартовую сцену sandbox без дисплея, проект защищён от записи | `.github/workflows/build.yml:456` |
