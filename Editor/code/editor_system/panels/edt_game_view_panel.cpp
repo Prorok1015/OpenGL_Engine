@@ -57,6 +57,7 @@ namespace edt
 	{
 		const char* why = nullptr;
 		entt::registry* reg = pick_registry(why);
+		m_offscreen_impossible = reg == nullptr;
 		if (!reg) return false;
 		const entt::entity picked = m_selection.selected();
 		m_target = reg->get<scn::camera_component>(picked).color_targets[0];

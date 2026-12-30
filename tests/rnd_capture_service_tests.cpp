@@ -85,6 +85,20 @@ BOOST_AUTO_TEST_CASE(AddTarget_RefusesAnEmptyOrTakenId)
 	BOOST_CHECK(service.target_ids() == std::vector<std::string>{ "scene" });
 }
 
+BOOST_AUTO_TEST_CASE(AViewThatIsBeingDrawn_SaysSoUntilItHasATexture)
+{
+	bool coming = true;
+	texture_handle shown;
+	auto game = service.add_target("game", [&shown] { return shown; }, [&coming] { return coming; });
+
+	BOOST_CHECK(service.capture("game").status == rnd::capture_status::drawing);
+	coming = false;
+	BOOST_CHECK(service.capture("game").status == rnd::capture_status::failed);
+	coming = true;
+	shown = texture.handle();
+	BOOST_CHECK(service.capture("game").ok());
+}
+
 BOOST_AUTO_TEST_CASE(AddTarget_RegistrationRemovesTheView)
 {
 	auto game = service.add_target("game", [this] { return texture.handle(); });

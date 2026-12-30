@@ -54,6 +54,8 @@ namespace edt
 		// The "game" view of viewport.capture: what the panel shows, or, with it closed or hidden, a picture drawn for the
 		// capture (nullopt until it is there: ask again).
 		std::optional<res::tag> capture_target(double now);
+		// After capture_target gave nothing: whether a picture is on the way (false without a world or camera to draw).
+		bool capture_coming(double now) const { return m_offscreen.awake(now) && !m_offscreen_impossible; }
 
 		// Game mode (#294): instead of the panel, one undecorated window over the whole main viewport with only the
 		// letterboxed image of the picked camera, and the whole window feeds the play context with input. The panel's
@@ -78,6 +80,7 @@ namespace edt
 		game_view::offscreen_picture m_offscreen;
 		// m_target is the offscreen picture, not what the panel shows.
 		bool m_target_offscreen = false;
+		bool m_offscreen_impossible = false;
 		rnd::render_system& m_rnd;
 		gui::gui_system&    m_gui;
 		// Gives the game cameras that draw into `target` (in the registry of any world) `size`, switches the others off.

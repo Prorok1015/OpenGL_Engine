@@ -21,7 +21,7 @@ namespace {
 	CFG_VAR_DEF_STRING(cfg_capture_viewport, "capture/viewport", "");
 	CFG_VAR_DEF_INT(cfg_capture_delay_frames, "capture/delay_frames", 30);
 
-	// A view that has no render target yet answers `failed`; ask again for this many frames before giving up.
+	// A view that has no render target yet answers `failed` or `busy`; ask again for this many frames before giving up.
 	constexpr int max_attempts = 120;
 
 	struct capture_state

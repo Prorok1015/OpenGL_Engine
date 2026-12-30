@@ -143,6 +143,7 @@ namespace {
 		switch (captured.status) {
 		case rnd::capture_status::unknown_view: return cmd::result::failure(cmd::codes::not_found, captured.error);
 		case rnd::capture_status::invalid_size: return cmd::result::failure(cmd::codes::invalid_args, captured.error);
+		case rnd::capture_status::drawing: return cmd::result::failure(cmd::codes::busy, captured.error);
 		default: return cmd::result::failure(cmd::codes::failed, captured.error);
 		}
 	}
@@ -155,7 +156,7 @@ cmd::registration rnd::register_capture_commands(cmd::command_registry& registry
 	desc.summary = "Capture the final render target of a viewport as a PNG (base64). Size: width and/or height scale it (the side "
 		"not given follows the view's proportions; a side over max_side is refused). Without width and height the view is returned "
 		"at its size, scaled down to fit max_side (longest side) and max_pixels when they are given, never up. A view that is not "
-		"on screen is drawn on demand and fails with 'no render target yet' first: call again a moment later";
+		"on screen is drawn on demand and answers busy until the picture is there";
 	desc.category = cmd::agent_category::read;
 	desc.needs_display = true;
 	desc.args_schema = json::parse(R"json({
@@ -239,6 +240,7 @@ cmd::registration rnd::register_capture_commands(cmd::command_registry& registry
 			switch (captured.status) {
 			case capture_status::unknown_view: return cmd::result::failure(cmd::codes::not_found, captured.error);
 			case capture_status::invalid_size: return cmd::result::failure(cmd::codes::invalid_args, captured.error);
+			case capture_status::drawing: return cmd::result::failure(cmd::codes::busy, captured.error);
 			default: return cmd::result::failure(cmd::codes::failed, captured.error);
 			}
 		}

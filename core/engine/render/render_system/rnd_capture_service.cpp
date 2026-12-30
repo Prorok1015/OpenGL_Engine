@@ -116,6 +116,11 @@ rnd::capture_service::capture_service(driver::driver_interface& drv)
 
 cmd::registration rnd::capture_service::add_target(std::string id, target_provider provider)
 {
+	return add_target(std::move(id), std::move(provider), {});
+}
+
+cmd::registration rnd::capture_service::add_target(std::string id, target_provider provider, std::function<bool()> coming)
+{
 	if (id.empty() || !provider) {
 		egLOG_ERROR("render", "capture target needs an id and a provider");
 		return {};
@@ -125,7 +130,7 @@ cmd::registration rnd::capture_service::add_target(std::string id, target_provid
 		return {};
 	}
 	const std::uint64_t key = m_next_key++;
-	m_targets.push_back({ key, std::move(id), std::move(provider) });
+	m_targets.push_back({ key, std::move(id), std::move(provider), std::move(coming) });
 	return cmd::registration(m_alive, [this, key] {
 		std::erase_if(m_targets, [key](const target& entry) { return entry.key == key; });
 	});
@@ -170,6 +175,10 @@ rnd::capture_result rnd::capture_service::capture(std::string_view id, glm::ivec
 	result.status = capture_status::failed;
 	if (!texture || !m_driver.is_alive(texture)) {
 		result.error = std::format("viewport '{}' has no render target yet", found->id);
+		if (found->coming && found->coming()) {
+			result.status = capture_status::drawing;
+			result.error = std::format("viewport '{}' is being drawn: ask again", found->id);
+		}
 		return result;
 	}
 	const driver::texture_header& header = m_driver.info(texture);

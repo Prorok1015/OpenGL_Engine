@@ -43,6 +43,7 @@ namespace rnd
 		unknown_view,	// no such id, or none registered
 		invalid_size,	// the requested size is too big (a side above max_side, more than max_pixels in all)
 		failed,			// the view has no texture, the texture is too big to read back, or the driver cannot read it
+		drawing,		// no texture yet, but its owner is drawing one: ask again in a frame or two
 	};
 
 	// `error` says why when `status` is not ok.
@@ -77,6 +78,8 @@ namespace rnd
 		// Names a view. An empty or taken id is refused (logged): the handle is then not active. The provider is
 		// called on every capture. The handle removes the view; it stays harmless if the service dies first.
 		[[nodiscard]] cmd::registration add_target(std::string id, target_provider provider);
+		// `coming` (asked when the provider gave nothing): true when the view draws its texture on demand and it is on the way.
+		[[nodiscard]] cmd::registration add_target(std::string id, target_provider provider, std::function<bool()> coming);
 
 		bool has_target(std::string_view id) const;
 		// In registration order; the first one is what capture() reads for an empty id.
@@ -102,6 +105,7 @@ namespace rnd
 			std::uint64_t key = 0;
 			std::string id;
 			target_provider provider;
+			std::function<bool()> coming;
 		};
 
 		driver::driver_interface& m_driver;
