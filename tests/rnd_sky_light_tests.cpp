@@ -430,26 +430,27 @@ BOOST_FIXTURE_TEST_CASE(TwoSkiesOfAWorld_AreAProblemThatNamesThem, sky_scene_fix
 	const auto rows_of_skies = [&reg] {
 		std::vector<std::string> out;
 		if (const auto* problems = reg.ctx().find<scn::view_problems>()) {
-			std::ranges::copy_if(problems->rows, std::back_inserter(out), [](const std::string& row) { return row.starts_with("a world has one sky"); });
+			std::ranges::copy_if(problems->rows, std::back_inserter(out), [](const std::string& row) { return row.starts_with("world 'sky' has more than one sky"); });
 		}
 		return out;
 	};
 	settle();
 	BOOST_TEST(rows_of_skies().empty());
 
-	const entt::entity blue = add_sky(world, "blue", test_util::sky_of({ 0, 0, 200 }), 1.f);
+	const entt::entity blue = add_sky(world, "blue", test_util::sky_of({ 0, 0, 200 }), 0.f);
 	reg.emplace<scn::name_component>(blue, scn::name_component{ "Blue Sky" });
 	settle();
-	const bool blue_is_drawn = reader->by_layer.at(1).sky[2].z > 0.f;
+	// The blue one gives no light.
+	const bool blue_is_drawn = reader->by_layer.at(1).sky_ambient == 0.f;
 	const std::vector<std::string> rows = rows_of_skies();
 	BOOST_REQUIRE_EQUAL(rows.size(), 1u);
-	BOOST_TEST(rows[0] == (blue_is_drawn ? "a world has one sky: Blue Sky is drawn and lights it, Red Sky does not"
-		: "a world has one sky: Red Sky is drawn and lights it, Blue Sky does not"));
+	BOOST_TEST(rows[0] == (blue_is_drawn ? "world 'sky' has more than one sky: Blue Sky is drawn, Red Sky left out"
+		: "world 'sky' has more than one sky: Red Sky is drawn, Blue Sky left out"));
 
 	reg.remove<scn::renderable>(red);
 	settle();
 	BOOST_TEST(rows_of_skies().empty());
-	check_color(reader->by_layer.at(1).sky[2], screen({ 0, 0, 200 }));
+	BOOST_TEST(reader->by_layer.at(1).sky_ambient == 0.f);
 }
 
 // ---- what metals mirror of a sky (#2185)

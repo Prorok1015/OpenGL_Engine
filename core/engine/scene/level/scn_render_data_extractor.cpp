@@ -627,8 +627,8 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
             drawn = entity;
         }
         if (left_out.empty()) return;
-        rows.push_back({ &world, std::format("a world has one sky: {} is drawn and lights it, {} does not",
-            scn::detail::node_path_text(world.state(), drawn), left_out) });
+        rows.push_back({ &world, std::format("world '{}' has more than one sky: {} is drawn, {} left out",
+            world.get_name(), scn::detail::node_path_text(world.state(), drawn), left_out) });
     }
 
     // One row a world, at the first emitter that a limit cut short.

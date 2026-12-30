@@ -167,7 +167,8 @@ namespace {
 		}
 	}
 
-	// The driver shows one channel as red. A cubemap is a picture of a sky, and grey there is grey, as is the light it gives.
+	// The driver shows one channel as red. A cubemap is a picture of a sky, and grey there is grey, as is the light it gives. Not a
+	// swizzle of R8: it has no sRGB form, and a linear pipeline would show it too bright.
 	void grey_to_color(upload_pixels& pixels)
 	{
 		if (pixels.format != rnd::driver::texture_header::TYPE::R8) return;
