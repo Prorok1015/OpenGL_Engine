@@ -12,6 +12,7 @@
 #include <snk/model_codec/res_asset_id.h>
 #include <snk/model_codec/res_tag.h>
 #include <snk/platform/plt_random_access_file.h>
+#include <snk/resource/res_file_work.h>
 
 // The pack of a shipped game (EPIC-71 section 5): every resource in one read-only file. Base only (include_base/, not
 // installed in the SDK): the game host reads it, the cook writes it (res_pack_writer.h).
@@ -139,5 +140,5 @@ namespace res
 
 	// Serves res:// and engine:// of `system` from `pack` and gives it the pack's paths and IDs (res::asset_index). Main
 	// thread, before anything is requested; neither protocol may be mounted.
-	SNK_API void mount_pack(resource_system& system, std::shared_ptr<const pack_file> pack);
+	SNK_API void mount_pack(resource_system& system, std::shared_ptr<const pack_file> pack, file_work work = k_default_file_work);
 }

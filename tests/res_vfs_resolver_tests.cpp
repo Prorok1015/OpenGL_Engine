@@ -1021,4 +1021,38 @@ BOOST_FIXTURE_TEST_CASE(Erase_RemovesThroughTheOpenedFoldersAndAnEmptyFolderToo,
 	BOOST_TEST(!fs::exists(memory / "a" / "empty"));
 }
 
+// file_work::calling_thread (#2281): what a platform without threads does.
+struct threadless_fixture : mounts_fixture
+{
+	fs::path root = dir.path() / "threadless";
+	res::vfs_resolver resolver{ "memory", { root }, res::mount_access::read_write, res::write_policy::allow_all(),
+		res::watch_options{}, true, true, res::file_work::calling_thread };
+};
+
+BOOST_FIXTURE_TEST_CASE(CallingThread_AFileIsWrittenAndReadWhenTheCallReturns, threadless_fixture)
+{
+	const res::tag tag{ "memory://folder/a.txt" };
+	BOOST_TEST(resolver.store(tag, to_bytes("text")));
+	BOOST_TEST(read_text(root / "folder" / "a.txt") == "text");
+	const auto block = resolver.resolve(tag);
+	BOOST_REQUIRE(block->is_ready());
+	BOOST_TEST(to_string(block->data) == "text");
+	BOOST_TEST(resolver.resolve(res::tag{ "memory://none.txt" })->has_error());
+}
+
+// Each of these waits for the io thread where there is one.
+BOOST_FIXTURE_TEST_CASE(CallingThread_WhatWaitsForTheWriteDoesNotHang, threadless_fixture)
+{
+	const res::tag first{ "memory://first.txt" };
+	const res::tag second{ "memory://second.txt" };
+	BOOST_TEST(resolver.store_sync(first, to_bytes("1")));
+	BOOST_TEST(resolver.create_sync(res::tag{ "memory://new.txt" }, to_bytes("n")).ok);
+	BOOST_TEST(resolver.rename(first, second).ok);
+	BOOST_TEST(read_text(root / "second.txt") == "1");
+	BOOST_TEST(resolver.remove(second).ok);
+	BOOST_TEST(!fs::exists(root / "second.txt"));
+	BOOST_TEST(resolver.erase(res::tag{ "memory://new.txt" }));
+	BOOST_TEST(!fs::exists(root / "new.txt"));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

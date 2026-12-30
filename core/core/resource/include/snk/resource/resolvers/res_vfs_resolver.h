@@ -3,6 +3,7 @@
 #include <snk/resource/resolvers/res_resolver_interface.hpp>
 #include <snk/resource/resolvers/res_file_watcher.h>
 #include <snk/resource/resolvers/res_write_policy.h>
+#include <snk/resource/res_file_work.h>
 #include <snk/resource/res_mount_table.h>
 #include <vector>
 #include <string>
@@ -44,6 +45,8 @@ namespace res
 		vfs_resolver(const std::string_view prt, const std::vector<fs::path>& points, mount_access access = mount_access::read_write,
 			write_policy policy = write_policy::allow_all(), watch_options watch = {}, bool file_operations = false,
 			bool watch_files = true);
+		vfs_resolver(const std::string_view prt, const std::vector<fs::path>& points, mount_access access, write_policy policy,
+			watch_options watch, bool file_operations, bool watch_files, file_work work);
 		~vfs_resolver();
 
 		std::optional<res::tag> path_mapper(const fs::path& path) const;
@@ -105,6 +108,10 @@ namespace res
 		::res::file_operation remove_if_same(const ::res::tag& tag, const std::vector<std::byte>& bytes);
 
 	private:
+		// Queues `work` for the io thread; without one it is done here, before the call returns.
+		template <class Work>
+		void post_io(Work&& work) const;
+		void run_io() const;
 		bool is_shadowed(const fs::path& path) const;
 		bool exists_below_top(const tag& tag) const;
 		// The only place a tag becomes a file path: nullopt when the tag would leave `root`.
@@ -168,6 +175,7 @@ namespace res
 		// than res::max_external_file_bytes (0: that one). Set while no read is queued.
 		std::function<void(detail::read_stage)> m_read_hook;
 		std::uint64_t m_read_limit = 0;
+		file_work m_file_work = file_work::own_threads;
 		friend struct detail::write_hook_access;
 		friend struct detail::read_hook_access;
 	};

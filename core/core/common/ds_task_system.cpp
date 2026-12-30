@@ -1055,6 +1055,19 @@ namespace ds {
 		return m_impl->cfg.mode == policy::manual && m_impl->run_one(which);
 	}
 
+	std::size_t task_system::run_queued(std::chrono::nanoseconds budget)
+	{
+		const auto start = m_impl->cfg.clock();
+		std::size_t ran = 0;
+		while (run_one(lane::compute) || run_one(lane::io)) {
+			++ran;
+			if (m_impl->cfg.clock() - start >= budget) {
+				break;
+			}
+		}
+		return ran;
+	}
+
 	bool task_system::try_run_inline(std::uint64_t task_id)
 	{
 		std::shared_ptr<detail::task_state_base> state;

@@ -86,6 +86,32 @@ BOOST_AUTO_TEST_CASE(LanesAreIndependent)
 	BOOST_TEST(trace == "ci");
 }
 
+BOOST_AUTO_TEST_CASE(RunQueuedRunsBothLanesAndWhatTheyQueue)
+{
+	ds::task_system tasks(manual_config());
+	int ran = 0;
+	tasks.run(lane::io, { "io" }, [&](ds::task_context&) {
+		++ran;
+		tasks.run(lane::compute, { "queued by a task" }, [&](ds::task_context&) { ++ran; });
+	});
+	BOOST_TEST(tasks.run_queued(std::chrono::hours(1)) == 2u);
+	BOOST_TEST(ran == 2);
+	BOOST_TEST(tasks.run_queued(std::chrono::hours(1)) == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(RunQueuedStopsWhenTheBudgetIsSpent)
+{
+	ds::task_system_config config = manual_config();
+	std::chrono::steady_clock::time_point now{};
+	config.clock = [&now] { return now; };
+	ds::task_system tasks(std::move(config));
+	for (int i = 0; i < 3; ++i) {
+		tasks.run(lane::compute, { "t" }, [&now](ds::task_context&) { now += std::chrono::milliseconds(5); });
+	}
+	BOOST_TEST(tasks.run_queued(std::chrono::milliseconds(8)) == 2u);
+	BOOST_TEST(tasks.run_queued(std::chrono::nanoseconds(0)) == 1u);
+}
+
 BOOST_AUTO_TEST_CASE(BodySeesWorkerFlagOnlyWhileRunning)
 {
 	ds::task_system tasks(manual_config());

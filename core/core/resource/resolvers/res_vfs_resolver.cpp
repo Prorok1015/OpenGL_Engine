@@ -46,6 +46,12 @@ res::vfs_resolver::vfs_resolver(const std::string_view prt)
 
 res::vfs_resolver::vfs_resolver(const std::string_view prt, const std::vector<fs::path>& points, mount_access access, write_policy policy,
 	watch_options watch, bool file_operations, bool watch_files)
+	: vfs_resolver(prt, points, access, std::move(policy), std::move(watch), file_operations, watch_files, k_default_file_work)
+{
+}
+
+res::vfs_resolver::vfs_resolver(const std::string_view prt, const std::vector<fs::path>& points, mount_access access, write_policy policy,
+	watch_options watch, bool file_operations, bool watch_files, file_work work)
 	: core::res::res_resolver_interface(prt)
 	, watcher(io, [this](fs::path pth) {
 			if (m_closing) {
@@ -59,6 +65,7 @@ res::vfs_resolver::vfs_resolver(const std::string_view prt, const std::vector<fs
 	, m_access(access)
 	, m_write_policy(std::move(policy))
 	, m_file_operations(file_operations)
+	, m_file_work(work)
 {
 	if (points.empty())
 		return;
@@ -108,25 +115,17 @@ res::vfs_resolver::vfs_resolver(const std::string_view prt, const std::vector<fs
 			notify_changes(std::move(batch));
 		});
 	}
-	if (watch_files) {
+	if (watch_files && m_file_work == file_work::own_threads) {
 		watcher.start();
 		egLOG("resource/resolver", "watching files under {}", entries_stack.top().string());
 	}
 	work_guard = std::make_unique<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>>(boost::asio::make_work_guard(io));
+	if (m_file_work == file_work::calling_thread) {
+		return;
+	}
 	io_thread = std::thread([this]() {
 		egLOG("resource/resolver", "io thread started");
-
-		while (true) {
-			try {
-				io.run();
-				break;
-			}
-			catch (const std::exception& e) {
-				egLOG("resource/error", "Exception in IO thread: {}", e.what());
-				io.restart();
-			}
-		}
-
+		run_io();
 		egLOG("resource/resolver", "io thread stopped");
 	});
 	core::thread::set_name(io_thread, "vfs resolver");
@@ -140,8 +139,39 @@ res::vfs_resolver::~vfs_resolver()
 	m_closing = true;
 	work_guard.reset();
 	boost::asio::post(io, [this] { watcher.stop(); });
+	if (m_file_work == file_work::calling_thread) {
+		run_io();
+	}
 	if (io_thread.joinable()) {
 		io_thread.join();
+	}
+}
+
+// Until nothing is queued without an io thread; on it, until the destructor lets it go.
+void res::vfs_resolver::run_io() const
+{
+	while (true) {
+		try {
+			if (m_file_work == file_work::calling_thread) {
+				io.poll();
+			} else {
+				io.run();
+			}
+			break;
+		}
+		catch (const std::exception& e) {
+			egLOG("resource/error", "Exception in IO thread: {}", e.what());
+			io.restart();
+		}
+	}
+}
+
+template <class Work>
+void res::vfs_resolver::post_io(Work&& work) const
+{
+	boost::asio::post(io, std::forward<Work>(work));
+	if (m_file_work == file_work::calling_thread) {
+		run_io();
 	}
 }
 
@@ -226,7 +256,7 @@ core::res::res_resolver_interface::async_raw_data res::vfs_resolver::resolve(con
 		return data_sp;
 	}
 
-	boost::asio::post(io.get_executor(), std::bind(&vfs_resolver::read_from_disk, this, data_sp, std::move(found->first),
+	post_io(std::bind(&vfs_resolver::read_from_disk, this, data_sp, std::move(found->first),
 		std::move(found->second)));
 	return data_sp;
 }
@@ -352,7 +382,7 @@ bool res::vfs_resolver::queue_store(const::res::tag& tag, const std::vector<std:
 	}
 
 	++m_writes_in_flight;
-	boost::asio::post(io, [this, tag, target = *target_path, tmp_tag, tmp = *tmp_path, data_ptr, replace, done = std::move(done)] {
+	post_io([this, tag, target = *target_path, tmp_tag, tmp = *tmp_path, data_ptr, replace, done = std::move(done)] {
 		// The promise is fulfilled exactly once, whatever happens: a broken one would throw out of store_sync.
 		bool written = false;
 		try {
@@ -405,7 +435,7 @@ bool res::vfs_resolver::erase(const::res::tag& tag)
 	// On the io thread, behind any write_pending already queued for the tag. The mark holds the generation of the
 	// erase that set it: a later store() clears it and a later erase() replaces it, and then this task leaves the file
 	// to whoever did that. The mark goes only after the file is gone, so resolve() and exists() never see the old file.
-	boost::asio::post(io, [this, tag, generation, path = *target_path]() {
+	post_io([this, tag, generation, path = *target_path]() {
 		const auto still_current = [&]() {
 			std::shared_lock lock(m_pending_mutex);
 			const auto it = m_erased.find(tag);
@@ -496,7 +526,7 @@ res::file_operation res::vfs_resolver::remove(const::res::tag& tag)
 
 	auto done = std::make_shared<std::promise<std::string>>();
 	auto result = done->get_future();
-	boost::asio::post(io, [this, tag, path = *target, done] {
+	post_io([this, tag, path = *target, done] {
 		std::string error;
 		try {
 			error = remove_on_io(tag, path);
@@ -582,7 +612,7 @@ res::file_operation res::vfs_resolver::rename(const::res::tag& from, const::res:
 
 	auto done = std::make_shared<std::promise<std::string>>();
 	auto result = done->get_future();
-	boost::asio::post(io, [this, from, to, source = *source, target = *target, case_only, done] {
+	post_io([this, from, to, source = *source, target = *target, case_only, done] {
 		std::string error;
 		try {
 			error = rename_on_io(from, source, to, target, case_only);
@@ -951,7 +981,7 @@ res::file_operation res::vfs_resolver::remove_if_same(const tag& tag, const std:
 	}
 	auto done = std::make_shared<std::promise<std::string>>();
 	auto result = done->get_future();
-	boost::asio::post(io, [this, tag, path = *path, &bytes, done] {
+	post_io([this, tag, path = *path, &bytes, done] {
 		std::string error;
 		try {
 			error = remove_if_same_on_io(tag, path, bytes);
@@ -1008,7 +1038,7 @@ res::file_operation res::vfs_resolver::commit_staged_as(const tag& staged, const
 
 	auto done = std::make_shared<std::promise<std::string>>();
 	auto result = done->get_future();
-	boost::asio::post(io, [this, staged, path = *source, &bytes, done] {
+	post_io([this, staged, path = *source, &bytes, done] {
 		std::string error;
 		try {
 			error = remove_if_same_on_io(staged, path, bytes);
