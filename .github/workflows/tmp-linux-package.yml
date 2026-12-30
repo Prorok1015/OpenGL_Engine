@@ -1,0 +1,9 @@
+name: Trial of the Linux package
+on:
+  push:
+    branches: [wip/2247-linux-package-trial]
+permissions:
+  contents: read
+jobs:
+  linux-package:
+    uses: ./.github/workflows/linux-package.yml
