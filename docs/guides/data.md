@@ -180,6 +180,24 @@ layer.systems().register_system<&game::shop_reader::run, game::shop_reader>(
 | ссылка на файл, которого нет | предупреждение в Problems |
 | неизвестное значение перечисления | красная строка в окне документа и предупреждение в Console; читается значение по умолчанию |
 | число вне `range` из файла | предупреждение в Problems с путём к полю; читается как есть |
-| одинаковые id, неизвестный id в списке | проверка модуля (`register_validator`): строки в Problems |
+| одинаковые id, неизвестный id в списке | проверка модуля (`register_validator`), ниже |
 
-Упаковка эти проверки не запускает. Всё, что важно для игры, проверяйте в коде сами и пишите `egLOG_ERROR`.
+### Проверка модуля
+
+То, что схема выразить не может, проверяет функция модуля. Её регистрируют рядом с типом:
+
+```cpp
+layer.descs().register_validator<game::shop_config>([](const game::shop_config& shop, desc::validation_report& report) {
+	const std::shared_ptr<game::item_catalog> catalog = shop.catalog.get();
+	if (!catalog) return report.error("/catalog", "no catalog");
+	for (std::size_t i = 0; i < shop.for_sale.size(); ++i) {
+		if (!catalog->find(shop.for_sale[i])) report.error("/for_sale/" + std::to_string(i), "not in the catalog");
+	}
+});
+```
+
+- Ссылки документа к вызову уже загружены. Функция только читает: она идёт в фоновом потоке.
+- Строки видны в Problems (источник `data`), двойной клик ведёт к полю.
+- Упаковка запускает те же проверки. Ошибка (`report.error`) останавливает её с кодом 4, предупреждение остаётся в `report.md`.
+- Исключение из проверки — тоже ошибка, с именем типа.
+- Прервать зациклившуюся проверку нельзя: редактор напишет в Problems, что она идёт дольше 10 с, а перезагрузка модуля и выход будут ждать её конца.

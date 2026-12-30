@@ -1025,6 +1025,15 @@ std::vector<std::string> desc::desc_system::document_types() const
 	return names;
 }
 
+std::vector<std::string> desc::desc_system::checked_document_types() const
+{
+	std::vector<std::string> out = document_types();
+	if (!m_parent) return out;
+	const std::vector<std::string> engine = m_parent->document_types();
+	std::erase_if(out, [&](const std::string& type) { return std::ranges::binary_search(engine, type) && !has_validator(type); });
+	return out;
+}
+
 res::tag desc::desc_system::resolve_reference(const res::reference& ref) const
 {
 	return m_res_system.resolve_reference(ref);

@@ -88,6 +88,7 @@ std::string_view gck::name_of(problem_kind kind)
 	case problem_kind::project: return "project";
 	case problem_kind::output: return "output";
 	case problem_kind::localization: return "localization";
+	case problem_kind::data: return "data";
 	}
 	return "unknown";
 }
@@ -174,7 +175,7 @@ std::optional<gck::cook_report> gck::report_from_json(std::string_view text)
 		report.elapsed = std::chrono::milliseconds{ root.at("elapsed_ms").to_number<std::int64_t>() };
 		for (const json::value& value : root.at("problems").as_array()) {
 			const json::object& found = value.as_object();
-			report.problems.push_back({ named(string_of(found, "level"), severity::warning), named(string_of(found, "kind"), problem_kind::output),
+			report.problems.push_back({ named(string_of(found, "level"), severity::warning), named(string_of(found, "kind"), problem_kind::data),
 				string_of(found, "file"), string_of(found, "json_pointer"), string_of(found, "message"), strings_of(found.at("chain")),
 				found.contains("items") ? strings_of(found.at("items")) : std::vector<std::string>{} });
 		}

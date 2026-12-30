@@ -52,6 +52,18 @@ std::string read_text(const fs::path& path)
 	return { std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
 }
 
+namespace cook_data {
+	class stock : public desc::schema_desc<stock>
+	{
+	public:
+		static constexpr std::string_view __type = "cook_data.stock";
+
+		int count = 1;
+
+		BOOST_DESCRIBE_CLASS(stock, (), (count), (), ())
+	};
+}
+
 struct cook_fixture : test_util::scene_env
 {
 	test_util::temp_dir dir{ "gck_cook" };
@@ -322,6 +334,29 @@ BOOST_AUTO_TEST_CASE(TwoCooksGiveTheSameBytes)
 	const std::string first = read_text(output);
 	check_ok(cook());
 	BOOST_TEST((read_text(output) == first));
+}
+
+BOOST_AUTO_TEST_CASE(TheModulesCheckOfADocument_IsInTheReport_AndItsErrorStopsTheCook)
+{
+	BOOST_REQUIRE(descs->register_document<cook_data::stock>("cook_data.stock"));
+	descs->register_validator<cook_data::stock>([](const cook_data::stock& stock, desc::validation_report& report) {
+		if (stock.count < 0) report.error("/count", "a stock cannot be negative");
+		if (stock.count == 0) report.warning("/count", "nothing to sell");
+	});
+	scene_leads_to("stock.desc", "cook_data.stock", R"("count": 0)");
+	const gck::cook_report warned = cook_cleaning();
+	check_ok(warned);
+	BOOST_TEST(std::ranges::count(warned.problems, gck::problem_kind::data, &gck::problem::kind) == 1);
+
+	scene_leads_to("stock.desc", "cook_data.stock", R"("count": -1)");
+	const gck::cook_report refused = cook_cleaning();
+
+	BOOST_TEST((refused.status == gck::cook_status::failed));
+	const auto row = std::ranges::find(refused.problems, gck::problem_kind::data, &gck::problem::kind);
+	BOOST_REQUIRE((row != refused.problems.end()));
+	BOOST_TEST(row->file == "res://stock.desc");
+	BOOST_TEST(row->json_pointer == "/count");
+	BOOST_TEST(gck::exit_code_of(refused) == 4);
 }
 
 BOOST_AUTO_TEST_CASE(AMissingFileIsAnErrorWithTheWayToIt)

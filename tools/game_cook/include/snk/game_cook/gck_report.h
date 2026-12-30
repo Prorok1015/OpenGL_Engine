@@ -30,6 +30,7 @@ namespace gck
 		project,           // project.snkproj itself, or a folder the cook was given
 		output,            // the pack could not be written, or an unfinished one lies beside it
 		localization,      // a string table of the project (EPIC-76 3.8)
+		data,              // a data document of the game: its load warnings and the module's checks
 	};
 
 	struct problem

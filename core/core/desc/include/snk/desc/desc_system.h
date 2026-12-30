@@ -187,6 +187,8 @@ namespace desc
 
 		// Every document type, this layer's and the parent's, sorted by name.
 		std::vector<std::string> document_types() const;
+		// The documents a game's data is checked in: the types the parent does not have, and those with a check.
+		std::vector<std::string> checked_document_types() const;
 
 		// A check of the data of T (T::__type) that its schema cannot express: fn(const T&, validation_report&). The editor
 		// runs it on a background thread once the document and what it refers to are loaded, so it only reads them. One per

@@ -298,13 +298,11 @@ void edt::problems_component::follow_data_documents(ds::task_system* tasks)
 	}
 	const asset_database& database = assets->database();
 	m_data.follow(m_ports.context.problems(), database.revision(), manager->game_layer_generation(),
-		[&database, layer, base] {
-			const std::vector<std::string> engine = base->document_types();
-			std::vector<std::string> module_types;
-			std::ranges::set_difference(layer->document_types(), engine, std::back_inserter(module_types));
+		[&database, layer] {
+			const std::vector<std::string> checked = layer->checked_document_types();
 			std::vector<res::tag> out;
 			for (const auto& [path, record] : database.records()) {
-				if (record.desc_type && std::ranges::binary_search(module_types, *record.desc_type)) out.push_back(record.path);
+				if (record.desc_type && std::ranges::binary_search(checked, *record.desc_type)) out.push_back(record.path);
 			}
 			return out;
 		},

@@ -14,6 +14,8 @@
 #include <snk/render/shader/rnd_shader_bindings.h>
 #include <snk/resource/res_asset_walk.h>
 #include <snk/resource/res_desc_binary.h>
+#include <snk/resource/res_diagnostics.h>
+#include <snk/resource/resolvers/res_control_block.hpp>
 #include <snk/resource/res_pack_writer.h>
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_level_desc.h>
@@ -244,6 +246,7 @@ namespace
 			}
 			walk();
 			check_localization();
+			check_data();
 			list_unreached();
 			if (m_report.count(gck::severity::error) == 0) write();
 			list_files();
@@ -544,6 +547,72 @@ namespace
 				return std::ranges::any_of(instantiated, [&named](const res::tag& tag) { return tag.string() == named.file; });
 			});
 			return out;
+		}
+
+		// The data documents of the game, as the editor's Problems check them: what their load said and what the module's check
+		// finds. In the order of the paths.
+		void check_data()
+		{
+			std::vector<std::string> types;
+			if (!run_on_main([&] { types = m_context.descs.checked_document_types(); })) {
+				throw std::runtime_error("the main thread is going away");
+			}
+			std::map<std::string, std::size_t> documents;
+			for (std::size_t i = 0; i < m_nodes.size(); ++i) {
+				if (m_nodes[i].source && std::ranges::binary_search(types, m_nodes[i].type)) documents.emplace(m_nodes[i].paths.front(), i);
+			}
+			if (documents.empty()) return;
+			if (!m_context.resources) {
+				m_report.problems.push_back({ gck::severity::warning, gck::problem_kind::data, {}, {},
+					"the data of the game was not checked: the cook has no loaded types", {} });
+				return;
+			}
+			for (const auto& [path, index] : documents) {
+				check_cancelled();
+				res::res_handle<desc::desc_base> handle;
+				std::vector<res::diagnostic> found;
+				if (!run_on_main([&] {
+					handle = m_context.resources->require_sync<desc::desc_base>(res::tag{ path });
+					handle.wait();
+					if (!handle.has_error()) load_references(handle.get_control_block());
+					res::diagnostics_collector collector;
+					handle.collect_into(collector);
+					found = collector.items();
+				})) {
+					throw std::runtime_error("the main thread is going away");
+				}
+				// What another file says of itself is that file's row.
+				std::erase_if(found, [&path](const res::diagnostic& item) { return !item.resource.empty() && item.resource != path; });
+				if (handle.has_error() && found.empty()) {
+					found.push_back({ res::diagnostic_severity::error, std::string{ res::diagnostic_kind::load }, {}, {}, handle.error_text() });
+				}
+				// Off the main thread: a slow check keeps the editor's window alive.
+				if (!handle.has_error()) std::ranges::move(m_context.descs.validate(*handle.get()), std::back_inserter(found));
+				for (res::diagnostic& item : found) {
+					problem_in(index, gck::problem_kind::data, std::move(item.reason),
+						item.severity == res::diagnostic_severity::error ? gck::severity::error : gck::severity::warning, std::move(item.json_path));
+				}
+			}
+		}
+
+		// Loads what the document's fields refer to, at any depth, so a check finds its handles ready.
+		void load_references(const std::shared_ptr<core::res::res_control_block_base>& document) const
+		{
+			std::set<const void*> seen{ document.get() };
+			std::vector<std::shared_ptr<core::res::res_control_block_base>> pending{ document };
+			while (!pending.empty()) {
+				const auto block = std::move(pending.back());
+				pending.pop_back();
+				for (const res::child_link& link : block->diagnostics.read().children) {
+					const auto child = link.block.lock();
+					if (!child || !seen.insert(child.get()).second) continue;
+					const std::string file = child->diagnostics.read().resource;
+					if (file.ends_with(".desc") || file.starts_with("memory://")) {
+						m_context.resources->require_sync<desc::desc_base>(res::tag{ file }).wait();
+					}
+					pending.push_back(child);
+				}
+			}
 		}
 
 		void report_findings(std::vector<loc::finding> found)
