@@ -7,6 +7,7 @@
 #include <snk/scene/scn_text.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_line.h>
 #include <entt/entt.hpp>
 
 #include <algorithm>
@@ -32,6 +33,11 @@ namespace
 	std::string card_name(int index)
 	{
 		return std::format("{} №{}", k_names[static_cast<std::size_t>(index) % k_names.size()], index + 1);
+	}
+
+	glm::vec2 middle_of(const scn::ui_rect& rect)
+	{
+		return (rect.min + rect.max) * 0.5f;
 	}
 
 	res::tag card_art(int index)
@@ -251,6 +257,39 @@ void sandbox::ui_room_monitor_system(entt::registry& reg, const ecs::event_reade
 	}
 }
 
+void sandbox::skill_tree_system(entt::registry& reg, const ecs::event_reader<scn::ui_pointer_event>& events)
+{
+	for (const auto& event : events.events()) {
+		const entt::entity skill = event.payload.element;
+		if (event.payload.kind != scn::ui_pointer_kind::click || !reg.valid(skill)) continue;
+		const auto* parent = reg.try_get<scn::parent_component>(skill);
+		const auto* area = parent ? reg.try_get<scn::ui_scroll_area>(parent->parent) : nullptr;
+		if (!area) continue;
+		const glm::vec2 corner = reg.get<scn::ui_rect>(parent->parent).min - area->offset;
+		scn::ui_scroll_area_to(reg, parent->parent, middle_of(reg.get<scn::ui_rect>(skill)) - corner);
+	}
+
+	const auto* layout = reg.ctx().find<scn::ui_layout_state>();
+	auto* state = reg.ctx().find<skill_tree_state>();
+	if (!state) state = &reg.ctx().emplace<skill_tree_state>();
+	if (!layout || layout->generation == state->layout) return;
+	state->layout = layout->generation;
+
+	for (const auto [link, line, rect, named, parent] :
+			reg.view<scn::ui_line, const scn::ui_rect, const scn::name_component, const scn::parent_component>().each()) {
+		const std::string_view name = named.name;
+		const std::size_t split = name.find('>');
+		if (split == std::string_view::npos) continue;
+		const entt::entity from = scn::find_node(reg, parent.parent, name.substr(0, split));
+		const entt::entity to = scn::find_node(reg, parent.parent, name.substr(split + 1));
+		if (from == entt::null || to == entt::null || !reg.all_of<scn::ui_rect>(from) || !reg.all_of<scn::ui_rect>(to)) continue;
+		const std::array<glm::vec2, 2> ends{ middle_of(reg.get<scn::ui_rect>(from)) - rect.min,
+			middle_of(reg.get<scn::ui_rect>(to)) - rect.min };
+		if (std::ranges::equal(line.points, ends)) continue;
+		reg.patch<scn::ui_line>(link, [&ends](scn::ui_line& joined) { joined.points.assign(ends.begin(), ends.end()); });
+	}
+}
+
 void sandbox::register_ui_systems(ecs::system_factory& factory)
 {
 	factory.register_system<&ui_scene_system>(k_ui_scene_system,
@@ -259,4 +298,5 @@ void sandbox::register_ui_systems(ecs::system_factory& factory)
 		{ .phase = ecs::phase::post_update, .after = { "scn::ui_grid" }, .before = { "scn::ui_layout" } });
 	factory.register_system<&ui_room_monitor_system>(k_ui_room_monitor_system,
 		{ .phase = ecs::phase::post_update, .before = { "scn::ui_layout" } });
+	factory.register_system<&skill_tree_system>(k_skill_tree_system, { .phase = ecs::phase::post_update, .after = { "scn::ui_layout" } });
 }

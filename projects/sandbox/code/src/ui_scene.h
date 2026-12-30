@@ -9,6 +9,8 @@
 #include <entt/entity/fwd.hpp>
 #include <glm/vec4.hpp>
 
+#include <cstdint>
+
 #include <unordered_map>
 
 namespace sandbox
@@ -42,6 +44,19 @@ namespace sandbox
 
 	void ui_room_hud_system(entt::registry& reg, const ecs::event_reader<scn::ui_pointer_event>& events);
 	void ui_room_monitor_system(entt::registry& reg, const ecs::event_reader<scn::ui_pointer_event>& events);
+
+	// The skill tree (res/levels/ui_skills.desc, #2261): a node named "from>to" is the line between those two skills of the
+	// same scroll area. A click of a skill brings it to the middle.
+	inline constexpr const char* k_skill_tree_system = "sandbox::skill_tree";
+
+	// World ctx: the layout the lines were last joined for.
+	struct skill_tree_state
+	{
+		std::uint64_t layout = 0;
+	};
+
+	// Register under k_skill_tree_system (post_update), after "scn::ui_layout": it reads the rects of the frame.
+	void skill_tree_system(entt::registry& reg, const ecs::event_reader<scn::ui_pointer_event>& events);
 
 	void register_ui_systems(ecs::system_factory& factory);
 }

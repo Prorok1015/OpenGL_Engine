@@ -86,6 +86,45 @@ for (const auto [card, item] : reg.view<const scn::ui_item>().each()) {
 }
 ```
 
+## Прокрутка в две стороны и линии
+
+Нужна версия 0.5. Пример целиком: `projects/sandbox/res/levels/ui_skills.desc` и `skill_tree_system` в
+`code/src/ui_scene.cpp` (дерево навыков).
+
+Область прокрутки — узел с `ui_anchor_desc`, `ui_clip_desc` и `ui_scroll_area_desc` (`content` — ширина и высота
+содержимого). Дети ставятся якорями как обычно, а раскладка сдвигает их на `offset`. Колесо крутит по вертикали, с
+Shift — по горизонтали, протяжка мышью — в обе стороны; короткое движение остаётся щелчком. Без `ui_clip_desc` дети
+видны и за краем области. Из кода `scn::ui_scroll_area_to(reg, area, point)` ставит точку содержимого в середину.
+
+Линия — узел с якорем и `ui_line_desc`: `points` (от левого верхнего угла узла), `width`, `color`. Мышь она не ловит.
+Рисуется в порядке дерева, поэтому связи стоят в списке детей раньше узлов, которые соединяют.
+
+Связь двух элементов считается из их `ui_rect`. Узел линии растянут на всю область (`min` 0, 0; `max` 1, 1). Система
+стоит после `scn::ui_layout` и пересчитывает точки только когда раскладка изменилась:
+
+```cpp
+struct link_state { std::uint64_t layout = 0; };
+
+void join(entt::registry& reg, entt::entity link, entt::entity from, entt::entity to)
+{
+	const glm::vec2 corner = reg.get<scn::ui_rect>(link).min;
+	const auto middle = [&](entt::entity e) {
+		const auto& rect = reg.get<scn::ui_rect>(e);
+		return (rect.min + rect.max) * 0.5f - corner;
+	};
+	const std::vector<glm::vec2> ends{ middle(from), middle(to) };
+	if (reg.get<scn::ui_line>(link).points != ends) {
+		reg.patch<scn::ui_line>(link, [&](scn::ui_line& line) { line.points = ends; });
+	}
+}
+
+// в системе: const auto* layout = reg.ctx().find<scn::ui_layout_state>();
+// пока layout->generation равно запомненному в link_state, join не нужен
+```
+
+Заголовки: `snk/scene/ui/scn_ui_line.h`, `snk/scene/ui/scn_ui_layout.h`. Система регистрируется с
+`.after = { "scn::ui_layout" }` и стоит в `systems` мира после неё.
+
 ## Данные и привязка
 
 Список карт — файл `res/data/deck.desc` со своим типом:

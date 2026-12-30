@@ -5,6 +5,7 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/ui/scn_ui_grid.h>
+#include <snk/scene/ui/scn_ui_line.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_pointer.h>
 #include <snk/scene/ui/scn_ui_state.h>
@@ -246,6 +247,54 @@ BOOST_AUTO_TEST_CASE(TheGrid_ScrollsByTheWheel_WithAFewLiveCards)
 	const float wheeled = reg.get<scn::ui_scroll>(cards).offset;
 	BOOST_TEST(wheeled > 1000.f);
 	BOOST_TEST(reg.view<scn::ui_item>().size() <= live + 16u);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+namespace
+{
+	struct ui_skills_fixture : ui_scene_input_fixture
+	{
+		ui_skills_fixture()
+		{
+			level_path = "levels/ui_skills.desc";
+			open({ 1920, 1080 }, 1.f);
+		}
+
+		const scn::ui_scroll_area& area() { return state_of("hud").get<scn::ui_scroll_area>(hud_node("tree")); }
+
+		void check_joins(std::string_view from, std::string_view to)
+		{
+			const entt::entity tree = hud_node("tree");
+			const entt::entity link = hud_node(std::string(from) + ">" + std::string(to), tree);
+			const auto& points = state_of("hud").get<scn::ui_line>(link).points;
+			BOOST_REQUIRE_EQUAL(points.size(), 2u);
+			const glm::vec2 corner = rect_of(link).min;
+			BOOST_TEST((corner + points[0] == (rect_of(hud_node(from, tree)).min + rect_of(hud_node(from, tree)).max) * 0.5f));
+			BOOST_TEST((corner + points[1] == (rect_of(hud_node(to, tree)).min + rect_of(hud_node(to, tree)).max) * 0.5f));
+		}
+	};
+}
+
+BOOST_FIXTURE_TEST_SUITE(UiSandboxSkillTreeTests, ui_skills_fixture)
+
+BOOST_AUTO_TEST_CASE(TheLines_JoinTheirSkills_AlsoAfterAScroll_AndAClickBringsASkillToTheMiddle)
+{
+	check_joins("hunting", "archery");
+	const std::vector<glm::vec2> before = state_of("hud").get<scn::ui_line>(hud_node("hunting>archery", hud_node("tree"))).points;
+
+	move_to({ 960.f, 540.f });
+	frames(2);
+	send(core::inp::scroll_move_event{ glm::vec2{ 0.f, -1.f } });
+	frames(k_settle_frames);
+	BOOST_TEST(area().offset.y > 0.f);
+	check_joins("hunting", "archery");
+	// The ends move with the content: nothing to write again.
+	BOOST_TEST((state_of("hud").get<scn::ui_line>(hud_node("hunting>archery", hud_node("tree"))).points == before));
+
+	click(hud_node("tracking", hud_node("tree")));
+	BOOST_TEST(area().offset.x > 0.f);
+	check_joins("tracking", "riding");
 }
 
 BOOST_AUTO_TEST_SUITE_END()
