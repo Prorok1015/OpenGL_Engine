@@ -37,14 +37,19 @@ namespace core::inp
 	inline constexpr std::size_t gamepad_button_count = static_cast<std::size_t>(GAMEPAD_BUTTONS::COUNT);
 	inline constexpr std::size_t gamepad_axis_count = static_cast<std::size_t>(GAMEPAD_AXIS_IDS::COUNT);
 
+	// The arrays of gamepad_state: a new button or axis takes a free place, and neither the size of the type nor the place
+	// of a field moves.
+	inline constexpr std::size_t gamepad_button_capacity = 32;
+	inline constexpr std::size_t gamepad_axis_capacity = 8;
+	static_assert(gamepad_button_count <= gamepad_button_capacity && gamepad_axis_count <= gamepad_axis_capacity,
+		"more would move the fields of a type in the module layout key");
+
 	// What one poll of a device gives.
 	struct gamepad_state
 	{
 		bool connected = false;
-		std::array<bool, gamepad_button_count> buttons{};
-		std::array<float, gamepad_axis_count> axes{};
-		// Room for new buttons and axes: the type is in the module layout key.
-		std::array<std::uint64_t, 2> reserved{};
+		std::array<bool, gamepad_button_capacity> buttons{};
+		std::array<float, gamepad_axis_capacity> axes{};
 	};
 
 	// A trigger as GLFW reports it, -1 released to 1, as the engine has it, 0 to 1. A device without an analog trigger

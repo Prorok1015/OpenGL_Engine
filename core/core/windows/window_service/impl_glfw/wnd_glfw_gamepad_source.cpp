@@ -33,8 +33,8 @@ bool wnd::glfw_gamepad_source::poll(core::inp::gamepad_state& out)
 		}
 		if (!glfwGetGamepadState(joystick, &state)) continue;
 		out.connected = true;
-		for (std::size_t i = 0; i < out.buttons.size(); ++i) out.buttons[i] = state.buttons[i] == GLFW_PRESS;
-		for (std::size_t i = 0; i < out.axes.size(); ++i) out.axes[i] = state.axes[i];
+		for (std::size_t i = 0; i < core::inp::gamepad_button_count; ++i) out.buttons[i] = state.buttons[i] == GLFW_PRESS;
+		for (std::size_t i = 0; i < core::inp::gamepad_axis_count; ++i) out.axes[i] = state.axes[i];
 		for (const auto trigger : { core::inp::GAMEPAD_AXIS_IDS::LEFT_TRIGGER, core::inp::GAMEPAD_AXIS_IDS::RIGHT_TRIGGER }) {
 			float& value = out.axes[static_cast<std::size_t>(trigger)];
 			value = core::inp::trigger_from_glfw(value);

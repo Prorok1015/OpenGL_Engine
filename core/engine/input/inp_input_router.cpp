@@ -70,10 +70,9 @@ std::optional<inp::input_router::game_view> inp::input_router::game_view_of(std:
 		return substitute->feed.game_view ? std::optional{ game_view{ substitute->feed.rect } } : std::nullopt;
 	}
 	const glm::vec2 cursor = m_source->raw().mouse_pos;
-	for (auto it = m_bindings.rbegin(); it != m_bindings.rend(); ++it) {
-		if (!contains(it->rect, cursor)) continue;
-		if (!it->game_view || it->target.set != set) return std::nullopt;
-		return game_view{ it->rect };
+	if (const binding* under = binding_under(cursor)) {
+		if (!under->game_view || under->target.set != set) return std::nullopt;
+		return game_view{ under->rect };
 	}
 	if (!m_default || m_default->set != set) return std::nullopt;
 	return game_view{};
