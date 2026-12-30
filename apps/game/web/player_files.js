@@ -6,34 +6,95 @@ addToLibrary({
 	$playerFiles__deps: ['$FS'],
 	$playerFiles: {
 		store: 'files',
+		limits: { open: 10000, copy: 30000 },
 		db: null,
-		problem: 'the storage of the browser is not open',
+		// Why this run keeps nothing, for good. A storage that opens late is not taken: the game has started without the
+		// saves in it and would write over them.
+		off: '',
 		kept: new Map(),
 		copying: false,
+		failed: false,
 
-		open(name) {
-			return new Promise((resolve, reject) => {
-				const request = indexedDB.open(name, 1);
+		inTime(promise, ms, what) {
+			let timer;
+			const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(what + ' took too long')), ms); });
+			return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+		},
+
+		async open() {
+			let wanted = true;
+			const opened = new Promise((resolve, reject) => {
+				const request = indexedDB.open('snk-game:' + Module['gameId'], 1);
 				request.onupgradeneeded = () => request.result.createObjectStore(playerFiles.store);
-				request.onsuccess = () => resolve(request.result);
+				request.onsuccess = () => {
+					if (wanted) resolve(request.result);
+					else request.result.close();
+				};
 				request.onerror = () => reject(request.error);
 				request.onblocked = () => reject(new Error('another tab holds the storage'));
 			});
+			try {
+				const db = await playerFiles.inTime(opened, playerFiles.limits.open, 'opening the storage');
+				const forget = () => { if (playerFiles.db === db) playerFiles.db = null; };
+				db.onclose = forget;
+				db.onversionchange = () => {
+					forget();
+					db.close();
+				};
+				return db;
+			} catch (error) {
+				wanted = false;
+				throw error;
+			}
 		},
 
-		async load(name) {
-			playerFiles.db = await playerFiles.open(name);
-			const store = playerFiles.db.transaction(playerFiles.store, 'readonly').objectStore(playerFiles.store);
-			const all = request => new Promise((resolve, reject) => {
+		// The records that can be read; the others stay where they are.
+		async read(db) {
+			const store = db.transaction(playerFiles.store, 'readonly').objectStore(playerFiles.store);
+			const result = request => new Promise((resolve, reject) => {
 				request.onsuccess = () => resolve(request.result);
-				request.onerror = () => reject(request.error);
+				request.onerror = event => {
+					event.preventDefault();
+					reject(request.error);
+				};
 			});
-			const [paths, files] = await Promise.all([all(store.getAllKeys()), all(store.getAll())]);
-			paths.forEach((path, i) => {
-				FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
-				FS.writeFile(path, files[i]);
-				playerFiles.kept.set(path, files[i]);
-			});
+			const paths = await result(store.getAllKeys());
+			const files = new Map();
+			await Promise.all(paths.map(async path => {
+				try {
+					const bytes = await result(store.get(path));
+					if (!(bytes instanceof Uint8Array)) throw new Error('it holds no bytes');
+					files.set(path, bytes);
+				} catch (error) {
+					console.warn(`[save] '${path}' in the storage of the browser cannot be read and is left there: ${error}`);
+				}
+			}));
+			return files;
+		},
+
+		async connect() {
+			const db = await playerFiles.open();
+			try {
+				playerFiles.kept = await playerFiles.inTime(playerFiles.read(db), playerFiles.limits.copy, 'reading the storage');
+			} catch (error) {
+				db.close();
+				throw error;
+			}
+			playerFiles.db = db;
+		},
+
+		async load() {
+			if (Module['savesOff']) throw new Error(Module['savesOff']);
+			await playerFiles.connect();
+			for (const [path, bytes] of playerFiles.kept) {
+				try {
+					FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+					FS.writeFile(path, bytes);
+				} catch (error) {
+					playerFiles.kept.delete(path);
+					console.warn(`[save] '${path}' was not put back and is left in the storage of the browser: ${error}`);
+				}
+			}
 		},
 
 		snapshot(folders) {
@@ -54,27 +115,57 @@ addToLibrary({
 			return a && b && a.length === b.length && a.every((byte, i) => byte === b[i]);
 		},
 
-		keep(folders) {
-			return new Promise((resolve, reject) => {
-				if (!playerFiles.db) throw new Error(playerFiles.problem);
-				const files = playerFiles.snapshot(folders);
-				const changed = [...files].filter(([path, bytes]) => !playerFiles.same(bytes, playerFiles.kept.get(path)));
-				const gone = [...playerFiles.kept.keys()].filter(path => !files.has(path));
-				if (changed.length === 0 && gone.length === 0) {
-					resolve();
-					return;
-				}
+		// Only what lies in `folders` is written and deleted: the storage may hold files of another name of the project.
+		async copy(folders) {
+			const files = playerFiles.snapshot(folders);
+			const ours = path => folders.some(folder => path.startsWith(folder + '/'));
+			const changed = [...files].filter(([path, bytes]) => !playerFiles.same(bytes, playerFiles.kept.get(path)));
+			const gone = [...playerFiles.kept.keys()].filter(path => ours(path) && !files.has(path));
+			if (changed.length > 0 || gone.length > 0) {
 				// strict: complete comes after the bytes are on the disk, not in a cache of the system.
 				const transaction = playerFiles.db.transaction(playerFiles.store, 'readwrite', { durability: 'strict' });
-				transaction.oncomplete = () => {
-					playerFiles.kept = files;
-					resolve();
-				};
-				transaction.onabort = () => reject(transaction.error || new Error('the browser stopped the copy'));
+				const done = new Promise((resolve, reject) => {
+					transaction.oncomplete = resolve;
+					transaction.onabort = () => reject(transaction.error || new Error('the browser stopped the copy'));
+				});
 				const store = transaction.objectStore(playerFiles.store);
 				changed.forEach(([path, bytes]) => store.put(bytes, path));
 				gone.forEach(path => store.delete(path));
-			});
+				await playerFiles.inTime(done, playerFiles.limits.copy, 'the copy');
+			}
+			const others = [...playerFiles.kept].filter(([path]) => !ours(path));
+			playerFiles.kept = new Map([...others, ...files]);
+		},
+
+		// Nobody knows any more what the storage holds: the next copy opens it again and reads it.
+		disconnect() {
+			const db = playerFiles.db;
+			playerFiles.db = null;
+			db?.close();
+		},
+
+		async reconnect() {
+			try {
+				await playerFiles.connect();
+				Module['onSaves']?.(true);
+			} catch (error) {
+				Module['onSaves']?.(false);
+				throw error;
+			}
+		},
+
+		async keep(folders) {
+			if (playerFiles.off) throw new Error(playerFiles.off);
+			if (!playerFiles.db) await playerFiles.reconnect();
+			try {
+				await playerFiles.copy(folders);
+			} catch (error) {
+				playerFiles.disconnect();
+				// The browser closed the storage without a word.
+				if (error.name !== 'InvalidStateError') throw error;
+				await playerFiles.reconnect();
+				await playerFiles.copy(folders);
+			}
 		},
 	},
 
@@ -82,13 +173,12 @@ addToLibrary({
 	snk_player_files_load: done => {
 		const answer = text => callUserCallback(() => withStackSave(() => {{{ makeDynCall('vp', 'done') }}}(stringToUTF8OnStack(text))));
 		addEventListener('beforeunload', event => {
-			if (playerFiles.copying) event.preventDefault();
+			if (!playerFiles.off && (playerFiles.copying || playerFiles.failed)) event.preventDefault();
 		});
-		playerFiles.load('snk-game:' + (Module['gameName'] || 'game')).then(() => answer(''), error => {
-			playerFiles.db = null;
-			playerFiles.problem = 'the storage of the browser is not open: ' + error;
-			Module['onSavesUnavailable']?.(String(error));
-			answer(playerFiles.problem);
+		playerFiles.load().then(() => answer(''), error => {
+			playerFiles.off = 'the storage of the browser is not open: ' + error;
+			Module['onSaves']?.(false);
+			answer(playerFiles.off);
 		});
 	},
 
@@ -96,6 +186,7 @@ addToLibrary({
 	snk_player_files_keep: (folders, done) => {
 		const answer = text => callUserCallback(() => {
 			playerFiles.copying = false;
+			playerFiles.failed = text !== '';
 			withStackSave(() => {{{ makeDynCall('vp', 'done') }}}(stringToUTF8OnStack(text)));
 		});
 		playerFiles.copying = true;

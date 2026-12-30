@@ -1,18 +1,17 @@
 // check_page.js <folder of the build> <page.html> <output folder> <browser>...
 // Opens the sandbox's page in each browser (chromium, firefox, webkit of Playwright), waits for its UI scene, takes a
-// picture, makes the page smaller and clicks a button. Then changes a setting with a key, reloads the page and finds it
-// again; a second tab must not start the game. Fails on an error of the engine or of WebGL, on a page that does not load
-// its level, on a picture without the texts and the pictures of the scene and on a click without an answer. The pictures
-// and the consoles stay in the output folder.
+// picture, makes the page smaller and clicks a button; then goes through the cases of check_saves.js. Fails on an error of
+// the engine or of WebGL, on a page that does not load its level, on a picture without the texts and the pictures of the
+// scene and on a click without an answer. The pictures and the consoles stay in the output folder.
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
 const playwright = require('playwright');
+const checkSaves = require('./check_saves.js');
 
 const LEVEL_MS = 90000;
 const SETTLE_MS = 5000;
-const level = name => `?game/start_level=levels/${name}.desc`;
-const SETTINGS = '/home/web_user/.local/share/Sandbox/settings/user_settings.json';
+const LEVEL = '?game/start_level=levels/ui_scene.desc';
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm' };
 const BAD = [/\[(error|critical)\]/, /GL_INVALID/, /WebGL: INVALID/, /WebGL warning/, /WebGL2 has no/, /Error (compiling|Linking)/, /is not loaded/,
 	/^page: /];
@@ -35,33 +34,6 @@ function serve(root) {
 		fs.createReadStream(file).pipe(response);
 	});
 	return new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server)));
-}
-
-const settings = page => page.evaluate(file => FS.analyzePath(file).exists ? FS.readFile(file, { encoding: 'utf8' }) : '', SETTINGS);
-
-// `browser` must have no other page of the game open: only one may run.
-async function checkSaves(browser, url) {
-	const context = await browser.newContext();
-	const started = page => page.waitForEvent('console', { predicate: message => message.text().includes('level loaded:'), timeout: LEVEL_MS });
-	const page = await context.newPage();
-	await Promise.all([started(page), page.goto(url + level('sound_desk'))]);
-	await page.mouse.click(300, 300);
-	// "Music quieter": the sandbox writes it into the player's settings.
-	await page.keyboard.down('ArrowDown');
-	await page.waitForTimeout(500);
-	await page.keyboard.up('ArrowDown');
-	await page.waitForTimeout(3000);
-	const written = await settings(page);
-	if (!written.includes('game/audio/music')) throw new Error('a key changed no setting');
-	await Promise.all([started(page), page.reload()]);
-	if (await settings(page) !== written) throw new Error('the settings did not outlive a reload');
-	const second = await context.newPage();
-	await second.goto(url + level('sound_desk'));
-	await second.locator('#state button').waitFor({ timeout: 10000 });
-	await page.close();
-	await Promise.all([started(second), second.locator('#state button').click()]);
-	if (await settings(second) !== written) throw new Error('the second tab lost the settings');
-	await context.close();
 }
 
 // What is missing in the picture of the scene; empty when nothing is.
@@ -110,7 +82,7 @@ async function check(name, url, out) {
 		});
 		// It may fail while the page still opens; the error is taken below.
 		loaded.catch(() => {});
-		await page.goto(url + level('ui_scene'));
+		await page.goto(url + LEVEL);
 		await loaded;
 		const seconds = (Date.now() - started) / 1000;
 		await page.waitForTimeout(SETTLE_MS);
@@ -127,8 +99,8 @@ async function check(name, url, out) {
 		const absent = await missing(page, picture);
 		if (absent.length > 0) throw new Error(`the picture lacks ${absent.join(', ')}`);
 		await page.close();
-		await checkSaves(browser, url);
-		console.log(`${name} ${browser.version()}: the level loaded in ${seconds.toFixed(1)} s, the settings outlive a reload`);
+		const saves = await checkSaves(browser, url);
+		console.log(`${name} ${browser.version()}: the level loaded in ${seconds.toFixed(1)} s, ${saves} cases of saves`);
 	} finally {
 		fs.writeFileSync(path.join(out, name + '.log'), lines.join('\n') + '\n');
 		await browser.close();

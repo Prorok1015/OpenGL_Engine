@@ -2,12 +2,14 @@
 #include "card_pictures.h"
 #include "field_debug.h"
 #include "generator.h"
+#include "save_check.h"
 #include "sound_desk.h"
 #include "ui_language.h"
 #include "ui_scene.h"
 
 #include <snk/application/app_module_entry.h>
 #include <snk/game/gs_game_module.h>
+#include <snk/game/gs_saves.h>
 
 #include <chrono>
 
@@ -28,6 +30,7 @@ namespace
 			sandbox::register_field_debug_system(layer.systems());
 			sandbox::package_sound_desk(data.require<gs::module_context>());
 			sandbox::register_sound_desk_system(layer.systems(), data.require<gs::game_settings>());
+			sandbox::register_save_check_system(layer.systems(), data.require<gs::saves>());
 			sandbox::register_ui_language_system(layer.systems(), data.require<gs::module_context>());
 			sandbox::register_generator_system(layer.systems(), data.require<gs::module_context>(),
 				[](const sandbox::picture_request& request, ds::task_context& task) {

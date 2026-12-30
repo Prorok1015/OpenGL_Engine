@@ -65,6 +65,13 @@ snk::game_host::detail::player_files::player_files(ds::app_data_storage& service
 	m_kept_stamp = settings_stamp();
 }
 
+void snk::game_host::detail::player_files::keep_now()
+{
+	if (!m_keeper) return;
+	m_kept_stamp = settings_stamp();
+	m_keeper->request();
+}
+
 void snk::game_host::detail::player_files::frame()
 {
 	if (!m_keeper) return;
@@ -82,8 +89,7 @@ void snk::game_host::detail::player_files::page_hidden()
 	if (!m_keeper) return;
 	m_services.require<gs::user_settings>().save_if_changed();
 	m_services.require<res::save_service>().flush();
-	m_kept_stamp = settings_stamp();
-	m_keeper->request();
+	keep_now();
 }
 
 void snk::game_host::detail::player_files::close(std::function<void()> done)

@@ -18,9 +18,11 @@ namespace snk::game_host::detail
 		// Puts the kept files back, then calls `done`: also when the storage did not open, the game then runs without it.
 		static void load(std::function<void()> done);
 
-		// The services are up: from now on "saved" means kept.
+		// The services of the engine are up, no game module is: from now on "saved" means kept.
 		explicit player_files(ds::app_data_storage& services);
 
+		// What was written while the game started and nobody asked for.
+		void keep_now();
 		// Once a frame: looks now and then whether the settings were written, nobody waits for those.
 		void frame();
 		// The page is hidden and may never come back: writes what waits and keeps it.

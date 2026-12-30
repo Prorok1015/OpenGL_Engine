@@ -87,7 +87,7 @@ function start() {
 		load();
 		return;
 	}
-	navigator.locks.request('snk-game:@SNK_WEB_GAME@', { ifAvailable: true }, lock => {
+	navigator.locks.request('snk-game:@SNK_WEB_ID@', { ifAvailable: true }, lock => {
 		if (lock) {
 			load();
 			return new Promise(() => {});
@@ -96,17 +96,21 @@ function start() {
 		again.textContent = texts.try_again;
 		again.onclick = start;
 		state.replaceChildren(texts.open_elsewhere, again);
+	}).catch(error => {
+		// A frame of another site may have no storage at all, and without the lock saves are not safe.
+		Module.savesOff = String(error);
+		load();
 	});
 }
 
 var Module = {
 	canvas,
-	gameName: '@SNK_WEB_GAME@',
+	gameId: '@SNK_WEB_ID@',
 	arguments: ['--config', '/engine/apps/game/config/game.cfg', '--project', '/project', ...settings],
 	setStatus: text => { if (!ended) state.textContent = text; },
-	onSavesUnavailable: () => {
+	onSaves: work => {
 		note.textContent = texts.no_saves;
-		note.hidden = false;
+		note.hidden = work;
 		note.onclick = () => { note.hidden = true; };
 	},
 	onExit: code => {

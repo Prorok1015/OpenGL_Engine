@@ -70,11 +70,12 @@ namespace
 
 	void start_page()
 	{
+		s_page->game.before_modules([](ds::app_data_storage& services) { s_page->files.emplace(services); });
 		if (!s_page->game.start()) {
 			end_page();
 			return;
 		}
-		s_page->files.emplace(s_page->game.services());
+		s_page->files->keep_now();
 		emscripten_set_visibilitychange_callback(nullptr, false, on_visibility);
 		emscripten_set_main_loop(frame, 0, false);
 	}

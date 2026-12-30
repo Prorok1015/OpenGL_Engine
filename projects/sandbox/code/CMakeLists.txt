@@ -7,7 +7,7 @@ project(sandbox_ui_scene LANGUAGES C CXX)
 
 # The module's name in ../project.snkproj.
 set(SNK_GAME_MODULE sandbox_ui_scene)
-set(SNK_GAME_SOURCES src/card_pictures.cpp src/field_debug.cpp src/generator.cpp src/sound_desk.cpp src/ui_language.cpp
+set(SNK_GAME_SOURCES src/card_pictures.cpp src/field_debug.cpp src/generator.cpp src/save_check.cpp src/sound_desk.cpp src/ui_language.cpp
 	src/ui_scene.cpp src/ui_scene_module.cpp)
 
 # As in the project template: the sources hold Russian text in UTF-8.

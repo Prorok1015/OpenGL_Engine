@@ -46,6 +46,19 @@ BOOST_AUTO_TEST_CASE(WhatIsWrittenDuringACopyGoesWithOneMore)
 	BOOST_TEST(kept(third));
 }
 
+BOOST_AUTO_TEST_CASE(AnOldSaveStaysKeptWhateverComesLater)
+{
+	const auto old = keeper.request();
+	keeper.finished("");
+	keeper.request();
+	BOOST_TEST(kept(old));
+	keeper.finished("");
+	BOOST_TEST(kept(old));
+	keeper.request();
+	keeper.finished("no room left");
+	BOOST_TEST(kept(old));
+}
+
 BOOST_AUTO_TEST_CASE(AFailedCopySaysWhyAndALaterOneMakesUpForIt)
 {
 	const auto save = keeper.request();

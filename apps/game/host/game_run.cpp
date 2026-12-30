@@ -141,6 +141,7 @@ bool snk::game_host::detail::game_run::open_project()
 	m_loader->initialize_all_services(*m_storage);
 	m_initialized = true;
 	m_shipping.log_is_chosen(m_storage->has_value<prj::project_context>() ? m_storage->require<prj::project_context>().data.name : std::string{});
+	if (m_before_modules) m_before_modules(*m_storage);
 	// After the host's own modules: initialize_all_services must not see the loader grow. The game modules are
 	// compiled in (#592); nothing is opened from the project's build output.
 	core::project_modules_options project_modules{ .compiled_in = std::move(m_compiled_in), .with_editor_modules = false,

@@ -1,15 +1,20 @@
 # SnkWebPage.cmake - a game host as a browser page (#2281). Emscripten only.
 #
-#   snk_web_page(<target> TITLE <text> PROJECT <folder of project.snkproj> [LEVEL <level>])
+#   snk_web_page(<target> ID <id> TITLE <text> PROJECT <folder of project.snkproj> [LEVEL <level>])
 #
+# ID names the storage of the player's files, and all pages of a site share one place for those: give every game an ID no
+# other game has (com.studio.game), and never change it, or the players lose their saves.
 # <target> is a host of snk_add_game_host(); LEVEL replaces the start level of the project. Writes beside its .js, .wasm
 # and .data two pages: <name>.html to hand out, and <name>_dev.html, which passes the parameters of its address to the
 # game as `--set` (?game/start_level=levels/a.desc). The .data holds the project file, its folder res and the engine's
 # resources.
 function(snk_web_page target)
-	cmake_parse_arguments(PARSE_ARGV 1 _arg "" "TITLE;PROJECT;LEVEL" "")
+	cmake_parse_arguments(PARSE_ARGV 1 _arg "" "ID;TITLE;PROJECT;LEVEL" "")
 	set(_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/..")
 	cmake_path(NORMAL_PATH _root)
+	if(NOT _arg_ID MATCHES "^[A-Za-z0-9_.-]+$")
+		message(FATAL_ERROR "snk_web_page(${target}): ID is required, of letters, digits, '.', '-' and '_': '${_arg_ID}'")
+	endif()
 	get_target_property(_name ${target} OUTPUT_NAME)
 	if(NOT _name)
 		set(_name ${target})
@@ -30,8 +35,7 @@ function(snk_web_page target)
 	string(REPLACE "&" "&amp;" SNK_WEB_TITLE "${_arg_TITLE}")
 	string(REPLACE "<" "&lt;" SNK_WEB_TITLE "${SNK_WEB_TITLE}")
 	set(SNK_WEB_SCRIPT "${_name}.js")
-	# Names the storage of the player's files: two games of one site need two names, and a new name loses the saves.
-	set(SNK_WEB_GAME "${_name}")
+	set(SNK_WEB_ID "${_arg_ID}")
 	set(SNK_WEB_LEVEL "${_arg_LEVEL}")
 	set(SNK_WEB_ADDRESS_SETTINGS false)
 	configure_file("${_root}/apps/game/web/page.html.in" "${CMAKE_CURRENT_BINARY_DIR}/${_name}.html" @ONLY)

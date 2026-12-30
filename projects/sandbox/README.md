@@ -44,6 +44,11 @@ no focus:
 All sounds of this project are computed by `tools/audio/make_sound_check.py` and hold nothing of anyone else: they have the licence of
 the engine.
 
+## The save level of code (`res/levels/save_check.desc`)
+
+A number in a slot of `gs::saves` (`code/src/save_check.cpp`): Space adds one and saves it, the log says what was loaded and whether a
+save was kept. The check of the browser build (`tools/web/check_saves.js`) plays it; the level shows nothing.
+
 ## The sound level of code (`res/levels/sound_desk.desc`)
 
 What a game does with sound from its code (`code/src/sound_desk.cpp`): Space plays an effect, M changes the music with a crossfade, S
