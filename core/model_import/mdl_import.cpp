@@ -30,7 +30,9 @@
 #include <glm/gtx/euler_angles.hpp>
 #include <boost/json.hpp>
 
+#include <snk/common/ds/ds_aabb3.hpp>
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cctype>
 #include <cmath>
@@ -332,14 +334,21 @@ public:
 			m_geometry.layout = scn::import_layout::layout_of(kept_attributes_of(m_scene, m_face_size));
 		}
 
-		// Bones: name -> global index.
+		// Bones: name -> global index, and the bind matrix of the first mesh that names it.
 		int bone_idx = 0;
 		for (unsigned int mi = 0; mi < m_scene->mNumMeshes; ++mi) {
 			for (unsigned int bi = 0; bi < m_scene->mMeshes[mi]->mNumBones; ++bi) {
-				std::string bname = m_scene->mMeshes[mi]->mBones[bi]->mName.C_Str();
-				if (!m_bone_index.count(bname))
+				const aiBone* bone = m_scene->mMeshes[mi]->mBones[bi];
+				std::string bname = bone->mName.C_Str();
+				if (!m_bone_index.count(bname)) {
 					m_bone_index[bname] = bone_idx++;
+					m_bind.emplace(std::move(bname), convert_to_glm(bone->mOffsetMatrix));
+				}
 			}
+		}
+		m_palette_size = bone_idx;
+		for (unsigned int mi = 0; mi < m_scene->mNumMeshes; ++mi) {
+			if (m_scene->mMeshes[mi]->mNumBones > 0) bind_mesh(m_scene->mMeshes[mi]);
 		}
 
 		// One clip per animation, in the model's order: { node_name -> animation_node JSON }, all channels of the animation.
@@ -1052,6 +1061,104 @@ private:
 		jsmaterial["shader"] = blended ? mdl::reference::pbr_blend_shader : mdl::reference::pbr_shader;
 	}
 
+	// The bind matrix is the pair's of mesh and bone, the palette's is the bone's (#2242).
+	struct mesh_binding
+	{
+		// Takes the mesh's vertices into the space the bones' own bind matrices expect.
+		std::optional<glm::mat4> into_common;
+		// The palette slot of every aiBone of the mesh.
+		std::vector<int> slots;
+	};
+
+	// The corners of the box around the mesh: two bind matrices that put them in one place put every vertex there.
+	static std::array<glm::vec3, 8> corners_of(const aiMesh* mesh)
+	{
+		ds::aabb3 box;
+		for (unsigned int i = 0; i < mesh->mNumVertices; ++i) ds::expand(box, convert_to_glm(mesh->mVertices[i]));
+		std::array<glm::vec3, 8> out{};
+		for (int i = 0; i < 8; ++i) {
+			out[i] = { (i & 1) ? box.max.x : box.min.x, (i & 2) ? box.max.y : box.min.y, (i & 4) ? box.max.z : box.min.z };
+		}
+		return out;
+	}
+
+	static bool same_bind(const glm::mat4& a, const glm::mat4& b, const std::array<glm::vec3, 8>& corners)
+	{
+		float apart = 0.f;
+		float extent = 0.f;
+		for (const glm::vec3& corner : corners) {
+			const glm::vec3 at = glm::vec3(a * glm::vec4(corner, 1.f));
+			apart = std::max(apart, glm::distance(at, glm::vec3(b * glm::vec4(corner, 1.f))));
+			extent = std::max(extent, glm::distance(at, glm::vec3(a * glm::vec4(corners[0], 1.f))));
+		}
+		return apart <= 1e-4f * std::max(extent, 1e-6f);
+	}
+
+	static bool all_weighted(const aiMesh* mesh)
+	{
+		std::vector<bool> weighted(mesh->mNumVertices, false);
+		for (unsigned int bi = 0; bi < mesh->mNumBones; ++bi) {
+			const aiBone* bone = mesh->mBones[bi];
+			for (unsigned int wi = 0; wi < bone->mNumWeights; ++wi) {
+				if (bone->mWeights[wi].mVertexId < weighted.size() && bone->mWeights[wi].mWeight > 0.f) {
+					weighted[bone->mWeights[wi].mVertexId] = true;
+				}
+			}
+		}
+		return std::ranges::find(weighted, false) == weighted.end();
+	}
+
+	// One matrix that takes every bone's own bind matrix to the mesh's: where the mesh stands in the file (FBX). None when
+	// the bones disagree, when it cannot be undone, or when a vertex has no bone and would be moved for nothing.
+	std::optional<glm::mat4> placement_of(const aiMesh* mesh, const std::array<glm::vec3, 8>& corners) const
+	{
+		const aiBone* first = mesh->mBones[0];
+		const glm::mat4& own = m_bind.at(first->mName.C_Str());
+		if (!(std::abs(glm::determinant(own)) > 0.f)) return std::nullopt;
+		const glm::mat4 placement = glm::inverse(own) * convert_to_glm(first->mOffsetMatrix);
+		const float volume = std::abs(glm::determinant(glm::mat3(placement)));
+		if (!std::isfinite(volume) || !(volume > 1e-12f) || !all_weighted(mesh)) return std::nullopt;
+		for (unsigned int bi = 0; bi < mesh->mNumBones; ++bi) {
+			const aiBone* bone = mesh->mBones[bi];
+			if (!same_bind(convert_to_glm(bone->mOffsetMatrix), m_bind.at(bone->mName.C_Str()) * placement, corners)) return std::nullopt;
+		}
+		return placement;
+	}
+
+	// The slot of the bone with another bind matrix than its own: a slot of a node under the bone.
+	int other_slot(const std::string& bone, const glm::mat4& bind, const std::array<glm::vec3, 8>& corners)
+	{
+		auto& others = m_other_binds[bone];
+		for (const auto& [slot, known] : others) {
+			if (same_bind(known, bind, corners)) return slot;
+		}
+		others.emplace_back(m_palette_size, bind);
+		return m_palette_size++;
+	}
+
+	void bind_mesh(const aiMesh* mesh)
+	{
+		const std::array<glm::vec3, 8> corners = corners_of(mesh);
+		mesh_binding& binding = m_bindings[mesh];
+		binding.slots.reserve(mesh->mNumBones);
+		bool differs = false;
+		for (unsigned int bi = 0; bi < mesh->mNumBones; ++bi) {
+			const aiBone* bone = mesh->mBones[bi];
+			binding.slots.push_back(m_bone_index.at(bone->mName.C_Str()));
+			differs = differs || !same_bind(convert_to_glm(bone->mOffsetMatrix), m_bind.at(bone->mName.C_Str()), corners);
+		}
+		if (!differs) return;
+		binding.into_common = placement_of(mesh, corners);
+		if (binding.into_common) return;
+		for (unsigned int bi = 0; bi < mesh->mNumBones; ++bi) {
+			const aiBone* bone = mesh->mBones[bi];
+			const glm::mat4 bind = convert_to_glm(bone->mOffsetMatrix);
+			if (!same_bind(bind, m_bind.at(bone->mName.C_Str()), corners)) {
+				binding.slots[bi] = other_slot(bone->mName.C_Str(), bind, corners);
+			}
+		}
+	}
+
 	// Appends the vertices and the faces of the kept size of `mesh`; false (nothing appended) when it has none. The faces
 	// dropped are counted in one warning naming the model and the mesh.
 	bool process_mesh_geometry(const aiMesh* mesh)
@@ -1082,6 +1189,8 @@ private:
 		if (layout.normal && !mesh->HasNormals()) {
 			egLOG_WARN(k_log, "model '{}': mesh '{}' has no normals: written as (0, 0, 1)", logged(m_options.display_name), logged(mesh->mName.C_Str()));
 		}
+		const auto bound = m_bindings.find(mesh);
+		const std::optional<glm::mat4> into = bound != m_bindings.end() ? bound->second.into_common : std::nullopt;
 		for (unsigned int i = 0; i < mesh->mNumVertices; i++) {
 			scn::import_layout::vertex_values vertex;
 			vertex.position = convert_to_glm(mesh->mVertices[i]);
@@ -1094,6 +1203,14 @@ private:
 			if (mesh->HasTangentsAndBitangents()) {
 				vertex.tangent = convert_to_glm(mesh->mTangents[i]);
 				vertex.bitangent = convert_to_glm(mesh->mBitangents[i]);
+			}
+			if (into) {
+				// Where the mesh ends up does not change, so neither does the order of its triangles, mirrored or not.
+				const glm::mat3 linear{ *into };
+				vertex.position = glm::vec3(*into * glm::vec4(vertex.position, 1.f));
+				if (vertex.normal) vertex.normal = glm::normalize(glm::transpose(glm::inverse(linear)) * *vertex.normal);
+				if (vertex.tangent) vertex.tangent = glm::normalize(linear * *vertex.tangent);
+				if (vertex.bitangent) vertex.bitangent = glm::normalize(linear * *vertex.bitangent);
 			}
 			const std::size_t begin = m_geometry.vertices.size();
 			scn::import_layout::append_vertex(m_geometry.vertices, layout, vertex);
@@ -1127,9 +1244,7 @@ private:
 		std::vector<std::vector<std::pair<int, float>>> vtx_bones(num_vx);
 		for (unsigned int bi = 0; bi < mesh->mNumBones; ++bi) {
 			const aiBone* b = mesh->mBones[bi];
-			int bidx = 0;
-			if (auto it = m_bone_index.find(b->mName.C_Str()); it != m_bone_index.end())
-				bidx = it->second;
+			const int bidx = m_bindings.at(mesh).slots[bi];
 			for (unsigned int wi = 0; wi < b->mNumWeights; ++wi) {
 				const unsigned int vi = b->mWeights[wi].mVertexId;
 				if (vi < vtx_bones.size())
@@ -1190,14 +1305,8 @@ private:
 		}
 
 		json::object components;
-		if (const aiBone* bone = m_scene->findBone(aiString(node_name))) {
-			if (auto it = m_bone_index.find(node_name); it != m_bone_index.end()) {
-				json::object bone_comp;
-				bone_comp["__type"] = "bone_desc";
-				bone_comp["offset_matrix"] = json::value_from(convert_to_glm(bone->mOffsetMatrix));
-				bone_comp["index"] = it->second;
-				components["bone_desc"] = bone_comp;
-			}
+		if (auto it = m_bone_index.find(node_name); it != m_bone_index.end()) {
+			components["bone_desc"] = bone_component_of(m_bind.at(node_name), it->second);
 		}
 		// Nodes with animation channels.
 		if (m_animated.contains(node_name)) {
@@ -1235,7 +1344,7 @@ private:
 				json::object skinning_comp;
 				skinning_comp["__type"] = "skinning_desc";
 				// The weights number the bones of the whole file, so every skin's palette holds them all.
-				skinning_comp["bone_count"] = static_cast<int>(m_bone_index.size());
+				skinning_comp["bone_count"] = m_palette_size;
 				skinning_comp["skinning_tag"] = json::value_from(m_options.prefab_tag);
 				mesh_components["skinning_desc"] = skinning_comp;
 				build_mesh_skin_weights(mesh, vx_begin);
@@ -1257,9 +1366,33 @@ private:
 			children.push_back(build_node(child_node, node_path + "/" + child_key, child_key, target));
 		}
 
+		// A node that stays on the bone, one for every other bind matrix of it. No node of the file has its name: clips
+		// name their nodes.
+		if (const auto others = m_other_binds.find(node_name); others != m_other_binds.end()) {
+			for (const auto& [slot, bind] : others->second) {
+				std::string key = node_name + "~bind";
+				while (m_scene->mRootNode->FindNode(key.c_str()) || used_child_names.contains(key)) key += '~';
+				used_child_names.insert(key);
+				json::object bind_child;
+				bind_child["__id"] = desc::format_node_id(desc::derive_node_id(node_path + "/" + key));
+				bind_child["name"] = key;
+				bind_child["components"] = json::object{ { "bone_desc", bone_component_of(bind, slot) } };
+				children.push_back(std::move(bind_child));
+			}
+		}
+
 		if (!children.empty())
 			jsnode["children"] = children;
 		return jsnode;
+	}
+
+	static json::object bone_component_of(const glm::mat4& bind, int slot)
+	{
+		json::object bone_comp;
+		bone_comp["__type"] = "bone_desc";
+		bone_comp["offset_matrix"] = json::value_from(bind);
+		bone_comp["index"] = slot;
+		return bone_comp;
 	}
 
 	// A clip that animates the root of the file would move the node that places the model in a level (#2107), so what
@@ -1348,6 +1481,10 @@ private:
 	rnd::geometry_topology m_topology = rnd::geometry_topology::triangles;
 	unsigned int m_face_size = 3;
 	std::unordered_map<std::string, int> m_bone_index;
+	std::unordered_map<std::string, glm::mat4> m_bind;
+	std::unordered_map<std::string, std::vector<std::pair<int, glm::mat4>>> m_other_binds;
+	std::unordered_map<const aiMesh*, mesh_binding> m_bindings;
+	int m_palette_size = 0;
 	std::unordered_set<std::string> m_animated;
 	std::optional<root_rest> m_root_rest;
 	std::unordered_map<std::string, std::vector<std::string>> m_node_targets;
