@@ -112,6 +112,10 @@ if(NOT ENGINE_BOOST_NO_LIB)
         DOWNLOAD_EXTRACT_TIMESTAMP ON
     )
     set(BOOST_INCLUDE_LIBRARIES json asio program_options test describe mp11)
+    if(EMSCRIPTEN AND FETCHCONTENT_SOURCE_DIR_BOOST)
+        # The root CMakeLists.txt maps the folder of Boost only after this, for the engine and not for Boost's own libraries.
+        add_compile_options(-fmacro-prefix-map=${FETCHCONTENT_SOURCE_DIR_BOOST}/=boost/)
+    endif()
     FetchContent_MakeAvailable(Boost)
     if(EMSCRIPTEN)
         # Boost.Context has no WebAssembly; the engine uses only the thread pool of Asio.

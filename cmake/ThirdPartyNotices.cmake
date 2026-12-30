@@ -1,7 +1,7 @@
 # ThirdPartyNotices.cmake — the licence texts of what a package carries (#1390).
 #
 # snk_install_third_party_notices(<component>) installs THIRD_PARTY_NOTICES.md to the package root and the licence texts of
-# cmake/third_party_notices.txt to licenses/<id>/ for the entries this configuration builds (assimp, freetype). A missing text
+# cmake/third_party_notices.txt to licenses/<id>/ for the entries this configuration builds (assimp, freetype, web). A missing text
 # or source file stops the configure: every CI job that has the submodules checks them, a package never ships without one.
 # The table is read by tools/ci/check_third_party_notices.py too.
 
@@ -37,6 +37,8 @@ function(snk_install_third_party_notices component)
 			continue()
 		elseif(_condition STREQUAL "boost" AND (ENGINE_BOOST_NO_LIB OR NOT boost_SOURCE_DIR))
 			continue()
+		elseif(_condition STREQUAL "web" AND NOT EMSCRIPTEN)
+			continue()
 		endif()
 		if(_files STREQUAL "embedded" OR _files STREQUAL "none")
 			set(_texts "")
@@ -50,6 +52,7 @@ function(snk_install_third_party_notices component)
 		foreach(_file IN LISTS _sources)
 			string(STRIP "${_file}" _file)
 			string(REPLACE "@boost@" "${boost_SOURCE_DIR}" _abs "${_file}")
+			string(REPLACE "@emscripten@" "${EMSCRIPTEN_ROOT_PATH}" _abs "${_abs}")
 			if(NOT IS_ABSOLUTE "${_abs}")
 				set(_abs "${CMAKE_SOURCE_DIR}/${_abs}")
 			endif()
@@ -60,6 +63,7 @@ function(snk_install_third_party_notices component)
 		foreach(_file IN LISTS _texts)
 			string(STRIP "${_file}" _file)
 			string(REPLACE "@boost@" "${boost_SOURCE_DIR}" _abs "${_file}")
+			string(REPLACE "@emscripten@" "${EMSCRIPTEN_ROOT_PATH}" _abs "${_abs}")
 			if(NOT IS_ABSOLUTE "${_abs}")
 				set(_abs "${CMAKE_SOURCE_DIR}/${_abs}")
 			endif()

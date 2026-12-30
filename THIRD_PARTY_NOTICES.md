@@ -544,3 +544,35 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------------
 */
 ```
+
+## Emscripten
+
+<!-- license:emscripten -->
+- Used for: the JavaScript and C runtime of a game built for the browser; no other package has it.
+- Licence: MIT (or the University of Illinois/NCSA licence, your choice).
+- Source: the Emscripten SDK the page is built with, <https://github.com/emscripten-core/emscripten>.
+- Text: `licenses/emscripten/LICENSE` in a package.
+
+## musl
+
+<!-- license:emscripten-musl -->
+- Used for: the C library of Emscripten; only in a game built for the browser.
+- Licence: MIT.
+- Source: `system/lib/libc/musl` of Emscripten.
+- Text: `licenses/emscripten-musl/COPYRIGHT` in a package.
+
+## libc++, libc++abi, libunwind and compiler-rt (LLVM)
+
+<!-- license:emscripten-llvm -->
+- Used for: the C++ library and compiler runtime of Emscripten; only in a game built for the browser.
+- Licence: Apache 2.0 with LLVM exceptions; the four have the same terms, shown once.
+- Source: `system/lib` of Emscripten.
+- Text: `licenses/emscripten-llvm/LICENSE.TXT` in a package.
+
+## emscripten-glfw
+
+<!-- license:emscripten-glfw -->
+- Used for: the window and input of a game built for the browser (the port `contrib.glfw3` of Emscripten).
+- Licence: Apache 2.0.
+- Source: <https://github.com/pongasoft/emscripten-glfw>.
+- Text: `licenses/emscripten-glfw/LICENSE.txt` in a package.

@@ -578,7 +578,7 @@ function(snk_install_sdk)
 		configure_file("${CMAKE_SOURCE_DIR}/cmake/SnkGameHost.cmake" "${_tree_dir}/SnkGameHost.cmake" COPYONLY)
 		# Included from where it is: a page takes files of the sources. The package of a browser is only this tree so far.
 		if(EMSCRIPTEN)
-			file(WRITE "${_tree_dir}/SnkWebPage.cmake" "include(\"${CMAKE_SOURCE_DIR}/cmake/SnkWebPage.cmake\")\n")
+			file(WRITE "${_tree_dir}/SnkWebPage.cmake" "set(SNK_WEB_BOOST_DIR \"${boost_SOURCE_DIR}\")\ninclude(\"${CMAKE_SOURCE_DIR}/cmake/SnkWebPage.cmake\")\n")
 		endif()
 	endif()
 

@@ -180,6 +180,8 @@ if(EMSCRIPTEN)
     snk_pch_create_owner()
     snk_apply_target_defaults()
     snk_install_sdk()
+    # A component of its own: tools/web/build_game.py takes only these files.
+    snk_install_third_party_notices(notices)
     return()
 endif()
 

@@ -10,8 +10,9 @@ check_third_party_notices.py --repo DIR
 check_third_party_notices.py --repo DIR --sources
     A job that has the submodules: every licence file and source file of the table exists (absence is an error) and an
     `embedded` text is, line by line, the text of its header. A Boost text is checked by the configure (FetchContent).
-check_third_party_notices.py --installed PREFIX [--without assimp,freetype]
-    A package: THIRD_PARTY_NOTICES.md and licenses/<id>/<file> of every entry of this configuration are installed.
+check_third_party_notices.py --installed PREFIX [--without assimp,freetype] [--web]
+    A package: THIRD_PARTY_NOTICES.md and licenses/<id>/<file> of every entry of this configuration are installed;
+    --web: of the browser build.
 check_third_party_notices.py --self-test
 """
 import argparse
@@ -23,8 +24,8 @@ import tempfile
 
 TABLE = os.path.join("cmake", "third_party_notices.txt")
 NOTICES = "THIRD_PARTY_NOTICES.md"
-KINDS = {"submodule", "dir", "fetch", "contrib"}
-CONDITIONS = {"always", "assimp", "freetype", "boost"}
+KINDS = {"submodule", "dir", "fetch", "toolchain", "contrib"}
+CONDITIONS = {"always", "assimp", "freetype", "boost", "web"}
 MIN_EMBEDDED_LINES = 5
 # Code that a submodule carries inside itself and that a new version may add to: every item is an entry or an exclude.
 SCANNED = [("lib3dparty/assimp/contrib", ""), ("lib3dparty/glfw", "deps"), ("lib3dparty/imgui", "imstb_")]
@@ -208,7 +209,7 @@ def check_sources(repo):
 		if entry["condition"] == "freetype" and not os.path.isdir(os.path.join(repo, "lib3dparty/freetype/src")):
 			errors.append(f"'{entry['id']}': freetype is not checked out: this job has no submodules")
 			continue
-		if entry["kind"] != "fetch" and not os.path.exists(os.path.join(repo, entry["path"])):
+		if entry["kind"] not in ("fetch", "toolchain") and not os.path.exists(os.path.join(repo, entry["path"])):
 			errors.append(f"'{entry['id']}': '{entry['path']}' does not exist")
 		for f in entry["files"]:
 			if f in ("embedded", "none") or f.startswith("@"):
@@ -303,6 +304,7 @@ def self_test():
 		assert check_installed(prefix, set()) == []
 		assert any("without assimp" in e for e in check_installed(prefix, {"assimp"}))
 		assert any("without boost" in e for e in check_installed(prefix, {"boost"}))
+		assert any("without web" in e for e in check_installed(prefix, {"web"}))
 		shutil.rmtree(os.path.join(prefix, "licenses", "entt"))
 		assert any("licenses/entt/LICENSE" in e for e in check_installed(prefix, set()))
 	print("self-test passed")
@@ -314,13 +316,15 @@ def main():
 	parser.add_argument("--sources", action="store_true")
 	parser.add_argument("--installed")
 	parser.add_argument("--without", default="")
+	parser.add_argument("--web", action="store_true")
 	parser.add_argument("--self-test", action="store_true")
 	args = parser.parse_args()
 	if args.self_test:
 		self_test()
 		return 0
 	if args.installed:
-		errors = check_installed(args.installed, set(filter(None, args.without.split(","))))
+		without = set(filter(None, args.without.split(",")))
+		errors = check_installed(args.installed, without if args.web else without | {"web"})
 	elif args.repo and args.sources:
 		errors = check_sources(args.repo)
 	elif args.repo:

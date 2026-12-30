@@ -20,6 +20,9 @@ on:
       - 'cmake/SnkInstall.cmake'
       - 'cmake/SnkWebPage.cmake'
       - 'cmake/ThirdParty.cmake'
+      - 'cmake/ThirdPartyNotices.cmake'
+      - 'cmake/licenses/**'
+      - 'cmake/third_party_notices.txt'
       - 'cmake/snake_sdkConfig.cmake.in'
       - 'core/core/common/**'
       - 'core/core/core_module.cpp'
@@ -90,6 +93,16 @@ jobs:
           version="$(sed -n 's/^set(SNK_SDK_VERSION \(.*\))$/\1/p' cmake/SnkInstall.cmake)"
           sed -i "s/\"engine_version\": \"0.0.0\"/\"engine_version\": \"$version\"/" "$RUNNER_TEMP/new_game/project.snkproj"
           python3 tools/web/build_game.py --project "$RUNNER_TEMP/new_game" --id ci.new-game
+
+      - name: What a player gets
+        run: |
+          python3 tools/ci/check_third_party_notices.py --installed "$WEB/notices" --without assimp --web
+          for site in "$WEB/site" "$RUNNER_TEMP/new_game/build/web/site"; do
+            if grep -rlF -e "$GITHUB_WORKSPACE" -e "$RUNNER_TEMP" "$site"; then
+              echo "::error::the files above name the folders of the machine that built them"
+              exit 1
+            fi
+          done
 
       - name: Save the Emscripten SDK
         if: github.event_name == 'schedule' && steps.emsdk.outputs.cache-hit != 'true'

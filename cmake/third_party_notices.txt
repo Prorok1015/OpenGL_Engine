@@ -5,10 +5,10 @@
 #   id | kind | path | condition | licence files
 #
 # kind: submodule (a path of .gitmodules), dir (a folder of lib3dparty/ or a file of the repository), fetch (a FetchContent
-#   tree: path is its name), contrib (code bundled inside another entry's source), exclude (path, then the reason: not shipped).
+#   tree: path is its name), toolchain (code the compiler links in: path is its name), contrib (code bundled inside another entry's source), exclude (path, then the reason: not shipped).
 # condition: always, assimp (SNK_WITH_ASSIMP), freetype (SNK_WITH_FREETYPE), boost (a fetched Boost: not ENGINE_BOOST_NO_LIB;
-#   a system Boost is not part of a package).
-# licence files: paths from the repository root, comma separated (@boost@ is the Boost source tree), installed as
+#   a system Boost is not part of a package), web (the browser build, #2281).
+# licence files: paths from the repository root, comma separated (@boost@ is the Boost source tree, @emscripten@ the folder of emcc), installed as
 #   licenses/<id>/<file name>; or "embedded": the text is in the header at `path` and, word for word, in
 #   THIRD_PARTY_NOTICES.md under <!-- license:<id> -->; or "none": the files carry no licence text, the section says so.
 # Syntax: fields are split at `|` (none inside a field), ids are [a-z0-9-], licence files are split at `,` (no commas or spaces in a
@@ -48,6 +48,10 @@ assimp-unzip | contrib | lib3dparty/assimp/contrib/unzip/unzip.h | assimp | embe
 assimp-open3dgc | contrib | lib3dparty/assimp/contrib/Open3DGC/o3dgcCommon.h | assimp | embedded
 assimp-miniz | contrib | lib3dparty/assimp/contrib/zip/src/miniz.h | assimp | embedded
 assimp-stb | contrib | lib3dparty/assimp/contrib/stb/stb_image.h | assimp | embedded
+emscripten | toolchain | emscripten | web | @emscripten@/LICENSE
+emscripten-musl | toolchain | musl | web | @emscripten@/system/lib/libc/musl/COPYRIGHT
+emscripten-llvm | toolchain | libcxx | web | @emscripten@/system/lib/libcxx/LICENSE.TXT
+emscripten-glfw | toolchain | contrib.glfw3 | web | cmake/licenses/emscripten-glfw/LICENSE.txt
 exclude | lib3dparty/natvis | Visual Studio visualizers copied from Boost for developers; not installed
 exclude | lib3dparty/color_text_edit | the CMake target of ImGuiColorTextEdit, no third-party code of its own
 exclude | lib3dparty/miniaudio_lib | the CMake target of miniaudio, no third-party code of its own
