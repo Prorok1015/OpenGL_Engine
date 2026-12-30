@@ -21,6 +21,7 @@
 #include <utility>
 
 CFG_VAR_DEF_INT(cfg_audio_pcm_budget_mb, "audio/pcm_budget_mb", 64);
+CFG_VAR_DEF_INT(cfg_audio_clip_budget_mb, "audio/clip_budget_mb", 64);
 CFG_VAR_DEF_INT(cfg_audio_max_streams, "audio/max_streams", 8);
 CFG_VAR_DEF_STRING(cfg_audio_backend, "audio/backend", "auto");
 
@@ -71,6 +72,7 @@ void gs::register_audio_frame_stage(app::frame_stage_registry& registry)
 			if (audio) {
 				constexpr int k_most_mb = 1024;
 				audio->set_pcm_budget(static_cast<std::size_t>(std::clamp<int>(cfg_audio_pcm_budget_mb, 1, k_most_mb)) << 20);
+				audio->set_clip_budget(static_cast<std::size_t>(std::clamp<int>(cfg_audio_clip_budget_mb, 1, k_most_mb)) << 20);
 				constexpr int k_most_streams = 32;
 				audio->set_focused(has_focus(c.storage));
 				audio->set_max_streams(static_cast<std::size_t>(std::clamp<int>(cfg_audio_max_streams, 1, k_most_streams)));

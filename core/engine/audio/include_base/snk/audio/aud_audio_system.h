@@ -130,6 +130,8 @@ namespace aud
 		std::size_t waiting = 0;
 		std::size_t sources = 0;
 		std::size_t pcm_bytes = 0;
+		// Of the loaded sound files, as they are on the disk.
+		std::size_t clip_bytes = 0;
 		// Voices whose file is decoded while they play.
 		std::size_t streams = 0;
 		// How often one of them had to wait for that, since the start.
@@ -158,6 +160,7 @@ namespace aud
 		static constexpr float k_latest_start_seconds = 0.25f;
 		static constexpr std::size_t k_default_streams = 8;
 		static constexpr std::size_t k_default_pcm_budget = std::size_t{ 64 } << 20;
+		static constexpr std::size_t k_default_clip_budget = std::size_t{ 64 } << 20;
 
 		audio_system(res::resource_system& resources, ds::task_system& tasks);
 		~audio_system();
@@ -177,6 +180,9 @@ namespace aud
 		// Of all decoded sound together. Sounds that do not play go first; one that still does not fit is decoded while it
 		// plays.
 		void set_pcm_budget(std::size_t bytes);
+		// Of all loaded sound files together, as they are on the disk. Past it the sounds that nothing plays, waits for or names in
+		// an audio_source go, a preloaded one last; the next start loads such a sound again.
+		void set_clip_budget(std::size_t bytes);
 		// Of sounds decoded while they play. One more ends the oldest short one of them; a loop waits.
 		void set_max_streams(std::size_t count);
 
