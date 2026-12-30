@@ -327,10 +327,55 @@ void desc::desc_system::unregister_desc(std::string_view type_name)
 	std::erase(m_component_type_names, name);
 	m_schemas.remove(type_name);
 	m_layer_writers.erase(name);
+	m_validators.erase(name);
 	if (m_schema_migration_types.erase(name) > 0) {
 		lock.unlock();
 		unregister_migrations(name);
 	}
+}
+
+bool desc::desc_system::add_validator(std::string_view type_name, validator_fn fn)
+{
+	if (!find_schema(type_name)) {
+		egLOG_ERROR("desc/error", "A check of '{}' not registered: no such type", type_name);
+		return false;
+	}
+	std::unique_lock lock(m_registry_mutex);
+	m_validators[std::string{ type_name }] = std::make_shared<const validator_fn>(std::move(fn));
+	return true;
+}
+
+std::shared_ptr<const desc::validator_fn> desc::desc_system::find_validator(std::string_view type_name) const
+{
+	{
+		std::shared_lock lock(m_registry_mutex);
+		if (const auto it = m_validators.find(std::string{ type_name }); it != m_validators.end()) {
+			return it->second;
+		}
+	}
+	return m_parent ? m_parent->find_validator(type_name) : nullptr;
+}
+
+bool desc::desc_system::has_validator(std::string_view type_name) const
+{
+	return find_validator(type_name) != nullptr;
+}
+
+std::vector<res::diagnostic> desc::desc_system::validate(const desc_base& document) const
+{
+	const std::shared_ptr<const validator_fn> check = find_validator(document.get_type());
+	if (!check) return {};
+	validation_report report;
+	std::string thrown;
+	try {
+		(*check)(document, report);
+	} catch (const std::exception& e) {
+		thrown = e.what();
+	} catch (...) {
+		thrown = "not a std::exception";
+	}
+	if (!thrown.empty()) report.error({}, std::format("the check of '{}' threw: {}", document.get_type(), thrown));
+	return report.take();
 }
 
 void desc::desc_system::set_layer_writer(std::string_view type_name, layer_writer writer)

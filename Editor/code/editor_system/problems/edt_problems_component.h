@@ -23,6 +23,7 @@
 #include <vector>
 
 namespace aud { class audio_system; }
+namespace ds { class task_system; }
 namespace gs { class input_actions; }
 namespace rnd { class text_services; }
 
@@ -116,7 +117,7 @@ namespace edt
 		void follow_sounds(const aud::audio_system* audio);
 		// The load warnings of the game module's data documents are rows of the source "data" (#2256; the frame hook, reads only when
 		// the asset database's revision or the game layer moved, or while documents load). Nothing without a project or a module.
-		void follow_data_documents();
+		void follow_data_documents(ds::task_system* tasks);
 		// Drops the rows of "data" and its loads: before the game layer goes. With the context gone only the loads.
 		void forget_data_documents(bool context_alive);
 		// Found by an import.

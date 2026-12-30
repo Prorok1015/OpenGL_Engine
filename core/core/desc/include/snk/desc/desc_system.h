@@ -13,6 +13,7 @@
 #include <snk/desc/desc_dynamic.h>
 #include <snk/desc/desc_fnv1a.h>
 #include <snk/desc/desc_schema.h>
+#include <snk/desc/desc_validation.h>
 #include <snk/desc/desc_pretty_json.h>
 #include <algorithm>
 #include <charconv>
@@ -186,6 +187,22 @@ namespace desc
 
 		// Every document type, this layer's and the parent's, sorted by name.
 		std::vector<std::string> document_types() const;
+
+		// A check of the data of T (T::__type) that its schema cannot express: fn(const T&, validation_report&). The editor
+		// runs it on a background thread once the document and what it refers to are loaded, so it only reads them. One per
+		// type, the last one wins; it goes with the type and with this layer.
+		template<class T, class Fn>
+		void register_validator(Fn fn)
+		{
+			add_validator(T::__type, [fn = std::move(fn)](const desc_base& document, validation_report& report) {
+				if (const T* typed = dynamic_cast<const T*>(&document)) fn(*typed, report);
+			});
+		}
+		// False (logged) for a type that is not registered.
+		bool add_validator(std::string_view type_name, validator_fn fn);
+		bool has_validator(std::string_view type_name) const;
+		// What the check of the document's type finds; an exception of the check is an error of the result. Any thread.
+		std::vector<res::diagnostic> validate(const desc_base& document) const;
 
 		void unregister_desc(std::string_view type_name);
 
@@ -471,5 +488,7 @@ namespace desc
 		// Types whose steps came with their schema (register_schema with migrations): unregister_desc removes them too.
 		// Last, as members are only appended to this engine-created type (module ABI).
 		std::unordered_set<std::string> m_schema_migration_types;
+		std::unordered_map<std::string, std::shared_ptr<const validator_fn>> m_validators;
+		std::shared_ptr<const validator_fn> find_validator(std::string_view type_name) const;
 	};
 }

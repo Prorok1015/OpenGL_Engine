@@ -7,6 +7,7 @@
 #include <snk/editor/edt_editor_events.h>
 #include <algorithm>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,10 +72,11 @@ struct data_fixture : test_util::null_engine_fixture
 	{
 		publisher.follow(problems, revision, code, [this] { return listed; },
 			[this](const res::tag& tag) { return stamps[std::string(tag.view())] + "x"; },
-			[this](const res::tag& tag) {
+			[this](const res::tag& tag, bool) {
 				++loads;
 				return resources().require<desc::desc_base>(tag);
-			});
+			},
+			{ .descs = &storage.require<desc::desc_system>(), .tasks = &tasks });
 	}
 
 	void follow_to_the_end(std::uint64_t revision = 1, std::uint64_t code = 1)
@@ -178,6 +180,36 @@ BOOST_AUTO_TEST_CASE(AnUnchangedDocument_IsNotReadAgain)
 	follow_to_the_end(2);
 
 	BOOST_TEST(loads == 1);
+}
+
+BOOST_AUTO_TEST_CASE(TheCheckOfTheType_GivesRowsAtItsPointers)
+{
+	storage.require<desc::desc_system>().register_validator<data_test::catalog>([](const data_test::catalog& catalog, desc::validation_report& report) {
+		if (catalog.money == 1) report.error("/money", "one coin buys nothing");
+	});
+	file("poor.desc", R"("money":1)");
+	file("rich.desc", R"("money":2)");
+
+	follow_to_the_end();
+
+	BOOST_REQUIRE(rows().size() == 1u);
+	BOOST_TEST((rows().front().severity == edt::problem_severity::error));
+	BOOST_TEST(rows().front().message == "one coin buys nothing");
+	BOOST_TEST(pointers().front() == "/money");
+}
+
+BOOST_AUTO_TEST_CASE(ACheckThatThrows_IsARowNamingTheType)
+{
+	storage.require<desc::desc_system>().register_validator<data_test::catalog>([](const data_test::catalog&, desc::validation_report&) {
+		throw std::out_of_range("no item 7");
+	});
+	file("broken.desc", R"("money":1)");
+
+	follow_to_the_end();
+
+	BOOST_REQUIRE(rows().size() == 1u);
+	BOOST_TEST(rows().front().message.find("data_test.catalog") != std::string::npos);
+	BOOST_TEST(rows().front().message.find("no item 7") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

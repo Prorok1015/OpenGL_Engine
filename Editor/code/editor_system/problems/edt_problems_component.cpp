@@ -286,7 +286,7 @@ void edt::problems_component::follow_sounds(const aud::audio_system* audio)
 		});
 }
 
-void edt::problems_component::follow_data_documents()
+void edt::problems_component::follow_data_documents(ds::task_system* tasks)
 {
 	asset_component* assets = m_ports.assets ? m_ports.assets() : nullptr;
 	const desc::desc_system* layer = m_ports.services.descs();
@@ -312,7 +312,12 @@ void edt::problems_component::follow_data_documents()
 			const asset_record* record = database.find_any_case(tag);
 			return record ? std::format("{}:{}", record->size, record->mtime) : std::string{};
 		},
-		[this](const res::tag& tag) { return m_ports.services.resources()->require<desc::desc_base>(tag); });
+		[this](const res::tag& tag, bool again) {
+			res::resource_system& resources = *m_ports.services.resources();
+			if (again) resources.evict_cached(tag);
+			return resources.require<desc::desc_base>(tag);
+		},
+		{ .descs = layer, .tasks = tasks });
 }
 
 void edt::problems_component::forget_data_documents(bool context_alive)
