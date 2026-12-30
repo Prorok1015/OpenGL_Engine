@@ -356,6 +356,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_rnd.get_texture_manager().generate(res::tag(res::tag::memory, "__red"),   {1,1}, rnd::driver::texture_header::TYPE::RGB8, {255, 0, 0});
 
 	m_res.warmup<res::text_resource>(res::tag("edt://templates/level.desc"));
+	m_res.warmup<res::text_resource>(res::tag("edt://templates/level_linear.desc"));
 	m_res.warmup<res::text_resource>(res::tag("edt://templates/world.desc"));
 
 	editor_layer = std::make_shared<edt::editor_layer>();
@@ -1591,6 +1592,9 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		m_problems->follow_input_actions(actions);
 	});
 	m_level_ctrl.on_worlds_replaced = [this] { m_problems->refresh_world(); };
+	m_level_ctrl.project_pipeline = [&data] {
+		return data.has_value<prj::project_context>() ? data.require<prj::project_context>().default_pipeline : std::string{};
+	};
 	m_problems->install();
 	// Popups and dialog_service modals are seen by ImGui; the agent's question is an ordinary window.
 	m_panels->game_view()->set_input_blocked([this] {
