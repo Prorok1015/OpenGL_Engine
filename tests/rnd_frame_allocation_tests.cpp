@@ -20,6 +20,7 @@
 #include <snk/scene/scn_camera_pipeline.h>
 #include <snk/scene/scn_debug_draw.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_line.h>
 #include <snk/scene/ui/scn_ui_style.h>
 #include <snk/render/rnd_compiled_pipeline.h>
 #include <snk/render/rnd_pipeline_pass_registry.h>
@@ -392,6 +393,26 @@ BOOST_AUTO_TEST_CASE(AWarmFrameWithMoreDebugLines_TakesNothingFromTheHeapInRende
 
 	add_bone(world);
 	check_no_allocations(fx.frames(1));
+}
+
+// #2261: the links of a graph of 600 nodes.
+BOOST_AUTO_TEST_CASE(AWarmFrameWithSixHundredUiLines_TakesNothingFromTheHeapInRender)
+{
+	frame_allocation_fixture fx;
+	auto& world = populate(fx);
+	auto& reg = world.state();
+	for (int i = 0; i < 600; ++i) {
+		const entt::entity link = reg.create();
+		const glm::vec2 from{ static_cast<float>(i % 30), static_cast<float>(i / 30) };
+		reg.emplace<scn::ui_rect>(link, scn::ui_rect{ from, from });
+		reg.emplace<scn::ui_line>(link, scn::ui_line{ { { 0.f, 0.f }, { 8.f, 8.f } } });
+	}
+	test_util::pump(fx.tasks);
+	fx.frames(k_warm_up_frames);
+
+	const auto frames = fx.frames(k_counted_frames);
+	check_no_allocations(frames);
+	BOOST_TEST(frames.front().draws >= 600u);
 }
 
 // #566: the lines of the game's code beside those of the skeleton, in the same draws.

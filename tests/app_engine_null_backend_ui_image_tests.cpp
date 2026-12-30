@@ -27,6 +27,8 @@
 // The draws of the ui_images (#1636, US-67-H): one mesh and at most two materials however many elements, the clip rect of
 // each view, the order of the tree.
 
+#include <snk/scene/ui/scn_ui_line.h>
+
 namespace {
 
 using namespace test_util;
@@ -117,6 +119,41 @@ BOOST_AUTO_TEST_CASE(a_hundred_panels_share_a_mesh_and_two_materials)
 	}
 	BOOST_TEST(premultiplied == 50u);
 	BOOST_TEST(pass.bound_pipelines.size() == 2u);
+}
+
+// #2261: a line is a quad a segment; a segment outside its container is not drawn.
+BOOST_AUTO_TEST_CASE(a_line_is_a_draw_a_segment_within_its_clip)
+{
+	add_ui_camera(*this, world, k_view);
+	const entt::entity line = ui.add({ 0.f, 0.f, 200.f, 100.f }, {}, scn::ui_clip_rect{ { 0.f, 0.f }, { 100.f, 100.f } });
+	auto& reg = world.state();
+	reg.remove<scn::ui_image>(line);
+	reg.emplace<scn::ui_line>(line, scn::ui_line{ { { 10.f, 10.f }, { 50.f, 40.f }, { 150.f, 40.f }, { 190.f, 90.f }, { 190.f, 90.f } }, 4.f });
+	const recorded_frame frame = capture_frame();
+	const recorded_pass& pass = pass_of(frame, "transparent");
+	// The third segment is right of the clip, the fourth has no length.
+	BOOST_REQUIRE_EQUAL(pass.draws.size(), 2u);
+	for (const recorded_draw& draw : pass.draws) {
+		BOOST_TEST(draw.pipeline.shader.vertex_title.starts_with("ui_line"));
+		BOOST_TEST(draw.scissor.has_value());
+	}
+}
+
+// A skill tree of 600 nodes: 600 links, most of them outside the window.
+BOOST_AUTO_TEST_CASE(of_six_hundred_links_only_those_in_the_window_are_drawn)
+{
+	add_ui_camera(*this, world, k_view);
+	auto& reg = world.state();
+	for (int i = 0; i < 600; ++i) {
+		const entt::entity link = ui.add({ 0.f, 0.f, 200.f, 100.f }, {}, scn::ui_clip_rect{ { 0.f, 0.f }, { 200.f, 100.f } });
+		reg.remove<scn::ui_image>(link);
+		const float x = static_cast<float>(i % 60) * 40.f;
+		const float y = static_cast<float>(i / 60) * 40.f;
+		reg.emplace<scn::ui_line>(link, scn::ui_line{ { { x, y }, { x + 30.f, y + 30.f } } });
+	}
+	const recorded_frame frame = capture_frame();
+	// Columns 0..5 and rows 0..2 meet the window.
+	BOOST_TEST(pass_of(frame, "transparent").draws.size() == 18u);
 }
 
 BOOST_AUTO_TEST_CASE(each_view_clips_in_its_own_pixels)

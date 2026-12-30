@@ -1,0 +1,15 @@
+{
+    "__type" : "shader_desc",
+    "__version" : 1,
+    "__guid" : "5d7d4f2f-6f4b-4d83-8f50-63879f579139",
+    "vertex" : "res://shaders/ui_line.vert",
+    "fragment" : "res://shaders/ui_line.frag",
+    "defines" : [],
+    "transparent" : true,
+    "name" : "UI line",
+    "passes" : {
+        "ui" : {
+            "defines" : ["UI_PASS"]
+        }
+    }
+}

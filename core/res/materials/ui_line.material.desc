@@ -1,0 +1,10 @@
+{
+    "__type" : "material_desc",
+    "__version" : 3,
+    "__guid" : "36a11c18-9f25-4f19-bb04-dca63dfbc7d9",
+    "defines" : [],
+    "samplers" : [],
+    "shader" : "res://shaders/ui_line.shader.desc",
+    "queue" : "transparent",
+    "render_mode" : "TRIANGLE"
+}

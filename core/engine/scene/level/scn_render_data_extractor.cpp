@@ -63,6 +63,7 @@
 #include <snk/scene/scn_text_key.h>
 #include <snk/scene/scn_time.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_line.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <snk/common/eng_profiler.h>
 #include <snk/common/logger/engine_log.h>
@@ -479,6 +480,62 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         }
     }
 
+    // A margin around a segment for its edge to fade in, in UI units.
+    constexpr float k_line_margin = 1.f;
+
+    // Every segment of every ui_line as a transparent draw of a quad turned along it, cut like an image. Segments outside
+    // the clip are left out. Before the packet's sort.
+    void add_ui_lines(const entt::registry& reg, rnd::render_packet_t& packet, rnd::geometry_id mesh, rnd::material_instance_id material,
+        const rnd::material_instance_cache& instances, const hierarchy_places* places)
+    {
+        if (!material.is_valid()) return;
+        const glm::mat4 view_projection = packet.camera.projection_matrix * packet.camera.view_matrix;
+        const auto variant = instances.get(material).base;
+        for (const auto [entity, line] : reg.view<const scn::ui_line>(entt::exclude<scn::hidden_component>).each()) {
+            const auto* rect = reg.try_get<scn::ui_rect>(entity);
+            if (!rect || line.points.size() < 2 || !(line.width > 0.f)) continue;
+            const auto* own_layers = reg.try_get<scn::spatial_layers>(entity);
+            const auto layers = rnd::visible_layers((own_layers ? *own_layers : scn::spatial_layers{}).mask.raw(), packet.camera.cull_mask);
+            if (!layers) continue;
+            std::optional<rnd::per_draw_params> own = scn::ui_draw::image_params(scn::ui_image{ .color = line.color }, glm::vec2{ 1.f });
+            if (!own || !cut_to_container(reg, entity, view_projection, packet.camera.viewport, *own)) continue;
+            const auto* clip = reg.try_get<scn::ui_clip_rect>(entity);
+            const float half = line.width * 0.5f;
+            const std::uint32_t order = places ? places->order(entity, rnd::hierarchy_place::image) : 0;
+            for (std::size_t i = 1; i < line.points.size(); ++i) {
+                const glm::vec2 a = rect->min + line.points[i - 1];
+                const glm::vec2 b = rect->min + line.points[i];
+                if (clip && (glm::any(glm::lessThan(glm::max(a, b) + half, clip->min))
+                        || glm::any(glm::greaterThan(glm::min(a, b) - half, clip->max)))) {
+                    continue;
+                }
+                const glm::vec2 along = b - a;
+                const float length = glm::length(along);
+                if (!(length > 0.f) || !std::isfinite(length)) continue;
+                const glm::vec2 size{ length + line.width + 2.f * k_line_margin, line.width + 2.f * k_line_margin };
+
+                rnd::draw_call_t draw;
+                draw.geometry = mesh;
+                draw.indices_count = k_nine_slice_indices;
+                draw.material = material;
+                draw.variant = variant;
+                // The element's space has y up, the layout y down.
+                glm::mat4 transform = scn::ui_element_matrix(scn::ui_rect{ a, a });
+                transform = glm::rotate(transform, std::atan2(-along.y, along.x), glm::vec3{ 0.f, 0.f, 1.f });
+                transform = glm::translate(transform, glm::vec3{ -half - k_line_margin, half + k_line_margin, 0.f });
+                draw.transform = glm::scale(transform, glm::vec3{ size, 1.f });
+                const float view_depth = -(packet.camera.view_matrix * draw.transform[3]).z;
+                draw.sort_key = rnd::make_sort_key(rnd::draw_pass::transparent, draw.variant.value, draw.material.index, view_depth);
+                if (places) draw.hierarchy_order = order;
+                draw.layers = *layers;
+                draw.per_draw.index = static_cast<uint32_t>(packet.per_draw.size());
+                own->slice = glm::vec4{ k_line_margin / size.x, k_line_margin / size.y, 0.f, 0.f };
+                packet.per_draw.push_back(*own);
+                packet.transparent_draws.push_back(draw);
+            }
+        }
+    }
+
     // The engine's materials of the particles: a round dot, or the emitter's texture.
     struct particle_material_ids
     {
@@ -844,6 +901,7 @@ struct scn::render_data_extractor::engine_files
         : mesh(resources.engine_file("shapes/nine_slice.geom.desc"))
         , straight(resources, resources.engine_file("materials/ui_image.material.desc"))
         , premultiplied(resources, resources.engine_file("materials/ui_image_premultiplied.material.desc"))
+        , line(resources, resources.engine_file("materials/ui_line.material.desc"))
         , particle(resources, resources.engine_file("materials/particle.material.desc"))
         , particle_textured(resources, resources.engine_file("materials/particle_textured.material.desc"))
     {}
@@ -851,6 +909,7 @@ struct scn::render_data_extractor::engine_files
     res::tag mesh;
     rnd::engine_material straight;
     rnd::engine_material premultiplied;
+    rnd::engine_material line;
     rnd::engine_material particle;
     rnd::engine_material particle_textured;
 };
@@ -887,6 +946,13 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
         if (const auto desc = m_engine_files->straight.get()) ids[0] = context.materials->acquire(desc, false, false);
         if (const auto desc = m_engine_files->premultiplied.get()) ids[1] = context.materials->acquire(desc, false, false);
         return ids;
+    };
+    const auto line_material_of_frame = [&] {
+        rnd::material_instance_id id{};
+        if (!m_resources || !context.textures) return id;
+        if (!m_engine_files) m_engine_files = std::make_unique<engine_files>(*m_resources);
+        if (const auto desc = m_engine_files->line.get()) id = context.materials->acquire(desc, false, false);
+        return id;
     };
     const auto particle_materials_of_frame = [&] {
         particle_material_ids ids;
@@ -947,6 +1013,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
         const std::size_t images = reg.view<scn::ui_image>().size();
         const ui_material_ids ui_materials = images != 0 ? ui_materials_of_frame() : ui_material_ids{};
+        const std::size_t lines = reg.view<scn::ui_line>().size();
+        const rnd::material_instance_id line_material = lines != 0 ? line_material_of_frame() : rnd::material_instance_id{};
         const auto* orphans = reg.ctx().find<scn::particle_orphans>();
         const std::size_t emitters = reg.view<scn::particle_runtime>().size() + (orphans ? orphans->list.size() : 0);
         report_particle_limits(reg, w, view_rows);
@@ -1031,7 +1099,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             packet.camera.time = rnd::shader_time(reg.ctx().get<scn::world_time>().seconds);
             auto* const view = reg.try_get<scn::camera_pipeline>(ent);
             // Left out of this packet because it still loads: the view asks again until it is there.
-            bool waits = text_waits || (images != 0 && m_engine_files && (m_engine_files->straight.is_loading() || m_engine_files->premultiplied.is_loading()));
+            bool waits = text_waits || (images != 0 && m_engine_files && (m_engine_files->straight.is_loading() || m_engine_files->premultiplied.is_loading()))
+                || (lines != 0 && m_engine_files && m_engine_files->line.is_loading());
             if (view) {
                 packet.camera.pipeline = view->pipeline;
                 packet.camera.cull_mask = view->cull_mask.raw();
@@ -1273,6 +1342,12 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                 PROFILE_SCOPE("Extract.UiImages");
                 add_ui_images(reg, packet, rnd::geometry_id{ intern(geometry_ids, packet.geometries, m_engine_files->mesh) }, ui_materials,
                     *context.materials, *context.textures, places ? &*places : nullptr);
+            }
+
+            if (lines != 0 && m_engine_files && context.textures) {
+                PROFILE_SCOPE("Extract.UiLines");
+                add_ui_lines(reg, packet, rnd::geometry_id{ intern(geometry_ids, packet.geometries, m_engine_files->mesh) }, line_material,
+                    *context.materials, places ? &*places : nullptr);
             }
 
             if (emitters != 0 && context.textures && context.data.has_value<rnd::frame_stream>()) {
