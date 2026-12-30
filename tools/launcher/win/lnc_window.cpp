@@ -22,7 +22,6 @@
 namespace fs = std::filesystem;
 
 namespace {
-	constexpr char k_releases_url[] = "https://api.github.com/repos/Prorok1015/OpenGL_Engine/releases?per_page=100";
 	constexpr wchar_t k_title[] = L"Snake Launcher";
 
 	enum message : UINT { msg_progress = WM_APP + 1, msg_list, msg_installed };
@@ -284,7 +283,7 @@ void launcher_window::refresh()
 	if (m_installing.empty()) status("Looking for versions...");
 	m_list_worker = std::jthread([window = m_window](std::stop_token stop) {
 		auto answer = std::make_unique<list_answer>();
-		lnc::http_answer got = lnc::http_get(k_releases_url, stop);
+		lnc::http_answer got = lnc::http_get(lnc::k_releases_url, stop);
 		if (got.error.empty()) {
 			answer->list = lnc::parse_release_list(got.body);
 			answer->json = std::move(got.body);

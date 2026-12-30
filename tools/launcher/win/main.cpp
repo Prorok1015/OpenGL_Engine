@@ -1,10 +1,13 @@
 #include "lnc_window.h"
+#include "lnc_net.h"
 #include "lnc_package.h"
 #include "lnc_text.h"
 #include <snk/launcher/lnc_install_store.h>
+#include <snk/launcher/lnc_release_list.h>
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <algorithm>
 #include <filesystem>
 #include <map>
 #include <string>
@@ -38,8 +41,20 @@ namespace {
 		WriteFile(out, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
 	}
 
-	// --install-file <zip> --sha256 <hex> --tag <tag> --root <folder>: an install without a window, for CI.
-	int install_file(const std::vector<std::wstring>& args)
+	std::string install_from_github(const std::string& tag, const lnc::install_store& store, const lnc::progress_sink& progress)
+	{
+		const lnc::http_answer answer = lnc::http_get(lnc::k_releases_url, {});
+		if (!answer.error.empty()) return answer.error;
+		const lnc::release_list list = lnc::parse_release_list(answer.body);
+		if (!list.error.empty()) return list.error;
+		const auto release = std::ranges::find(list.releases, tag, &lnc::release_entry::tag);
+		return release == list.releases.end() ? "There is no release " + tag : lnc::install_release(*release, store, progress, {});
+	}
+
+	// An install without a window, for scripts and CI:
+	//   --install <tag> --root <folder>
+	//   --install-file <zip> --sha256 <hex> --tag <tag> --root <folder>
+	int install_silently(const std::vector<std::wstring>& args)
 	{
 		std::map<std::wstring, std::wstring> named;
 		for (std::size_t i = 0; i + 1 < args.size(); i += 2) named[args[i]] = args[i + 1];
@@ -49,8 +64,14 @@ namespace {
 			return 2;
 		}
 		store.remove_leftovers();
-		const std::string error = lnc::install_package(named[L"--install-file"], lnc::to_utf8(named[L"--sha256"]), lnc::to_utf8(named[L"--tag"]),
-			store, [](const lnc::install_progress& step) { say(std::string(step.stage) + "\n"); }, {});
+		std::string said;
+		const auto progress = [&said](const lnc::install_progress& step) {
+			if (said != step.stage) say(std::string(step.stage) + "\n");
+			said = step.stage;
+		};
+		const std::string error = named.contains(L"--install")
+			? install_from_github(lnc::to_utf8(named[L"--install"]), store, progress)
+			: lnc::install_package(named[L"--install-file"], lnc::to_utf8(named[L"--sha256"]), lnc::to_utf8(named[L"--tag"]), store, progress, {});
 		say(error.empty() ? "Installed\n" : error + "\n");
 		return error.empty() ? 0 : 1;
 	}
@@ -59,7 +80,7 @@ namespace {
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 {
 	const std::vector<std::wstring> args = arguments();
-	if (!args.empty() && args.front() == L"--install-file") return install_file(args);
+	if (!args.empty() && args.front().starts_with(L"--install")) return install_silently(args);
 
 	const HANDLE only_one = CreateMutexW(nullptr, TRUE, L"Local\\SnakeLauncher");
 	if (only_one && GetLastError() == ERROR_ALREADY_EXISTS) {

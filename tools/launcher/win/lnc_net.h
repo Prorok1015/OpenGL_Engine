@@ -15,6 +15,9 @@ namespace lnc
 		unsigned status = 0;
 	};
 
+	// GitHub's "List releases" of the engine, without a login.
+	inline constexpr char k_releases_url[] = "https://api.github.com/repos/Prorok1015/OpenGL_Engine/releases?per_page=100";
+
 	// HTTPS only, through the system's proxy.
 	http_answer http_get(const std::string& url, std::stop_token stop);
 
