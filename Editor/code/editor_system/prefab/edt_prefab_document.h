@@ -122,6 +122,9 @@ namespace edt
 		std::string revert();
 
 		entt::registry* get_registry();
+		// Once after an open, as soon as the geometry of the preview's meshes is there: puts the camera where they fill its
+		// view. Nothing if the camera was moved before that. The panel calls it in every frame it shows the preview.
+		void frame_content();
 		const std::string& prefab_name() const { return m_prefab_name; }
 		const res::tag& source_tag() const { return m_source_tag; }
 		// The preview is the only context of its own set; the panel binds its input to this target.
@@ -179,6 +182,7 @@ namespace edt
 		bool m_dirty = false;
 		bool m_layer_refused = false;
 		editor_camera_state m_camera_state;
+		bool m_frame_pending = false;
 
 		// The tag the working copy is assembled under: one per open, so several prefab documents never share it (#1185).
 		static constexpr std::string_view k_working_tag_base = "memory://editor/__prefab_working";

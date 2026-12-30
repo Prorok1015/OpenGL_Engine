@@ -1,5 +1,9 @@
 #include <boost/test/unit_test.hpp>
+#include "test_quad_geometry.hpp"
 #include "test_scene_env.hpp"
+#include <snk/render/geom/rnd_geometry_desc.h>
+#include <snk/scene/scn_camera_component.hpp>
+#include <snk/scene/scn_camera_controller_component.hpp>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/scn_model.h>
@@ -110,6 +114,40 @@ struct preview_fixture : test_util::scene_env
 }
 
 BOOST_FIXTURE_TEST_SUITE(EdtPrefabPreviewTests, preview_fixture)
+
+BOOST_AUTO_TEST_CASE(AnOpenedPrefabIsFramedByTheCamera)
+{
+	descs->register_desc<rnd::geometry_desc>("geometry_desc");
+	const res::tag quad = put("quad.geom.desc", test_util::quad_geometry_json(1.f));
+	editor->open(prefab_a);
+	entt::registry& reg = *editor->get_registry();
+	entt::entity arm = entt::null;
+	for (auto&& [entity, named] : reg.view<scn::name_component>().each()) {
+		if (named.name == "arm") arm = entity;
+	}
+	BOOST_REQUIRE((arm != entt::entity{ entt::null }));
+	const entt::entity mesh = reg.create();
+	reg.emplace<scn::parent_component>(mesh, arm);
+	reg.emplace<scn::local_transform>(mesh, scn::local_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 5.f, 0.f, 0.f }) });
+	reg.emplace<scn::mesh_component>(mesh, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 6 } });
+	reg.emplace<scn::geometry_component>(mesh, scn::geometry_component{ .geom_tag = quad });
+	for (auto&& [camera, view] : reg.view<scn::camera_component>().each()) view.m_viewport.size = { 400, 200 };
+
+	for (int i = 0; i < 4; ++i) {
+		editor->frame_content();
+		pump();
+	}
+
+	const auto control = reg.view<scn::mouse_controller_component>();
+	BOOST_REQUIRE(!control.empty());
+	const auto& camera = reg.get<scn::mouse_controller_component>(control.front());
+	BOOST_TEST(camera.position.x == 5.f, boost::test_tools::tolerance(1e-3f));
+	// Far enough for the square of side 2 to fit a view of 60 degrees.
+	BOOST_TEST(camera.distance > 2.f);
+	BOOST_TEST(camera.distance < 6.f);
+	editor->close();
+	descs->unregister_desc("geometry_desc");
+}
 
 BOOST_AUTO_TEST_CASE(PreviewDrag_KeepsWindowStillAndRoutesOnlyToPreview_TitleDragMovesWindow)
 {

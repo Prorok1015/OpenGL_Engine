@@ -307,5 +307,6 @@ namespace edt
 			cam.m_viewport.size = edt::to_framebuffer_size({ width, height }, { fb_scale.x, fb_scale.y });
 			break;
 		}
+		m_ctx->frame_content();
 	}
 }

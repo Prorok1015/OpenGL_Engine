@@ -9,6 +9,9 @@
 #include <snk/resource/res_system.h>
 #include <snk/desc/desc_system.h>
 #include <snk/scene/level/scn_camera_marks.h>
+#include <snk/scene/level/scn_mesh_culling.h>
+#include <snk/render/geom/rnd_geometry_desc.h>
+#include <snk/common/ds/ds_aabb3.hpp>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_world_desc.h>
 #include <snk/scene/level/scn_prefab_desc.h>
@@ -25,6 +28,7 @@
 #include <boost/json.hpp>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -110,7 +114,9 @@ void edt::prefab_document::open(const res::tag& prefab_tag)
 	m_services.assembler()->spawn_from_desc(reg, root, *world_res, CONTEXT_NAME);
 
 	// Inject prefab camera with separate render targets
+	m_camera_state = {};
 	inject_camera(reg);
+	m_frame_pending = true;
 
 	// The preview shows the working copy: an edit changes it, never the desc the resource cache holds.
 	m_working = std::make_unique<scn::prefab_desc>();
@@ -554,6 +560,57 @@ entt::registry* edt::prefab_document::get_registry()
 
 	scn::world_context* preview = ctx_mgr->find_preview(m_source_tag.view());
 	return preview ? &preview->state() : nullptr;
+}
+
+void edt::prefab_document::frame_content()
+{
+	entt::registry* reg = m_frame_pending ? get_registry() : nullptr;
+	if (!reg || !m_services.resources()) return;
+	ds::aabb3 box;
+	for (const auto [entity, mesh, geometry] : reg->view<const scn::mesh_component, const scn::geometry_component>().each()) {
+		// The transforms of the nodes: the world's are not computed before its systems ran.
+		glm::mat4 place{ 1.f };
+		bool of_prefab = false;
+		entt::entity at = entity;
+		for (int depth = 0; at != entt::null && reg->valid(at) && depth < 256; ++depth) {
+			if (const auto* local = reg->try_get<scn::local_transform>(at)) place = local->local * place;
+			of_prefab = of_prefab || at == m_root;
+			const auto* parent = reg->try_get<scn::parent_component>(at);
+			at = parent ? parent->parent : entt::entity{ entt::null };
+		}
+		if (!of_prefab) continue;
+		const auto loaded = m_services.resources()->require<rnd::geometry_desc>(geometry.geom_tag);
+		if (!loaded.is_ready() && !loaded.has_error()) return;
+		if (!loaded.is_ready()) continue;
+		if (const auto own = scn::detail::mesh_culler::box_of(*loaded, mesh.mesh)) ds::expand(box, ds::transformed(*own, place));
+	}
+
+	for (const auto [camera, state, control] : reg->view<const edt::prefab_camera_tag, scn::camera_component, scn::mouse_controller_component>().each()) {
+		const glm::ivec2 size = state.m_viewport.size;
+		if (size.x <= 0 || size.y <= 0) return;
+		m_frame_pending = false;
+		const bool moved = control.position != m_camera_state.position || control.rotation != m_camera_state.rotation
+			|| control.distance != m_camera_state.distance;
+		const float radius = box.empty() ? 0.f : glm::length(ds::size(box)) * 0.5f;
+		if (moved || !(radius > 0.f) || !std::isfinite(radius)) return;
+
+		// The narrower of the two half angles of the view holds the sphere around the meshes, with a little air.
+		const float vertical = glm::radians(state.fov) * 0.5f;
+		const float horizontal = std::atan(std::tan(vertical) * static_cast<float>(size.x) / static_cast<float>(size.y));
+		const float distance = 1.1f * radius / std::sin(std::min(vertical, horizontal));
+		m_camera_state.position = ds::center(box);
+		m_camera_state.distance = distance;
+		m_camera_state.far_distance = std::max(m_camera_state.far_distance, 2.f * (distance + radius));
+		state.far_distance = m_camera_state.far_distance;
+		control.position = m_camera_state.position;
+		control.distance = distance;
+		const glm::mat4 matrix = glm::translate(glm::mat4(1.0f), control.position)
+			* glm::toMat4(glm::quat(control.rotation))
+			* glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, distance));
+		reg->replace<scn::local_transform>(camera, scn::local_transform{ matrix });
+		reg->replace<scn::world_transform>(camera, scn::world_transform{ matrix });
+		return;
+	}
 }
 
 void edt::prefab_document::inject_camera(entt::registry& reg)
