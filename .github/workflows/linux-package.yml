@@ -76,10 +76,14 @@ jobs:
           tools/ci/check_sdk_abs_paths.sh "${PREFIX}"
           if grep -rn ENGINE_PROFILE_INTERNAL "${PREFIX}/lib/cmake"; then echo "::error::the package has the internal profiler"; exit 1; fi
           cmake --install build/ci-linux-gcc-release --prefix "${PREFIX}" --component editor
+          # The editor leaves its cache in the project it opens, so it opens a copy.
+          cp -a "${PREFIX}/projects/sandbox" "${RUNNER_TEMP}/reference_project"
+          python3 tools/write_desc_reference.py --editor "${PREFIX}/bin/editor" --output "${PREFIX}/docs/desc-types.md" \
+            -- --project "${RUNNER_TEMP}/reference_project"
           git rev-parse HEAD > "${PREFIX}/COMMIT"
           python3 tools/ci/check_third_party_notices.py --installed "${PREFIX}"
           python3 tools/ci/check_guide_links.py "${PREFIX}/docs/guides"
-          for f in bin/editor README.txt COMMIT docs/guides/linux.md projects/sandbox/project.snkproj lib/cmake/snake_sdk/snake_sdkConfig.cmake; do
+          for f in bin/editor README.txt COMMIT docs/guides/linux.md docs/desc-types.md projects/sandbox/project.snkproj lib/cmake/snake_sdk/snake_sdkConfig.cmake; do
             [[ -f "${PREFIX}/${f}" ]] || { echo "::error::the package has no ${f}"; exit 1; }
           done
           tar -C out -czf "Snake-${SNK_VERSION}-linux-x64.tar.gz" Snake

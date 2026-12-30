@@ -22,5 +22,8 @@ The SDK (include/, lib/, lib/cmake/snake_sdk) builds game modules: the editor fi
 itself. find_package(snake_sdk) gives snk::engine (libsnk_engine.so, the editor and the game module) and
 snk::engine_static (one executable, Shipping).
 
+docs/desc-types.md lists what a level, a prefab or a data document may hold: every component and document type
+of the engine with its fields.
+
 Compiler: GCC 13. The editor refuses to load a module built with another major version of GCC or with Clang.
 COMMIT names the commit this package is built from.
