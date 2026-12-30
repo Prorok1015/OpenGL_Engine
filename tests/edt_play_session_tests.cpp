@@ -4634,6 +4634,9 @@ BOOST_AUTO_TEST_CASE(a_recording_started_while_the_tables_load_builds_the_worlds
 	BOOST_REQUIRE(play.start());
 	BOOST_TEST(at_start == "en");
 	BOOST_TEST(!service.strings_pending());
+	// What the frame stage of the engine does: the recorder holds the worlds until the change is told.
+	loc::strings_changed shown{};
+	BOOST_TEST(service.take_change(shown));
 	frames(5);
 	play.stop();
 	replay.set_recording(false);
