@@ -30,6 +30,8 @@
 #include <snk/common/eng_frame_metrics.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/image/img_downscale.h>
+#include <snk/image/img_ktx2.h>
+#include <snk/resource/resources/res_compressed_picture.h>
 #include "rnd_gpu_profiler.h"
 #include "rnd_pass_times.h"
 #include <algorithm>
@@ -191,6 +193,28 @@ namespace {
 		header.data.mip_levels = std::clamp<uint32_t>(header.data.mip_levels, 1, full_mip_chain(pixels.width, pixels.height));
 		header.data.initial_data = pixels.data;
 		return rnd::driver::make_texture(drv, header);
+	}
+
+	// The levels of a compressed picture from `first_level` on, as many as the file asks for: none can be made of the others here.
+	rnd::driver::texture_owner upload_blocks(rnd::driver::driver_interface& drv, rnd::driver::texture_header header, const img::block_image& blocks,
+		std::uint32_t first_level)
+	{
+		const auto available = static_cast<std::uint32_t>(blocks.levels.size());
+		if (first_level >= available) return {};
+		header.type = rnd::driver::TEXTURE_TYPE::TEXTURE_2D;
+		header.usage = rnd::driver::texture_usage::sampled;
+		header.data.extent = rnd::driver::texture_header::texture_extent{ .width = img::mip_side(blocks.width, first_level),
+			.height = img::mip_side(blocks.height, first_level) };
+		header.data.format = blocks.format == img::block_format::bc5 ? rnd::driver::texture_header::TYPE::BC5 : rnd::driver::texture_header::TYPE::BC7;
+		header.data.mip_levels = std::clamp<uint32_t>(header.data.mip_levels, 1, available - first_level);
+		header.data.initial_data = nullptr;
+		rnd::driver::texture_owner texture = rnd::driver::make_texture(drv, header);
+		for (std::uint32_t level = 0; level < header.data.mip_levels; ++level) {
+			drv.update_texture(texture.handle(), blocks.levels[first_level + level].data(),
+				rnd::driver::texture_region{ .width = img::mip_side(blocks.width, first_level + level),
+					.height = img::mip_side(blocks.height, first_level + level), .level = level });
+		}
+		return texture;
 	}
 
 	void warn_once(std::unordered_set<std::string>& told, const res::tag& texture, std::string_view why)
@@ -517,6 +541,9 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 			return {};
 		}
 		auto picture = picture_handle.get();
+		if (const auto* compressed = dynamic_cast<const res::compressed_picture*>(picture.get())) {
+			return upload_blocks(*drv, desc.get_header(), *compressed->image(), 0);
+		}
 		const std::optional<upload_pixels> pixels = pixels_of(*picture);
 		if (!pixels) {
 			warn_once(*told, desc.get_tag(), "its picture has no pixels the driver takes (1 to 4 channels, a size above zero)");
@@ -565,6 +592,23 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 				return plan;
 			}
 			const auto picture = picture_handle.get();
+			if (const auto* compressed = dynamic_cast<const res::compressed_picture*>(picture.get())) {
+				// The largest level within the side: up to half of it when the picture is no power of two times it.
+				plan.what = rnd::variant_plan::state::work;
+				plan.work = [blocks = compressed->image(), max_side]() -> std::optional<rnd::variant_image> {
+					rnd::variant_image out;
+					out.blocks = blocks;
+					const auto last = static_cast<std::uint32_t>(blocks->levels.size() - 1);
+					while (out.first_level < last
+						&& std::max(img::mip_side(blocks->width, out.first_level), img::mip_side(blocks->height, out.first_level)) > max_side) {
+						++out.first_level;
+					}
+					out.width = img::mip_side(blocks->width, out.first_level);
+					out.height = img::mip_side(blocks->height, out.first_level);
+					return out;
+				};
+				return plan;
+			}
 			if (!has_pixels(*picture)) {
 				warn_once(*told, desc.get_tag(), "its picture has no pixels the driver takes (1 to 4 channels, a size above zero)");
 				plan.what = rnd::variant_plan::state::failed;
@@ -579,6 +623,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 			return plan;
 		},
 		[](driver::driver_interface* drv, const rnd::texture_desc& desc, rnd::variant_image&& image) -> rnd::driver::texture_owner {
+			if (image.blocks) return upload_blocks(*drv, desc.get_header(), *image.blocks, image.first_level);
 			upload_pixels pixels;
 			pixels.format = image.format;
 			pixels.width = image.width;

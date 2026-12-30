@@ -56,6 +56,8 @@ namespace gck
 		std::string reached_by;
 		// Of its content, before the pack compressed it; 0 when no pack was written.
 		std::uint64_t raw_size = 0;
+		// "BC7" or "BC5" for a picture that was compressed for the GPU, else empty. `raw_size` is that of the compressed one then.
+		std::string texture{};
 	};
 
 	struct removed_override
@@ -79,6 +81,9 @@ namespace gck
 		std::chrono::milliseconds elapsed{ 0 };
 		// Sorted by path.
 		std::vector<packed_file> files;
+		// Pictures compressed for the GPU, and how many of them an earlier cook had made.
+		std::uint64_t textures_compressed = 0;
+		std::uint64_t textures_from_cache = 0;
 		std::vector<std::string> unreached;
 		std::vector<removed_override> removed_overrides;
 		// With cook_request::allow_outdated: the files that were migrated in the copy; the project keeps them as they were.

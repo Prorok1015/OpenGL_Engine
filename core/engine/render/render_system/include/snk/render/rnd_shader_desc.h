@@ -71,15 +71,17 @@ namespace rnd
 	SNK_API json::value shader_parameters_to_json(const std::vector<shader_parameter>& parameters);
 	SNK_API bool shader_parameters_from_json(std::vector<shader_parameter>& parameters, const json::value& in, std::string_view pointer);
 
-	// What a sampler of the shader reads (#1553): "2d" or "cube" in the file, which the editor takes to choose the textures a
-	// slot offers.
+	// What a sampler of the shader reads (#1553): "2d", "cube" or "normal" in the file, which the editor takes to choose the
+	// textures a slot offers. "normal" is a 2D normal map the shader reads with snkNormal of snk_common.glsl only: the cook may
+	// pack it without its blue channel (#2103).
 	enum class sampler_type : std::uint8_t
 	{
 		texture_2d,
 		texture_cube,
+		normal_map,
 	};
 
-	// The name of the type in a file: "2d" or "cube".
+	// The name of the type in a file: "2d", "cube" or "normal".
 	SNK_API std::string_view sampler_type_name(sampler_type type);
 
 	// One entry of "samplers" (#1461 PR 3): what a texture slot of the material is to this shader. The material's

@@ -12,8 +12,7 @@ SNK_TEX(2, 2) uniform sampler2D normalTxm;
 vec3 getNormalVector()
 {
 #ifdef USE_NORMAL_MAP
-    vec3 normal = texture(normalTxm, samplerUv(2, PS.UV)).rgb;
-    normal = normalize(normal * 2.0 - 1.0); // from [0, 1] to [-1, 1]
+    vec3 normal = normalize(snkNormal(texture(normalTxm, samplerUv(2, PS.UV))));
     return normalize(PS.TBN * normal);
 #else
     return normalize(PS.Normal);

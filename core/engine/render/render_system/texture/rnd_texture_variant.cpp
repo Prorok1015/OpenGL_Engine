@@ -2,6 +2,7 @@
 #include <snk/common/engine_assert.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <charconv>
+#include <cstddef>
 #include <format>
 #include <string_view>
 
@@ -29,6 +30,13 @@ rnd::variant_split rnd::split_texture_variant(const res::tag& tag)
 	}
 	result.max_side = value;
 	return result;
+}
+
+std::uint64_t rnd::variant_image::byte_size() const
+{
+	std::uint64_t size = bytes.size();
+	for (std::size_t level = first_level; blocks && level < blocks->levels.size(); ++level) size += blocks->levels[level].size();
+	return size;
 }
 
 res::tag rnd::texture_variant_tag(const res::tag& base, std::uint32_t max_side)

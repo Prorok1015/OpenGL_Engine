@@ -236,6 +236,9 @@ target_link_libraries(unit_tests PRIVATE ${_snk_test_drivers})
 # The thumbnail tests (#1192) make pictures with img::image: exported by snk_engine, headers only.
 snk_usage_only(_snk_test_image snk::image)
 target_link_libraries(unit_tests PRIVATE ${_snk_test_image})
+# The compressed textures of the cook (#2103) are decoded again to measure what the encoder lost, with an independent decoder.
+target_link_libraries(unit_tests PRIVATE bc7decomp PRIVATE bc7enc)
+target_include_directories(unit_tests PRIVATE "$<TARGET_PROPERTY:game_cook,SOURCE_DIR>")
 
 # rnd_null_driver_tests and rnd_validation_tests drive the internal null and validation backends; both are
 # linked through render (shared: snk_engine). rnd_per_draw_data_tests runs render's internal frame_upload_pass,

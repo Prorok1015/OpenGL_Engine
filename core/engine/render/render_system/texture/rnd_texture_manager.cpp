@@ -5,6 +5,8 @@
 #include <snk/resource/res_system.h>
 #include <snk/resource/res_image_format.h>
 #include <snk/image/img_image.h>
+#include <snk/image/img_ktx2.h>
+#include <snk/resource/resources/res_compressed_picture.h>
 #include <snk/resource/resources/res_resource_picture.h>
 #include <snk/render/texture/rnd_texture_desc.h>
 #include <snk/common/eng_memory_report.h>
@@ -256,7 +258,14 @@ namespace
 		// The first loaded picture's size and channels, to estimate the texture before it is uploaded.
 		glm::ivec2 size{ 0, 0 };
 		int channels = 0;
+		// Set when that picture is compressed for the GPU.
+		const img::block_image* blocks = nullptr;
 	};
+
+	rnd::driver::texture_header::TYPE format_of(const img::block_image& blocks)
+	{
+		return blocks.format == img::block_format::bc5 ? rnd::driver::texture_header::TYPE::BC5 : rnd::driver::texture_header::TYPE::BC7;
+	}
 
 	// The pictures a texture desc is made of (none for inline pixels): whether one failed, whether all have loaded.
 	picture_state pictures_of(const rnd::texture_desc* description)
@@ -266,9 +275,10 @@ namespace
 			if (!picture.get_tag().is_valid()) return;
 			state.failed = state.failed || picture.has_error();
 			state.ready = state.ready && picture.is_ready();
-			if (state.channels == 0 && picture.is_ready()) {
+			if (state.channels == 0 && !state.blocks && picture.is_ready()) {
 				state.size = picture->size();
 				state.channels = picture->channels();
+				if (const auto* compressed = dynamic_cast<const res::compressed_picture*>(picture.get().get())) state.blocks = compressed->image().get();
 			}
 		};
 		if (const auto* image = dynamic_cast<const rnd::texture_2d_desc*>(description)) {
@@ -314,12 +324,18 @@ std::uint64_t rnd::texture_bytes(const driver::texture_header& header)
 	// A header may ask for more levels than the chain has (a shift by 32 or more would be undefined).
 	const std::uint32_t full_chain = static_cast<std::uint32_t>(std::bit_width(std::max({ width, height, depth })));
 	const std::uint32_t levels = header.type == TEXTURE_TYPE::RENDERBUFFER ? 1u : std::clamp(header.data.mip_levels, 1u, full_chain);
+	const bool blocks = driver::is_block_compressed(header.data.format);
+	std::uint64_t compressed = 0;
 	std::uint64_t texels = 0;
 	for (std::uint32_t level = 0; level < levels; ++level) {
+		if (blocks) {
+			compressed += driver::block_compressed_bytes(std::max(width >> level, 1u), std::max(height >> level, 1u));
+			continue;
+		}
 		texels += std::uint64_t{ std::max(width >> level, 1u) } * std::max(height >> level, 1u) * std::max(depth >> level, 1u);
 	}
 	const std::uint64_t layers = array ? std::max(extent.layers, 1u) : 1u;
-	return texels * bytes_per_pixel(header.data.format) * layers * (cube ? 6u : 1u);
+	return (blocks ? compressed : texels * bytes_per_pixel(header.data.format)) * layers * (cube ? 6u : 1u);
 }
 
 namespace
@@ -335,6 +351,11 @@ namespace
 			header.data.extent.width = pixels.width;
 			header.data.extent.height = pixels.height;
 			header.data.format = pixels.format;
+		} else if (pictures.blocks) {
+			header.data.extent.width = pictures.blocks->width;
+			header.data.extent.height = pictures.blocks->height;
+			header.data.format = format_of(*pictures.blocks);
+			header.data.mip_levels = std::min(header.data.mip_levels, static_cast<std::uint32_t>(pictures.blocks->levels.size()));
 		} else if (pictures.channels > 0) {
 			header.data.extent.width = static_cast<std::uint32_t>(std::max(pictures.size.x, 1));
 			header.data.extent.height = static_cast<std::uint32_t>(std::max(pictures.size.y, 1));
@@ -1029,7 +1050,7 @@ void rnd::texture_manager::finish_variant(texture_id id, const res::res_handle<r
 	variant_job& job = *target.job;
 	if (!job.delivered) return;
 
-	if (!job.failed && job.image && !upload_allowed(job.image->bytes.size())) {
+	if (!job.failed && job.image && !upload_allowed(job.image->byte_size())) {
 		// Over the frame's limit: the made pixels wait in the job and the slot asks again next frame.
 		if (target.deferred_frame != m_upload_frame) {
 			target.deferred_frame = m_upload_frame;

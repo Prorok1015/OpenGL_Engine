@@ -11,4 +11,9 @@ target_sources(game_cook PRIVATE ${SE_GAME_COOK_SOURCES})
 
 snk_component_headers(game_cook)
 
+# Compressed textures (#2103): only gck_texture_encode.cpp includes the encoder, and no game links it.
+add_subdirectory(${THIRD_PARTY_PATH}/bc7enc bc7enc)
+snk_usage_only(_gck_image snk::image)
+target_link_libraries(game_cook PRIVATE bc7enc PRIVATE bc7decomp PRIVATE ${_gck_image})
+
 target_link_libraries(game_cook PUBLIC snk::engine PUBLIC snk::engine_api PRIVATE snk::asset_references PRIVATE snk::project_migration PRIVATE $<BUILD_LOCAL_INTERFACE:snk::compiler_warnings>)

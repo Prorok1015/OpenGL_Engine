@@ -49,6 +49,14 @@ BOOST_AUTO_TEST_CASE(A2dTexture_IsItsPixelsTimesTheBytesOfItsFormat)
 	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 3, 3, texture_header::TYPE::D16)) == 18u);
 }
 
+BOOST_AUTO_TEST_CASE(ACompressedTexture_IsItsWholeBlocks)
+{
+	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 8, 8, texture_header::TYPE::BC7)) == 64u);
+	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 5, 1, texture_header::TYPE::BC5)) == 32u);
+	// 8x8, 4x4, 2x2 and 1x1: the last three are a block each.
+	BOOST_TEST(rnd::texture_bytes(header_of(TEXTURE_TYPE::TEXTURE_2D, 8, 8, texture_header::TYPE::BC7, 4)) == 112u);
+}
+
 BOOST_AUTO_TEST_CASE(Mips_AddEveryLevelDownToOnePixel)
 {
 	// 4x4 + 2x2 + 1x1

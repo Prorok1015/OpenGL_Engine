@@ -2,6 +2,7 @@
 #include "open_gl_specific.h"
 #include "rnd_gl_framebuffers.h"
 #include <snk/common/engine_assert.h>
+#include <snk/common/logger/engine_log.h>
 #include <algorithm>
 
 namespace rnd::driver::gl 
@@ -112,6 +113,11 @@ namespace rnd::driver::gl
 					return {GL_STENCIL_INDEX4, GL_STENCIL_INDEX, GL_UNSIGNED_BYTE};
 				case texture_header::TYPE::S8: 
 					return {GL_STENCIL_INDEX8, GL_STENCIL_INDEX, GL_UNSIGNED_BYTE};
+				// Uploaded as they are: `format` is what glCompressedTextureSubImage2D takes, there is no type.
+				case texture_header::TYPE::BC7:
+					return {GL_COMPRESSED_RGBA_BPTC_UNORM, GL_COMPRESSED_RGBA_BPTC_UNORM, GL_NONE};
+				case texture_header::TYPE::BC5:
+					return {GL_COMPRESSED_RG_RGTC2, GL_COMPRESSED_RG_RGTC2, GL_NONE};
 				default: 
 					throw std::runtime_error("Unknown texture format");
 			}
@@ -139,7 +145,7 @@ namespace rnd::driver::gl
 					   hdr.data.extent.height,
 					   hdr.data.extent.depth);
 			
-			if (hdr.data.mip_levels > 1) {
+			if (hdr.data.mip_levels > 1 && !is_block_compressed(hdr.data.format)) {
 				generate_mipmaps();
 			}
 		}
@@ -198,7 +204,9 @@ namespace rnd::driver::gl
 		}
 		// A view takes a name that no glCreateTextures gave a target.
 		glGenTextures(1, &m_srgb_view);
-		glTextureView(m_srgb_view, target, id, header.data.format == texture_header::TYPE::RGB8 ? GL_SRGB8 : GL_SRGB8_ALPHA8,
+		const GLenum format = header.data.format == texture_header::TYPE::RGB8 ? GL_SRGB8
+			: header.data.format == texture_header::TYPE::BC7 ? GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM : GL_SRGB8_ALPHA8;
+		glTextureView(m_srgb_view, target, id, format,
 			0, header.data.mip_levels, 0, layers);
 		for (const GLenum parameter : { GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R }) {
 			GLint value = 0;
@@ -275,6 +283,17 @@ namespace rnd::driver::gl
 
 		auto [internal_format, format, type] = get_gl_format(header.data.format);
 
+		if (is_block_compressed(header.data.format)) {
+			if (header.type != TEXTURE_TYPE::TEXTURE_2D) {
+				egLOG_ERROR("render", "texture '{}': only a 2D texture is made of compressed blocks", header.name);
+				return;
+			}
+			glCompressedTextureSubImage2D(id, level, x_offset, y_offset, width, height, format,
+				static_cast<GLsizei>(block_compressed_bytes(width, height)), data);
+			CHECK_GL_ERROR();
+			return;
+		}
+
 		switch (header.type) 
 		{
 			case TEXTURE_TYPE::TEXTURE_1D:
@@ -314,7 +333,7 @@ namespace rnd::driver::gl
 
 	void texture::generate_mipmaps() 
 	{
-		if (header.type != TEXTURE_TYPE::RENDERBUFFER) {
+		if (header.type != TEXTURE_TYPE::RENDERBUFFER && !is_block_compressed(header.data.format)) {
 			glGenerateTextureMipmap(id);
 			CHECK_GL_ERROR();
 		}

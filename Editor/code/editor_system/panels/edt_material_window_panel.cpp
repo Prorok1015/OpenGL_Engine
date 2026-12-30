@@ -205,7 +205,7 @@ void edt::material_window_panel::draw_texture_slot(const texture_slot& slot, con
 		: picker::reference_state{};
 
 	// A cube map has no 2D picture to show, and a texture of the other type would be drawn through the wrong handle.
-	const bool previewable = slot.type == rnd::sampler_type::texture_2d && verdict.severity != picker::reference_state::level::error
+	const bool previewable = slot.type != rnd::sampler_type::texture_cube && verdict.severity != picker::reference_state::level::error
 		&& verdict.severity != picker::reference_state::level::warning;
 	draw_slot_thumbnail(slot, current.text, previewable, catalog ? catalog->revision() : 0);
 	ImGui::SameLine();

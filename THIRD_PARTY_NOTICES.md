@@ -340,6 +340,14 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+## bc7enc and rgbcx (Richard Geldreich)
+
+<!-- license:bc7enc -->
+- Used for: compressing the textures of a packaged game to BC7 and BC5 (#2103); linked into the editor, never into a game.
+- Licence: MIT or public domain (this project uses it under MIT). The part of the licence file about LodePNG is for a file that is not here.
+- Source: `lib3dparty/bc7enc`, copied from https://github.com/richgel999/bc7enc_rdo, commit `b9438627eef73a1157e84201b6fa6eb2ffd6d9f0`.
+- Text: `licenses/bc7enc/LICENSE` in a package.
+
 ## Noto Sans (Regular, Bold, Mono)
 
 <!-- license:noto-sans -->

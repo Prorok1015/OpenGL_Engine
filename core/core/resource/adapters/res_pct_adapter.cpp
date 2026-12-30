@@ -1,12 +1,16 @@
 #include <snk/resource/adapters/res_pct_adapter.h>
 #include <snk/image/img_image.h>
+#include <snk/image/img_ktx2.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/resource/resources/res_compressed_picture.h>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -95,6 +99,14 @@ std::size_t res::pct_adapter::last_decode_peak_bytes()
 
 std::shared_ptr<res::picture_resource> res::pct_adapter::operator()(res::tag tag, const std::vector<std::byte>& data) const
 {
+	// The cook compresses a picture under the name it has in the project (#2103).
+	if (img::is_ktx2(data)) {
+		img::block_image image;
+		if (const std::string error = img::read_ktx2(data, image); !error.empty()) {
+			throw std::runtime_error("compressed picture '" + std::string{ tag.view() } + "': " + error);
+		}
+		return std::make_shared<res::compressed_picture>(tag, std::make_shared<const img::block_image>(std::move(image)));
+	}
 	if (data.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
 		throw std::runtime_error("picture '" + std::string{ tag.view() } + "' is too large to decode: " + std::to_string(data.size()) + " bytes");
 	}

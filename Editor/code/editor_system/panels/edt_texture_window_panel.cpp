@@ -37,6 +37,8 @@ namespace
 		case type::S1: return "S1";
 		case type::S4: return "S4";
 		case type::S8: return "S8";
+		case type::BC7: return "BC7";
+		case type::BC5: return "BC5";
 		}
 		return "unknown";
 	}

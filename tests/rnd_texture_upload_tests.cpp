@@ -6,9 +6,11 @@
 #include <snk/render/text/rnd_glyph_rasterizer.h>
 #include <snk/render/text/rnd_text_services.h>
 #include "text/rnd_glyph_atlas_gpu.h"
+#include "texture/rnd_texture_variant.h"
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/adapters/desc_adapter_t.h>
 #include <snk/desc/desc_system.h>
+#include <snk/image/img_ktx2.h>
 #include <snk/resource/adapters/res_adapter_interface.hpp>
 #include <snk/resource/adapters/res_pct_adapter.h>
 #include <boost/json.hpp>
@@ -41,9 +43,11 @@ struct texture_upload_fixture : test_util::null_engine_fixture
 		, textures(render.get_texture_manager())
 	{
 		gpu.observe_texture_uploads([this](texture_handle handle, const void* data, const texture_region& region) {
-			const std::size_t pixel = bytes_per_pixel(gpu.info(handle).data.format);
+			const texture_header::TYPE format = gpu.info(handle).data.format;
+			const std::size_t size = is_block_compressed(format) ? static_cast<std::size_t>(block_compressed_bytes(region.width, region.height))
+				: static_cast<std::size_t>(region.width) * region.height * bytes_per_pixel(format);
 			const auto* bytes = static_cast<const unsigned char*>(data);
-			uploads.push_back({ handle, region, std::vector<unsigned char>(bytes, bytes + static_cast<std::size_t>(region.width) * region.height * pixel) });
+			uploads.push_back({ handle, region, std::vector<unsigned char>(bytes, bytes + size) });
 		});
 	}
 	~texture_upload_fixture() { gpu.observe_texture_uploads({}); }
@@ -68,6 +72,22 @@ struct texture_upload_fixture : test_util::null_engine_fixture
 		std::memcpy(bytes.data(), &header, sizeof(header));
 		std::memcpy(bytes.data() + sizeof(header), pixels.data(), pixels.size());
 		BOOST_REQUIRE(resources().store(tag, bytes));
+		return tag;
+	}
+
+	// A picture as the cook packs it: the bytes of level N are all N + 1.
+	res::tag compressed_picture(const std::string& name, std::uint32_t width, std::uint32_t height, img::block_format format)
+	{
+		img::block_image image;
+		image.format = format;
+		image.width = width;
+		image.height = height;
+		for (std::uint32_t level = 0; level < img::full_mip_chain(width, height); ++level) {
+			image.levels.emplace_back(static_cast<std::size_t>(img::block_level_bytes(img::mip_side(width, level), img::mip_side(height, level))),
+				static_cast<std::byte>(level + 1));
+		}
+		const res::tag tag{ "memory://upload/" + name };
+		BOOST_REQUIRE(resources().store(tag, img::write_ktx2(image)));
 		return tag;
 	}
 
@@ -211,6 +231,65 @@ BOOST_AUTO_TEST_CASE(A2dTexture_TakesItsShapeFromThePicture_WhateverTheFileSays)
 	BOOST_TEST(made.data.extent.faces == 1u);
 	// 4x2 has three levels: 4x2, 2x1, 1x1.
 	BOOST_TEST(made.data.mip_levels == 3u);
+}
+
+// #2103: the picture of a packed game, compressed, under the name it has in the project.
+BOOST_AUTO_TEST_CASE(ACompressedPicture_IsUploadedLevelByLevel_AsManyAsTheFileAsksFor)
+{
+	const res::tag image = compressed_picture("wall.png", 16, 8, img::block_format::bc7);
+	const auto with_levels = [&](const std::string& name, int levels) {
+		return settle(description(name, { { "__type", "texture_2d_desc" }, { "data", std::string(image.view()) },
+			{ "header", json::object{ { "data", json::object{ { "mip_levels", levels } } } } } }));
+	};
+	const rnd::texture_id whole = with_levels("whole.desc", 99);
+	BOOST_REQUIRE(textures.is_ready(whole));
+	BOOST_TEST((textures.info(whole).data.format == texture_header::TYPE::BC7));
+	BOOST_TEST(textures.info(whole).data.extent.width == 16u);
+	BOOST_TEST(textures.info(whole).data.extent.height == 8u);
+	BOOST_TEST(textures.info(whole).data.mip_levels == 5u);
+	BOOST_REQUIRE_EQUAL(uploads.size(), 5u);
+	for (std::uint32_t level = 0; level < 5; ++level) {
+		BOOST_TEST(uploads[level].region.level == level);
+		BOOST_TEST(uploads[level].region.width == img::mip_side(16, level));
+		BOOST_TEST(uploads[level].region.height == img::mip_side(8, level));
+		BOOST_TEST(std::ranges::all_of(uploads[level].pixels, [level](unsigned char byte) { return byte == level + 1; }));
+	}
+	BOOST_TEST(textures.stats().bytes >= rnd::texture_bytes(textures.info(whole)));
+
+	uploads.clear();
+	const rnd::texture_id flat = with_levels("flat.desc", 1);
+	BOOST_REQUIRE(textures.is_ready(flat));
+	BOOST_TEST(textures.info(flat).data.mip_levels == 1u);
+	BOOST_TEST(uploads.size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(AVariantOfACompressedPicture_IsItsLevelWithinTheSide)
+{
+	const res::tag image = compressed_picture("map.png", 32, 16, img::block_format::bc5);
+	const res::tag texture = description("map.desc", { { "__type", "texture_2d_desc" }, { "data", std::string(image.view()) },
+		{ "header", json::object{ { "data", json::object{ { "mip_levels", 99 } } } } } });
+	const rnd::texture_id small = settle(rnd::texture_variant_tag(texture, 20));
+	BOOST_REQUIRE(textures.is_ready(small));
+	BOOST_TEST((textures.info(small).data.format == texture_header::TYPE::BC5));
+	BOOST_TEST(textures.info(small).data.extent.width == 16u);
+	BOOST_TEST(textures.info(small).data.extent.height == 8u);
+	BOOST_TEST(textures.info(small).data.mip_levels == 5u);
+	BOOST_REQUIRE(!uploads.empty());
+	BOOST_TEST(uploads.front().pixels.front() == 2);
+	// One that fits is not made larger.
+	const rnd::texture_id fits = settle(rnd::texture_variant_tag(texture, 1000));
+	BOOST_REQUIRE(textures.is_ready(fits));
+	BOOST_TEST(textures.info(fits).data.extent.width == 32u);
+}
+
+BOOST_AUTO_TEST_CASE(ADamagedCompressedPicture_MakesNoTexture)
+{
+	const res::tag tag{ "memory://upload/broken.png" };
+	std::vector<std::byte> file = img::write_ktx2({});
+	BOOST_REQUIRE(resources().store(tag, file));
+	const rnd::texture_id id = settle(description("broken.desc", { { "__type", "texture_2d_desc" }, { "data", std::string(tag.view()) } }));
+	BOOST_TEST(!textures.is_ready(id));
+	BOOST_TEST(uploads.empty());
 }
 
 BOOST_AUTO_TEST_CASE(APictureOfOneOrThreeChannels_KeepsItsOwnFormat)

@@ -74,6 +74,17 @@ vec4 viewColorPremultiplied(vec4 color)
     return vec4(viewColor(whole) * color.a, color.a);
 }
 
+// The vector of a texel of a normal map. A packed game may hold the map in two channels (BC5, #2103): blue reads as 0 then, and
+// z is what the other two leave of a length of 1. A sampler that is read with this says "type": "normal" in the shader's desc.
+vec3 snkNormal(vec4 texel)
+{
+    vec3 normal = texel.rgb * 2.0 - 1.0;
+    if (texel.b <= 0.0) {
+        normal.z = sqrt(max(1.0 - dot(normal.xy, normal.xy), 0.0));
+    }
+    return normal;
+}
+
 // The weight of a fragment of the order-independent transparency; `premultiplied` is its colour times its alpha, `depth` its
 // gl_FragCoord.z. The sum is in RGBA16F: a bright fragment weighs less, so about twenty of them over a pixel still fit.
 float snkOitWeight(vec4 premultiplied, float depth)

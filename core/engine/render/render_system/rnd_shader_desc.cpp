@@ -177,7 +177,7 @@ namespace
 		"normalTxm", "ObjectData", "objParams", "objSlice", "objSliceUv", "objTint", "objUvRect", "occlusionTxm", "paramMask",
 		"pbrAmbient", "pbrBaseColor", "pbrDirect", "pbrEmissive", "pbrMeshNormal", "pbrNormal", "pbrShade", "PbrSurface", "pbrSurface",
 		"PiplineStruct", "PointLight", "pointLightCount", "pointLights", "projection", "PS", "samplerUv", "samplerUvRects", "shadowMap",
-		"shadowMatrix", "Shadows", "shadowValues", "shadowVisibility", "snkOitWeight", "specularTxm", "time", "view", "viewColor",
+		"shadowMatrix", "Shadows", "shadowValues", "shadowVisibility", "snkNormal", "snkOitWeight", "specularTxm", "time", "view", "viewColor",
 		"viewColorPremultiplied", "world",
 	};
 
@@ -476,8 +476,10 @@ namespace
 				out.type = rnd::sampler_type::texture_2d;
 			} else if (text && text_of(*text) == rnd::sampler_type_name(rnd::sampler_type::texture_cube)) {
 				out.type = rnd::sampler_type::texture_cube;
+			} else if (text && text_of(*text) == rnd::sampler_type_name(rnd::sampler_type::normal_map)) {
+				out.type = rnd::sampler_type::normal_map;
 			} else {
-				warn("/type", "the type of a sampler is \"2d\" or \"cube\"; it is read as \"2d\" and the entry is written back as it is");
+				warn("/type", "the type of a sampler is \"2d\", \"cube\" or \"normal\"; it is read as \"2d\" and the entry is written back as it is");
 				out.written = in;
 			}
 		}
@@ -610,7 +612,12 @@ bool rnd::shader_parameters_from_json(std::vector<shader_parameter>& parameters,
 
 std::string_view rnd::sampler_type_name(sampler_type type)
 {
-	return type == sampler_type::texture_cube ? "cube" : "2d";
+	switch (type) {
+	case sampler_type::texture_2d: return "2d";
+	case sampler_type::texture_cube: return "cube";
+	case sampler_type::normal_map: return "normal";
+	}
+	return "2d";
 }
 
 json::value rnd::shader_samplers_to_json(const std::vector<shader_sampler>& samplers)
@@ -680,7 +687,7 @@ const std::vector<rnd::shader_sampler>& rnd::phong_samplers()
 std::string_view rnd::map_define(const shader_desc* shader, std::uint32_t slot)
 {
 	const shader_sampler* sampler = shader ? shader->sampler(slot) : nullptr;
-	if (sampler && (!sampler->define.empty() || sampler->type != sampler_type::texture_2d)) {
+	if (sampler && (!sampler->define.empty() || sampler->type == sampler_type::texture_cube)) {
 		return sampler->define;
 	}
 	const auto& phong = phong_samplers();

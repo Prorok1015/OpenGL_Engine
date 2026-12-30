@@ -36,6 +36,8 @@
 #include <snk/scene/scn_material_params_override.h>
 #include <snk/scene/scn_model.h>
 #include <snk/window/wnd_window_system.h>
+#include <bc7enc.h>
+#include <rgbcx.h>
 #include <glm/gtc/color_space.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -3029,9 +3031,13 @@ BOOST_AUTO_TEST_CASE(ATextureReadAsSrgb_IsLinearThere_AndAsItIsElsewhere, * tt::
 		header.data.extent.height = 2;
 		header.data.mip_levels = 2;
 		header.data.format = format;
-		header.data.initial_data = pixels.data();
+		if (!is_block_compressed(format)) header.data.initial_data = pixels.data();
 		header.min = texture_header::FILTERING::LINEAR_MIPMAP;
 		const texture_owner source = make_texture(drv, header);
+		// `texel` is a block then: each of the two levels is one.
+		for (std::uint32_t level = 0; is_block_compressed(format) && level < 2; ++level) {
+			drv.update_texture(source.handle(), texel.data(), { .width = 2u >> level, .height = 2u >> level, .level = level });
+		}
 
 		bind_group_desc group;
 		group.layout = layout;
@@ -3068,9 +3074,9 @@ BOOST_AUTO_TEST_CASE(ATextureReadAsSrgb_IsLinearThere_AndAsItIsElsewhere, * tt::
 		std::ranges::transform(bytes, found.begin(), [](std::byte value) { return std::to_integer<int>(value); });
 		return found;
 	};
-	const auto check = [](const std::array<int, 8>& found, const std::array<int, 8>& expected) {
+	const auto check = [](const std::array<int, 8>& found, const std::array<int, 8>& expected, int tolerance = 1) {
 		for (std::size_t i = 0; i < found.size(); ++i) {
-			BOOST_TEST(std::abs(found[i] - expected[i]) <= 1, "channel " << i << ": " << found[i] << ", expected " << expected[i]);
+			BOOST_TEST(std::abs(found[i] - expected[i]) <= tolerance, "channel " << i << ": " << found[i] << ", expected " << expected[i]);
 		}
 	};
 	constexpr std::array<unsigned char, 4> texel{ 128, 64, 200, 100 };
@@ -3082,6 +3088,21 @@ BOOST_AUTO_TEST_CASE(ATextureReadAsSrgb_IsLinearThere_AndAsItIsElsewhere, * tt::
 	}
 	BOOST_TEST_CONTEXT("R8 holds no colours") {
 		check(drawn_with(texture_header::TYPE::R8, std::span{ texel }.first(1)), { 128, 0, 0, 255, 128, 0, 0, 255 });
+	}
+	std::array<unsigned char, 64> plain{};
+	for (std::size_t i = 0; i < plain.size(); ++i) plain[i] = texel[i % 4];
+	std::array<unsigned char, 16> block{};
+	BOOST_TEST_CONTEXT("BC7 (#2103)") {
+		bc7enc_compress_block_params params;
+		bc7enc_compress_block_params_init(&params);
+		bc7enc_compress_block_init();
+		bc7enc_compress_block(block.data(), plain.data(), &params);
+		check(drawn_with(texture_header::TYPE::BC7, block), { 128, 64, 200, 100, 55, 13, 147, 100 }, 4);
+	}
+	BOOST_TEST_CONTEXT("BC5 holds no colours: blue is 0, which snkNormal goes by") {
+		rgbcx::init();
+		rgbcx::encode_bc5(block.data(), plain.data(), 0, 1, 4);
+		check(drawn_with(texture_header::TYPE::BC5, block), { 128, 64, 0, 255, 128, 64, 0, 255 });
 	}
 	drv.destroy_pipelines_of(program.get());
 }

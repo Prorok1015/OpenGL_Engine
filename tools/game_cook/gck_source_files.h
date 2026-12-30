@@ -25,6 +25,8 @@ namespace gck
 		// Why its .resource gives no ID; empty when it does, or there is none.
 		std::string id_problem;
 		bool editor_only = false;
+		// "compression" of the settings in its .resource; empty: not named.
+		std::string compression;
 
 		const std::string& path() const { return paths.front(); }
 	};

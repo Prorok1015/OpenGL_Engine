@@ -495,7 +495,7 @@ void rnd::driver::validation::driver::generate_mipmaps(texture_handle handle)
 		return;
 	}
 	if (!is_filterable(info(handle).data.format)) {
-		m_state->report(rule::mipmaps_of_format, "generate_mipmaps of a depth, stencil or integer texture");
+		m_state->report(rule::mipmaps_of_format, "generate_mipmaps of a depth, stencil, integer or compressed texture");
 		return;
 	}
 	m_inner->generate_mipmaps(found->handle_in_inner());

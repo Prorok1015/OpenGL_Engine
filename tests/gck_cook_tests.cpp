@@ -8,6 +8,8 @@
 #include <snk/game_cook/gck_command.h>
 #include <snk/game_cook/gck_cook.h>
 #include <snk/gui/gui_gui_service_init.h>
+#include <snk/image/img_image.h>
+#include <snk/image/img_ktx2.h>
 #include <snk/model_codec/res_reference.h>
 #include <snk/project/prj_packed_project.h>
 #include <snk/project/prj_version.h>
@@ -92,6 +94,33 @@ struct cook_fixture : test_util::scene_env
 	{
 		asset("main.desc", std::format(R"({{ "__type": "world_desc", "__version": {}, {} }})", descs->current_version("world_desc"), fields));
 	}
+	// A colourful PNG of 32 x 32 with its texture desc, res://textures/<name>.desc.
+	void texture(const std::string& name, std::string_view header = "{}", std::string_view settings = "{}")
+	{
+		std::vector<unsigned char> pixels;
+		for (int i = 0; i < 32 * 32; ++i) pixels.insert(pixels.end(), { static_cast<unsigned char>(i % 32 * 8), static_cast<unsigned char>(i / 32 * 8), 200 });
+		std::vector<std::byte> png;
+		img::image::write_to_memory(img::image_type::png, pixels.data(), 32, 32, 3, png);
+		const std::string picture = "textures/" + name + ".png";
+		asset(picture, { reinterpret_cast<const char*>(png.data()), png.size() });
+		dir.write("project/res/" + picture + ".resource", std::format(R"({{ "__type": "resource_meta", "__version": 1, "__guid": "{}",
+			"importer": "", "settings": {}, "flags": [] }})", id_of("project/res/" + picture), settings));
+		asset("textures/" + name + ".desc", desc_text("texture_2d_desc", std::format(R"("data": "res://{}", "header": {})", picture, header)));
+	}
+	void compress_textures() { manifest(R"(, "package": { "compress_textures": true })"); }
+
+	// The bytes of a file in the pack.
+	std::vector<std::byte> packed_bytes(std::string_view path) const
+	{
+		std::vector<std::byte> bytes;
+		const auto pack = res::pack_file::open(output).file;
+		BOOST_REQUIRE(pack);
+		const res::pack_entry* entry = pack->find(res::tag{ path });
+		BOOST_REQUIRE_MESSAGE(entry, path);
+		BOOST_REQUIRE_EQUAL(pack->read(*entry, bytes), "");
+		return bytes;
+	}
+
 	// A desc of `type` at its current version, reached from the start scene.
 	void scene_leads_to(const std::string& name, std::string_view type, std::string_view fields)
 	{
@@ -503,6 +532,86 @@ BOOST_AUTO_TEST_CASE(AProjectFileInPlaceOfTheEnginesIsPackedAndSoIsWhatTheEngine
 	const res::pack_entry* scene = pack->find(res::tag{ "res://shaders/scene.frag" });
 	BOOST_REQUIRE(scene);
 	BOOST_TEST(scene->dependencies.size() == 2u);
+}
+
+// #2103.
+BOOST_AUTO_TEST_CASE(TexturesAreCompressedOnlyWhenTheProjectAsks)
+{
+	texture("wall");
+	level(R"("custom": "res://textures/wall.desc")");
+	const gck::cook_report plain = cook();
+	check_ok(plain);
+	BOOST_TEST(plain.textures_compressed == 0u);
+	BOOST_TEST(file_of(plain, "res://textures/wall.png").texture == "");
+	BOOST_TEST(!img::is_ktx2(packed_bytes("res://textures/wall.png")));
+	BOOST_TEST(!fs::exists(dir.path() / "project/.cache"));
+
+	compress_textures();
+	const gck::cook_report small = cook();
+	check_ok(small);
+	BOOST_TEST(small.textures_compressed == 1u);
+	BOOST_TEST(file_of(small, "res://textures/wall.png").texture == "BC7");
+	img::block_image image;
+	BOOST_REQUIRE_EQUAL(img::read_ktx2(packed_bytes("res://textures/wall.png"), image), "");
+	BOOST_TEST(image.width == 32u);
+	BOOST_TEST(image.levels.size() == 6u);
+
+	manifest(R"(, "package": { "compress_textures": "yes" })");
+	fs::remove(output);
+	BOOST_TEST(only_error(cook()).message.find("true or false") != std::string::npos);
+}
+
+BOOST_AUTO_TEST_CASE(ASecondCookTakesEveryTextureFromTheCacheAndGivesTheSamePack)
+{
+	compress_textures();
+	texture("wall");
+	texture("floor", R"({ "wrap": "repeat" })");
+	level(R"("custom": ["res://textures/wall.desc", "res://textures/floor.desc"])");
+	// The two pictures are the same file, so the second is found already.
+	const gck::cook_report first = cook();
+	check_ok(first);
+	BOOST_TEST(first.textures_compressed == 2u);
+	BOOST_TEST(first.textures_from_cache == 1u);
+	const std::string pack = read_text(output);
+
+	const gck::cook_report again = cook();
+	check_ok(again);
+	BOOST_TEST(again.textures_from_cache == 2u);
+	BOOST_TEST((read_text(output) == pack));
+
+	const fs::path cache = dir.path() / "project/.cache/cooked_textures";
+	BOOST_REQUIRE(std::distance(fs::directory_iterator(cache), fs::directory_iterator{}) == 1);
+	const fs::path kept = fs::directory_iterator(cache)->path();
+	std::string damaged = read_text(kept);
+	damaged.back() ^= 1;
+	std::ofstream(kept, std::ios::binary) << damaged;
+	std::ofstream(cache / "old.texture", std::ios::binary) << "of a picture that is gone";
+	const gck::cook_report repaired = cook();
+	check_ok(repaired);
+	BOOST_TEST(repaired.textures_from_cache == 1u);
+	BOOST_TEST((read_text(output) == pack));
+	BOOST_TEST(!fs::exists(cache / "old.texture"));
+}
+
+BOOST_AUTO_TEST_CASE(WhatIsNotOnlyATextureOfTheGpuStaysAPicture)
+{
+	compress_textures();
+	texture("exact", R"({ "mag": "nearest" })");
+	texture("chosen", "{}", R"({ "compression": "none" })");
+	texture("mistyped", "{}", R"({ "compression": "off" })");
+	texture("by_code");
+	texture("raw");
+	declared = { { "game", "res://textures/by_code.png" } };
+	level(R"("custom": ["res://textures/exact.desc", "res://textures/chosen.desc", "res://textures/mistyped.desc", "res://textures/by_code.desc",
+		"res://textures/raw.desc", "res://textures/raw.png"])");
+	const gck::cook_report report = cook();
+	check_ok(report);
+	BOOST_TEST(report.textures_compressed == 0u);
+	for (const char* name : { "exact", "chosen", "mistyped", "by_code", "raw" }) {
+		BOOST_TEST(!img::is_ktx2(packed_bytes(std::format("res://textures/{}.png", name))), name);
+	}
+	BOOST_REQUIRE_EQUAL(report.count(gck::severity::warning), 1u);
+	BOOST_TEST(report.problems.front().file == "res://textures/mistyped.png");
 }
 
 BOOST_AUTO_TEST_CASE(TheBinaryFileOfAGeometryIsCheckedAndPacked)

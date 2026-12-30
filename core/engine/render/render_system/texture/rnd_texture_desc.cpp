@@ -141,6 +141,8 @@ namespace rnd::driver
 			case texture_header::TYPE::S1: return "S1";
 			case texture_header::TYPE::S4: return "S4";
 			case texture_header::TYPE::S8: return "S8";
+			case texture_header::TYPE::BC7: return "BC7";
+			case texture_header::TYPE::BC5: return "BC5";
 			}
 			return "unknown";
 		}

@@ -71,7 +71,8 @@
         {
             "slot" : 2,
             "name" : "normal",
-            "label" : "Normal"
+            "label" : "Normal",
+            "type" : "normal"
         },
         {
             "slot" : 3,

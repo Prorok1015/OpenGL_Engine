@@ -42,7 +42,7 @@ vec3 pbrMeshNormal()
 vec3 pbrNormal()
 {
 #ifdef USE_NORMAL_MAP
-    vec3 normal = texture(normalTxm, samplerUv(2, PS.UV)).rgb * 2.0 - 1.0;
+    vec3 normal = snkNormal(texture(normalTxm, samplerUv(2, PS.UV)));
     normal.xy *= param_normal_scale();
     return normalize(PS.TBN * normal);
 #else

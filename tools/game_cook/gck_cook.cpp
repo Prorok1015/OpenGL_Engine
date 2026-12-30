@@ -2,6 +2,9 @@
 #include "gck_outdated.h"
 #include "gck_override_records.h"
 #include "gck_source_files.h"
+#include "gck_texture_cache.h"
+#include "gck_texture_encode.h"
+#include "gck_texture_plan.h"
 #include <snk/asset_references/arf_references.h>
 #include <snk/common/fs_paths.h>
 #include <snk/common/hash/sha256.h>
@@ -214,6 +217,10 @@ namespace
 			std::string checked_sha256;
 			std::uint64_t packed_size = 0;
 			std::uint64_t raw_size = 0;
+			// Code or package.include names it.
+			bool asked_by_code = false;
+			// What the picture is compressed to; none: it goes in as it is.
+			std::optional<img::block_format> texture;
 			// Reached by an #include, so it is a shader source whatever its extension.
 			bool included = false;
 			bool includes_followed = false;
@@ -246,6 +253,7 @@ namespace
 			walk();
 			check_localization();
 			list_unreached();
+			if (m_report.count(gck::severity::error) == 0) choose_textures();
 			if (m_report.count(gck::severity::error) == 0) write();
 			list_files();
 		}
@@ -571,13 +579,13 @@ namespace
 			if (tag.ends_with('/')) {
 				const std::vector<std::size_t> found = m_files->below(tag);
 				if (found.empty()) problem(gck::problem_kind::declared_asset, std::format("{}: no file of the project lies below '{}'", by, tag));
-				for (const std::size_t index : found) add_source(index, std::nullopt, by);
+				for (const std::size_t index : found) m_nodes[add_source(index, std::nullopt, by)].asked_by_code = true;
 				return;
 			}
 			if (const auto found = find_path(tag, [&](gck::problem_kind kind, const std::string& why) {
 				problem(kind == gck::problem_kind::missing_reference ? gck::problem_kind::declared_asset : kind, std::format("{}: {}", by, why));
 			})) {
-				add_source(*found, std::nullopt, by);
+				m_nodes[add_source(*found, std::nullopt, by)].asked_by_code = true;
 			}
 		}
 
@@ -995,8 +1003,78 @@ namespace
 		{
 			for (const std::size_t i : sorted_nodes()) {
 				const node& listed = m_nodes[i];
-				m_report.files.push_back({ listed.paths.front(), listed.type, listed.packed_size, listed.reached_by, listed.raw_size });
+				m_report.files.push_back({ listed.paths.front(), listed.type, listed.packed_size, listed.reached_by, listed.raw_size,
+					!listed.texture ? "" : *listed.texture == img::block_format::bc5 ? "BC5" : "BC7" });
 			}
+		}
+
+		// package.compress_textures of project.snkproj, off when it is not there.
+		bool compresses_textures()
+		{
+			const json::value* package = m_manifest.if_contains("package");
+			const json::object* fields = package ? package->if_object() : nullptr;
+			const json::value* wanted = fields ? fields->if_contains("compress_textures") : nullptr;
+			if (wanted && !wanted->is_bool()) {
+				problem(gck::problem_kind::project, "project.snkproj: \"package.compress_textures\" is true or false");
+				return false;
+			}
+			return wanted && wanted->get_bool();
+		}
+
+		void choose_textures()
+		{
+			if (!compresses_textures()) return;
+			json::parse_options options;
+			options.max_depth = k_max_json_depth;
+			std::vector<gck::planned_file> files;
+			files.reserve(m_nodes.size());
+			for (const node& packed : m_nodes) {
+				gck::planned_file& file = files.emplace_back();
+				file.type = packed.type;
+				if (packed.content) file.document = json::parse(text_of(*packed.content), json::storage_ptr{}, options);
+				file.dependencies = packed.dependencies;
+				file.asked_by_code = packed.asked_by_code;
+			}
+			const auto node_named = [this](const json::value& reference) -> std::optional<std::size_t> {
+				const std::optional<std::size_t> source = source_of(reference);
+				const auto found = source ? m_node_of.find(*source) : m_node_of.end();
+				return found == m_node_of.end() ? std::nullopt : std::optional{ found->second };
+			};
+			for (const auto& [index, format] : gck::plan_textures(files, node_named)) {
+				const std::string& setting = m_files->files()[*m_nodes[index].source].compression;
+				if (setting.empty()) {
+					m_nodes[index].texture = format;
+				} else if (setting != "none") {
+					problem_in(index, gck::problem_kind::invalid_file, std::format("\"compression\" in the settings of its .resource is \"none\" or not "
+						"there, not {}: the picture is not compressed", setting), gck::severity::warning);
+				}
+			}
+			m_textures.emplace(m_request.project / prj::k_cache_dir_name / "cooked_textures");
+		}
+
+		// `picture` compressed as choose_textures wants it, or as it is when it cannot be; then `packed.texture` is taken back.
+		std::vector<std::byte> texture_of(node& packed, std::vector<std::byte> picture)
+		{
+			const std::string key = gck::texture_cache::key_of(cmn::sha256_hex(picture), *packed.texture);
+			std::optional<std::vector<std::byte>> file = m_textures->find(key);
+			img::block_image image;
+			if (file && !img::read_ktx2(*file, image).empty()) file.reset();
+			if (file) {
+				++m_report.textures_from_cache;
+			} else {
+				gck::encoded_texture made = gck::encode_texture(picture, *packed.texture, m_context.stop);
+				check_cancelled();
+				if (made.image.levels.empty()) {
+					packed.texture.reset();
+					return picture;
+				}
+				image = std::move(made.image);
+				file = img::write_ktx2(image);
+				m_textures->store(key, *file);
+			}
+			packed.texture = image.format;
+			++m_report.textures_compressed;
+			return std::move(*file);
 		}
 
 		void write()
@@ -1017,7 +1095,7 @@ namespace
 				entry.type = written.type;
 				for (const std::size_t on : written.dependencies) entry.dependencies.push_back(position[on]);
 				std::ranges::sort(entry.dependencies);
-				const auto bytes = written.content ? written.content : read_file(written.file);
+				std::optional<std::vector<std::byte>> bytes = written.content ? written.content : read_file(written.file);
 				if (!bytes) {
 					problem_in(order[i], gck::problem_kind::invalid_file, "the file cannot be read");
 					return;
@@ -1026,6 +1104,7 @@ namespace
 					problem_in(order[i], gck::problem_kind::invalid_file, "the file changed while the cook ran: cook again");
 					return;
 				}
+				if (written.texture) bytes = texture_of(written, std::move(*bytes));
 				if (const std::string error = writer.add(std::move(entry), *bytes); !error.empty()) {
 					problem(gck::problem_kind::output, error);
 					return;
@@ -1039,6 +1118,7 @@ namespace
 				return;
 			}
 			m_report.pack_size = fs::file_size(m_request.output, ec);
+			if (m_textures) m_textures->forget_unused();
 		}
 
 		// project.snkproj as the game reads it: without the editor's modules and what only the cook reads.
@@ -1089,6 +1169,7 @@ namespace
 		std::optional<gck::source_files> m_files;
 		std::vector<fs::path> m_layers;
 		std::vector<node> m_nodes;
+		std::optional<gck::texture_cache> m_textures;
 		std::deque<std::size_t> m_queue;
 		std::map<std::size_t, std::size_t> m_node_of;
 		std::map<std::string, std::string> m_type_of;

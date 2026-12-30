@@ -84,7 +84,10 @@ namespace rnd::driver
 			D32F,
 			S1,
 			S4,
-			S8
+			S8,
+			// Compressed in blocks of 4 x 4 texels, 16 bytes each (#2103): written whole level by level, never drawn into.
+			BC7,
+			BC5
 		};
 
 		enum class FILTERING
@@ -214,7 +217,18 @@ namespace rnd::driver
 	// Whether binding_res::decode_srgb changes what a shader reads from a texture of `format`.
 	constexpr bool can_decode_srgb(texture_header::TYPE format) noexcept
 	{
-		return format == texture_header::TYPE::RGB8 || format == texture_header::TYPE::RGBA8;
+		return format == texture_header::TYPE::RGB8 || format == texture_header::TYPE::RGBA8 || format == texture_header::TYPE::BC7;
+	}
+
+	constexpr bool is_block_compressed(texture_header::TYPE format) noexcept
+	{
+		return format == texture_header::TYPE::BC7 || format == texture_header::TYPE::BC5;
+	}
+
+	// The bytes `width` x `height` texels take in a block-compressed format: a block at the edge is stored whole.
+	constexpr std::uint64_t block_compressed_bytes(std::uint32_t width, std::uint32_t height) noexcept
+	{
+		return (std::uint64_t{ width } + 3) / 4 * ((std::uint64_t{ height } + 3) / 4) * 16;
 	}
 
 	// What driver_interface::read_texture can hand out: a 2D texture in a color format. The normalized formats come

@@ -14,7 +14,8 @@ gck::cook_report sample()
 	report.pack_size = 3'000'000;
 	report.elapsed = std::chrono::milliseconds{ 1500 };
 	report.files = { { "res://a.desc", "world_desc", 100, "start_scene", 400 },
-		{ "res://b|c.png", "png", 2'000'000, "res://a.desc", 5'000'000 } };
+		{ "res://b|c.png", "png", 2'000'000, "res://a.desc", 5'000'000, "BC7" } };
+	report.textures_compressed = 1;
 	report.unreached = { "res://config/game.desc" };
 	report.removed_overrides = { { "res://a.desc", "/root/overrides/0", "node 5 is gone" } };
 	report.problems = {
@@ -49,6 +50,12 @@ BOOST_AUTO_TEST_CASE(TheJsonHoldsEveryList)
 	BOOST_TEST((json.at_pointer("/files/1/reached_by") == "res://a.desc"));
 	BOOST_TEST((json.at_pointer("/files/1/size") == 2'000'000));
 	BOOST_TEST((json.at_pointer("/files/1/raw_size") == 5'000'000));
+	BOOST_TEST((json.at_pointer("/files/1/texture") == "BC7"));
+	BOOST_TEST(!json.at_pointer("/files/0").as_object().contains("texture"));
+	BOOST_TEST((json.at_pointer("/textures/compressed") == 1));
+	const auto read_back = gck::report_from_json(gck::report_json(sample()));
+	BOOST_REQUIRE(read_back.has_value());
+	BOOST_TEST(gck::report_json(*read_back) == gck::report_json(sample()));
 	BOOST_TEST((json.at_pointer("/unreached/0") == "res://config/game.desc"));
 	BOOST_TEST((json.at_pointer("/removed_overrides/0/what") == "node 5 is gone"));
 }
@@ -64,6 +71,7 @@ BOOST_AUTO_TEST_CASE(TheSummaryListsTheLargestFirstAndEscapesNames)
 	BOOST_REQUIRE(big != std::string::npos);
 	BOOST_REQUIRE(small != std::string::npos);
 	BOOST_TEST(big < small);
+	BOOST_TEST(text.find("1 textures are compressed for the GPU, 0 of them") != std::string::npos);
 	BOOST_TEST(text.find("| png | 1 | 5.00 MB | 2.00 MB |") != std::string::npos);
 	BOOST_TEST(text.find("- res://config/game.desc") != std::string::npos);
 	BOOST_TEST(text.find("Errors: 1, warnings: 1") != std::string::npos);

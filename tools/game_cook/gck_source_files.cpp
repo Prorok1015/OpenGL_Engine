@@ -1,6 +1,7 @@
 #include "gck_source_files.h"
 #include <snk/common/fs_paths.h>
 #include <snk/resource/res_asset_walk.h>
+#include <boost/json/serialize.hpp>
 #include <algorithm>
 #include <format>
 #include <unordered_set>
@@ -65,6 +66,9 @@ void gck::source_files::add_layers(const std::vector<fs::path>& layers, bool eng
 			if (read.meta) {
 				file.id = read.meta->guid;
 				file.editor_only = std::ranges::find(read.meta->flags, k_editor_only_flag) != read.meta->flags.end();
+				if (const json::value* compression = read.meta->settings.if_contains("compression")) {
+					file.compression = compression->is_string() ? std::string{ std::string_view{ compression->get_string() } } : json::serialize(*compression);
+				}
 			} else {
 				file.id_problem = std::format("'{}' cannot be read: {}", fs_paths::generic_utf8_of(sidecar.relative), read.error);
 			}

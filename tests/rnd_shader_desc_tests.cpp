@@ -239,7 +239,9 @@ BOOST_AUTO_TEST_CASE(ShippedProgramsLoadAndSaveToTheirOwnBytes)
 			BOOST_REQUIRE(first);
 			BOOST_TEST((first->type == (sky ? rnd::sampler_type::texture_cube : rnd::sampler_type::texture_2d)));
 			// #2044: the shipped phong shaders say what the engine takes for a shader that says nothing.
-			for (const rnd::shader_sampler& phong : rnd::phong_samplers()) {
+			for (rnd::shader_sampler phong : rnd::phong_samplers()) {
+				// They also promise to read the normal map with snkNormal (#2103), which a shader that says nothing does not.
+				if (phong.slot == 2) phong.type = rnd::sampler_type::normal_map;
 				if (!sky) BOOST_TEST((shader->sampler(phong.slot) && *shader->sampler(phong.slot) == phong));
 			}
 
@@ -988,16 +990,18 @@ BOOST_AUTO_TEST_CASE(ASamplerType_IsReadAndWrittenBack_AFileWithoutOneIsSavedAsI
 		"samplers":[
 			{"slot":0,"name":"sky","type":"cube"},
 			{"slot":1,"name":"flat","type":"2d"},
-			{"slot":2,"name":"plain"}
+			{"slot":2,"name":"plain"},
+			{"slot":3,"name":"bumps","type":"normal"}
 		]})");
 	BOOST_TEST(diagnostics_of(tag_of("typed.shader.desc")).empty());
 	const auto shader = load<rnd::shader_desc>(tag_of("typed.shader.desc"));
 	BOOST_REQUIRE(shader);
-	BOOST_REQUIRE_EQUAL(shader->samplers.size(), 3u);
+	BOOST_REQUIRE_EQUAL(shader->samplers.size(), 4u);
+	BOOST_TEST((shader->sampler(3)->type == rnd::sampler_type::normal_map));
 	BOOST_TEST((shader->sampler(0)->type == rnd::sampler_type::texture_cube));
 	BOOST_TEST((shader->sampler(1)->type == rnd::sampler_type::texture_2d));
 	BOOST_TEST((shader->sampler(2)->type == rnd::sampler_type::texture_2d));
-	const json::value expected = json::parse(R"([{"slot":0,"name":"sky","type":"cube"},{"slot":1,"name":"flat"},{"slot":2,"name":"plain"}])");
+	const json::value expected = json::parse(R"([{"slot":0,"name":"sky","type":"cube"},{"slot":1,"name":"flat"},{"slot":2,"name":"plain"},{"slot":3,"name":"bumps","type":"normal"}])");
 	BOOST_TEST(ser(*shader).at("samplers") == expected);
 
 	put("untyped.shader.desc", R"({"__type":"shader_desc","vertex":"res://shaders/a.vert","fragment":"res://shaders/a.frag",
@@ -1012,6 +1016,7 @@ BOOST_AUTO_TEST_CASE(ASamplerType_IsReadAndWrittenBack_AFileWithoutOneIsSavedAsI
 	}
 	BOOST_TEST((rnd::sampler_type_name(rnd::sampler_type::texture_2d) == "2d"));
 	BOOST_TEST((rnd::sampler_type_name(rnd::sampler_type::texture_cube) == "cube"));
+	BOOST_TEST((rnd::sampler_type_name(rnd::sampler_type::normal_map) == "normal"));
 }
 
 // A "type" this version does not know (another letter case, a number, a later version's word) is a warning at its pointer; the

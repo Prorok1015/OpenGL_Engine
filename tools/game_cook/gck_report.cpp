@@ -149,8 +149,10 @@ std::string gck::report_json(const cook_report& report)
 	for (const packed_file& file : report.files) {
 		files.push_back(json::object{ { "path", file.path }, { "type", file.type }, { "size", file.size }, { "raw_size", file.raw_size },
 			{ "reached_by", file.reached_by } });
+		if (!file.texture.empty()) files.back().as_object()["texture"] = file.texture;
 	}
 	root["files"] = std::move(files);
+	root["textures"] = json::object{ { "compressed", report.textures_compressed }, { "from_cache", report.textures_from_cache } };
 	root["unreached"] = texts(report.unreached);
 	json::array removed;
 	for (const removed_override& record : report.removed_overrides) {
@@ -183,8 +185,11 @@ std::optional<gck::cook_report> gck::report_from_json(std::string_view text)
 		for (const json::value& value : root.at("files").as_array()) {
 			const json::object& file = value.as_object();
 			report.files.push_back({ string_of(file, "path"), string_of(file, "type"), file.at("size").to_number<std::uint64_t>(),
-				string_of(file, "reached_by"), file.at("raw_size").to_number<std::uint64_t>() });
+				string_of(file, "reached_by"), file.at("raw_size").to_number<std::uint64_t>(), file.contains("texture") ? string_of(file, "texture") : std::string{} });
 		}
+		const json::object& textures = root.at("textures").as_object();
+		report.textures_compressed = textures.at("compressed").to_number<std::uint64_t>();
+		report.textures_from_cache = textures.at("from_cache").to_number<std::uint64_t>();
 		report.unreached = strings_of(root.at("unreached"));
 		for (const json::value& value : root.at("removed_overrides").as_array()) {
 			const json::object& record = value.as_object();
@@ -219,6 +224,10 @@ std::string gck::report_markdown(const cook_report& report)
 			total.size += file.size;
 			total.raw_size += file.raw_size;
 			largest.push_back(&file);
+		}
+		if (report.textures_compressed > 0) {
+			text += std::format("\n{} textures are compressed for the GPU, {} of them were taken from the cache.\n", report.textures_compressed,
+				report.textures_from_cache);
 		}
 		text += "\n## Size by type\n\n| Type | Files | Before compression | In the pack |\n|---|---|---|---|\n";
 		for (const auto& [type, total] : by_type) {

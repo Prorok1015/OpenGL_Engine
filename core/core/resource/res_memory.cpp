@@ -1,5 +1,7 @@
 #include <snk/resource/res_memory.h>
 #include <snk/common/eng_memory_report.h>
+#include <snk/image/img_ktx2.h>
+#include <snk/resource/resources/res_compressed_picture.h>
 #include <snk/resource/resources/res_resource_binary.h>
 #include <snk/resource/resources/res_resource_picture.h>
 #include <snk/resource/resources/res_resource_text.h>
@@ -13,6 +15,11 @@ namespace
 {
 	std::optional<res::resource_size> size_of_builtin(const res::resource_entry& resource)
 	{
+		if (const auto* compressed = dynamic_cast<const res::compressed_picture*>(&resource)) {
+			std::uint64_t bytes = 0;
+			for (const auto& level : compressed->image()->levels) bytes += level.size();
+			return res::resource_size{ .what = "pictures", .bytes = bytes };
+		}
 		if (const auto* picture = dynamic_cast<const res::picture_resource*>(&resource)) {
 			const auto side = [](int value) { return static_cast<std::uint64_t>(std::max(value, 0)); };
 			const std::uint64_t bytes = picture->data() ? side(picture->size().x) * side(picture->size().y) * side(picture->channels()) : 0;

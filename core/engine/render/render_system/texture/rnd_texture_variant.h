@@ -1,11 +1,13 @@
 #pragma once
 #include <snk/common/snk_api.h>
 #include <snk/driver/rnd_driver_interface.h>
+#include <snk/image/img_ktx2.h>
 #include <snk/model_codec/res_tag.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/resource/res_system.h>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -36,6 +38,11 @@ namespace rnd
 		std::uint32_t height = 0;
 		driver::texture_header::TYPE format = driver::texture_header::TYPE::RGBA8;
 		std::vector<unsigned char> bytes;
+		// Instead of `bytes` for a compressed picture: its levels from `first_level` on.
+		std::shared_ptr<const img::block_image> blocks;
+		std::uint32_t first_level = 0;
+
+		std::uint64_t byte_size() const;
 	};
 
 	// What the loader of a texture type says when a variant is asked for: its picture is not there yet, it will never be, or the

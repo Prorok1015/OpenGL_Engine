@@ -186,6 +186,18 @@ gl_type to_gl_type(rnd::driver::texture_header::TYPE type)
 		format_internal = GL_STENCIL_INDEX8;
 	}
 	break;
+	case rnd::driver::texture_header::TYPE::BC7:
+	{
+		format_internal = GL_COMPRESSED_RGBA_BPTC_UNORM;
+		format_2 = GL_COMPRESSED_RGBA_BPTC_UNORM;
+	}
+	break;
+	case rnd::driver::texture_header::TYPE::BC5:
+	{
+		format_internal = GL_COMPRESSED_RG_RGTC2;
+		format_2 = GL_COMPRESSED_RG_RGTC2;
+	}
+	break;
 
 	}
 	return { format_internal, format_2, data_type };
