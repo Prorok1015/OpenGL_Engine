@@ -338,7 +338,9 @@ namespace
 		} else if (pictures.channels > 0) {
 			header.data.extent.width = static_cast<std::uint32_t>(std::max(pictures.size.x, 1));
 			header.data.extent.height = static_cast<std::uint32_t>(std::max(pictures.size.y, 1));
-			header.data.format = pictures.channels == 1 ? type::R8 : pictures.channels == 3 ? type::RGB8 : type::RGBA8;
+			// The loader makes a grey cubemap RGB8.
+			const bool grey = pictures.channels == 1 && dynamic_cast<const rnd::texture_cubemap_desc*>(&description) == nullptr;
+			header.data.format = grey ? type::R8 : pictures.channels == 1 || pictures.channels == 3 ? type::RGB8 : type::RGBA8;
 		}
 		return rnd::texture_bytes(header);
 	}

@@ -167,6 +167,18 @@ namespace {
 		}
 	}
 
+	// The driver shows one channel as red. A cubemap is a picture of a sky, and grey there is grey, as is the light it gives. Not a
+	// swizzle of R8: it has no sRGB form, and a linear pipeline would show it too bright.
+	void grey_to_color(upload_pixels& pixels)
+	{
+		if (pixels.format != rnd::driver::texture_header::TYPE::R8) return;
+		const std::size_t count = static_cast<std::size_t>(pixels.width) * pixels.height;
+		pixels.converted.resize(count * 3);
+		for (std::size_t i = 0; i < count; ++i) std::fill_n(pixels.converted.begin() + static_cast<std::ptrdiff_t>(i * 3), 3, pixels.data[i]);
+		pixels.format = rnd::driver::texture_header::TYPE::RGB8;
+		pixels.data = pixels.converted.data();
+	}
+
 	// What pixels_of tests, without the copy it makes for two channels: the worker of a variant makes that one.
 	bool has_pixels(const res::picture_resource& picture)
 	{
@@ -619,6 +631,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 				warn_once(*told, desc.get_tag(), std::format("its face '{}' has no pixels the driver takes", face->get_tag().view()));
 				return {};
 			}
+			grey_to_color(*pixels);
 			if (pixels->width != pixels->height) {
 				warn_once(*told, desc.get_tag(), std::format("its face '{}' is {}x{}: a face of a cubemap is square", face->get_tag().view(),
 					pixels->width, pixels->height));
@@ -652,8 +665,7 @@ rnd::render_system::render_system(std::unique_ptr<rnd::driver::driver_interface>
 		}
 		std::array<rnd::sky_face, 6> sky;
 		std::ranges::transform(sides, sky.begin(), [](const upload_pixels& side) {
-			return rnd::sky_face{ side.data, static_cast<int>(side.width), side.format == rnd::driver::texture_header::TYPE::R8 ? 1
-				: side.format == rnd::driver::texture_header::TYPE::RGB8 ? 3 : 4 };
+			return rnd::sky_face{ side.data, static_cast<int>(side.width), side.format == rnd::driver::texture_header::TYPE::RGB8 ? 3 : 4 };
 		});
 		skies->add(*drv, texture.handle(), rnd::sky_light_of(sky));
 		mirrors->on_loaded(desc, texture.handle());
@@ -820,6 +832,7 @@ void rnd::render_system::set_metrics(ds::frame_metrics* metrics)
 void rnd::render_system::report_memory(ds::memory_rows& rows) const
 {
 	m_textures->report_memory(rows);
+	m_pipeline->mirrors->report_memory(rows);
 	m_geometry->report_memory(rows);
 	m_draw_data->report_memory(rows);
 	m_pipeline->stream.report_memory(rows);
