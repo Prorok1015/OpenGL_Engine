@@ -1,6 +1,5 @@
 #include <snk/scene/scn_skinning_desc.h>
 #include <snk/scene/scn_model.h>
-#include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/model_codec/res_tag.h>
 
@@ -22,20 +21,18 @@ void scn::skinning_desc::serialize(json::object& data) const
 // Not the topmost node: models standing under one node would write their bones into one palette (#2241).
 static entt::entity find_model_root(entt::registry& reg, entt::entity mesh_entity, const res::tag& model)
 {
-	entt::entity marked = entt::null;
+	entt::entity instance = entt::null;
 	entt::entity current = mesh_entity;
 	while (true) {
-		const auto* instance = reg.try_get<scn::prefab_instance>(current);
-		// Looked for all the way up: a mesh may be a prefab of its own inside the model it is skinned to.
-		if (instance && instance->source_prefab == model) return current;
-		if (marked == entt::null && (instance || reg.all_of<scn::animation_collection_component>(current))) {
-			marked = current;
-		}
+		// Put there by the model's weights. A prefab_instance would not do: a variant of the model names its own file.
+		const auto* skeleton = reg.try_get<scn::skeleton_component>(current);
+		if (skeleton && skeleton->skinning_tag == model) return current;
+		if (instance == entt::null && reg.all_of<scn::prefab_instance>(current)) instance = current;
 		const auto* parent = reg.try_get<scn::parent_component>(current);
 		if (!parent || reg.all_of<scn::scene_anchor_component>(parent->parent)) break;
 		current = parent->parent;
 	}
-	return marked != entt::null ? marked : current;
+	return instance != entt::null ? instance : current;
 }
 
 void scn::assemble_skinning(entt::registry& reg, entt::entity e, const skinning_desc& desc, std::string_view name)

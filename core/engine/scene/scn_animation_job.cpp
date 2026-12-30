@@ -11,8 +11,8 @@
 
 namespace
 {
-    // The skeletons of one pass over the bones, each the nearest above its bones, where assemble_skinning put it (#2241).
-    // A climb ends at the first bone whose skeleton is known, so a skeleton costs one step per bone, not one per level. Kept for the pass only: a bone may hang elsewhere by the next frame.
+    // The skeletons of one pass over the bones, each the nearest palette above its bones (#2241). A climb ends at the first
+    // bone whose skeleton is known, so a skeleton costs one step per bone, not one per level. Kept for the pass only: a bone may hang elsewhere by the next frame.
     class skeleton_roots
     {
     public:
@@ -25,7 +25,7 @@ namespace
         entt::entity of(entt::entity bone)
         {
             entt::entity root = bone;
-            while (!m_reg.any_of<scn::skeleton_component, scn::bone_matrices_component>(root)) {
+            while (!m_reg.all_of<scn::bone_matrices_component>(root)) {
                 const auto above = parent_in_skeleton(root);
                 if (!above) break;
                 root = *above;

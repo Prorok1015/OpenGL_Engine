@@ -297,6 +297,90 @@ BOOST_AUTO_TEST_CASE(AssemblePrefab_SpawnsRootComponentsChildrenAndHierarchy)
 	BOOST_TEST(!reg.all_of<test_util::stat_component>(light));
 }
 
+// #2241: the meshes of a model find its skeleton by its weights, whatever prefab file the instance names.
+namespace {
+
+std::string skinned_mesh(std::string_view id, std::string_view name)
+{
+	return std::format(R"({{"__id":"{}","name":"{}","components":{{"skinning_desc":{{"__type":"skinning_desc",
+		"bone_count":1,"skinning_tag":"memory://t/hero.prefab.desc"}}}}}})", id, name);
+}
+
+constexpr const char* HERO_WEIGHTS =
+	R"("skin_weights_desc":{"__type":"skin_weights_desc","tag":"memory://t/hero.prefab.desc","weights":[[0]]})";
+
+std::string reference(std::string_view id, std::string_view name, std::string_view prefab, std::string_view children = "")
+{
+	return std::format(R"({{"__id":"{}","name":"{}","components":{{"prefab_desc":{{"__type":"prefab_desc",
+		"__parent":"memory://t/{}"}}}},"children":[{}]}})", id, name, prefab, children);
+}
+
+entt::entity child_of(const entt::registry& reg, entt::entity parent, std::string_view name)
+{
+	for (const entt::entity child : reg.get<scn::children_component>(parent).children) {
+		if (reg.get<scn::name_component>(child).name == name) return child;
+	}
+	BOOST_FAIL("no child " << name);
+	return entt::null;
+}
+
+entt::entity skeleton_of(const entt::registry& reg, entt::entity model, std::string_view mesh)
+{
+	entt::entity at = child_of(reg, model, mesh);
+	return reg.get<scn::skinning_component>(at).skeleton_entity;
+}
+
+}
+
+BOOST_AUTO_TEST_CASE(AVariantOfASkinnedModel_KeepsASkeletonOfItsOwn_WithAMeshThatIsAPrefab)
+{
+	put("cloak.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":3,"components":{{"skinning_desc":{{
+		"__type":"skinning_desc","bone_count":1,"skinning_tag":"memory://t/hero.prefab.desc"}}}}}})"));
+	put("hero.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":3,"components":{{{}}},"children":[{},{}]}})",
+		HERO_WEIGHTS, skinned_mesh("00000000000000b1", "body"), reference("00000000000000b2", "cloak", "cloak.prefab.desc")));
+	put("elite.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":3,"components":{{"prefab_desc":{{
+		"__type":"prefab_desc","__parent":"memory://t/hero.prefab.desc"}}}}}})"));
+	const auto tag = put("group.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":3,"children":[{},{}]}})",
+		reference("00000000000000c1", "first", "elite.prefab.desc"),
+		reference("00000000000000c2", "hero", "hero.prefab.desc", reference("00000000000000c3", "rider", "elite.prefab.desc"))));
+	auto prefab = load<scn::prefab_desc>(tag);
+	BOOST_REQUIRE(prefab);
+
+	entt::registry reg;
+	const entt::entity group = reg.create();
+	scn::assemble_prefab(*assembler, reg, group, *prefab, "group", tag);
+
+	const entt::entity first = child_of(reg, group, "first");
+	const entt::entity hero = child_of(reg, group, "hero");
+	const entt::entity rider = child_of(reg, hero, "rider");
+	for (const entt::entity model : { first, hero, rider }) {
+		BOOST_TEST((skeleton_of(reg, model, "body") == model));
+		BOOST_TEST((skeleton_of(reg, model, "cloak") == model));
+	}
+}
+
+// Nodes that are no instance of anything, as a model unpacked into its level.
+BOOST_AUTO_TEST_CASE(TwoUnpackedSkinnedModelsUnderOneNode_HaveASkeletonEach)
+{
+	const auto model = [](std::string_view id, std::string_view name, std::string_view mesh_id) {
+		return std::format(R"({{"__id":"{}","name":"{}","components":{{{}}},"children":[{}]}})",
+			id, name, HERO_WEIGHTS, skinned_mesh(mesh_id, "body"));
+	};
+	const auto tag = put("group.prefab.desc", std::format(R"({{"__type":"prefab_desc","__version":3,"children":[{},{}]}})",
+		model("00000000000000c1", "first", "00000000000000b1"), model("00000000000000c2", "second", "00000000000000b2")));
+	auto prefab = load<scn::prefab_desc>(tag);
+	BOOST_REQUIRE(prefab);
+
+	entt::registry reg;
+	const entt::entity group = reg.create();
+	scn::assemble_prefab(*assembler, reg, group, *prefab, "group", tag);
+
+	for (const std::string_view name : { "first", "second" }) {
+		const entt::entity placed = child_of(reg, group, name);
+		BOOST_TEST((skeleton_of(reg, placed, "body") == placed));
+	}
+}
+
 BOOST_AUTO_TEST_CASE(AssemblePrefab_EmitsTransformAndHierarchyEvents)
 {
 	auto tag = put("base.prefab.desc", BASE_PREFAB);
