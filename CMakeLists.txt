@@ -172,6 +172,15 @@ if("${_snk_entt_flags} ${_snk_dir_defs} ${_snk_entt_defs}" MATCHES "ENTT_STANDAR
     message(FATAL_ERROR "ENTT_STANDARD_CPP / ENTT_ID_TYPE are not supported (docs/roadmap/design/SPIKE-218-entt-dll.md)")
 endif()
 
+if(EMSCRIPTEN)
+    # The browser spike (#2264): the static engine and the game host, nothing else.
+    add_subdirectory(apps/game)
+    snk_isolate_third_party_warnings()
+    snk_pch_create_owner()
+    snk_apply_target_defaults()
+    return()
+endif()
+
 add_subdirectory(Editor)
 # The shipping host `game` (#591): static engine only, the counterpart of the editor's shared-only executable.
 add_subdirectory(apps/game)
