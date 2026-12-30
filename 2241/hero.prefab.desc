@@ -1,0 +1,45 @@
+{
+    "__type" : "prefab_desc",
+    "__version" : 5,
+    "__id" : "a100000010011001",
+    "children" : [
+        {
+            "__id" : "a100000010021002",
+            "name" : "Body",
+            "transform" : {
+                "position" : [0, 0, 0]
+            },
+            "components" : {
+                "Body" : "res://chars/red/red.prefab.desc",
+                "timeline_player_desc" : {
+                    "__type" : "timeline_player_desc",
+                    "__version" : 1,
+                    "playing" : true,
+                    "clip" : {
+                        "guid" : "1e5587c1-8f87-430f-b391-20fb823ea4f5",
+                        "path" : "res://chars/red/red.redBend.anim.desc"
+                    }
+                }
+            }
+        },
+        {
+            "__id" : "a100000010031003",
+            "name" : "Pet",
+            "transform" : {
+                "position" : [2.0, 0, 0]
+            },
+            "components" : {
+                "Pet" : "res://chars/blue/blue.prefab.desc",
+                "timeline_player_desc" : {
+                    "__type" : "timeline_player_desc",
+                    "__version" : 1,
+                    "playing" : true,
+                    "clip" : {
+                        "guid" : "59784ce1-8466-4079-b17f-46346ac547c8",
+                        "path" : "res://chars/blue/blue.blueBend.anim.desc"
+                    }
+                }
+            }
+        }
+    ]
+}
