@@ -6,10 +6,15 @@
 #include "edt_game_view_panel.h"
 #include "edt_inspector_panel.h"
 #include "edt_input_target.h"
+#include "edt_agent_camera.h"
 #include "edt_module_swap_gate.h"
 #include "edt_play_commands.h"
 #include "edt_play_preflight.h"
 #include "edt_play_replay_commands.h"
+#include "edt_play_input.h"
+#include "edt_play_input_commands.h"
+#include "edt_input_target.h"
+#include "edt_agent_camera.h"
 #include "edt_problems_panel.h"
 #include "edt_runtime_commands.h"
 #include "edt_scene_document.h"
@@ -230,6 +235,7 @@ void edt::play_component::install(std::vector<registration>& out)
 			out.push_back(std::move(command));
 		}
 	}
+	create_input(out);
 	const auto play_set = [this]() -> scn::context_set* {
 		const auto manager = m_ports.services.ctx_manager.lock();
 		return manager ? manager->find_set(k_play_set) : nullptr;
@@ -287,10 +293,41 @@ void edt::play_component::shutdown(bool context_alive)
 	} else {
 		m_play->abandon();
 		if (m_replay) m_replay->abandon();
+		if (m_input) m_input->stop("the editor is closing");
 	}
 	m_replay_follows_play.disconnect();
 	if (m_replay && context_alive) m_ports.resources.unsubscribe_changes(m_replay.get());
+	m_input_session_closed.disconnect();
+	m_input.reset();
 	m_replay.reset();
+}
+
+void edt::play_component::create_input(std::vector<registration>& out)
+{
+	if (!m_ports.input_router) return;
+	m_input = std::make_unique<play_input>(play_input::ports{ .router = *m_ports.input_router,
+		.target = [this]() -> std::optional<std::string> {
+			if (!m_play || m_play->state() != play_state::playing || (m_replay && m_replay->replaying())) return std::nullopt;
+			const auto target = active_play_input_target(m_ports.services, m_ports.level);
+			return target ? std::optional{ target->context } : std::nullopt;
+		},
+		.picture = [this]() -> std::optional<glm::ivec2> {
+			if (!m_ports.game_view.capture_target(agent_camera::now_seconds())) return std::nullopt;
+			return m_ports.game_view.picture_size();
+		},
+		.person_acted = [this] { return m_ports.game_view.take_person_acted(); } });
+	m_input_session_closed = m_ports.context.events().agent_session_closed.subscribe([this](const std::string& session) {
+		if (m_input && m_input->session() == session) m_input->stop("the agent went away");
+	});
+	out.push_back(register_play_input_command(m_ports.context.actions(), { .input = *m_input, .jobs = m_ports.context.jobs(),
+		.refusal = [this]() -> std::optional<std::string> {
+			if (!m_play || m_play->state() != play_state::playing) return std::string{ "Play is not running" };
+			if (m_replay && m_replay->replaying()) return std::string{ "a replay drives Play" };
+			return m_ports.input_refusal ? m_ports.input_refusal() : std::string{ "nothing may send input to the game here" };
+		},
+		.follow = [this] {
+			m_ports.layer.register_implicit("edt/play_input", [this] { return m_input && m_input->tick(); });
+		} }));
 }
 
 void edt::play_component::draw_status() const
@@ -306,6 +343,7 @@ void edt::play_component::draw_status() const
 	} else if (m_replay && m_replay->recording()) {
 		text += ", recording";
 	}
+	if (m_input && m_input->running()) text += ", an agent is playing";
 	const ImVec4& color = paused ? colors.warning : colors.success;
 	if (gui::ui_font_has_icons()) {
 		ImGui::TextColored(color, "%s %s", paused ? gui::icon::pause : gui::icon::play, text.c_str());

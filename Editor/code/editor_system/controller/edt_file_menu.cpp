@@ -240,7 +240,7 @@ namespace {
 	constexpr std::string_view k_not_for_another_project[] = {
 		"editor/project_dir", "editor/startup_level", "editor/game_level", "game/start_level", "editor/replay_file",
 		"editor/open_migration", "editor/start_mode", "editor/exit_after_level_loaded", "game/exit_after_level_loaded",
-		"app/exit_after_frames", "app/freeze_after_frames", "capture/on_settled",
+		"app/exit_after_frames", "app/freeze_after_frames", "capture/on_settled", "editor/agent_play_input",
 	};
 	constexpr std::string_view k_not_for_another_project_prefixes[] = { "project/", "package/", "migration/" };
 

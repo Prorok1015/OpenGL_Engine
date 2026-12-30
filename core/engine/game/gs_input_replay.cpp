@@ -277,10 +277,10 @@ scn::context_set* gs::input_recorder::recorded_set() const
 
 void gs::input_recorder::fill_keyboard(const scn::context_set& set, recorded_frame& frame)
 {
-	const auto& keys = m_router.raw_state().keyboard;
+	const auto& keys = m_router.raw_state(set.name()).keyboard;
 	// Keys typed into a panel of the editor are not the game's, and are nobody's business in a file that is sent around.
 	const bool ours = (frame.feed.from != inp::input_feed::source::none || has_focus(set))
-		&& !(m_options.host_has_keyboard && m_options.host_has_keyboard());
+		&& (m_router.driven(set.name()) || !(m_options.host_has_keyboard && m_options.host_has_keyboard()));
 	for (std::size_t i = 0; i < keys.size(); ++i) {
 		// A key the game had when the cursor left stays the game's: it is down again when the cursor is back.
 		m_not_ours[i] = keys[i] && (m_down[i] ? m_not_ours[i] : !ours);
@@ -321,7 +321,7 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 	m_frame.ui_scale = frame.ui_scale;
 	m_frame.actions = frame.actions;
 	m_frame.feed = m_router.feed_of(m_options.set);
-	m_frame.input = m_router.raw_state();
+	m_frame.input = m_router.raw_state(m_options.set);
 	m_frame.cursor_jumped = m_frame.input.mouse_prev != cursor_before;
 	step_cursor(m_frame, cursor_before);
 	fill_keyboard(*set, m_frame);

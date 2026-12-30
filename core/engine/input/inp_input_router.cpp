@@ -59,10 +59,16 @@ void inp::input_router::bind_game_view(input_target target, const glm::ivec4& re
 	m_bindings.push_back(binding{ std::move(target), rect, true });
 }
 
+const inp::substituted_input* inp::input_router::given_of(std::string_view set) const
+{
+	if (const substituted_input* substitute = substitute_of(set)) return substitute;
+	return driven(set) ? &*m_drive : nullptr;
+}
+
 std::optional<inp::input_router::game_view> inp::input_router::game_view_of(std::string_view set) const
 {
 	if (const display_hold* held = held_display(set)) return game_view{ held->view };
-	if (const substituted_input* substitute = substitute_of(set)) {
+	if (const substituted_input* substitute = given_of(set)) {
 		switch (substitute->feed.from) {
 		case input_feed::source::none: return std::nullopt;
 		case input_feed::source::window: return game_view{};
@@ -82,18 +88,19 @@ std::optional<inp::input_router::game_view> inp::input_router::game_view_of(std:
 
 const inp::input_state& inp::input_router::raw_state(std::string_view set) const
 {
-	const substituted_input* substitute = substitute_of(set);
+	const substituted_input* substitute = given_of(set);
 	return substitute ? substitute->state : m_source->raw();
 }
 
 const inp::input_state& inp::input_router::shared_raw_state() const
 {
-	return m_substitute ? m_substitute->state : m_source->raw();
+	if (m_substitute) return m_substitute->state;
+	return m_drive ? m_drive->state : m_source->raw();
 }
 
 inp::input_feed inp::input_router::feed_of(std::string_view set) const
 {
-	if (const substituted_input* substitute = substitute_of(set)) return substitute->feed;
+	if (const substituted_input* substitute = given_of(set)) return substitute->feed;
 	const glm::vec2 cursor = m_source->raw().mouse_pos;
 	for (auto it = m_bindings.rbegin(); it != m_bindings.rend(); ++it) {
 		if (!contains(it->rect, cursor)) continue;
@@ -250,7 +257,7 @@ inp::input_state inp::input_router::neutral(const inp::input_state& raw)
 
 inp::routed_input inp::input_router::route(std::string_view set, std::string_view context) const
 {
-	if (const substituted_input* substitute = substitute_of(set)) {
+	if (const substituted_input* substitute = given_of(set)) {
 		const input_feed& feed = substitute->feed;
 		if (feed.from == input_feed::source::none || (!feed.context.empty() && feed.context != context)) {
 			return { neutral(substitute->state), false };

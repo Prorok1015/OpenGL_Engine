@@ -588,6 +588,8 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 			"used only with --headless: it may turn \"ask\" into \"allow\" and tighten, never lift a deny. "
 			"The file is chosen by whoever launches the editor: do not pass a file from the project's repository, "
 			"otherwise the permission comes from the repository. Missing or broken: every agent request is denied")
+		("agent-play-input", "editor only: an agent may send input to the game while Play runs (play.input), for a project that "
+			"is trusted. The game's code acts on the input with your rights: give it only for a project you know")
 		("game", po::value<std::string>()->implicit_value(std::string{}, ""), "start the editor in game mode: once the "
 			"start level has loaded, Play starts and the Game view fills the window (F11 switches to the editor and back). "
 			"--game=res://<level> or --game res://<level> also sets the level to start (editor/game_level; only a res:// tag)")
@@ -651,6 +653,8 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 	}
 	// Always written here: a config file must not trust a project, only this flag (or --set) can (#921).
 	set_registered("project/trust", vm.count("trust-project") ? "true" : "false");
+	// The same: a config file must not let an agent play.
+	set_registered("editor/agent_play_input", vm.count("agent-play-input") ? "true" : "false");
 	if (vm.count("allow-engine-version-mismatch")) {
 		set_registered("project/allow_engine_version_mismatch", "true");
 	}

@@ -1,4 +1,5 @@
 #include "edt_game_view_panel.h"
+#include <snk/gui/gui_platform_backend.h>
 #include <chrono>
 #include "edt_ui_metrics.h"
 #include <snk/render/rnd_render_system.h>
@@ -63,6 +64,7 @@ namespace edt
 		m_target = reg->get<scn::camera_component>(picked).color_targets[0];
 		m_target_offscreen = true;
 		apply_viewports_to_all(*m_target, game_view::offscreen_picture::k_size, picked);
+		m_picture_size = game_view::offscreen_picture::k_size;
 		m_offscreen.frame_drawn();
 		return true;
 	}
@@ -113,12 +115,16 @@ namespace edt
 		}
 
 		m_target = cam.color_targets[0];
+		m_picture_size = cam.m_viewport.size;
 		const glm::vec2 fit = game_view::fit_letterbox(avail, glm::vec2(cam.m_viewport.size));
 		const ImVec2 origin = ImGui::GetCursorPos();
 		ImGui::SetCursorPos({ origin.x + (avail.x - fit.x) * 0.5f, origin.y + (avail.y - fit.y) * 0.5f });
 		ImTextureID tex_id = m_gui.get_backend_interface()->to_imgui(texture);
 		// UV (0,1)->(1,0) flips Y for OpenGL convention
 		ImGui::Image(tex_id, { fit.x, fit.y }, ImVec2(0, 1), ImVec2(1, 0));
+		if ((ImGui::IsItemHovered() && gui::clicked_mouse_button()) || (ImGui::IsWindowFocused() && gui::pressed_key())) {
+			m_person_acted = true;
+		}
 		return true;
 	}
 

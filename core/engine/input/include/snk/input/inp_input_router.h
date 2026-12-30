@@ -149,6 +149,12 @@ namespace inp
 		void clear_substitute(const void* owner) { if (m_substitute && m_substitute->owner == owner) m_substitute.reset(); }
 		const substituted_input* substitute_of(std::string_view set) const { return m_substitute && m_substitute->set == set ? &*m_substitute : nullptr; }
 
+		// Input one set gets as if it were the devices and the panels (#2252: an agent playing the editor's Play): a
+		// recording records it, and a substitute still wins. Until the next call or clear_drive() of its owner.
+		void drive(substituted_input input) { m_drive = std::move(input); }
+		void clear_drive(const void* owner) { if (m_drive && m_drive->owner == owner) m_drive.reset(); }
+		bool driven(std::string_view set) const { return m_drive && m_drive->set == set; }
+
 		// The mouse capture of a pressed button, kept per set until every button is released.
 		// `captured` is false when the press landed on no capture region; `owner` is the context
 		// that region belongs to otherwise. Written by gs::route_input, which owns the layer rules.
@@ -254,5 +260,8 @@ namespace inp
 		bool m_escape_was_down = false;
 		bool m_escape_eaten = false;
 		std::optional<substituted_input> m_substitute;
+		std::optional<substituted_input> m_drive;
+		// The substitute of `set`, else what drives it, else null: the devices.
+		const substituted_input* given_of(std::string_view set) const;
 	};
 }

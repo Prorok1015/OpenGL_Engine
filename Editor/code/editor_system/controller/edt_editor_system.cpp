@@ -203,6 +203,8 @@ CFG_VAR_EXT_BOOL(cfg_edt_headless);
 CFG_VAR_DEF_STRING(cfg_replay_file, "editor/replay_file", "");
 // --trust-project (#921), also read by main.cpp: known here before live mode at open is decided.
 CFG_VAR_DEF_BOOL(cfg_edt_trust_project, "project/trust", false);
+	// --agent-play-input (#2252): an agent may send input to the game in Play, for this run and this project.
+	CFG_VAR_DEF_BOOL(cfg_edt_agent_play_input, "editor/agent_play_input", false);
 
 namespace {
 	// The scope of the source "desc" for an outside change of the level file that does not load as a level (#1188).
@@ -1544,7 +1546,18 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		.open_level = [this](const res::tag& level, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string)> done) {
 			open_level_of_recording(level, std::move(bytes), std::move(done));
 		},
-		.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr });
+		.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr,
+		.input_refusal = [this]() -> std::optional<std::string> {
+			const auto trust = m_trust.lock();
+			if (!trust || !trust->trusted()) return std::string{ "the project is not trusted: the game's code would act on the input" };
+			if (static_cast<bool>(cfg_edt_agent_play_input)) return std::nullopt;
+			if (agent_access_object()) {
+				const auto& own = agent_access_object()->policy().personal().commands;
+				if (const auto it = own.find("play.input"); it != own.end() && it->second == cmd::policy_mode::allow) return std::nullopt;
+			}
+			return std::string{ "the person has not allowed it: \"commands\": {\"play.input\": \"allow\"} in their own agent policy, "
+				"or the editor started with --agent-play-input" };
+		} });
 	m_play_component->install(m_registrations);
 	m_audio->install(m_registrations);
 	m_panels->game_view()->set_sound_button({ .is_muted = [this] { return m_audio->game_sound().is_muted(); },

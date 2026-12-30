@@ -32,6 +32,7 @@ namespace edt
 	class game_view_panel;
 	class inspector_panel;
 	class module_swap_gate;
+	class play_input;
 	class play_preflight_publisher;
 	class problems_panel;
 	class scene_hierarchy_panel;
@@ -95,6 +96,8 @@ namespace edt
 			std::function<void(const res::tag& level, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string)> done)> open_level;
 			// What log.read asks: play.status hands the game's pause reason through it. Null: as it is.
 			const cmd::log_read_filter* log_filter = nullptr;
+			// Why a caller that is not the person may not send input to the game (#2252); null: nobody may.
+			std::function<std::optional<std::string>()> input_refusal = {};
 		};
 
 		explicit play_component(ports from);
@@ -115,6 +118,7 @@ namespace edt
 
 	private:
 		void create_replay();
+		void create_input(std::vector<registration>& out);
 		gs::recording_header describe_run();
 
 		ports m_ports;
@@ -123,6 +127,8 @@ namespace edt
 		// Stopped in shutdown() while the context it reports to is still there. Its commands are in the registrations of
 		// editor_system, dropped before this component goes.
 		std::unique_ptr<play_session> m_play;
+		// Null without an input router. After m_play: it lets go of the input before Play goes.
+		std::unique_ptr<play_input> m_input;
 		// Releases app.advance's time hold when Play stops (register_play_frame_commands).
 		connection m_play_hold_release;
 		// Editor or game layout (#294); reset in shutdown() before the Play session it pauses and starts.
@@ -130,6 +136,7 @@ namespace edt
 		// Gives the Scene view's camera its size back when the editor layout returns.
 		connection m_mode_changed;
 		connection m_replay_follows_play;
+		connection m_input_session_closed;
 		// A module runs from a copy nobody writes, a new one for each load: hashed once.
 		std::map<std::filesystem::path, std::string> m_module_hashes;
 	};
