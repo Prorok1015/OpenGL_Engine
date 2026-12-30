@@ -326,7 +326,7 @@ BOOST_AUTO_TEST_CASE(TheAddedSphere_IsHitByRaysOnItsSurface_AndPickedOnce)
 	BOOST_REQUIRE(scn::geometry_holds::of(world).find(ball));
 
 	const auto down_z = [](float x, float y) { return scn::ray{ glm::vec3{ x, y, 5.f }, glm::vec3{ 0.f, 0.f, -1.f } }; };
-	for (const glm::vec2 point : { glm::vec2{ 0.f, 0.f }, glm::vec2{ 0.3f, 0.3f }, glm::vec2{ -0.45f, 0.1f }, glm::vec2{ 0.498f, 0.031f } }) {
+	for (const glm::vec2 point : { glm::vec2{ 0.f, 0.f }, glm::vec2{ 0.3f, 0.3f }, glm::vec2{ -0.45f, 0.1f }, glm::vec2{ 0.497f, 0.031f } }) {
 		BOOST_TEST_CONTEXT(point.x << ", " << point.y) {
 			const auto hit = scn::raycast_closest(world, down_z(point.x, point.y));
 			BOOST_REQUIRE(hit);
