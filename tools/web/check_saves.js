@@ -90,6 +90,38 @@ const CASES = {
 		expect((await paths(page)).includes(FOLDER + 'Sandbox/saves/bad.sav'), 'the record was deleted');
 	},
 
+	async 'a record that was not put back outlives a storage opened again'(context, url) {
+		const page = await play(context, url);
+		await save(page, 1);
+		// A folder cannot be made where a file is.
+		const lost = FOLDER + 'Sandbox/saves/save_check.sav/lost.sav';
+		await put(page, lost);
+		page.lines = [];
+		await page.reload();
+		await said(page, 'save_check: loaded 1');
+		await said(page, 'was not put back');
+		const other = FOLDER + 'Sandbox/saves/of_another_tab.sav';
+		await put(page, other);
+		await save(page, 2);
+		await page.evaluate(() => playerFiles.db.close());
+		await save(page, 3);
+		const kept = await paths(page);
+		expect(kept.includes(lost), 'the record that was not put back was deleted');
+		expect(kept.includes(other), 'the record of another tab was deleted');
+	},
+
+	async 'a file the game deletes goes from the storage'(context, url) {
+		const page = await play(context, url);
+		const file = FOLDER + 'Sandbox/saves/old.sav';
+		await put(page, file);
+		page.lines = [];
+		await page.reload();
+		await said(page, 'save_check: loaded');
+		await page.evaluate(path => FS.unlink(path), file);
+		await save(page, 1);
+		expect(!(await paths(page)).includes(file), 'the storage still has it');
+	},
+
 	async 'without the lock the game runs without saves'(context, url) {
 		const page = await play(context, url, { init: () => {
 			LockManager.prototype.request = () => Promise.reject(new DOMException('denied', 'SecurityError'));

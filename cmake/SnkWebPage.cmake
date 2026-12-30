@@ -43,5 +43,5 @@ function(snk_web_page target)
 	configure_file("${_root}/apps/game/web/page.html.in" "${CMAKE_CURRENT_BINARY_DIR}/${_name}_dev.html" @ONLY)
 	# The linker packs the files, and only a new link packs them again.
 	file(GLOB_RECURSE _packed CONFIGURE_DEPENDS "${_root}/core/res/*" "${_arg_PROJECT}/res/*" "${_arg_PROJECT}/project.snkproj" "${_root}/apps/game/config/*")
-	set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${_packed})
+	set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS ${_packed} "${_root}/apps/game/web/player_files.js")
 endfunction()

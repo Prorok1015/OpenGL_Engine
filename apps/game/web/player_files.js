@@ -12,6 +12,9 @@ addToLibrary({
 		// saves in it and would write over them.
 		off: '',
 		kept: new Map(),
+		// The paths this page has had as files. Only those may be missed and deleted: another record is one that was not put
+		// back, or of another tab.
+		seen: new Set(),
 		copying: false,
 		failed: false,
 
@@ -90,8 +93,8 @@ addToLibrary({
 				try {
 					FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
 					FS.writeFile(path, bytes);
+					playerFiles.seen.add(path);
 				} catch (error) {
-					playerFiles.kept.delete(path);
 					console.warn(`[save] '${path}' was not put back and is left in the storage of the browser: ${error}`);
 				}
 			}
@@ -118,9 +121,10 @@ addToLibrary({
 		// Only what lies in `folders` is written and deleted: the storage may hold files of another name of the project.
 		async copy(folders) {
 			const files = playerFiles.snapshot(folders);
+			for (const path of files.keys()) playerFiles.seen.add(path);
 			const ours = path => folders.some(folder => path.startsWith(folder + '/'));
 			const changed = [...files].filter(([path, bytes]) => !playerFiles.same(bytes, playerFiles.kept.get(path)));
-			const gone = [...playerFiles.kept.keys()].filter(path => ours(path) && !files.has(path));
+			const gone = [...playerFiles.kept.keys()].filter(path => ours(path) && playerFiles.seen.has(path) && !files.has(path));
 			if (changed.length > 0 || gone.length > 0) {
 				// strict: complete comes after the bytes are on the disk, not in a cache of the system.
 				const transaction = playerFiles.db.transaction(playerFiles.store, 'readwrite', { durability: 'strict' });
@@ -133,8 +137,8 @@ addToLibrary({
 				gone.forEach(path => store.delete(path));
 				await playerFiles.inTime(done, playerFiles.limits.copy, 'the copy');
 			}
-			const others = [...playerFiles.kept].filter(([path]) => !ours(path));
-			playerFiles.kept = new Map([...others, ...files]);
+			gone.forEach(path => playerFiles.kept.delete(path));
+			files.forEach((bytes, path) => playerFiles.kept.set(path, bytes));
 		},
 
 		// Nobody knows any more what the storage holds: the next copy opens it again and reads it.
