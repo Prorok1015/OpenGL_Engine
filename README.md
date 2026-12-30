@@ -89,6 +89,8 @@ build/dev-debug/Editor/editor --config Editor/config/editor.cfg --project projec
 - [Animation](docs/guides/animation.md): model clips, your own clips and keys, events, code
 - [Shadows](docs/guides/shadows.md): which light casts them and its settings
 - [Particles](docs/guides/particles.md): sparks, smoke, fire and fireworks, glow
+- [Input](docs/guides/input.md): actions, keys the player can change, the mouse and the keyboard in the UI
+- [Saves and the player's settings](docs/guides/saves.md): save versions, a damaged save, where the files are, tests of the game's code
 - [Sound in a game](docs/guides/sound.md): import, sounds in levels and from code, music, volumes, what to do when it is silent
 - [How to translate a game](docs/guides/localization.md): string tables, preview, translation through CSV
 - [Your own shaders](docs/guides/shaders.md): parameters, linear light, full-screen passes
