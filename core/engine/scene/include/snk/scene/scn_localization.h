@@ -38,7 +38,6 @@ namespace loc
 
 	// The bus event of every world, once a frame after the strings changed: another language, or a table read again.
 	// A world made later does not get it: read language() when it starts. A replay tells it in the recorded frame.
-	// A recording that starts while tables load does not tell the worlds already made (#2118).
 	struct strings_changed
 	{
 		// The language shown, ended by a zero; empty when the project has none any more.
@@ -100,6 +99,8 @@ namespace loc
 		const std::string& coming_language() const;
 		// The next update() shows what is on its way, held or not; nothing when none is.
 		void show_held_strings();
+		// Loads what is on its way and shows it, unless held. Blocks until then. Main thread.
+		void finish_loading();
 		// What is shown has not been told by take_change() yet.
 		bool change_untold() const;
 		// Nothing is waiting to be read: what was set is shown.

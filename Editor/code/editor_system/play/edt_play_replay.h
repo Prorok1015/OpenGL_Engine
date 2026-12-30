@@ -104,6 +104,9 @@ namespace edt
 		// A break of the editor paused Play, not the game: see gs::input_recorder::run_state_set_outside.
 		void paused_by_break() { if (m_recorder) m_recorder->run_state_set_outside(); }
 
+		// Play is about to build its worlds. A recorded run shows the strings they start with: a replay gives them the
+		// loaded ones, and the change that arrives during a recording is not told to them.
+		void before_play_start();
 		// play_state_changed: Play started, the tape goes in.
 		void on_play_state(play_state state, play_reason reason);
 		// Play is about to destroy its worlds. play_reason::game: the game asked to quit (scn::request_quit), which a replay
