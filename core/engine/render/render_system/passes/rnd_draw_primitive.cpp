@@ -370,7 +370,9 @@ namespace
 			const rnd::compiled_material& material = context.material(packet.skybox_material->material);
 			const rnd::driver::texture_handle cubemap = material.runtime.samplers.empty() ? rnd::driver::texture_handle{}
 				: context.texture(material.runtime.samplers[0]);
-			if (cubemap && pipelines.bind(material.base)) {
+			// The cube stands around the eye: only the view may mirror it.
+			const bool mirrored = turns_inside_out(packet.camera.view_matrix);
+			if (cubemap && (mirrored ? pipelines.bind_mirrored(material.base) : pipelines.bind(material.base))) {
 				bind_sky(cubemap, packet.linear_color && (material.color_slots & 1u) != 0, context, drv);
 				drv.draw_indices(m_cube, 36);
 			}
