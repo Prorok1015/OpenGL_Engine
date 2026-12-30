@@ -133,6 +133,18 @@ BOOST_AUTO_TEST_CASE(ANumberOutsideItsRange_IsAWarningAtItsPointer_AndIsKept)
 	BOOST_TEST(document->money == 5000);
 }
 
+BOOST_AUTO_TEST_CASE(ALongListOutsideItsRange_IsCutWithACount)
+{
+	std::string items = R"("items":[{"price":-1})";
+	for (int i = 1; i < 50; ++i) items += R"(,{"price":-1})";
+	file("long.desc", items + "]");
+
+	follow_to_the_end();
+
+	BOOST_REQUIRE(rows().size() == 21u);
+	BOOST_TEST(std::ranges::count_if(rows(), [](const edt::problem& row) { return row.message.find("and 30 more") != std::string::npos; }) == 1);
+}
+
 BOOST_AUTO_TEST_CASE(TheRowsGoWithTheCodeThatReadThem)
 {
 	file("out.desc", R"("money":-1)");
