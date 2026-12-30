@@ -4,6 +4,7 @@
 #include <snk/input/inp_actions.h>
 #include <snk/input/inp_events.hpp>
 #include <snk/input/inp_input_router.h>
+#include <snk/input/inp_text.h>
 #include <boost/json/object.hpp>
 #include <glm/glm.hpp>
 #include <cstddef>
@@ -25,13 +26,12 @@
 // "check" and "mark" lines and an "end". A frame is in the file before the worlds run it: the last one is the one a crash
 // happened in. What a frame turned out to be is a line after it ("switched": its level was replaced).
 //
-// Version 1 leaves out typed characters (core::inp::char_event), which no world reads, and the gamepad, which does not
-// reach the worlds.
+// Versions 1 and 2 leave out typed text, which no world read then. The gamepad does not reach the worlds.
 namespace gs
 {
 	inline constexpr std::string_view k_recording_format = "snk.input_recording";
-	// 2: the frames the strings changed in are marked.
-	inline constexpr int k_recording_version = 2;
+	// 2: the frames the strings changed in are marked. 3: what was typed for a world that takes the keyboard.
+	inline constexpr int k_recording_version = 3;
 	inline constexpr std::size_t k_recording_max_language = 32;
 	inline constexpr std::uint64_t k_recording_max_bytes = 64ull * 1024 * 1024;
 	inline constexpr std::uint64_t k_recording_max_frames = 5'000'000;
@@ -146,6 +146,8 @@ namespace gs
 		std::optional<run_state> run{};
 		// The cameras someone outside the worlds gave another viewport before this frame: the editor's panels size them.
 		std::vector<recorded_view> views{};
+		// What was typed for a world that took the keyboard: a file that is sent around holds it.
+		std::vector<inp::text_event> text{};
 	};
 
 	// Fills mouse_prev and mouse_dir from where the cursor was in the frame before.

@@ -90,7 +90,7 @@ namespace {
     }
 
     void key_callback(GLFWwindow* window, int keycode, int scancode, int action, int mode) {
-        if (keycode == -1 || action == GLFW_REPEAT) {
+        if (keycode == -1) {
             return;
         }
 
@@ -100,7 +100,11 @@ namespace {
         }
 
 		inp::input_event evt;
-		evt.construct_payload<core::inp::keyboard_event>(key_optional.value(), wnd::convert::to_action(action));
+		if (action == GLFW_REPEAT) {
+			evt.construct_payload<core::inp::key_repeat_event>(key_optional.value());
+		} else {
+			evt.construct_payload<core::inp::keyboard_event>(key_optional.value(), wnd::convert::to_action(action));
+		}
 
         auto& wndCreator = *(wnd::glfw_window_system*)glfwGetWindowUserPointer(window);
         if (auto win = wndCreator.find_window(window)) {

@@ -193,6 +193,16 @@ namespace
 		return out;
 	}
 
+	bool takes_text(const scn::context_set& set)
+	{
+		bool out = has_focus(set);
+		set.for_each([&out](const scn::world_context& world) {
+			const auto* capture = world.state().ctx().find<inp::input_capture>();
+			out = out || (capture && capture->keyboard);
+		});
+		return out;
+	}
+
 	bool is_recording_file(const fs::directory_entry& entry)
 	{
 		std::error_code ec;
@@ -325,6 +335,11 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 	m_frame.cursor_jumped = m_frame.input.mouse_prev != cursor_before;
 	step_cursor(m_frame, cursor_before);
 	fill_keyboard(*set, m_frame);
+	// Only what a world takes: what is typed elsewhere is nobody's business in a file that is sent around.
+	if (takes_text(*set) && !(m_options.host_has_keyboard && m_options.host_has_keyboard())) {
+		const auto typed = m_router.text_of(m_options.set);
+		m_frame.text.assign(typed.begin(), typed.end());
+	}
 	m_frame.quiet = !m_options.unfinished || m_options.unfinished() == 0;
 	const auto edges = m_router.injected(m_options.set);
 	const auto fresh = edges.subspan(std::min(m_edges_left, edges.size()));
@@ -342,7 +357,7 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 		close(std::move(error));
 		return;
 	}
-	m_router.substitute({ .set = m_options.set, .state = m_frame.input, .feed = m_frame.feed, .owner = this });
+	m_router.substitute({ .set = m_options.set, .state = m_frame.input, .feed = m_frame.feed, .owner = this, .text = m_frame.text });
 	m_in_frame = true;
 }
 
@@ -562,7 +577,8 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	for (const auto& edge : m_next->injected) m_router.inject({ m_options.set, edge.world }, edge.action, edge.edge);
 	recorded_frame stepped = *m_next;
 	step_cursor(stepped, std::exchange(m_last_cursor, stepped.input.mouse_pos));
-	m_router.substitute({ .set = m_options.set, .state = stepped.input, .feed = std::move(stepped.feed), .owner = this });
+	m_router.substitute({ .set = m_options.set, .state = stepped.input, .feed = std::move(stepped.feed), .owner = this,
+		.text = std::move(stepped.text) });
 	set->set_next_dt(std::chrono::duration<float>(m_next->dt));
 	frame.actions = m_next->actions;
 	frame.window = m_next->window;

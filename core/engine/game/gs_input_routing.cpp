@@ -502,6 +502,25 @@ namespace
 		shown.push_back(now);
 	}
 
+	// The world that takes what is typed: the one with the focus, else the topmost that takes the whole keyboard.
+	const scn::world_context* text_taker(const std::vector<entry>& entries, const std::pmr::vector<const scn::world_context*>& focused)
+	{
+		if (!focused.empty()) return focused.front();
+		const entry* taker = nullptr;
+		for (const entry& e : entries) {
+			if (e.capture && e.capture->keyboard && (!taker || above(*e.context, *taker->context))) taker = &e;
+		}
+		return taker ? taker->context : nullptr;
+	}
+
+	void write_text(scn::world_context& world, std::span<const inp::text_event> typed)
+	{
+		auto& ctx = world.state().ctx();
+		// In place: the list keeps its room from frame to frame.
+		if (auto* input = ctx.find<inp::text_input>()) input->events.assign(typed.begin(), typed.end());
+		else if (!typed.empty()) world.state().ctx().emplace<inp::text_input>().events.assign(typed.begin(), typed.end());
+	}
+
 	// `escape_takes`: Escape was just pressed while a world of some set had the focus. `escape_cancels`: while one dragged an
 	// element; that press ends the drag alone and no world sees it.
 	void route_set(inp::input_router& router, scn::context_set& set, const std::shared_ptr<const inp::action_map>& actions,
@@ -534,6 +553,9 @@ namespace
 		for (const entry& e : entries) {
 			if (has_focus(*e.context)) focused.push_back(e.context);
 		}
+		// Taken before anything ends a focus: the field hears the Escape that leaves it.
+		const bool plays = set.mode() == ecs::run_mode::play || set.mode() == ecs::run_mode::step;
+		const scn::world_context* typing = plays ? text_taker(entries, focused) : nullptr;
 		drop_focus_of_unshown(set, entries, routing, raw);
 		std::pmr::vector<scn::input_display> displays(ds::frame_allocator());
 		std::pmr::vector<shown_world> shown(ds::frame_allocator());
@@ -708,6 +730,8 @@ namespace
 				injection = injection_for(router, e, read, set_name, injected);
 			}
 			write(e, resolved.find(e.context->get_name()), bound, read, std::move(injection));
+			const bool types = e.context == typing && !bound.frozen && e.context->get_name() != lost;
+			write_text(*e.context, types ? router.text_of(set_name) : std::span<const inp::text_event>{});
 			auto& ctx = e.context->state().ctx();
 			const auto world = shown_of(e.context);
 			if (e.context->get_name() == lost) {

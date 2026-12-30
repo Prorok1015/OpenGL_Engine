@@ -581,6 +581,30 @@ BOOST_AUTO_TEST_CASE(Layers_TheKeyboardGoesToTheTopContextThatAsksForIt)
 	for (auto* context : { &world, &hud, &field }) BOOST_TEST(w_of(*context));
 }
 
+// #2249
+BOOST_AUTO_TEST_CASE(Text_GoesToTheTopContextThatTakesTheKeyboard_ForTheFrameItWasTyped)
+{
+	auto& world = make("level", "3d");
+	auto& below = make_ui("below", 1, {}, true);
+	auto& field = make_ui("field", 2, {}, true);
+	router.set_default_target(inp::input_target{ .set = "level" });
+	inp::input_event typed;
+	typed.construct_payload<core::inp::char_event>(core::inp::char_event{ U'a' });
+	source->on_handle_event(nullptr, typed);
+
+	route_frame();
+
+	const auto* heard = field.state().ctx().find<inp::text_input>();
+	BOOST_REQUIRE(heard != nullptr);
+	BOOST_REQUIRE_EQUAL(heard->events.size(), 1u);
+	BOOST_TEST(heard->events[0].characters == "a");
+	BOOST_TEST(!world.state().ctx().contains<inp::text_input>());
+	BOOST_TEST(!below.state().ctx().contains<inp::text_input>());
+
+	route_frame();
+	BOOST_TEST(field.state().ctx().get<inp::text_input>().events.empty());
+}
+
 BOOST_AUTO_TEST_CASE(Layers_OnlyTheContextsOfTheWinningTargetAreLayered)
 {
 	auto& world = make("level", "3d");

@@ -91,6 +91,12 @@ const inp::input_state& inp::input_router::shared_raw_state() const
 	return m_substitute ? m_substitute->state : m_source->raw();
 }
 
+std::span<const inp::text_event> inp::input_router::text_of(std::string_view set) const
+{
+	if (const substituted_input* substitute = substitute_of(set)) return substitute->text;
+	return m_source->text();
+}
+
 inp::input_feed inp::input_router::feed_of(std::string_view set) const
 {
 	if (const substituted_input* substitute = substitute_of(set)) return substitute->feed;
