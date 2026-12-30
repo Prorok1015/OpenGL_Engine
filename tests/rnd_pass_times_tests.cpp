@@ -28,6 +28,15 @@ namespace
 		return std::unique_ptr<test_util::call_recording_driver>(static_cast<test_util::call_recording_driver*>(driver.release()));
 	}
 
+	float gpu_time_of(std::string_view name)
+	{
+		float time = 0.f;
+		for (const ds::profile_entry& entry : ds::profiler_get_thread_data().entries) {
+			if (entry.timeline == ds::profiler_timeline::gpu && entry.name && entry.name == name) time = entry.duration_us;
+		}
+		return time;
+	}
+
 	struct metrics_scene_fixture : test_util::pipeline_call_fixture
 	{
 		metrics_scene_fixture()
@@ -117,13 +126,30 @@ BOOST_AUTO_TEST_CASE(AZoneThatTheFullProfilerDropped_DoesNotEndTheZoneAroundIt)
 		}
 		profiler.end_frame();
 	}
-	const ds::profiler_thread_data& data = ds::profiler_get_thread_data();
-	float around = 0.f;
-	for (const ds::profile_entry& entry : data.entries) {
-		if (entry.timeline == ds::profiler_timeline::gpu && std::string_view(entry.name) == "[GPU] around") around = entry.duration_us;
+	// Inside it lie the two timestamps of every zone that was taken, one begin of the four others and their four ends.
+	constexpr float taken = rnd::gpu_profiler::MAX_ZONES_PER_FRAME - 1;
+	BOOST_TEST(gpu_time_of("[GPU] around") == (taken * 2 + 5 + 1) * 1000.f, boost::test_tools::tolerance(0.001f));
+	BOOST_TEST(gpu_time_of("[GPU] 4 more") == 4'000.f, boost::test_tools::tolerance(0.001f));
+	profiler.shutdown();
+}
+
+BOOST_AUTO_TEST_CASE(TheTimesOfAFrame_AreNotThoseOfTheFramesDrawnWhileItWaited)
+{
+	// #2314
+	const auto driver = timed_driver();
+	rnd::gpu_profiler profiler;
+	profiler.init(*driver);
+	for (std::uint32_t frame = 0; frame <= rnd::gpu_profiler::FRAME_LATENCY; ++frame) {
+		profiler.begin_frame(frame);
+		profiler.begin_zone("of a waiting frame");
+		if (frame == 0) {
+			profiler.begin_zone("inside");
+			profiler.end_zone();
+		}
+		profiler.end_zone();
+		profiler.end_frame();
 	}
-	// The two timestamps of each of the 31 zones that were taken lie inside it.
-	BOOST_TEST(around == 63'000.f, boost::test_tools::tolerance(0.001f));
+	BOOST_TEST(gpu_time_of("[GPU] of a waiting frame") == 3'000.f, boost::test_tools::tolerance(0.001f));
 	profiler.shutdown();
 }
 

@@ -1,7 +1,9 @@
 #include "rnd_gpu_profiler.h"
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/eng_profiler.h>
 #include <cstring>
+#include <format>
 #include <unordered_map>
 #include <memory>
 #include <string>
@@ -23,34 +25,19 @@ void rnd::gpu_profiler::init(driver::driver_interface& drv)
 		return;
 	}
 
-	// Pre-allocate query pool (2 queries per zone × MAX_ZONES × FRAME_LATENCY)
-	uint32_t initial_count = MAX_ZONES_PER_FRAME * FRAME_LATENCY * 2;
-	query_pool_.resize(initial_count);
-	for (uint32_t i = 0; i < initial_count; ++i) {
-		query_pool_[i] = drv_->create_timer_query();
-	}
-	pool_next_ = 0;
-
 	for (auto& f : frames_) {
 		f.zones.reserve(MAX_ZONES_PER_FRAME);
 		f.submitted = false;
 	}
-
-	egLOG_INFO("profiler/gpu", "GPU profiler initialized with {} query objects", initial_count);
 }
 
 void rnd::gpu_profiler::shutdown()
 {
 	if (!drv_) return;
 
-	for (auto id : query_pool_) {
-		drv_->destroy_timer_query(id);
-	}
-	query_pool_.clear();
-
 	for (auto& f : frames_) {
-		f.zones.clear();
-		f.submitted = false;
+		for (const uint32_t id : f.queries) drv_->destroy_timer_query(id);
+		f = {};
 	}
 
 	available_ = false;
@@ -69,7 +56,9 @@ void rnd::gpu_profiler::begin_frame(uint64_t frame_number)
 	auto& frame = frames_[current_frame_slot_];
 	frame.zones.clear();
 	frame.submitted = false;
-	pool_next_ = 0;
+	frame.queries_used = 0;
+	frame.rest_count = 0;
+	frame.rest_end = 0;
 	dropped_ = 0;
 }
 
@@ -96,15 +85,19 @@ void rnd::gpu_profiler::begin_zone(const char* name)
 	auto& frame = frames_[current_frame_slot_];
 	if (frame.zones.size() >= MAX_ZONES_PER_FRAME) {
 		++dropped_;
+		if (frame.rest_count++ == 0) {
+			frame.rest_begin = acquire_query();
+			take_timestamp(frame.rest_begin);
+		}
 		if (!told_full_) {
 			told_full_ = true;
-			egLOG_WARN("profiler/gpu", "a frame has more than {} GPU zones: the rest is not measured (the first is '{}')", MAX_ZONES_PER_FRAME, name);
+			egLOG_DEBUG("profiler/gpu", "a frame has more than {} GPU zones: the rest is measured together (the first is '{}')", MAX_ZONES_PER_FRAME, name);
 		}
 		return;
 	}
 
 	uint32_t begin_q = acquire_query();
-	drv_->timestamp_query(begin_q);
+	take_timestamp(begin_q);
 
 	pending_zone zone;
 	zone.name = name;
@@ -118,18 +111,22 @@ void rnd::gpu_profiler::end_zone()
 {
 	if (!available_) return;
 
+	auto& frame = frames_[current_frame_slot_];
 	if (dropped_ > 0) {
-		--dropped_;
+		if (--dropped_ == 0) {
+			// Taken again by every one of them: the last stays.
+			if (frame.rest_end == 0) frame.rest_end = acquire_query();
+			take_timestamp(frame.rest_end);
+		}
 		return;
 	}
-	auto& frame = frames_[current_frame_slot_];
 	if (frame.zones.empty()) return;
 
 	// Find the last zone without an end query
 	for (auto it = frame.zones.rbegin(); it != frame.zones.rend(); ++it) {
 		if (it->end_query == 0) {
 			it->end_query = acquire_query();
-			drv_->timestamp_query(it->end_query);
+			take_timestamp(it->end_query);
 			return;
 		}
 	}
@@ -162,25 +159,21 @@ void rnd::gpu_profiler::collect_and_push_results()
 	auto& frame = frames_[collect_slot];
 
 	if (frame.submitted && !frame.zones.empty()) {
-		auto& last_zone = frame.zones.back();
-		uint32_t check_query = last_zone.end_query ? last_zone.end_query : last_zone.begin_query;
-
-		if (drv_->is_query_ready(check_query)) {
+		if (drv_->is_query_ready(frame.last_query)) {
 			// New results available — update cache
 			cached_results_.clear();
+			const auto between = [this](uint32_t begin_query, uint32_t end_query) {
+				const uint64_t begin_ns = drv_->get_query_result_ns(begin_query);
+				const uint64_t end_ns = drv_->get_query_result_ns(end_query);
+				return end_ns > begin_ns ? static_cast<float>(end_ns - begin_ns) / 1000.0f : 0.0f;
+			};
 
 			for (auto& zone : frame.zones) {
 				if (zone.end_query == 0) continue;
-
-				uint64_t begin_ns = drv_->get_query_result_ns(zone.begin_query);
-				uint64_t end_ns = drv_->get_query_result_ns(zone.end_query);
-
-				float duration_us = 0.0f;
-				if (end_ns > begin_ns) {
-					duration_us = static_cast<float>(end_ns - begin_ns) / 1000.0f;
-				}
-
-				cached_results_.push_back({ get_stable_name(zone.name), duration_us });
+				cached_results_.push_back({ get_stable_name(zone.name), between(zone.begin_query, zone.end_query) });
+			}
+			if (frame.rest_end != 0) {
+				cached_results_.push_back({ ds::profiler_name(std::format("[GPU] {} more", frame.rest_count)), between(frame.rest_begin, frame.rest_end) });
 			}
 
 			frame.zones.clear();
@@ -204,19 +197,13 @@ void rnd::gpu_profiler::push_to_ring_buffer(const std::vector<cached_zone>& zone
 
 uint32_t rnd::gpu_profiler::acquire_query()
 {
-	ensure_pool_capacity(pool_next_ + 1);
-	return query_pool_[pool_next_++];
+	auto& frame = frames_[current_frame_slot_];
+	if (frame.queries_used == frame.queries.size()) frame.queries.push_back(drv_->create_timer_query());
+	return frame.queries[frame.queries_used++];
 }
 
-void rnd::gpu_profiler::ensure_pool_capacity(uint32_t needed)
+void rnd::gpu_profiler::take_timestamp(uint32_t query)
 {
-	if (needed <= query_pool_.size()) return;
-
-	uint32_t old_size = static_cast<uint32_t>(query_pool_.size());
-	uint32_t new_size = std::max(needed, old_size * 2);
-	query_pool_.resize(new_size);
-
-	for (uint32_t i = old_size; i < new_size; ++i) {
-		query_pool_[i] = drv_->create_timer_query();
-	}
+	drv_->timestamp_query(query);
+	frames_[current_frame_slot_].last_query = query;
 }

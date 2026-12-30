@@ -21,7 +21,8 @@ namespace rnd
 	class SNK_API gpu_profiler
 	{
 	public:
-		static constexpr uint32_t MAX_ZONES_PER_FRAME = 32;
+		// The default pipeline has 21 passes a view. A zone past it is measured together with the rest of them, as "N more".
+		static constexpr uint32_t MAX_ZONES_PER_FRAME = 128;
 		static constexpr uint32_t FRAME_LATENCY = 3;
 
 		void init(driver::driver_interface& drv);
@@ -51,6 +52,15 @@ namespace rnd
 		{
 			std::vector<pending_zone> zones;
 			bool submitted = false;
+			// Its own: the queries of a frame still wait for their answers while the next frames are drawn.
+			std::vector<uint32_t> queries;
+			uint32_t queries_used = 0;
+			// The timestamp taken last: once it is there, all of them are.
+			uint32_t last_query = 0;
+			// The zones past the limit: from the first one's begin to the last one's end.
+			uint32_t rest_count = 0;
+			uint32_t rest_begin = 0;
+			uint32_t rest_end = 0;
 		};
 
 		driver::driver_interface* drv_ = nullptr;
@@ -69,15 +79,12 @@ namespace rnd
 
 		void push_to_ring_buffer(const std::vector<cached_zone>& zones);
 
-		// Query object pool
-		std::vector<uint32_t> query_pool_;
-		uint32_t pool_next_ = 0;
-		// Zones open now that the full frame did not take: their end_zone closes nothing.
+		// Zones open now that the full frame did not take: only the outermost one's end_zone takes a timestamp.
 		uint32_t dropped_ = 0;
 		bool told_full_ = false;
 
 		uint32_t acquire_query();
-		void ensure_pool_capacity(uint32_t needed);
+		void take_timestamp(uint32_t query);
 	};
 
 	gpu_profiler& get_gpu_profiler();
