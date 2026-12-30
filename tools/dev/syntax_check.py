@@ -12,6 +12,8 @@ Run through tools/dev/syntax_check.sh (it installs Boost headers and submodules 
 
 The table is taken from a Linux GCC configuration with SNK_WITH_ASSIMP=OFF and SNK_WITH_FREETYPE=ON: files that need assimp are not in it,
 the font rasterizer library (FreeType) is.
+The game host (apps/game) is built with the static engine only, so a shared configuration does not name it: --regen keeps its
+entries as they are. When its include dirs change, take them from a configuration with -DSNK_ENGINE_SHARED=OFF.
 --tsan compiles the .cpp files with the flags of the preset ci-linux-tsan instead: warnings of the optimizer
 (-Wmaybe-uninitialized...) come only then, and only the nightly build has those flags. Needs g++-15, the compiler of CI.
 
@@ -31,12 +33,20 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "syntax_check_targets.json")
 ROOT_TOKEN = "@ROOT@"
+STATIC_ONLY = "apps/game/"
 WARNINGS = ["-Wall", "-Wextra", "-Wpedantic", "-Wno-unused-parameter", "-Werror"]
 SYNTAX_MODE = ["-fsyntax-only"]
 TSAN_MODE = ["-O1", "-fsanitize=thread", "-g", "-c", "-o", os.devnull]
 TSAN_COMPILER = "g++-15"
 SOURCE_SUFFIXES = (".cpp",)
 HEADER_SUFFIXES = (".h", ".hpp", ".inl")
+
+
+def keep_static_only(profiles, dirs, files):
+	with open(TABLE) as f:
+		old = json.load(f)
+	for new, kept in ((profiles, old["profiles"]), (dirs, old["dirs"]), (files, old["files"])):
+		new.update({name: value for name, value in kept.items() if (name + "/").startswith(STATIC_ONLY)})
 
 
 def regen(commands_path):
@@ -103,6 +113,8 @@ def regen(commands_path):
 			if name != majority:
 				for source in sources:
 					files[source] = name
+	if not any(source.startswith(STATIC_ONLY) for source in owners):
+		keep_static_only(named, dirs, files)
 	with open(TABLE, "w") as out:
 		out.write("{\n\"profiles\": {\n")
 		out.write(",\n".join(f"{json.dumps(n)}: {json.dumps(p, separators=(',', ':'))}" for n, p in sorted(named.items())))

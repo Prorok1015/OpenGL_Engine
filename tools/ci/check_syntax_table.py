@@ -20,8 +20,6 @@ NOT_IN_TABLE = {
 	# The table is taken with SNK_WITH_ASSIMP=OFF (syntax_check.py docstring): the model import library is not
 	# configured there.
 	"core/model_import/include": "assimp only",
-	# The shipping host is built with the static engine only (apps/game/CMakeLists.txt); the table is from a shared one.
-	"apps/game/host/include": "static engine only",
 }
 SKIPPED_TREES = ("lib3dparty/",)
 
