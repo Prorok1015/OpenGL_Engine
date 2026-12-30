@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <format>
 #include <ostream>
@@ -147,8 +148,6 @@ namespace res
 }
 
 namespace std {
-	template <typename T> struct hash;
-
 	template<>
 	struct hash<res::tag>
 	{
