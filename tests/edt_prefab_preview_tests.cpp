@@ -27,6 +27,7 @@
 #include <chrono>
 #include <cstddef>
 #include <optional>
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -115,37 +116,47 @@ struct preview_fixture : test_util::scene_env
 
 BOOST_FIXTURE_TEST_SUITE(EdtPrefabPreviewTests, preview_fixture)
 
-BOOST_AUTO_TEST_CASE(AnOpenedPrefabIsFramedByTheCamera)
+BOOST_AUTO_TEST_CASE(AnOpenedPrefabIsFramedByTheCamera_OfACentimetreAndOfTwoHundredMetres)
 {
 	descs->register_desc<rnd::geometry_desc>("geometry_desc");
 	const res::tag quad = put("quad.geom.desc", test_util::quad_geometry_json(1.f));
-	editor->open(prefab_a);
-	entt::registry& reg = *editor->get_registry();
-	entt::entity arm = entt::null;
-	for (auto&& [entity, named] : reg.view<scn::name_component>().each()) {
-		if (named.name == "arm") arm = entity;
-	}
-	BOOST_REQUIRE((arm != entt::entity{ entt::null }));
-	const entt::entity mesh = reg.create();
-	reg.emplace<scn::parent_component>(mesh, arm);
-	reg.emplace<scn::local_transform>(mesh, scn::local_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3{ 5.f, 0.f, 0.f }) });
-	reg.emplace<scn::mesh_component>(mesh, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 6 } });
-	reg.emplace<scn::geometry_component>(mesh, scn::geometry_component{ .geom_tag = quad });
-	for (auto&& [camera, view] : reg.view<scn::camera_component>().each()) view.m_viewport.size = { 400, 200 };
+	// The square is 2 wide before the scale.
+	for (const float scale : { 0.001f, 1.f, 100.f }) {
+		editor->open(prefab_a);
+		entt::registry& reg = *editor->get_registry();
+		entt::entity arm = entt::null;
+		for (auto&& [entity, named] : reg.view<scn::name_component>().each()) {
+			if (named.name == "arm") arm = entity;
+		}
+		BOOST_REQUIRE((arm != entt::entity{ entt::null }));
+		const entt::entity mesh = reg.create();
+		reg.emplace<scn::parent_component>(mesh, arm);
+		reg.emplace<scn::local_transform>(mesh, scn::local_transform{
+			glm::scale(glm::translate(glm::mat4{ 1.f }, glm::vec3{ 5.f, 0.f, 0.f }), glm::vec3{ scale }) });
+		reg.emplace<scn::mesh_component>(mesh, scn::mesh_component{ scn::mesh_view{ 0, 4, 0, 6 } });
+		reg.emplace<scn::geometry_component>(mesh, scn::geometry_component{ .geom_tag = quad });
+		for (auto&& [camera, view] : reg.view<scn::camera_component>().each()) view.m_viewport.size = { 400, 200 };
 
-	for (int i = 0; i < 4; ++i) {
-		editor->frame_content();
-		pump();
-	}
+		for (int i = 0; i < 4; ++i) {
+			editor->frame_content();
+			pump();
+		}
 
-	const auto control = reg.view<scn::mouse_controller_component>();
-	BOOST_REQUIRE(!control.empty());
-	const auto& camera = reg.get<scn::mouse_controller_component>(control.front());
-	BOOST_TEST(camera.position.x == 5.f, boost::test_tools::tolerance(1e-3f));
-	// Far enough for the square of side 2 to fit a view of 60 degrees.
-	BOOST_TEST(camera.distance > 2.f);
-	BOOST_TEST(camera.distance < 6.f);
-	editor->close();
+		const auto control = reg.view<scn::mouse_controller_component>();
+		BOOST_REQUIRE(!control.empty());
+		const auto& camera = reg.get<scn::mouse_controller_component>(control.front());
+		const auto& view = reg.get<scn::camera_component>(control.front());
+		const float radius = scale * std::sqrt(2.f);
+		BOOST_TEST_CONTEXT("scale " << scale) {
+			BOOST_TEST(camera.position.x == 5.f, boost::test_tools::tolerance(1e-3f));
+			// The whole square fits a view of 60 degrees, between the planes.
+			BOOST_TEST(camera.distance > 2.f * radius);
+			BOOST_TEST(camera.distance < 3.f * radius);
+			BOOST_TEST(view.near_distance < camera.distance - radius);
+			BOOST_TEST(view.far_distance > camera.distance + radius);
+		}
+		editor->close();
+	}
 	descs->unregister_desc("geometry_desc");
 }
 

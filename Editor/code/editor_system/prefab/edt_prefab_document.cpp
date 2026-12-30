@@ -602,6 +602,9 @@ void edt::prefab_document::frame_content()
 		m_camera_state.distance = distance;
 		m_camera_state.far_distance = std::max(m_camera_state.far_distance, 2.f * (distance + radius));
 		state.far_distance = m_camera_state.far_distance;
+		// A model of millimetres would stand in front of the near plane whole.
+		m_camera_state.near_distance = std::min(m_camera_state.near_distance, 0.5f * (distance - radius));
+		state.near_distance = m_camera_state.near_distance;
 		control.position = m_camera_state.position;
 		control.distance = distance;
 		const glm::mat4 matrix = glm::translate(glm::mat4(1.0f), control.position)
