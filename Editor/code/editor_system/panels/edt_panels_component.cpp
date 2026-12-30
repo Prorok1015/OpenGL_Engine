@@ -417,6 +417,7 @@ void edt::panels_component::install(std::vector<registration>& out, const std::f
 	add(out, m_blackboard, dock_slot::bottom_right, false);
 	m_input_actions = std::make_shared<input_actions_panel>();
 	m_input_actions->set_actions_getter(m_ports.input_actions);
+	m_input_actions->set_input_getter(m_ports.input_state);
 	add(out, m_input_actions, dock_slot::bottom_right, false);
 	m_game_settings = std::make_shared<game_settings_panel>();
 	m_game_settings->set_registry_getter(m_ports.game_settings);

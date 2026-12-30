@@ -62,11 +62,13 @@ else if (done.status == inp::rebind_status::conflict) egLOG_INFO("game", "{} has
 
 Второй аргумент — какую из привязок действия заменить. Последний разрешает занять чужую клавишу: тогда её услышат оба действия.
 
-Нажатую клавишу находят, сравнив ввод с прошлым кадром:
+Нажатую клавишу находят, сравнив ввод с прошлым кадром; кнопку или направление стика геймпада — тем же сравнением,
+готовой функцией `inp::pressed_pad_binding(before, now)`:
 
 ```cpp
 std::optional<inp::action_binding> just_pressed(const inp::input_state& now, const inp::input_state& before)
 {
+	if (const auto pad = inp::pressed_pad_binding(before, now)) return pad;
 	for (std::size_t i = 0; i < now.keyboard.size(); ++i) {
 		if (now.keyboard[i] && !before.keyboard[i]) return inp::action_binding{ static_cast<inp::KEYBOARD_BUTTONS>(i) };
 	}

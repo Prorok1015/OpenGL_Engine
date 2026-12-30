@@ -35,6 +35,13 @@ namespace edt
 			return false;
 		}
 
+		std::optional<inp::action_binding> pad;
+		if (m_input) {
+			const inp::input_state now = m_input();
+			pad = inp::pressed_pad_binding(m_input_before, now);
+			m_input_before = now;
+		}
+
 		std::optional<inp::action_binding> picked;
 		if (const auto key = gui::pressed_key()) {
 			picked = *key;
@@ -42,7 +49,7 @@ namespace edt
 			// A button of the panel acts on the release of its click: the press that lands on one (Reset all, "press...") is its own.
 			if (const auto button = gui::clicked_mouse_button()) picked = *button;
 		}
-		if (!picked && m_gamepad) picked = m_gamepad();
+		if (!picked) picked = pad;
 		if (!picked) return false;
 
 		const std::string action = m_capture.action();
@@ -78,7 +85,7 @@ namespace edt
 		if (ImGui::Button("Reset all")) asked.what = request::kind::reset_all;
 		ImGui::SameLine();
 		if (m_capture.active()) {
-			ImGui::TextUnformatted("Press a key or a mouse button; Esc cancels");
+			ImGui::TextUnformatted("Press a key, a mouse button or a gamepad input; Esc cancels");
 		} else if (!m_message.empty()) {
 			ImGui::TextUnformatted(m_message.c_str());
 		} else {
@@ -140,6 +147,7 @@ namespace edt
 		case request::kind::assign:
 			m_message.clear();
 			m_capture.begin(asked.action, asked.slot);
+			if (m_input) m_input_before = m_input();
 			break;
 		case request::kind::remove:
 			m_capture.cancel();

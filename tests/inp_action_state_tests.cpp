@@ -886,4 +886,23 @@ BOOST_AUTO_TEST_CASE(WithReach_APadBindingNeedsToReachAndBeArmed)
 	BOOST_TEST(state.pressed(0));
 }
 
+BOOST_AUTO_TEST_CASE(PressedPadBinding_IsWhatWentDownSinceTheStateBefore)
+{
+	inp::input_state before{};
+	inp::input_state now{};
+	const auto a = static_cast<std::size_t>(inp::GAMEPAD_BUTTONS::A);
+	const auto left_y = static_cast<std::size_t>(inp::GAMEPAD_AXIS_IDS::LEFT_Y);
+	before.gamepad.buttons[a] = true;
+	now.gamepad.buttons[a] = true;
+	now.gamepad.axes[left_y] = -0.4f;
+	BOOST_TEST(!inp::pressed_pad_binding(before, now).has_value());
+
+	now.gamepad.axes[left_y] = -0.6f;
+	BOOST_TEST((inp::pressed_pad_binding(before, now) == inp::action_binding{ inp::GAMEPAD_AXES::LEFT_Y_NEG }));
+	BOOST_TEST(!inp::pressed_pad_binding(now, now).has_value());
+
+	now.gamepad.buttons[static_cast<std::size_t>(inp::GAMEPAD_BUTTONS::B)] = true;
+	BOOST_TEST((inp::pressed_pad_binding(before, now) == inp::action_binding{ inp::GAMEPAD_BUTTONS::B }));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

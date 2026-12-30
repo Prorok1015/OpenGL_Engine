@@ -115,6 +115,9 @@ namespace inp
 		mutable std::set<std::string, std::less<>> m_warned;
 	};
 
+	// The gamepad button or directed axis that was not pressed in `before` and is in `now`, as a binding to hand to
+	// rebind; a stick or button already held in `before` is none. An axis counts past now.gamepad_press_threshold.
+	SNK_API std::optional<action_binding> pressed_pad_binding(const input_state& before, const input_state& now);
 	// "A", "LB", "DPAD_UP", "LSTICK": the names of GAMEPAD_BUTTONS, as written in actions.desc.
 	SNK_API std::optional<GAMEPAD_BUTTONS> gamepad_button_from_name(std::string_view name);
 	// Empty for COUNT.

@@ -173,6 +173,7 @@
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/gui/gui_system.h>
 #include <snk/input/inp_input_router.h>
+#include <snk/input/inp_ecs_input_manager.h>
 #include <snk/scene/level/scn_level_desc.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_context_set.h>
@@ -557,6 +558,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.input_actions = [&data]() -> gs::input_actions* {
 			return data.has_value<gs::input_actions>() ? &data.require<gs::input_actions>() : nullptr;
+		},
+		.input_state = [&data] {
+			return data.has_value<inp::ecs_input_manager>() ? data.require<inp::ecs_input_manager>().raw() : inp::input_state{};
 		},
 		.game_settings = [&data]() -> const gs::game_settings_registry* {
 			return data.has_value<gs::game_settings_registry>() ? &data.require<gs::game_settings_registry>() : nullptr;

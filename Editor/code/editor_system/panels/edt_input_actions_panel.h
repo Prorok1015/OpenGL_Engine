@@ -21,13 +21,13 @@ namespace edt
 	{
 	public:
 		using actions_getter = std::function<gs::input_actions*()>;
-		using gamepad_poll = std::function<std::optional<inp::action_binding>()>;
+		// The devices' state now, whatever window has the focus.
+		using input_getter = std::function<inp::input_state()>;
 
 		input_actions_panel();
 
 		void set_actions_getter(actions_getter getter) { m_actions = std::move(getter); }
-		// The place a gamepad button will come from once the editor has a device source (US-542-B0): asked while waiting.
-		void set_gamepad_poll(gamepad_poll poll) { m_gamepad = std::move(poll); }
+		void set_input_getter(input_getter getter) { m_input = std::move(getter); }
 
 		// True while the panel waits for a key and was drawn in the last frame or this one: the editor's own shortcuts must stay
 		// quiet (modal_active, #470). A frame the panel is not drawn in (the game layout, a hidden tab) does not hold them.
@@ -43,7 +43,9 @@ namespace edt
 		void rebuild_rows(const gs::input_actions& actions);
 
 		actions_getter m_actions;
-		gamepad_poll m_gamepad;
+		input_getter m_input;
+		// Of the last frame of the wait: what is already held when it begins is not an answer.
+		inp::input_state m_input_before{};
 		input_actions_view::capture m_capture;
 		std::vector<input_actions_view::action_row> m_rows;
 		std::uint64_t m_rows_revision = ~std::uint64_t{ 0 };

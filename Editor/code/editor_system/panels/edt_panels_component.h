@@ -1,5 +1,6 @@
 #pragma once
 #include "../settings/edt_project_settings.h"
+#include <snk/input/inp_events.hpp>
 #include <snk/common/logger/engine_log_sinks.h>
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/common/eng_memory_report.h>
@@ -88,6 +89,8 @@ namespace edt
 			std::function<std::optional<std::filesystem::path>()> project_cache_dir;
 			std::function<bool()> project_trusted;
 			std::function<gs::input_actions*()> input_actions;
+			// Empty state without an input manager.
+			std::function<inp::input_state()> input_state;
 			// The settings of the loaded game module (#1544); null without the engine's registry.
 			std::function<const gs::game_settings_registry*()> game_settings;
 			// Whether the player's settings have a file to be written to (the Game Settings panel says once when they have none).

@@ -49,6 +49,22 @@ namespace
 	static_assert(std::size(k_gamepad_axis_names) == static_cast<std::size_t>(core::inp::GAMEPAD_AXES::COUNT), "a name for every directed axis");
 }
 
+std::optional<inp::action_binding> inp::pressed_pad_binding(const input_state& before, const input_state& now)
+{
+	for (std::size_t i = 0; i < core::inp::gamepad_button_count; ++i) {
+		if (now.gamepad.buttons[i] && !before.gamepad.buttons[i]) return action_binding{ static_cast<GAMEPAD_BUTTONS>(i) };
+	}
+	for (std::size_t i = 0; i < static_cast<std::size_t>(GAMEPAD_AXES::COUNT); ++i) {
+		const auto axis = static_cast<GAMEPAD_AXES>(i);
+		const auto reaches = [axis, &now](const input_state& state) {
+			const float value = state.gamepad.axes[static_cast<std::size_t>(gamepad_axis_id(axis))];
+			return value * static_cast<float>(gamepad_axis_direction(axis)) >= now.gamepad_press_threshold;
+		};
+		if (reaches(now) && !reaches(before)) return action_binding{ axis };
+	}
+	return std::nullopt;
+}
+
 std::optional<inp::GAMEPAD_BUTTONS> inp::gamepad_button_from_name(std::string_view name)
 {
 	const auto it = std::ranges::find(k_gamepad_button_names, name);
