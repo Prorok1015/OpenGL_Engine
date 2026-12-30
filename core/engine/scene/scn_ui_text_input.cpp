@@ -99,10 +99,13 @@ namespace
 				const std::string_view value = reg.get<scn::ui_text_input>(element).value;
 				const auto at = static_cast<std::uint32_t>(scn::detail::boundary_nearest(value, field->min.x + event.local.x - line->min.x,
 					[this, text](std::string_view part) { return width_of(*text, part); }));
-				scn::ui_text_edit next = reg.get<scn::ui_text_edit>(element);
+				// A field that appeared and was pressed in one frame has none yet.
+				const scn::ui_text_edit edit = reg.get_or_emplace<scn::ui_text_edit>(element);
+				const auto* cursor = reg.ctx().find<scn::display_cursor>();
+				scn::ui_text_edit next = edit;
 				next.cursor = at;
-				if (press) next.anchor = at;
-				if (next != reg.get<scn::ui_text_edit>(element)) reg.replace<scn::ui_text_edit>(element, next);
+				if (press && !(cursor && cursor->shift)) next.anchor = at;
+				if (next != edit) reg.replace<scn::ui_text_edit>(element, next);
 			}
 		}
 

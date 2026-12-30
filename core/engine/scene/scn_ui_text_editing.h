@@ -62,20 +62,30 @@ namespace scn::detail
 		return at;
 	}
 
-	// The character boundary of `value` nearest to `x` from its start; `width` measures a part of the value from the start.
+	// The character boundary of `value` nearest to `x` from its start; `width` measures a part of the value from the start
+	// and grows with it. A binary search: a measure lays out the text, and a long line has thousands of boundaries.
 	template<class Width>
 	std::size_t boundary_nearest(std::string_view value, float x, const Width& width)
 	{
-		std::size_t at = 0;
-		float before = 0.f;
-		while (at < value.size()) {
-			const std::size_t next = next_character(value, at);
-			const float after = width(value.substr(0, next));
-			if (x < (before + after) * 0.5f) break;
-			at = next;
-			before = after;
+		// The last boundary known to be left of `x`, and the first known not to be.
+		std::size_t below = 0;
+		float below_width = 0.f;
+		std::size_t above = value.size();
+		float above_width = width(value);
+		if (x >= above_width) return above;
+		while (next_character(value, below) < above) {
+			std::size_t middle = boundary_at(value, below + (above - below) / 2);
+			if (middle <= below) middle = next_character(value, below);
+			const float measured = width(value.substr(0, middle));
+			if (measured <= x) {
+				below = middle;
+				below_width = measured;
+			} else {
+				above = middle;
+				above_width = measured;
+			}
 		}
-		return at;
+		return x < (below_width + above_width) * 0.5f ? below : above;
 	}
 
 	// Takes out what a field cannot hold: control characters, line breaks among them, and bytes that are no UTF-8.

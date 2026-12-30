@@ -775,7 +775,9 @@ namespace
 			} else if (world != shown.end() && world->cursor) {
 				const auto* held = router.held_display(set_name);
 				const bool may_press = !button_down || (held && held->world == e.context->get_name());
-				ctx.insert_or_assign(scn::display_cursor{ world->display->camera, world->inside || world->held, may_press });
+				const auto held_key = [&raw](core::inp::KEYBOARD_BUTTONS key) { return raw.keyboard[static_cast<std::size_t>(key)]; };
+				const bool shift = held_key(core::inp::KEYBOARD_BUTTONS::LEFT_SHIFT) || held_key(core::inp::KEYBOARD_BUTTONS::RIGHT_SHIFT);
+				ctx.insert_or_assign(scn::display_cursor{ world->display->camera, world->inside || world->held, may_press, shift });
 			} else {
 				ctx.erase<scn::display_cursor>();
 			}
