@@ -10,8 +10,8 @@ namespace snk::game_host::detail
 	// `program`: what the run is told as, beside its process id and start time.
 	// Called by the main thread. `engine`: the engine's version.
 	void install_crash_handler(const std::filesystem::path& file, const char* program, const char* engine);
-	// The project is open: further reports name it.
-	void set_crash_game(const char* engine, const char* project);
+	// The project is open: further reports name it. `game`: as a log names it, with its version.
+	void set_crash_game(const char* engine, const char* game);
 	// The log folder became known: further crashes are written there. The file left behind goes when empty.
 	void move_crash_file(const std::filesystem::path& file);
 	void remove_crash_handler();

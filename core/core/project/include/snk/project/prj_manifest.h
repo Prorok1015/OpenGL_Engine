@@ -82,6 +82,8 @@ namespace prj
 		std::optional<float> bloom;
 		// "first_picture_wait" of the manifest: how many seconds a game may wait to show a level whole, 0 for not at all (#2195).
 		std::optional<float> first_picture_wait;
+		// "package.version" of the manifest (#2131): "a.b.c" or "a.b.c.d", or empty when it has none or a wrong one.
+		std::string game_version;
 	};
 
 	// Strict JSON (no comments, no trailing commas).

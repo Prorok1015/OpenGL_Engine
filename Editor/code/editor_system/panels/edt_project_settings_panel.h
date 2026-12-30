@@ -11,7 +11,8 @@ namespace edt
 {
 	namespace picker { class catalog; }
 
-	// "Project Settings" (View menu, closed by default, #2110): settings of the project's manifest; the start level and Lighting.
+	// "Project Settings" (View menu, closed by default, #2110): settings of the project's manifest; the game's version, the start
+	// level and Lighting.
 	// Only draws `project_settings::model`, which does the checks and the writes.
 	class project_settings_panel : public panel_base
 	{
@@ -26,6 +27,7 @@ namespace edt
 		void on_hidden() override;
 
 	private:
+		void draw_game_version();
 		void draw_start_level();
 		void draw_lighting();
 		void draw_custom_pipeline();
@@ -36,6 +38,8 @@ namespace edt
 		catalog_getter m_catalog;
 		schema_ui::map_edit_state m_picker;
 		std::string m_message;
+		std::string m_version;
+		bool m_version_edited = false;
 		double m_read_at = 0.0;
 		bool m_custom_wanted = false;
 		// While the slider is held.

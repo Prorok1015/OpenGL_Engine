@@ -71,7 +71,7 @@
 
 ```
 run: MyGame.exe, process 4242, started 2026-12-28 10:15:00 UTC
-game: 'MyGame', engine 0.4.0
+game: 'MyGame' 1.2.0, engine 0.4.1
 thread: 'snk-compute-2' (id 5476)
 stack:
   MyGame.exe+0x1A2B3C
@@ -82,6 +82,7 @@ crash: std::terminate: vector subscript out of range
 ```
 
 - `crash` — причина: текст исключения, код Windows или сигнал. Исключение фонового потока на Windows записано как `abort, uncaught exception: …`. Строка может стоять и сразу после `game`.
+- `game` — имя игры и её версия из `package.version` проекта. Версии нет, если её [не задали](package-game.md#настройки-в-projectsnkproj).
 - `thread` — поток, который упал. `main` — главный, `snk-compute-*` и `snk-io-*` — фоновые задачи.
 - `stack` — вызовы, последний сверху. Верхние строки — сам отчёт и библиотеки C++, место ошибки ниже. В сборке Clang для Linux исключение, дошедшее до функции с `noexcept` (так вызываются и фоновые задачи), показывает эту функцию, а не место броска.
 - `symbols` — какой файл символов нужен. Храните `.pdb` (Linux: `.debug`) каждой выпущенной сборки: файл другой сборки назовёт не те функции.

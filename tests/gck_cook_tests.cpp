@@ -264,6 +264,22 @@ BOOST_AUTO_TEST_CASE(TheBloomOfTheProject_ReachesThePackedGame)
 	BOOST_TEST((game.context->first_picture_wait == std::optional<float>(2.f)));
 }
 
+// #2131: the logs of a packed game name its version.
+BOOST_AUTO_TEST_CASE(TheVersionOfTheGame_ReachesThePackedGame_AloneOfThePackage)
+{
+	manifest(R"(, "package": { "icon": "game.ico", "version": "1.2.0", "include": [] })");
+	check_ok(cook());
+
+	const auto pack = res::pack_file::open(output).file;
+	BOOST_REQUIRE(pack);
+	const json::value project = json::parse(pack->manifest().project);
+	BOOST_TEST((project.at("package") == json::value{ { "version", "1.2.0" } }));
+	const prj::open_result game = prj::open_packed_project(pack->manifest().project, output);
+	BOOST_REQUIRE_MESSAGE(game.context, game.error);
+	BOOST_TEST(game.context->game_version == "1.2.0");
+	BOOST_TEST(game.context->named().ends_with("' 1.2.0"));
+}
+
 BOOST_AUTO_TEST_CASE(TheStringTablesGoInByTheirManifest_AndWhatIsWrongWithThemIsAWarning)
 {
 	asset("locale/localization.desc", desc_text("localization_desc", R"("base": "en", "languages": [
