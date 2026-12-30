@@ -1,12 +1,16 @@
 #pragma once
 #include <snk/editor/edt_panel_base.h>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include <mutex>
 #include <cstddef>
 
 namespace edt
 {
+	class ui_probe;
+
 	enum class log_level { info, warning, error };
 
 	struct log_entry
@@ -22,6 +26,9 @@ namespace edt
 
 		void add_log(log_level level, std::string message);
 		void clear();
+
+		// Reports the buttons to the headless scripts (area "console"); null: nothing.
+		void set_ui_probe(std::shared_ptr<ui_probe> probe) { m_ui_probe = std::move(probe); }
 
 		std::size_t get_log_count() const { return m_logs.size(); }
 		std::size_t get_error_count() const;
@@ -39,5 +46,6 @@ namespace edt
 		bool m_show_warnings = true;
 		bool m_show_errors = true;
 		bool m_auto_scroll = true;
+		std::shared_ptr<ui_probe> m_ui_probe;
 	};
 }

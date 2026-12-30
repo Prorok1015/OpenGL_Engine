@@ -1,6 +1,7 @@
 #include "edt_shape_menu.h"
 #include "edt_mesh_base_shapes.h"
 #include "edt_ui_metrics.h"
+#include "edt_ui_probe_imgui.h"
 #include <snk/gui/gui_theme.h>
 #include <imgui.h>
 #include <algorithm>
@@ -42,13 +43,17 @@ namespace edt
 		for (mesh::shape_field& field : form.fields()) draw_field(field);
 	}
 
-	void shape_menu::draw_menu(const std::vector<std::uint64_t>& parent, const on_pick& pick)
+	void shape_menu::draw_menu(const std::vector<std::uint64_t>& parent, const on_pick& pick, ui_probe* probe)
 	{
-		if (!ImGui::BeginMenu("Add shape")) return;
+		if (!ImGui::BeginMenu("Add shape")) {
+			probe_last_item(probe, "hierarchy_menu", "Add shape");
+			return;
+		}
 		for (const mesh::base_shape& shape : mesh::base_shapes()) {
 			if (ImGui::MenuItem(std::string(shape.name).c_str())) {
 				pick({ std::string(shape.name), {}, parent });
 			}
+			probe_last_item(probe, "hierarchy_menu", shape.name);
 		}
 		ImGui::Separator();
 		if (ImGui::MenuItem("Parametric...")) {

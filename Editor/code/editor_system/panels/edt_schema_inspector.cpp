@@ -1285,7 +1285,10 @@ namespace
 			ImGui::BeginDisabled();
 		}
 		switch (spec.kind) {
-		case widget::checkbox: changed = edit_bool(label.c_str(), value); break;
+		case widget::checkbox:
+			changed = edit_bool(label.c_str(), value);
+			report_target(ctx, pointer + "#value");
+			break;
 		case widget::integer:
 			changed = edit_integer(label.c_str(), field, spec, value);
 			report_target(ctx, pointer + "#value");

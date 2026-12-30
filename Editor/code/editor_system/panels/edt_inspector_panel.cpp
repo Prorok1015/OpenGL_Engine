@@ -9,6 +9,7 @@
 #include "../audio/edt_sound_preview.h"
 #include "edt_ui_fonts.h"
 #include "edt_ui_metrics.h"
+#include "edt_ui_probe_imgui.h"
 #include <snk/audio/aud_audio_source.h>
 #include <snk/common/deprecated_use.h>
 #include <snk/model_codec/res_reference.h>
@@ -26,6 +27,7 @@
 #include <imgui_internal.h>
 #include <boost/json.hpp>
 #include <glm/glm.hpp>
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <format>
@@ -176,12 +178,24 @@ namespace edt
 		}
 	}
 
+	std::function<void(std::string_view, float, float)> inspector_panel::probe_target(const std::string& type_name) const
+	{
+		if (!m_ui_probe) return {};
+		return [probe = m_ui_probe.get(), type_name](std::string_view target, float x, float y) {
+			// '#' starts a comment in the scripts.
+			std::string name = type_name + std::string{ target };
+			std::ranges::replace(name, '#', ' ');
+			probe_rect(probe, "inspector", name, ImVec2(x - 2.f, y - 2.f), ImVec2(x + 2.f, y + 2.f), ImGui::IsItemVisible());
+		};
+	}
+
 	bool inspector_panel::render_schema_component(const std::string& key, scn::prefab_desc::prefab_comp_node& comp, const desc::type_schema& schema)
 	{
 		const desc::schema_registry& registry = descs()->schemas();
 		auto ctx = make_schema_context(registry, [this](const std::string& label, boost::json::value& value) {
 			return render_generic_json_value(label, value);
 		}, m_map_state, m_asset_source ? m_asset_source() : nullptr, colors());
+		ctx.on_target = probe_target(schema.name);
 		if (m_field_menu) ctx.field_menu = [this, &schema](std::string_view pointer) { m_field_menu(schema.name, pointer); };
 		const std::string parent_name = comp.parent_desc.is_valid() ? std::string{ comp.parent_desc.get_tag().view() } : std::string{};
 		return schema_ui::edit_component_marked(schema, registry, parent_json(key, comp), comp.overrides, parent_name, {},
@@ -250,6 +264,7 @@ namespace edt
 		auto ctx = make_schema_context(registry, [this](const std::string& label, boost::json::value& value) {
 			return render_generic_json_value(label, value);
 		}, m_map_state, m_asset_source ? m_asset_source() : nullptr, colors());
+		ctx.on_target = probe_target(schema.name);
 		if (m_field_menu) ctx.field_menu = [this, &schema](std::string_view pointer) { m_field_menu(schema.name, pointer); };
 		if (offers_open_material(schema.name, m_owner != nullptr, static_cast<bool>(m_instance_hooks.open_material), "/material")) {
 			ctx.offers_open = [](std::string_view pointer) { return offers_open_material("mesh_node_desc", true, true, pointer); };
@@ -287,6 +302,7 @@ namespace edt
 
 	void inspector_panel::on_render()
 	{
+		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), { "inspector" });
 		// Play: everything is shown, nothing can be changed (the widgets write into the desc as they are dragged).
 		const bool locked = m_edits_locked && m_edits_locked();
 		if (locked) {
@@ -337,10 +353,13 @@ namespace edt
 		if (transform_header()) {
 			bool transform_changed = false;
 			if (ImGui::DragFloat3("Position", &node.position.x, 0.01f)) transform_changed = true;
+			probe_vector_boxes(m_ui_probe.get(), "inspector", "transform/position", 3);
 			transform_menu("Position", "/position");
 			if (ImGui::DragFloat3("Rotation", &node.rotation.x, 0.5f))  transform_changed = true;
+			probe_vector_boxes(m_ui_probe.get(), "inspector", "transform/rotation", 3);
 			transform_menu("Rotation", "/rotation");
 			if (ImGui::DragFloat3("Scale",    &node.scale.x,    0.01f, 0.001f, 100.f)) transform_changed = true;
+			probe_vector_boxes(m_ui_probe.get(), "inspector", "transform/scale", 3);
 			transform_menu("Scale", "/scale");
 			if (transform_changed) {
 				node.has_transform = true; // typed values, even 0/0/0, are the user's placement
@@ -493,10 +512,13 @@ namespace edt
 			oe::effective_transform(*m_owner, m_target, base, pos, rot, scl);
 			bool edited = false;
 			if (ImGui::DragFloat3("Position", &pos.x, 0.01f)) edited = true;
+			probe_vector_boxes(m_ui_probe.get(), "inspector", "transform/position", 3);
 			transform_menu("Position", "/position");
 			if (ImGui::DragFloat3("Rotation", &rot.x, 0.5f))  edited = true;
+			probe_vector_boxes(m_ui_probe.get(), "inspector", "transform/rotation", 3);
 			transform_menu("Rotation", "/rotation");
 			if (ImGui::DragFloat3("Scale",    &scl.x, 0.01f, 0.001f, 100.f)) edited = true;
+			probe_vector_boxes(m_ui_probe.get(), "inspector", "transform/scale", 3);
 			transform_menu("Scale", "/scale");
 			if (edited) {
 				oe::write_transform(*m_owner, m_target, base, pos, rot, scl);

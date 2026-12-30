@@ -72,7 +72,9 @@ edt::panels_component::panels_component(ports from)
 	m_hierarchy->set_ui_probe(m_ui_probe);
 	m_inspector = std::make_shared<inspector_panel>();
 	m_inspector->set_inspector_registry(&m_ports.context.inspectors());
+	m_inspector->set_ui_probe(m_ui_probe);
 	m_console = std::make_shared<console_panel>();
+	m_console->set_ui_probe(m_ui_probe);
 	m_asset_browser = std::make_shared<asset_browser_panel>();
 	m_asset_browser->set_layers(m_ports.resources.get_resource_layers());
 	m_asset_browser->set_asset_kinds(&m_ports.context.asset_kinds());
