@@ -12,6 +12,8 @@ The editor reads config\editor.cfg next to bin\ by itself, from any working dire
 Keep the folders side by side: the config refers to the engine's base resources as
 ../res_core/ and to the editor's own icons and templates as ../data/, relative to the
 config file. projects\sandbox is the test project; open another one with --project <folder>.
+Keep your own projects outside this folder: they would be deleted with this version of the editor.
+File > New Project proposes Documents\Snake Projects, then the folder of the last project you made.
 Logs are written to .cache\logs\ in the project folder, without a project to %LOCALAPPDATA%\Snake\logs\.
 
 The SDK (include/, lib/, lib/cmake/snake_sdk) builds game modules: the editor finds it next to

@@ -15,6 +15,7 @@
 #include "edt_prefab_document.h"
 #include "edt_prefab_editor_component.h"
 #include "edt_problems_component.h"
+#include "edt_projects_folder.h"
 #include "edt_recent_projects.h"
 #include "edt_save_all.h"
 #include "edt_scene_document.h"
@@ -229,8 +230,12 @@ edt::file_menu_component::file_menu_component(ports from)
 		return prj::create_project(*cfg_edt_data_path / "templates" / "projects" / "empty", folder, name,
 			[](const std::filesystem::path& staging) { return give_template_fresh_ids(staging); });
 	};
-	// Next to the open project, else where the editor was started.
-	hooks.projects_path = m_ports.projects_path;
+	hooks.editor_folder = editor_folder_of(platform::current_executable());
+	hooks.projects_path = choose_projects_folder({ .editor = hooks.editor_folder,
+		.last_used = read_projects_folder(m_ports.resources),
+		.beside_open_project = m_ports.project_manifest ? m_ports.project_manifest->parent_path().parent_path() : std::filesystem::path{},
+		.fallback = default_projects_folder() });
+	hooks.remember_projects_folder = [this](const std::filesystem::path& folder) { remember_projects_folder(m_ports.resources, folder); };
 	hooks.recent_projects = recent_projects_besides(m_ports.resources, m_ports.project_manifest);
 	m_menu = std::make_unique<file_menu>(m_ports.context.dialogs(), m_ports.context.actions(), std::move(hooks));
 	m_ports.level_ctrl.on_file_upgraded = [this](const std::string& text) { m_save_notice.show(text, timed_notice::clock::now()); };

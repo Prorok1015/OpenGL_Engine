@@ -797,8 +797,6 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		.import = *m_import,
 		.project_manifest = data.has_value<prj::project_context>()
 			? std::optional<std::filesystem::path>{ data.require<prj::project_context>().manifest_file } : std::nullopt,
-		.projects_path = data.has_value<prj::project_context>() ? data.require<prj::project_context>().root.parent_path()
-			: std::filesystem::current_path(),
 		.exit = m_exit_action,
 		.stop_play = [this] { if (m_play && m_play->active()) m_play->stop(); },
 		.migration_blocker = [this] { return migration_blocker(); },
