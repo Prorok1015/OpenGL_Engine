@@ -9,7 +9,7 @@
 
 namespace {
 	// GLADloadproc is a bare function pointer, so the surface travels through a global during the load.
-	rnd::driver::gl_surface* s_loading_surface = nullptr;
+	[[maybe_unused]] rnd::driver::gl_surface* s_loading_surface = nullptr;
 
 	void* load_gl_proc(const char* name)
 	{

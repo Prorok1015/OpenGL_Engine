@@ -21,7 +21,6 @@ namespace {
 	constexpr GLenum k_storage_offset_alignment = 0x90DF;
 	constexpr GLenum k_storage_buffer = 0x90D2;
 	constexpr GLenum k_clamp_to_border = 0x812D;
-	constexpr GLenum k_color = 0x1800;
 
 	struct attribute
 	{
