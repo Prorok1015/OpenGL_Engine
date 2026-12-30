@@ -1,0 +1,98 @@
+name: Acceptance 0.4.0 (Linux package)
+
+# Branch wip/acceptance-0.4.0-build5 only, never merged: the installed Release editor, the SDK with both engines and the
+# projects of RELEASE_SHA, for the acceptance of 0.4.0 in the sessions. Not the night's package: that one is not
+# uploaded, and GCC 15 builds it on a newer Ubuntu.
+on:
+  push:
+    branches: [wip/acceptance-0.4.0-build5]
+    paths: [.github/workflows/acceptance-linux.yml]
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_SHA: 326fc25baecc4eeb3f8097f20c869e0da2359b2f
+
+jobs:
+  package:
+    name: Linux Release package (GCC 13)
+    # The Ubuntu and the GCC of the sessions: the editor must load the modules they build, and start on their glibc.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      # For the projects the check builds; the presets name GCC 15, so the engine takes TOOLCHAIN.
+      CC: gcc-13
+      CXX: g++-13
+      # The presets' warnings are clean with GCC 15 only.
+      TOOLCHAIN: -DCMAKE_C_COMPILER=gcc-13 -DCMAKE_CXX_COMPILER=g++-13 -DSNK_WARNINGS_AS_ERRORS=OFF
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      PREFIX: ${{ github.workspace }}/out/Snake/v0.4.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+          submodules: recursive
+
+      # No compiler cache: those of main are of GCC 15, and one of its own would take their place in the 10 GB (#2066).
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: gcc-13 g++-13 ninja-build libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri xdotool imagemagick jq
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      # The shared tree first: it fills FC_DIR, the static one takes the Boost sources from there.
+      - name: Build the SDK (shared) and the editor
+        run: |
+          cmake --preset ci-linux-gcc-release ${TOOLCHAIN} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+          grep -E '^CMAKE_CXX_COMPILER:' build/ci-linux-gcc-release/CMakeCache.txt | tee /dev/stderr | grep -q 'g++-13$'
+          cmake --build build/ci-linux-gcc-release --target snk_sdk editor --parallel
+
+      - name: Build the SDK (static)
+        run: |
+          cmake --preset ci-linux-static ${TOOLCHAIN} "-DFETCHCONTENT_BASE_DIR=${FC_DIR}/ci-linux-static" \
+            "-DFETCHCONTENT_SOURCE_DIR_BOOST=${FC_DIR}/boost-src"
+          cmake --build build/ci-linux-static --target snk_sdk --parallel
+
+      # Static first, as the release package is put together.
+      - name: Install
+        run: |
+          cmake --install build/ci-linux-static --prefix "${PREFIX}" --component snake_sdk
+          cmake --install build/ci-linux-gcc-release --prefix "${PREFIX}" --component snake_sdk
+          cmake --install build/ci-linux-gcc-release --prefix "${PREFIX}" --component editor
+
+      - name: Pack
+        run: |
+          git rev-parse HEAD > "${PREFIX}/COMMIT"
+          test "$(cat "${PREFIX}/COMMIT")" = "${RELEASE_SHA}"
+          find "${PREFIX}" -maxdepth 2 | sort
+          test -x "${PREFIX}/bin/editor"
+          test -f "${PREFIX}/projects/sandbox/project.snkproj"
+          test -f "${PREFIX}/lib/cmake/snake_sdk/snake_sdkConfig.cmake"
+          tar -C out -czf snake-linux-x64-gcc13-Release.tar.gz Snake
+          sha256sum snake-linux-x64-gcc13-Release.tar.gz
+
+      # Before the check, which leaves the package to look at when it fails.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snake-linux-x64-gcc13-Release
+          path: snake-linux-x64-gcc13-Release.tar.gz
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+
+      # The night's check: modules of the template and of the sandbox load into this editor, a game is packaged and runs.
+      - name: Package a game with the installed editor and run it
+        timeout-minutes: 45
+        run: tools/ci/check_linux_package.sh "${PREFIX}" "${RUNNER_TEMP}/linux_package" "${GITHUB_WORKSPACE}/package_out" core apps Editor build
+
+      - name: Upload the pictures and logs of the check
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-package-check
+          path: package_out
+          retention-days: 14
+          if-no-files-found: ignore
