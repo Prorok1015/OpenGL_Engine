@@ -385,7 +385,7 @@ struct aud::audio_system::impl
 		made.sound = made.stream ? output_mixer->start_stream(made.stream, options) : output_mixer->start(decoded.pcm, options);
 		if (made.sound == 0) return {};
 		voices.push_back(made);
-		request.sound->preloaded_by.reset();
+		std::erase(request.sound->preloaded_by, request.set);
 		++starts[static_cast<std::size_t>(settings.category)];
 		return { start_outcome::started, made.sound, gain };
 	}
@@ -421,8 +421,7 @@ struct aud::audio_system::impl
 			return;
 		case sound_command::kind::preload:
 			if (waits_too_many(preloads.size())) return;
-			preloads.push_back({ .set = state.set, .sound = bank.get(command.sound) });
-			preloads.back().sound->preloaded_by = state.set;
+			preloads.push_back({ .set = state.set, .sound = bank.preload(command.sound, state.set) });
 			return;
 		case sound_command::kind::play_music:
 			music.play(command.sound, command.fade_seconds);

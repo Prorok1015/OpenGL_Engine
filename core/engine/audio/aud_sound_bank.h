@@ -9,11 +9,11 @@
 #include <cstdint>
 #include <map>
 #include <memory>
-#include <optional>
 #include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace aud
 {
@@ -32,8 +32,8 @@ namespace aud
 			state status = state::loading;
 			// Its files changed: asked for again at the next poll().
 			bool stale = false;
-			// The set that preloaded it and has not started it since.
-			std::optional<std::uint64_t> preloaded_by;
+			// The sets that preloaded it and have not started it since.
+			std::vector<std::uint64_t> preloaded_by;
 			std::uint64_t last_held = 0;
 		};
 		using sound_ptr = std::shared_ptr<sound>;
@@ -59,13 +59,15 @@ namespace aud
 
 		// Starts the load the first time.
 		sound_ptr get(const res::tag& tag);
+		sound_ptr preload(const res::tag& tag, std::uint64_t set);
 		// A failed sound says so once, until a change of its files loads it again.
 		state poll(sound& which);
 		// pcm_of() would not say `no_room` now.
 		bool fits(const std::shared_ptr<const clip_resource>& clip);
 		// Starts the decoding the first time. `no_room`: said once a file; it plays as a stream then.
 		pcm_result pcm_of(const std::shared_ptr<const clip_resource>& clip);
-		// Once a frame: past the clip budget the sounds nobody holds go, the one unheld for longest first, preloaded ones last.
+		// Once a frame: past the clip budget the sounds nobody holds go, the one unheld for longest first, preloaded ones last. One
+		// whose files the sounds in use have too stays: it would free nothing.
 		void trim();
 		// Its preloads are sounds like any other then.
 		void forget_preloads(std::uint64_t set);

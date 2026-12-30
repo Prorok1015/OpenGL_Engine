@@ -108,7 +108,7 @@ void aud::music_places::start_next(place& where, mixer& voices)
 		started.voice = next.stream ? voices.start_stream(next.stream, options) : voices.start(next.pcm, options);
 		if (started.voice != 0) {
 			++m_started;
-			next.sound->preloaded_by.reset();
+			std::erase(next.sound->preloaded_by, where.set);
 			leave(where, voices, next.fade_seconds);
 			where.sound = next.sound->tag;
 			where.current = std::move(started);

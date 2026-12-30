@@ -591,6 +591,104 @@ BOOST_AUTO_TEST_CASE(PreloadsPastTheClipBudget_LoseTheOldest_WithOneWarning)
 	BOOST_TEST(near(frames(1), 0.1f));
 }
 
+BOOST_AUTO_TEST_CASE(TheSoundUnheardForLongest_GoesFirst_NotTheOneLoadedFirst)
+{
+	entt::registry& w = world();
+	audio->set_clip_budget(3 * file_bytes(0.1f));
+	for (const char* name : { "a", "b", "c" }) {
+		aud::play(w, sound(name, name, 0.1f, 0.1f));
+		settle();
+		frames(10);
+	}
+	aud::play(w, named("a"));
+	settle();
+	frames(10);
+	const auto a = loaded_file("a");
+	const auto b = loaded_file("b");
+	play_in_turn(w, "d", 1);
+	BOOST_TEST(!a.expired());
+	BOOST_TEST(b.expired());
+}
+
+BOOST_AUTO_TEST_CASE(APreloadOfALoadedSound_CountsAsItsUse)
+{
+	entt::registry& w = world();
+	audio->set_clip_budget(2 * file_bytes(0.1f));
+	aud::play(w, sound("played", "played", 0.1f, 0.1f));
+	settle();
+	frames(10);
+	aud::preload(w, sound("other", "other", 0.1f, 0.1f));
+	settle();
+	aud::preload(w, named("played"));
+	settle();
+	const auto played = loaded_file("played");
+	const auto other = loaded_file("other");
+	aud::preload(w, sound("last", "last", 0.1f, 0.1f));
+	settle();
+	BOOST_TEST(!played.expired());
+	BOOST_TEST(other.expired());
+}
+
+BOOST_AUTO_TEST_CASE(ASoundWhoseFileAnotherOneUses_DoesNotGoInVain)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	audio->set_clip_budget(file_bytes(1.f));
+	aud::play(w, named("hum"));
+	settle();
+	aud::preload(w, put("same.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/hum.wav"]})"));
+	settle();
+	aud::preload(w, sound("own", "own", 0.1f, 0.1f));
+	settle();
+	BOOST_TEST(audio->stats().clip_bytes == file_bytes(1.f));
+	BOOST_TEST(logs.count("own.sound.desc' was preloaded") == 1u);
+	BOOST_TEST(logs.count("same.sound.desc' was preloaded") == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(TwoSetsThatPreloadOneSound_KeepItEachForItself)
+{
+	entt::registry& first = world();
+	entt::registry& second = world("w", "other");
+	audio->set_clip_budget(3 * file_bytes(0.1f));
+	const res::tag kept = sound("kept", "kept", 0.3f, 0.1f);
+	aud::preload(first, kept);
+	aud::preload(second, kept);
+	settle();
+	const auto file = loaded_file("kept");
+	aud::play(second, kept);
+	settle();
+	frames(10);
+	play_in_turn(first, "a", 4);
+	BOOST_TEST(!file.expired());
+	mgr->destroy_set("other");
+	play_in_turn(first, "b", 4);
+	BOOST_TEST(!file.expired());
+	aud::play(first, kept);
+	settle();
+	frames(10);
+	play_in_turn(first, "c", 4);
+	BOOST_TEST(file.expired());
+}
+
+BOOST_AUTO_TEST_CASE(APreloadedMusic_IsLikeAnyOtherSound_OnceItHasStarted)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	audio->set_clip_budget(3 * file_bytes(0.1f));
+	aud::preload(w, sound("theme", "theme", 0.2f, 0.1f, R"("loop":true)"));
+	settle();
+	const auto file = loaded_file("theme");
+	play_in_turn(w, "a", 4);
+	BOOST_TEST(!file.expired());
+	aud::play_music(w, named("theme"), 0.f);
+	BOOST_TEST(near(settle(), 0.2f));
+	aud::stop_music(w, 0.f);
+	frames(5);
+	play_in_turn(w, "b", 4);
+	BOOST_TEST(file.expired());
+	BOOST_TEST(logs.count("was preloaded") == 0u);
+}
+
 BOOST_AUTO_TEST_CASE(APreloadOfTheOldLevel_IsNotKeptInTheNext)
 {
 	const res::tag next = put("next.desc", R"({"__type":"level_desc","name":"next","worlds":[{"__type":"world_desc","name":"n","systems":[]}]})");
@@ -1119,6 +1217,40 @@ BOOST_AUTO_TEST_CASE(TheFrameStage_PlaysWithTheSystem_AndDropsTheCommandsWithout
 		stages.run(context);
 	}
 	BOOST_TEST(storage.require<aud::audio_system>().stats().voices == 1u);
+	storage.destruct<aud::audio_system>();
+	storage.destruct<scn::context_manager>();
+}
+
+BOOST_AUTO_TEST_CASE(TheFrameStage_TakesTheClipBudgetFromTheSettings)
+{
+	struct budget_guard
+	{
+		~budget_guard() { cfg::set_variable("audio/clip_budget_mb", "64"); }
+	} guard;
+	log_capture logs;
+	ds::app_data_storage storage;
+	auto& contexts = storage.construct<scn::context_manager>(*rs, *assembler, systems, hot);
+	auto& system = storage.construct<aud::audio_system>(*rs, tasks);
+	system.set_output(std::make_unique<ear>(heard));
+	app::frame_stage_registry stages;
+	gs::register_audio_frame_stage(stages);
+	app::stage_context context{ storage, std::chrono::duration<float>(k_frame) };
+	const auto run = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			pump();
+			stages.run(context);
+		}
+	};
+	contexts.create_set("play");
+	entt::registry& w = contexts.create_context("play", "w", scn::context_kind::runtime).state();
+	aud::preload(w, sound("long", "long", 0.1f, 12.f));
+	run(4);
+	BOOST_TEST(system.stats().clip_bytes == file_bytes(12.f));
+	cfg::set_variable("audio/clip_budget_mb", "1");
+	run(1);
+	BOOST_TEST(system.stats().clip_bytes == 0u);
+	BOOST_TEST(logs.count("the 1024 KB of audio/clip_budget_mb") == 1u);
+
 	storage.destruct<aud::audio_system>();
 	storage.destruct<scn::context_manager>();
 }

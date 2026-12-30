@@ -5,7 +5,9 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace
 {
@@ -37,7 +39,16 @@ aud::sound_bank::sound_ptr aud::sound_bank::get(const res::tag& tag)
 		m_resources.watch(tag, this, [changed = slot.get()](const res::tag&) { changed->stale = true; }, true);
 		slot->handle = m_resources.require<sound_resource>(tag);
 	}
+	// Whoever asks may let it go before trim() sees it held: a preload of a loaded sound does.
+	slot->last_held = m_frame + 1;
 	return slot;
+}
+
+aud::sound_bank::sound_ptr aud::sound_bank::preload(const res::tag& tag, std::uint64_t set)
+{
+	sound_ptr asked = get(tag);
+	if (std::ranges::find(asked->preloaded_by, set) == asked->preloaded_by.end()) asked->preloaded_by.push_back(set);
+	return asked;
 }
 
 aud::sound_bank::state aud::sound_bank::poll(sound& which)
@@ -111,7 +122,7 @@ void aud::sound_bank::drop(sounds::iterator which)
 void aud::sound_bank::forget_preloads(std::uint64_t set)
 {
 	for (const auto& [tag, slot] : m_sounds) {
-		if (slot->preloaded_by == set) slot->preloaded_by.reset();
+		std::erase(slot->preloaded_by, set);
 	}
 }
 
@@ -128,32 +139,35 @@ void aud::sound_bank::trim()
 		}
 	}
 	if (m_clip_bytes <= m_clip_budget) return;
-	bool dropped = false;
-	while (m_clip_bytes > m_clip_budget) {
-		const auto leaves_before = [](const sound& a, const sound& b) {
-			if (a.preloaded_by.has_value() != b.preloaded_by.has_value()) return !a.preloaded_by.has_value();
-			return a.last_held < b.last_held;
-		};
-		auto first = m_sounds.end();
-		for (auto it = m_sounds.begin(); it != m_sounds.end(); ++it) {
-			if (is_held(it->second) || !it->second->loaded) continue;
-			if (first == m_sounds.end() || leaves_before(*it->second, *first->second)) first = it;
+
+	std::unordered_set<const clip_resource*> in_use;
+	std::vector<sounds::iterator> unused;
+	for (auto it = m_sounds.begin(); it != m_sounds.end(); ++it) {
+		if (!it->second->loaded) continue;
+		if (!is_held(it->second)) {
+			unused.push_back(it);
+			continue;
 		}
-		if (first == m_sounds.end()) {
-			if (!std::exchange(m_clips_full_said, true)) {
-				egLOG_WARN("audio", "the files of the sounds in use take {} KB, more than the {} KB of audio/clip_budget_mb: any other sound is loaded again at each start",
-					m_clip_bytes >> 10, m_clip_budget >> 10);
-			}
-			break;
-		}
-		if (first->second->preloaded_by && !std::exchange(m_preload_dropped_said, true)) {
-			egLOG_WARN("audio", "'{}' was preloaded and goes before its first start: the {} KB of audio/clip_budget_mb are full",
-				first->first.view(), m_clip_budget >> 10);
-		}
-		drop(first);
-		dropped = true;
+		for (const auto& clip : it->second->loaded->clips()) in_use.insert(clip.get());
 	}
-	if (dropped) drop_orphans();
+	std::erase_if(unused, [&in_use](const sounds::iterator& it) {
+		return std::ranges::all_of(it->second->loaded->clips(), [&in_use](const auto& clip) { return in_use.contains(clip.get()); });
+	});
+	std::ranges::sort(unused, {}, [](const sounds::iterator& it) { return std::pair{ !it->second->preloaded_by.empty(), it->second->last_held }; });
+
+	for (const sounds::iterator& it : unused) {
+		if (m_clip_bytes <= m_clip_budget) break;
+		if (!it->second->preloaded_by.empty() && !std::exchange(m_preload_dropped_said, true)) {
+			egLOG_WARN("audio", "'{}' was preloaded and goes before its first start: the {} KB of audio/clip_budget_mb are full",
+				it->first.view(), m_clip_budget >> 10);
+		}
+		drop(it);
+	}
+	if (m_clip_bytes > m_clip_budget && !std::exchange(m_clips_full_said, true)) {
+		egLOG_WARN("audio", "the files of the sounds in use take {} KB, more than the {} KB of audio/clip_budget_mb: any other sound is loaded again at each start",
+			m_clip_bytes >> 10, m_clip_budget >> 10);
+	}
+	if (!unused.empty()) drop_orphans();
 }
 
 void aud::sound_bank::drop_orphans()
