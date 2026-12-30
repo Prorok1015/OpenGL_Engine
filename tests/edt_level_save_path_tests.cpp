@@ -465,4 +465,30 @@ BOOST_AUTO_TEST_CASE(TheSaveNotice_ShowsItsTextForItsTimeOnly)
 	BOOST_TEST(notice.text(start + 11s).value_or("") == "again");
 }
 
+BOOST_AUTO_TEST_CASE(NewLevelOfAProjectInLinearLightIsLitAsTheStartSceneOfANewProject)
+{
+	BOOST_TEST(edt::new_level_template("res://pipelines/linear.pipeline.desc") == "level_linear.desc");
+	BOOST_TEST(edt::new_level_template("") == "level.desc");
+	BOOST_TEST(edt::new_level_template("res://pipelines/own.pipeline.desc") == "level.desc");
+
+	const std::filesystem::path templates = std::filesystem::path{ SNK_EDITOR_DATA_DIR } / "templates";
+	const auto components_of = [](const std::filesystem::path& file) {
+		std::ifstream in(file, std::ios::binary);
+		const std::string text{ std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>() };
+		const boost::json::value level = boost::json::parse(text);
+		std::map<std::string, boost::json::value> nodes;
+		for (const auto& node : level.at("worlds").at(0).at("children").as_array()) {
+			nodes.emplace(node.at("name").as_string(), node.at("components"));
+		}
+		return nodes;
+	};
+	auto start = components_of(templates / "projects" / "empty" / "res" / "levels" / "main.desc");
+	auto linear = components_of(templates / "level_linear.desc");
+	BOOST_TEST(linear.size() == 3u);
+	for (const char* lit_by : { "Directional Light", "Sky" }) {
+		BOOST_TEST(boost::json::serialize(linear[lit_by]) == boost::json::serialize(start[lit_by]), lit_by);
+	}
+	BOOST_TEST(!components_of(templates / "level.desc").contains("Sky"));
+}
+
 BOOST_AUTO_TEST_SUITE_END()

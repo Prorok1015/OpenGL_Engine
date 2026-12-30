@@ -1,0 +1,77 @@
+{
+    "__type" : "level_desc",
+    "__version" : 2,
+    "name" : "new_level",
+    "worlds" : [
+        {
+            "__type" : "world_desc",
+            "__version" : 6,
+            "name" : "3d_scene",
+            "systems" : [
+                "inp::update_input_state",
+                "inp::update_actions",
+                "scn::timeline",
+                "scn::timeline_trs",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::localize_text",
+                "scn::animation_system_matrix",
+                "scn::update_camera_matrix_system"
+            ],
+            "__id" : "cbf29ce484222325",
+            "components" : {
+                "anchor" : {
+                    "__type" : "anchor_desc",
+                    "__version" : 1
+                }
+            },
+            "children" : [
+                {
+                    "__id" : "7b2e4d91c6a8035f",
+                    "name" : "Game Camera",
+                    "transform" : {
+                        "position" : [1.375, 1.5, -0.625],
+                        "rotation" : [-28.25, 30.25, 0.0]
+                    },
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2,
+                            "fov" : 45.0
+                        }
+                    }
+                },
+                {
+                    "__id" : "93d77f8c2348f13e",
+                    "name" : "Directional Light",
+                    "components" : {
+                        "Directional Light" : {
+                            "__type" : "directional_light_desc",
+                            "__version" : 1,
+                            "direction" : [-0.5, -0.8, -0.2, 0.0],
+                            "diffuse" : [1.06, 1.06, 1.06, 1.0],
+                            "ambient" : [0.0, 0.0, 0.0, 1.0],
+                            "cast_shadows" : true
+                        }
+                    }
+                },
+                {
+                    "__id" : "c3a85f1d6e274b90",
+                    "name" : "Sky",
+                    "components" : {
+                        "skybox_desc" : {
+                            "__type" : "skybox_desc",
+                            "__version" : 1,
+                            "material" : {
+                                "guid" : "ef0eb176-c36e-4b82-b6df-4e2c8dca625c",
+                                "path" : "res://skybox/sky_material.desc"
+                            },
+                            "ambient" : 0.2,
+                            "reflection" : 1.0
+                        }
+                    }
+                }
+            ]
+        }
+    ]
+}

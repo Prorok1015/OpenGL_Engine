@@ -80,6 +80,14 @@ rm -rf "$pkg"
 mkdir -p "$root"
 if [[ "$config" == Release ]]; then
 	cp -a "${full}/." "${root}/"
+	# The editor leaves its cache in the project it opens, so it opens a copy.
+	reference_project="${out}/reference_project"
+	rm -rf "$reference_project"
+	cp -a "${root}/projects/sandbox" "$reference_project"
+	mkdir -p "${root}/docs"
+	"$python" tools/write_desc_reference.py --editor "${root}/bin/editor.exe" --output "${root}/docs/desc-types.md" \
+		-- --project "$reference_project"
+	rm -rf "$reference_project"
 else
 	# What Debug adds to the Release package, nothing else: the headers, the package config and the
 	# configuration-independent targets files come from the Release package.
