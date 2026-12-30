@@ -1,6 +1,8 @@
 #include "edt_file_menu.h"
 #include "edt_font_import.h"
 #include "edt_sound_import.h"
+#include <algorithm>
+#include <iterator>
 #include <snk/audio/aud_sound_desc.h>
 #include <snk/desc/desc_describe.h>
 #include "edt_image_import.h"
@@ -232,6 +234,24 @@ edt::agent_level_path edt::check_agent_name(std::string_view text)
 	return { std::string(text), {} };
 }
 
+namespace {
+	// What names the project of this run (its folder, level, recording, what was allowed for it) or asks for something
+	// once: on another project it would act on the old one, or grant what nobody was asked about.
+	constexpr std::string_view k_not_for_another_project[] = {
+		"editor/project_dir", "editor/startup_level", "editor/game_level", "game/start_level", "editor/replay_file",
+		"editor/open_migration", "editor/start_mode", "editor/exit_after_level_loaded", "game/exit_after_level_loaded",
+		"app/exit_after_frames", "app/freeze_after_frames", "capture/on_settled",
+	};
+	constexpr std::string_view k_not_for_another_project_prefixes[] = { "project/", "package/", "migration/" };
+
+	bool holds_for_this_project_only(std::string_view name)
+	{
+		return std::ranges::find(k_not_for_another_project, name) != std::end(k_not_for_another_project)
+			|| std::ranges::any_of(k_not_for_another_project_prefixes,
+				[name](std::string_view prefix) { return name.starts_with(prefix); });
+	}
+}
+
 std::vector<std::string> edt::restart_arguments(std::string_view config_file, std::string_view manifest_file,
 	bool allow_engine_version_mismatch, bool open_migration, std::span<const std::pair<std::string, std::string>> sets)
 {
@@ -241,7 +261,7 @@ std::vector<std::string> edt::restart_arguments(std::string_view config_file, st
 	if (allow_engine_version_mismatch) args.emplace_back("--allow-engine-version-mismatch");
 	if (open_migration) args.emplace_back("--open-migration");
 	for (const auto& [name, value] : sets) {
-		if (name == "project/file" || name == "project/trust") continue;
+		if (holds_for_this_project_only(name)) continue;
 		args.insert(args.end(), { "--set", name, value });
 	}
 	return args;

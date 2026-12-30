@@ -55,7 +55,7 @@ namespace edt
 	agent_level_path check_agent_name(std::string_view text);
 
 	// The command line of the editor restarted on another project (#158). `sets`: the --set pairs of this run (#1085),
-	// without those that choose or trust its project, which hold for that project only (#921).
+	// without those that hold for its project only.
 	std::vector<std::string> restart_arguments(std::string_view config_file, std::string_view manifest_file,
 		bool allow_engine_version_mismatch, bool open_migration, std::span<const std::pair<std::string, std::string>> sets);
 

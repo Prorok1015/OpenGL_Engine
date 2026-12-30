@@ -548,10 +548,25 @@ BOOST_AUTO_TEST_CASE(SaveAll_TheUnsavedList_IsGroupedByKindWithItsReasons_AndIsT
 	BOOST_TEST(edt::unsaved_groups_text(groups, "Unsaved:") == "Unsaved:\nLevel\n  level\nData\n  b\n  a");
 }
 
+BOOST_AUTO_TEST_CASE(TheRestartedEditorGetsNoSetOptionOfTheOldProject)
+{
+	for (const char* name : { "project/file", "project/trust", "project/allow_engine_version_mismatch", "project/required",
+			"editor/project_dir", "editor/startup_level", "editor/game_level", "game/start_level", "editor/replay_file",
+			"editor/open_migration", "editor/start_mode", "editor/exit_after_level_loaded", "game/exit_after_level_loaded",
+			"app/exit_after_frames", "app/freeze_after_frames", "capture/on_settled", "package/command", "migration/command" }) {
+		const std::vector<std::pair<std::string, std::string>> sets{ { name, "x" } };
+		BOOST_TEST(edt::restart_arguments("", "p", false, false, sets).size() == 2u, name);
+	}
+	for (const char* name : { "import/decoder_sandbox", "editor/agent_policy_file", "editor/user_data_path", "logger/level" }) {
+		const std::vector<std::pair<std::string, std::string>> sets{ { name, "x" } };
+		BOOST_TEST(edt::restart_arguments("", "p", false, false, sets).size() == 5u, name);
+	}
+}
+
 BOOST_AUTO_TEST_CASE(TheRestartedEditorGetsTheSetOptionsOfThisOne)
 {
 	const std::vector<std::pair<std::string, std::string>> sets{ { "import/decoder_sandbox", "required" },
-		{ "project/file", "old" }, { "project/trust", "true" }, { "logger/file", "" } };
+		{ "logger/file", "" } };
 	const std::vector<std::string> expected{ "--config", "editor.cfg", "--project", "new/project.snkproj", "--open-migration",
 		"--set", "import/decoder_sandbox", "required", "--set", "logger/file", "" };
 	BOOST_TEST(edt::restart_arguments("editor.cfg", "new/project.snkproj", false, true, sets) == expected,
