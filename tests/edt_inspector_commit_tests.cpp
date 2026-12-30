@@ -1,11 +1,13 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_inspector_panel.h"
+#include "edt_component_names.h"
 #include <snk/editor/edt_inspector_registry.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/gui/gui_menu_layout.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -268,7 +270,9 @@ BOOST_AUTO_TEST_CASE(ARevealedComponentIsOpenedThoughThePersonClosedIt)
 	frame();
 	BOOST_TEST(drawn == 1);
 	ImGuiWindow* window = ImGui::GetCurrentContext()->Windows.back();
-	window->StateStorage.SetAllInt(0);
+	// DefaultOpen stores nothing until a click, so the closed state is written under the header's own id.
+	const std::string header = std::format("{}##{}", edt::component_display_name(scn::camera_desc::__type), scn::camera_desc::__type);
+	window->StateStorage.SetInt(window->GetID(header.c_str()), 0);
 	panel.reveal_field(0x8, std::string(scn::camera_desc::__type), "/fov");
 	frame();
 	BOOST_TEST(drawn == 1);
