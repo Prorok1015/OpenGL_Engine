@@ -66,6 +66,8 @@ struct package_fixture
 		write(request.sdk_dir / "snake_sdk_staticTargets.cmake", "");
 		write(request.beside_exe.front(), "notices");
 		write(request.root / "code" / "src" / "game.cpp", "one");
+		write(request.root / "code" / "CMakePresets.json",
+			R"({"version":3,"configurePresets":[{"name":"shipping"}],"buildPresets":[{"name":"shipping","configurePreset":"shipping"}]})");
 		write(root / "built" / "game", "executable 1");
 
 		ports.build_module = [this](std::stop_token) {
@@ -259,6 +261,32 @@ BOOST_AUTO_TEST_CASE(RefusalsBeforeAnythingIsBuilt)
 	ports.is_running = [](const fs::path&) { return true; };
 	fs::create_directories(folder());
 	refused("running");
+}
+
+BOOST_AUTO_TEST_CASE(AProjectWithoutTheShippingPresetIsRefusedBeforeItsBuild)
+{
+	const fs::path presets = request.root / "code" / "CMakePresets.json";
+	const fs::path user_presets = request.root / "code" / "CMakeUserPresets.json";
+	const std::string with_shipping = read(presets);
+
+	write(presets, R"({"version":3,"configurePresets":[{"name":"release"}],"buildPresets":[{"name":"release"}]})");
+	edt::package_result result = package();
+	BOOST_TEST(result.code == edt::k_package_refused, result.message);
+	BOOST_TEST(result.message.find("shipping") != std::string::npos, result.message);
+	BOOST_TEST(steps.empty());
+
+	write(presets, R"({"version":3,"configurePresets":[{"name":"shipping"}]})");
+	BOOST_TEST(package().code == edt::k_package_refused);
+
+	write(user_presets, with_shipping);
+	BOOST_TEST(package().code == edt::k_package_done);
+	fs::remove(user_presets);
+
+	write(presets, R"({"version":4,"include":["team.json"]})");
+	BOOST_TEST(package().code == edt::k_package_done);
+
+	fs::remove(presets);
+	BOOST_TEST(package().code == edt::k_package_refused);
 }
 
 BOOST_AUTO_TEST_CASE(WhatIsNotThisCommandsOwnInTheOutputIsNeverTouched)

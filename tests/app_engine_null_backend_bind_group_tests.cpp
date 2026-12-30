@@ -258,6 +258,7 @@ BOOST_AUTO_TEST_CASE(TheRingAndTheBoneBufferHoldWhatExtractProduced, * boost::un
 				const rnd::object_data stored = element(index);
 				BOOST_CHECK(stored.world == dc.transform);
 				BOOST_CHECK(stored.bone_offset == packet.bone_base + dc.bone_offset);
+				BOOST_CHECK(stored.bone_count == dc.bone_count);
 				++checked_draws;
 				if (dc.skin.is_valid()) {
 					BOOST_CHECK(packet.skin_of(dc).is_valid());
@@ -512,6 +513,7 @@ BOOST_AUTO_TEST_CASE(TheObjectDataBlock_HasTheStd140OffsetsOfItsCppStruct)
 		{ "world", offsetof(rnd::object_data, world) },
 		{ "boneOffset", offsetof(rnd::object_data, bone_offset) },
 		{ "paramMask", offsetof(rnd::object_data, param_mask) },
+		{ "boneCount", offsetof(rnd::object_data, bone_count) },
 		{ "objParams", offsetof(rnd::object_data, params) },
 		{ "objUvRect", offsetof(rnd::object_data, uv_rect) },
 		{ "objTint", offsetof(rnd::object_data, tint) },
@@ -555,6 +557,12 @@ BOOST_AUTO_TEST_CASE(SkinningNeverReadsPastTheBufferItIsGiven)
 	BOOST_TEST(length < first_read);
 	BOOST_TEST(skinning.find("ID >= numColumns") != std::string::npos);
 	BOOST_TEST(skinning.find("indicesStart + colEnd > size") != std::string::npos);
+	// #2237: a matrix past the skeleton's own is another object's, or none.
+	const auto limit = skinning.find("boneCount == 0u || index < boneCount");
+	const auto matrix_read = skinning.find("bones[boneOffset + index]");
+	BOOST_REQUIRE(limit != std::string::npos);
+	BOOST_REQUIRE(matrix_read != std::string::npos);
+	BOOST_TEST(limit < matrix_read);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

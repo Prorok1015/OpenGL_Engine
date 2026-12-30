@@ -171,6 +171,29 @@ BOOST_AUTO_TEST_CASE(DrawIdsResolveInsideTheirPacketAndTheMaterialCache, * boost
 	BOOST_TEST_MESSAGE("draws checked " << checked << ", skinned " << skinned);
 }
 
+// #2237: a count of 0 is what the shader does not check, so the engine never draws a skin with it.
+BOOST_AUTO_TEST_CASE(ASkeletonWithoutAMatrix_IsDrawnAsNoSkeleton, * boost::unit_test::enable_if<(SNK_HAS_ASSIMP != 0)>())
+{
+	load_bench_level();
+	storage.require<scn::context_manager>().level_set().for_each([](scn::world_context& w) {
+		auto& reg = w.state();
+		reg.clear<scn::bone_component>();
+		for (auto [ent, bones] : reg.view<scn::bone_matrices_component>().each()) bones.matrices.clear();
+	});
+
+	std::size_t checked = 0;
+	run_probed(2, [&] {
+		for (const auto& packet : packets()) {
+			for (const auto& dc : packet.opaque_draws) {
+				BOOST_CHECK(!dc.skin.is_valid());
+				BOOST_CHECK(dc.bone_count == 0u);
+				++checked;
+			}
+		}
+	});
+	BOOST_TEST(checked > 0u);
+}
+
 BOOST_AUTO_TEST_CASE(TransparentDrawsComeFarthestFirst, * boost::unit_test::enable_if<(SNK_HAS_ASSIMP != 0)>())
 {
 	load_bench_level();

@@ -1202,7 +1202,8 @@ private:
 			if (mesh->mNumBones > 0) {
 				json::object skinning_comp;
 				skinning_comp["__type"] = "skinning_desc";
-				skinning_comp["bone_count"] = static_cast<int>(mesh->mNumBones);
+				// The weights number the bones of the whole file, so every skin's palette holds them all.
+				skinning_comp["bone_count"] = static_cast<int>(m_bone_index.size());
 				skinning_comp["skinning_tag"] = json::value_from(m_options.prefab_tag);
 				mesh_components["skinning_desc"] = skinning_comp;
 				build_mesh_skin_weights(mesh, vx_begin);

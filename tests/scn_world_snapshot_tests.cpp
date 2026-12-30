@@ -282,6 +282,45 @@ BOOST_AUTO_TEST_CASE(DerivedComponentsAreRebuiltForTheFirstFrame)
 	BOOST_TEST(skeleton_seen);
 }
 
+// #2241: the skeleton a mesh is skinned to stands on its own model, and a restore must not mix two up.
+BOOST_AUTO_TEST_CASE(TwoModelsUnderOneNode_ComeBackWithASkeletonEach)
+{
+	scn::world_context source{ 1, "main" };
+	entt::registry& from = source.state();
+	const auto node = [&from](entt::entity parent, std::string name) {
+		const entt::entity entity = from.create();
+		from.emplace<scn::name_component>(entity).name = std::move(name);
+		from.emplace<scn::local_transform>(entity);
+		if (parent != entt::null) {
+			from.emplace<scn::parent_component>(entity, parent);
+			from.get_or_emplace<scn::children_component>(parent).children.push_back(entity);
+		}
+		return entity;
+	};
+	const res::tag tag{ "memory://t/hero.prefab.desc" };
+	const entt::entity group = node(entt::null, "group");
+	for (const std::string side : { "left", "right" }) {
+		const entt::entity model = node(group, side);
+		from.emplace<scn::prefab_instance>(model, scn::prefab_instance{ tag, {}, res::tag{ "memory://t/level.world.desc" } });
+		from.emplace<scn::skeleton_component>(model, scn::skeleton_component{ .skinning_tag = tag, .bone_count = 1 });
+		from.emplace<scn::skinning_component>(node(model, side + " mesh"), scn::skinning_component{ tag, model });
+	}
+
+	scn::snapshot_report report;
+	const json::object snapshot = scn::capture_world(source, layer, *descs, report);
+	scn::world_context target{ 1, "main" };
+	entt::registry& to = target.state();
+	BOOST_REQUIRE(scn::restore_world(target, snapshot, layer, read_context(), report));
+
+	for (const std::string side : { "left", "right" }) {
+		const entt::entity model = find_named(to, side);
+		const entt::entity mesh = find_named(to, side + " mesh");
+		BOOST_REQUIRE((model != entt::null && mesh != entt::null));
+		BOOST_TEST((to.get<scn::skinning_component>(mesh).skeleton_entity == model));
+		BOOST_TEST(to.get<scn::bone_matrices_component>(model).matrices.size() == 1u);
+	}
+}
+
 BOOST_AUTO_TEST_CASE(ATranslatedStringIsNotSaved)
 {
 	scn::world_context source{ 1, "main" };

@@ -243,14 +243,17 @@ void edt::scene_editor::on_transform_committed(
 	auto address = resolve_node_path(world->get_root().children, path);
 	if (!address.owner) return;
 
+	// The gizmo's numbers come from the matrix, which may come apart into another rotation and scale than the node's own
+	// (a mirrored one): only the parts that place the node elsewhere are taken.
+	prefab_node moved;
+	moved.position = pos;
+	moved.rotation = rot;
+	moved.scale    = scale;
+	const glm::mat4 local = moved.get_local_transform();
+
 	if (address.target.empty()) {
 		auto& node = *address.owner;
-		// The gizmo's numbers come from the matrix: what it did not move keeps the node's own.
-		prefab_node moved = node;
-		moved.position = pos;
-		moved.rotation = rot;
-		moved.scale    = scale;
-		take_placement(node, moved.get_local_transform());
+		take_placement(node, local);
 		node.has_transform = true;
 	} else {
 		if (!m_services.assembler()) return;
@@ -259,7 +262,10 @@ void edt::scene_editor::on_transform_committed(
 			egLOG_WARN("editor", "no node below '{}' for the committed transform", address.owner->name);
 			return;
 		}
-		override_edit::write_transform(*address.owner, address.target, *base, pos, rot, scale);
+		prefab_node placed = *base;
+		override_edit::effective_transform(*address.owner, address.target, *base, placed.position, placed.rotation, placed.scale);
+		take_placement(placed, local);
+		override_edit::write_transform(*address.owner, address.target, *base, placed.position, placed.rotation, placed.scale);
 	}
 	m_state.commit("Move entity");
 }

@@ -169,7 +169,7 @@ namespace
 	// and what they include), the phong members aside: a member of MaterialParams is global too, so it would be declared
 	// twice. RndShaderDescTests checks the list against the files.
 	constexpr std::string_view engine_shader_names[] = {
-		"aBitangent", "aBonesWeight", "aColor", "aNormal", "aPos", "aTangent", "aTexCoords", "baseColorTxm", "BoneMatrices", "boneOffset",
+		"aBitangent", "aBonesWeight", "aColor", "aNormal", "aPos", "aTangent", "aTexCoords", "baseColorTxm", "boneCount", "BoneMatrices", "boneOffset",
 		"bones", "calcDirectionalLight", "calcPointLight", "calculatePhongModel", "cameraPosition", "culcSkinMatrix", "data", "diffuseTxm",
 		"DirectionalLight", "dirLightCount", "dirlights", "drawTint", "emissiveTxm", "fragColor", "fragWeight", "getMaterialColor",
 		"getMaterialSpecular", "getMeshMatrix", "getNormalVector", "getTBNMatrix", "GlobalLights", "IndexesBuffer", "linearView", "main",
