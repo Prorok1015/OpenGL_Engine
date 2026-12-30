@@ -1,4 +1,5 @@
 #include <snk/resource/res_pack_writer.h>
+#include "res_pack_codec.h"
 #include "res_pack_format.h"
 #include <snk/common/fs_paths.h>
 #include <snk/common/hash/sha256.h>
@@ -7,6 +8,7 @@
 #include <format>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -57,14 +59,23 @@ std::string res::pack_writer::add(pack_entry entry, std::span<const std::byte> b
 {
 	if (!m_error.empty()) return m_error;
 	if (entry.paths.empty()) return fail("an entry of a pack needs a path");
+	std::vector<std::byte> compressed;
+	if (bytes.size() <= k_pack_max_compressed_content) {
+		if (const std::string error = pack_codec::compress(bytes, compressed); !error.empty()) {
+			return fail(std::format("'{}': {}", entry.paths.front(), error));
+		}
+	}
+	const std::span<const std::byte> stored = compressed.empty() ? bytes : std::span<const std::byte>{ compressed };
 	constexpr std::array<std::byte, k_pack_alignment> zeros{};
 	if (const std::uint64_t over = m_position % k_pack_alignment; over != 0) {
 		if (!write(std::span{ zeros }.first(static_cast<std::size_t>(k_pack_alignment - over))).empty()) return m_error;
 	}
 	entry.offset = m_position;
-	entry.size = bytes.size();
+	entry.size = stored.size();
+	entry.codec = compressed.empty() ? pack_codec_kind::none : pack_codec_kind::zstd;
+	entry.raw_size = bytes.size();
 	entry.sha256 = cmn::sha256_hex(bytes);
-	if (!write(bytes).empty()) return m_error;
+	if (!write(stored).empty()) return m_error;
 	m_manifest.entries.push_back(std::move(entry));
 	return {};
 }

@@ -14,6 +14,8 @@ namespace json = boost::json;
 namespace
 {
 	constexpr std::size_t k_sha256_bytes = 32;
+	constexpr std::string_view k_no_codec = "none";
+	constexpr std::string_view k_zstd = "zstd";
 
 	// Stops a parse that would take more than `limit` bytes. The alignment asked for is ignored: Boost.JSON 1.84 frees the key
 	// of an object with another one than it allocated it with, and never asks for more than plain new gives.
@@ -101,7 +103,7 @@ namespace
 		return value.get_array();
 	}
 
-	res::pack_entry parse_entry(const json::value& value)
+	res::pack_entry parse_entry(const json::value& value, const res::pack_limits& limits)
 	{
 		if (!value.is_object()) refuse("not an object");
 		const json::object& object = value.get_object();
@@ -118,7 +120,15 @@ namespace
 		entry.type = text_of(field(object, "type"), "type");
 		entry.offset = count_of(field(object, "offset"), "offset");
 		entry.size = count_of(field(object, "size"), "size");
-		if (const std::string codec = text_of(field(object, "codec"), "codec"); codec != "none") {
+		entry.raw_size = entry.size;
+		if (const std::string codec = text_of(field(object, "codec"), "codec"); codec == k_zstd) {
+			entry.codec = res::pack_codec_kind::zstd;
+			entry.raw_size = count_of(field(object, "raw_size"), "raw_size");
+			if (entry.raw_size <= entry.size) refuse("'raw_size' is not larger than 'size'");
+			if (entry.raw_size > limits.compressed_content) {
+				refuse(std::format("its content has {} bytes, at most {} are decompressed", entry.raw_size, limits.compressed_content));
+			}
+		} else if (codec != k_no_codec) {
 			refuse(std::format("unknown codec '{}'", codec));
 		}
 		entry.sha256 = text_of(field(object, "sha256"), "sha256");
@@ -141,7 +151,12 @@ namespace
 		object["type"] = entry.type;
 		object["offset"] = entry.offset;
 		object["size"] = entry.size;
-		object["codec"] = "none";
+		if (entry.codec == res::pack_codec_kind::zstd) {
+			object["codec"] = k_zstd;
+			object["raw_size"] = entry.raw_size;
+		} else {
+			object["codec"] = k_no_codec;
+		}
 		object["sha256"] = entry.sha256;
 		json::array dependencies;
 		for (const std::uint32_t index : entry.dependencies) dependencies.emplace_back(index);
@@ -246,7 +261,7 @@ try {
 		out.entries.reserve(entries.size());
 		for (std::size_t i = 0; i < entries.size(); ++i) {
 			try {
-				out.entries.push_back(parse_entry(entries[i]));
+				out.entries.push_back(parse_entry(entries[i], limits));
 			} catch (const std::invalid_argument& e) {
 				refuse(std::format("entry {}: {}", i, e.what()));
 			}
@@ -290,7 +305,8 @@ std::string res::pack_format::check_layout(const pack_manifest& manifest, std::u
 	for (std::size_t i = 1; i < by_offset.size(); ++i) {
 		const pack_entry& before = *by_offset[i - 1];
 		const pack_entry& entry = *by_offset[i];
-		const bool shared = before.offset == entry.offset && before.size == entry.size && before.sha256 == entry.sha256;
+		const bool shared = before.offset == entry.offset && before.size == entry.size && before.codec == entry.codec
+			&& before.raw_size == entry.raw_size && before.sha256 == entry.sha256;
 		if (!shared && before.offset + before.size > entry.offset) {
 			return std::format("'{}' and '{}' overlap", before.paths.front(), entry.paths.front());
 		}

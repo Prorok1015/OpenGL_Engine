@@ -512,7 +512,7 @@ BOOST_AUTO_TEST_CASE(TheBinaryFileOfAGeometryIsCheckedAndPacked)
 	const gck::cook_report report = cook();
 	check_ok(report);
 	BOOST_TEST(file_of(report, "res://shapes/box.geom.bin").reached_by == "res://shapes/box.geom.desc");
-	BOOST_TEST(file_of(report, "res://shapes/box.geom.bin").size == fs::file_size(dir.path() / "project/res/shapes/box.geom.bin"));
+	BOOST_TEST(file_of(report, "res://shapes/box.geom.bin").raw_size == fs::file_size(dir.path() / "project/res/shapes/box.geom.bin"));
 	BOOST_TEST(file_of(report, "res://shapes/box.geom.desc").type == "geometry_desc");
 
 	fs::remove(output);

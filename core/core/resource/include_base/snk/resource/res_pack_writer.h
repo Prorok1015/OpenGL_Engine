@@ -5,6 +5,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <vector>
 #include <snk/common/snk_api.h>
 #include <snk/platform/plt_random_access_file.h>
 #include <snk/resource/res_pack.h>
@@ -23,13 +24,16 @@ namespace res
 		pack_writer(const pack_writer&) = delete;
 		pack_writer& operator=(const pack_writer&) = delete;
 
-		// `entry` without offset, size and sha256, which are filled in; its dependencies may name entries added later.
+		// `entry` without offset, sizes, codec and sha256, which are filled in; its dependencies may name entries added later.
+		// Compressed when that makes it clearly smaller.
 		// Empty on success, else why not; nothing more can be added then.
 		std::string add(pack_entry entry, std::span<const std::byte> bytes);
 		// `project`: the text of the project's manifest, a JSON object. Empty on success, else why not.
 		std::string finish(const std::string& engine, const std::string& project);
 
 		std::uint64_t bytes_written() const { return m_position; }
+		// As they were written, in the order of add().
+		const std::vector<pack_entry>& entries() const { return m_manifest.entries; }
 
 	private:
 		std::string write(std::span<const std::byte> bytes);

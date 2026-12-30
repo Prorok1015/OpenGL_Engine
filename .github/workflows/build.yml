@@ -846,15 +846,15 @@ jobs:
             exit 1
           fi
 
-      # #1970: miniaudio, libogg and libvorbis stay inside the engine: a game module may bring its own, and GTK may load the
-      # system libvorbis into the editor.
-      - name: Check the engine library exports no audio library symbol
+      # #1970, #2103: miniaudio, libogg, libvorbis and zstd stay inside the engine: a game module may bring its own, and GTK may
+      # load the system libvorbis and libzstd into the editor.
+      - name: Check the engine library exports no audio or zstd symbol
         run: |
           lib="$(find build/ci-linux-gcc-debug -type f \( -name 'libsnk_engine.so' -o -name 'libsnk_engined.so' \) | head -n 1)"
           test -n "${lib}" || { echo "::error::libsnk_engine is not built"; exit 1; }
           symbols="$(nm -D --defined-only "${lib}" | awk '{print $NF}')"
-          if grep -E '^(ma_|ogg|vorbis_)' <<<"${symbols}"; then
-            echo "::error::${lib} exports audio library symbols (listed above)"
+          if grep -E '^(ma_|ogg|vorbis_|ZSTD|HUF_|FSE_|HIST_|XXH|ZSTDMT_|POOL_)' <<<"${symbols}"; then
+            echo "::error::${lib} exports audio library or zstd symbols (listed above)"
             exit 1
           fi
           if ! grep -q '_ZN3scn' <<<"${symbols}"; then

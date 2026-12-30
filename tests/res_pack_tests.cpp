@@ -25,6 +25,7 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -134,6 +135,27 @@ struct pack_fixture
 	fs::path path = dir.path() / "game.pak";
 
 	pack_fixture() { write_sample(path); }
+
+	static std::string repeated_text()
+	{
+		std::string text;
+		for (int i = 0; i < 1000; ++i) text += "a line of a desc\n";
+		return text;
+	}
+	static std::string noise_text()
+	{
+		std::minstd_rand random(1);
+		std::string noise(4096, '\0');
+		for (char& c : noise) c = static_cast<char>((random() >> 8) & 0xFF);
+		return noise;
+	}
+	void write_compressed(std::string_view repeated, std::string_view noise) const
+	{
+		res::pack_writer writer(path);
+		BOOST_REQUIRE_EQUAL(writer.add(entry({ "res://repeated.txt" }), bytes_of(repeated)), "");
+		BOOST_REQUIRE_EQUAL(writer.add(entry({ "res://noise.bin" }), bytes_of(noise)), "");
+		BOOST_REQUIRE_EQUAL(writer.finish(this_engine(), project_json()), "");
+	}
 
 	std::string open_error() const
 	{
@@ -292,7 +314,18 @@ BOOST_AUTO_TEST_CASE(AnEntryThatDoesNotFitIsRefused)
 	refused("neither a res:// nor an engine:// path", [](json::object& m) { asset(m, 0)["paths"] = json::array{ "user://save" }; });
 	refused("'..' part", [](json::object& m) { asset(m, 0)["paths"] = json::array{ "res://../secret" }; });
 	refused("'paths' is empty", [](json::object& m) { asset(m, 0)["paths"] = json::array{}; });
-	refused("unknown codec 'zstd'", [](json::object& m) { asset(m, 0)["codec"] = "zstd"; });
+	refused("unknown codec 'lz4'", [](json::object& m) { asset(m, 0)["codec"] = "lz4"; });
+	refused("'raw_size' is missing", [](json::object& m) { asset(m, 0)["codec"] = "zstd"; });
+	const auto claim = [](json::object& m, std::uint64_t content) {
+		asset(m, 0)["codec"] = "zstd";
+		asset(m, 0)["raw_size"] = content;
+	};
+	refused("'raw_size' is not larger than 'size'", [&](json::object& m) { claim(m, 5); });
+	refused("bytes, at most", [&](json::object& m) { claim(m, res::k_pack_max_compressed_content + 1); });
+	refused("overlap", [&](json::object& m) {
+		for (const char* field : { "offset", "size", "sha256" }) asset(m, 1)[field] = asset(m, 0).at(field);
+		claim(m, 100);
+	});
 	refused("'size' is not a non-negative integer", [](json::object& m) { asset(m, 0)["size"] = -1; });
 	refused("'id' is not an asset ID", [](json::object& m) { asset(m, 0)["id"] = "x"; });
 	refused("'sha256' is missing", [](json::object& m) { asset(m, 0).erase("sha256"); });
@@ -331,6 +364,82 @@ BOOST_AUTO_TEST_CASE(ADamagedByteOfTheDataIsFoundByVerifyAll)
 	BOOST_TEST(opened->verify_all().find("'res://levels/main.desc' does not match its hash") != std::string::npos);
 }
 
+BOOST_AUTO_TEST_CASE(WhatGetsSmallerIsCompressedAndReadBackAsItWas)
+{
+	const std::string repeated = repeated_text();
+	const std::string noise = noise_text();
+	write_compressed(repeated, noise);
+	const res::pack_open_result opened = res::pack_file::open(path);
+	BOOST_REQUIRE_MESSAGE(opened.file, opened.error);
+	const res::pack_file& pack = *opened.file;
+
+	const res::pack_entry* packed = pack.find(res::tag{ "res://repeated.txt" });
+	BOOST_REQUIRE(packed);
+	BOOST_TEST((packed->codec == res::pack_codec_kind::zstd));
+	BOOST_TEST(packed->size < repeated.size() / 10);
+	BOOST_TEST(packed->raw_size == repeated.size());
+	BOOST_TEST(packed->sha256 == cmn::sha256_hex(bytes_of(repeated)));
+	std::vector<std::byte> bytes;
+	BOOST_TEST(pack.read(*packed, bytes) == "");
+	BOOST_TEST((text_of(bytes) == repeated));
+
+	const res::pack_entry* same = pack.find(res::tag{ "res://noise.bin" });
+	BOOST_REQUIRE(same);
+	BOOST_TEST((same->codec == res::pack_codec_kind::none));
+	BOOST_TEST(same->size == noise.size());
+	BOOST_TEST(same->raw_size == noise.size());
+	BOOST_TEST(pack.read(*same, bytes) == "");
+	BOOST_TEST((text_of(bytes) == noise));
+	BOOST_TEST(pack.verify_all() == "");
+}
+
+BOOST_AUTO_TEST_CASE(ACompressedEntryIsLoadedAsAResource)
+{
+	const std::string repeated = repeated_text();
+	write_compressed(repeated, noise_text());
+	const res::pack_open_result opened = res::pack_file::open(path);
+	BOOST_REQUIRE_MESSAGE(opened.file, opened.error);
+	ds::task_system tasks{ test_util::manual_tasks() };
+	res::resource_system sys{ tasks, res::mount_table{} };
+	res::mount_pack(sys, opened.file);
+	const auto text = sys.require_sync<res::text_resource>(res::tag{ "res://repeated.txt" }).get_sync();
+	BOOST_REQUIRE(text);
+	BOOST_TEST((text->str() == repeated));
+}
+
+BOOST_AUTO_TEST_CASE(ADamagedCompressedEntryIsAnErrorWhenItIsRead)
+{
+	write_compressed(repeated_text(), noise_text());
+	const std::string good = read_file(path);
+	const auto pack = res::pack_file::open(path).file;
+	BOOST_REQUIRE(pack);
+	const res::pack_entry written = *pack->find(res::tag{ "res://repeated.txt" });
+	const auto refused = [&](const std::function<void()>& damage) {
+		write_file(path, good);
+		damage();
+		const res::pack_open_result opened = res::pack_file::open(path);
+		BOOST_REQUIRE_MESSAGE(opened.file, opened.error);
+		std::vector<std::byte> bytes;
+		const std::string error = opened.file->read(*opened.file->find(res::tag{ "res://repeated.txt" }), bytes);
+		BOOST_TEST(error.find("the data is damaged") != std::string::npos, "got '" << error << "'");
+		BOOST_TEST(opened.file->verify_all().find("'res://repeated.txt' cannot be read") != std::string::npos);
+	};
+	for (std::uint64_t i = 0; i < written.size; ++i) {
+		BOOST_TEST_CONTEXT("byte " << i) {
+			refused([&] {
+				std::string bad = good;
+				bad[static_cast<std::size_t>(written.offset + i)] ^= 1;
+				write_file(path, bad);
+			});
+		}
+	}
+	const auto with_raw_size = [&](std::uint64_t size) {
+		refused([&] { rewrite_manifest(path, [&](json::object& m) { asset(m, 0)["raw_size"] = size; }); });
+	};
+	with_raw_size(written.raw_size - 1);
+	with_raw_size(written.raw_size + 1);
+}
+
 BOOST_AUTO_TEST_CASE(AManifestThatIsNoJsonOrTooDeepIsRefused)
 {
 	const std::string good = read_file(path);
@@ -358,6 +467,10 @@ BOOST_AUTO_TEST_CASE(LimitsStopABigManifest)
 	limits = {};
 	limits.manifest_memory = 256;
 	BOOST_TEST(res::pack_file::open(path, limits).error.find("too much memory") != std::string::npos);
+	write_compressed(repeated_text(), noise_text());
+	limits = {};
+	limits.compressed_content = repeated_text().size() - 1;
+	BOOST_TEST(res::pack_file::open(path, limits).error.find("are decompressed") != std::string::npos);
 }
 
 BOOST_AUTO_TEST_CASE(AFailedOrAbandonedWriteLeavesTheOldPack)

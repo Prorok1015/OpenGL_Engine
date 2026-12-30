@@ -298,6 +298,14 @@ It is built without zlib, bzip2, libpng, HarfBuzz and Brotli, and with the TrueT
 It is a commit after 1.3.7, the last release, and not a tag: 1.3.7 crashes on a crafted file (an array on the stack whose size the
 file sets), and this commit has the fix. It goes back to a tag when a release holds that commit (#1981).
 
+## zstd
+
+<!-- license:zstd -->
+- Used for: compressing the resource pack of a packaged game (#2103); linked into snk_engine, without its programs and old formats.
+- Licence: BSD-3-Clause (zstd offers GPL-2.0 as the alternative; this project uses it under the BSD licence).
+- Source: `lib3dparty/zstd`, tag `v1.5.7`.
+- Text: `licenses/zstd/LICENSE` in a package.
+
 ## Noto Sans (Regular, Bold, Mono)
 
 <!-- license:noto-sans -->

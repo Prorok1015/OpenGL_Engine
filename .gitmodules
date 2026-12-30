@@ -40,3 +40,6 @@
 [submodule "lib3dparty/vorbis"]
 	path = lib3dparty/vorbis
 	url = https://github.com/xiph/vorbis.git
+[submodule "lib3dparty/zstd"]
+	path = lib3dparty/zstd
+	url = https://github.com/facebook/zstd.git

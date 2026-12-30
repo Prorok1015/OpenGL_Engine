@@ -61,6 +61,7 @@ namespace
 	{
 		std::size_t files = 0;
 		std::uint64_t size = 0;
+		std::uint64_t raw_size = 0;
 	};
 }
 
@@ -146,7 +147,8 @@ std::string gck::report_json(const cook_report& report)
 	root["problems"] = std::move(problems);
 	json::array files;
 	for (const packed_file& file : report.files) {
-		files.push_back(json::object{ { "path", file.path }, { "type", file.type }, { "size", file.size }, { "reached_by", file.reached_by } });
+		files.push_back(json::object{ { "path", file.path }, { "type", file.type }, { "size", file.size }, { "raw_size", file.raw_size },
+			{ "reached_by", file.reached_by } });
 	}
 	root["files"] = std::move(files);
 	root["unreached"] = texts(report.unreached);
@@ -181,7 +183,7 @@ std::optional<gck::cook_report> gck::report_from_json(std::string_view text)
 		for (const json::value& value : root.at("files").as_array()) {
 			const json::object& file = value.as_object();
 			report.files.push_back({ string_of(file, "path"), string_of(file, "type"), file.at("size").to_number<std::uint64_t>(),
-				string_of(file, "reached_by") });
+				string_of(file, "reached_by"), file.at("raw_size").to_number<std::uint64_t>() });
 		}
 		report.unreached = strings_of(root.at("unreached"));
 		for (const json::value& value : root.at("removed_overrides").as_array()) {
@@ -215,11 +217,12 @@ std::string gck::report_markdown(const cook_report& report)
 			type_total& total = by_type[file.type];
 			++total.files;
 			total.size += file.size;
+			total.raw_size += file.raw_size;
 			largest.push_back(&file);
 		}
-		text += "\n## Size by type\n\n| Type | Files | Size |\n|---|---|---|\n";
+		text += "\n## Size by type\n\n| Type | Files | Before compression | In the pack |\n|---|---|---|---|\n";
 		for (const auto& [type, total] : by_type) {
-			text += std::format("| {} | {} | {} |\n", cell(type), total.files, megabytes(total.size));
+			text += std::format("| {} | {} | {} | {} |\n", cell(type), total.files, megabytes(total.raw_size), megabytes(total.size));
 		}
 		std::ranges::sort(largest, [](const packed_file* a, const packed_file* b) {
 			return a->size != b->size ? a->size > b->size : a->path < b->path;

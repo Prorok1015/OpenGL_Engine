@@ -1,4 +1,5 @@
 #include <snk/resource/res_pack.h>
+#include "res_pack_codec.h"
 #include "res_pack_format.h"
 #include <snk/common/fs_paths.h>
 #include <snk/common/hash/sha256.h>
@@ -116,12 +117,17 @@ std::string res::pack_file::missing_reason(const tag& tag) const
 
 std::string res::pack_file::read(const pack_entry& entry, std::vector<std::byte>& out) const
 {
+	std::vector<std::byte> packed;
+	const bool compressed = entry.codec != pack_codec_kind::none;
 	try {
-		out.resize(static_cast<std::size_t>(entry.size));
+		if (compressed) packed.resize(static_cast<std::size_t>(entry.size));
+		out.resize(static_cast<std::size_t>(entry.raw_size));
 	} catch (const std::exception& e) {
-		return std::format("no memory for {} bytes ({})", entry.size, e.what());
+		return std::format("no memory for {} bytes ({})", entry.raw_size, e.what());
 	}
-	return m_file.read_at(entry.offset, out);
+	if (!compressed) return m_file.read_at(entry.offset, out);
+	if (std::string error = m_file.read_at(entry.offset, packed); !error.empty()) return error;
+	return pack_codec::decompress(packed, out);
 }
 
 std::string res::pack_file::verify_all() const
@@ -131,6 +137,12 @@ std::string res::pack_file::verify_all() const
 	for (const pack_entry& entry : m_manifest.entries) {
 		std::string error;
 		const auto hash = cmn::sha256_stream_hex([&](const std::function<void(std::span<const std::byte>)>& sink) {
+			if (entry.codec != pack_codec_kind::none) {
+				std::vector<std::byte> content;
+				if (error = read(entry, content); !error.empty()) return false;
+				sink(content);
+				return true;
+			}
 			for (std::uint64_t done = 0; done < entry.size;) {
 				const auto part = std::span{ buffer }.first(static_cast<std::size_t>(std::min(k_chunk, entry.size - done)));
 				if (error = m_file.read_at(entry.offset + done, part); !error.empty()) return false;

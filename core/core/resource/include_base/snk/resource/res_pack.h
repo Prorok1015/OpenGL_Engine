@@ -26,8 +26,9 @@
 //   32 SHA-256 of the manifest
 // Then the data, each entry at a multiple of k_pack_alignment, then the manifest (JSON), which ends the file:
 //   {"engine", "project", "assets": [{"id"?, "paths", "type", "offset", "size", "codec", "sha256", "deps"}]}
-// "size" counts the bytes in the pack and "sha256" is always of the content as it is read: a codec other than "none" will
-// add "raw_size". Two entries may share their bytes (same offset, size and sha256); any other overlap is damage. Paths are
+// "size" counts the bytes in the pack and "sha256" is always of the content as it is read. "codec" is "none" or "zstd"; the
+// latter adds "raw_size", the size of the content, which is larger than "size" (#2103). Two entries may share their bytes
+// (same offset, size, codec, raw_size and sha256); any other overlap is damage. Paths are
 // UTF-8 in NFC, and no two differ in the case of ASCII letters only. "deps" is information for tools: cycles and an entry
 // that names itself are fine, and the order means nothing.
 namespace res
@@ -37,6 +38,8 @@ namespace res
 	inline constexpr std::size_t k_pack_header_size = 64;
 	inline constexpr std::uint64_t k_pack_alignment = 16;
 	inline constexpr std::string_view k_pack_extension = ".pak";
+	// The writer leaves larger content as it is.
+	inline constexpr std::uint64_t k_pack_max_compressed_content = std::uint64_t{ 1 } << 30;
 
 	// What a reader accepts: a damaged or foreign file must not make it allocate without bound.
 	struct pack_limits
@@ -45,7 +48,11 @@ namespace res
 		// What parsing the manifest may allocate: a text of small values takes many times its own size.
 		std::size_t manifest_memory = std::size_t{ 512 } << 20;
 		std::size_t entries = 250'000;
+		// The content of one compressed entry: a few bytes of zstd can claim to be gigabytes.
+		std::uint64_t compressed_content = k_pack_max_compressed_content;
 	};
+
+	enum class pack_codec_kind : std::uint8_t { none, zstd };
 
 	struct pack_entry
 	{
@@ -56,7 +63,11 @@ namespace res
 		// What the file is, for reports ("world_desc", "png").
 		std::string type;
 		std::uint64_t offset = 0;
+		// In the pack.
 		std::uint64_t size = 0;
+		pack_codec_kind codec = pack_codec_kind::none;
+		// Of the content, what read() gives; the same as `size` without a codec.
+		std::uint64_t raw_size = 0;
 		// Of the content, 64 lowercase hex digits. Not checked by read(): verify_all().
 		std::string sha256;
 		// Numbers of the entries this one refers to.
@@ -98,7 +109,7 @@ namespace res
 		// Why find(tag) gave nothing, for a person: names the path that differs in letter case only.
 		std::string missing_reason(const tag& tag) const;
 
-		// Empty on success, else why the bytes could not be read.
+		// The content of the entry. Empty on success, else why the bytes could not be read.
 		std::string read(const pack_entry& entry, std::vector<std::byte>& out) const;
 		// Reads every entry and compares it with its sha256. Empty when all match, else the first that does not.
 		std::string verify_all() const;

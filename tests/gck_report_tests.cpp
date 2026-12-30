@@ -13,7 +13,8 @@ gck::cook_report sample()
 	report.project = "Game";
 	report.pack_size = 3'000'000;
 	report.elapsed = std::chrono::milliseconds{ 1500 };
-	report.files = { { "res://a.desc", "world_desc", 100, "start_scene" }, { "res://b|c.png", "png", 2'000'000, "res://a.desc" } };
+	report.files = { { "res://a.desc", "world_desc", 100, "start_scene", 400 },
+		{ "res://b|c.png", "png", 2'000'000, "res://a.desc", 5'000'000 } };
 	report.unreached = { "res://config/game.desc" };
 	report.removed_overrides = { { "res://a.desc", "/root/overrides/0", "node 5 is gone" } };
 	report.problems = {
@@ -46,6 +47,8 @@ BOOST_AUTO_TEST_CASE(TheJsonHoldsEveryList)
 	BOOST_TEST((json.at_pointer("/problems/0/kind") == "missing_reference"));
 	BOOST_TEST((json.at_pointer("/problems/0/chain/1") == "res://a.desc"));
 	BOOST_TEST((json.at_pointer("/files/1/reached_by") == "res://a.desc"));
+	BOOST_TEST((json.at_pointer("/files/1/size") == 2'000'000));
+	BOOST_TEST((json.at_pointer("/files/1/raw_size") == 5'000'000));
 	BOOST_TEST((json.at_pointer("/unreached/0") == "res://config/game.desc"));
 	BOOST_TEST((json.at_pointer("/removed_overrides/0/what") == "node 5 is gone"));
 }
@@ -61,6 +64,7 @@ BOOST_AUTO_TEST_CASE(TheSummaryListsTheLargestFirstAndEscapesNames)
 	BOOST_REQUIRE(big != std::string::npos);
 	BOOST_REQUIRE(small != std::string::npos);
 	BOOST_TEST(big < small);
+	BOOST_TEST(text.find("| png | 1 | 5.00 MB | 2.00 MB |") != std::string::npos);
 	BOOST_TEST(text.find("- res://config/game.desc") != std::string::npos);
 	BOOST_TEST(text.find("Errors: 1, warnings: 1") != std::string::npos);
 }

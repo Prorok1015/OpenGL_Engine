@@ -54,6 +54,8 @@ namespace gck
 		std::uint64_t size = 0;
 		// The file that led here first, or the root's name ("start_scene", "module game", "package.include", "engine").
 		std::string reached_by;
+		// Of its content, before the pack compressed it; 0 when no pack was written.
+		std::uint64_t raw_size = 0;
 	};
 
 	struct removed_override

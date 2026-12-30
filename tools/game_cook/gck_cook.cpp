@@ -213,6 +213,7 @@ namespace
 			// Of the bytes that were checked, for a file read again when it is written: it must not have changed meanwhile.
 			std::string checked_sha256;
 			std::uint64_t packed_size = 0;
+			std::uint64_t raw_size = 0;
 			// Reached by an #include, so it is a shader source whatever its extension.
 			bool included = false;
 			bool includes_followed = false;
@@ -994,7 +995,7 @@ namespace
 		{
 			for (const std::size_t i : sorted_nodes()) {
 				const node& listed = m_nodes[i];
-				m_report.files.push_back({ listed.paths.front(), listed.type, listed.packed_size, listed.reached_by });
+				m_report.files.push_back({ listed.paths.front(), listed.type, listed.packed_size, listed.reached_by, listed.raw_size });
 			}
 		}
 
@@ -1025,11 +1026,12 @@ namespace
 					problem_in(order[i], gck::problem_kind::invalid_file, "the file changed while the cook ran: cook again");
 					return;
 				}
-				written.packed_size = bytes->size();
 				if (const std::string error = writer.add(std::move(entry), *bytes); !error.empty()) {
 					problem(gck::problem_kind::output, error);
 					return;
 				}
+				written.packed_size = writer.entries().back().size;
+				written.raw_size = writer.entries().back().raw_size;
 				report_progress(gck::cook_stage::write, i + 1, order.size());
 			}
 			if (const std::string error = writer.finish(m_report.engine, game_manifest()); !error.empty()) {
