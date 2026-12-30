@@ -4,6 +4,10 @@
 #include "edt_mesh_base_shapes.h"
 #include <snk/desc/desc_system.h>
 #include <snk/render/geom/rnd_geometry_files.h>
+#include <snk/render/geom/rnd_geometry_desc.h>
+#include <snk/scene/scn_geometry_holds.h>
+#include <snk/scene/scn_model.h>
+#include <snk/scene/scn_spatial.h>
 #include <snk/model_codec/res_tag.h>
 #include <algorithm>
 #include <cmath>
@@ -178,8 +182,8 @@ BOOST_AUTO_TEST_CASE(TheCommittedFiles_AreWhatTheBakeWrites)
 	for (const base_shape& shape : base_shapes()) {
 		BOOST_TEST_CONTEXT(shape.name) {
 			const base_shape_pair expected = base_shape_files(shape);
-			const fs::path desc = fs::path(SNK_CORE_RES_DIR) / "shapes" / (std::string(shape.name) + ".geom.desc");
-			const fs::path binary = fs::path(SNK_CORE_RES_DIR) / "shapes" / (std::string(shape.name) + ".geom.bin");
+			const fs::path desc = fs::path(SNK_CORE_RES_DIR) / "shapes" / (std::string(shape.file) + ".geom.desc");
+			const fs::path binary = fs::path(SNK_CORE_RES_DIR) / "shapes" / (std::string(shape.file) + ".geom.bin");
 			const base_shape_pair committed{ read_text(desc), read_bytes(binary) };
 			const std::string found = difference(tag_of(shape), expected, committed);
 			if (!found.empty()) {
@@ -301,6 +305,40 @@ BOOST_AUTO_TEST_CASE(PolyMeshDesc_IsNotAnEngineType_AndNoBaseResourceIsOne)
 		const std::string name = entry.path().filename().string();
 		BOOST_TEST(!name.ends_with(".poly.desc"), name);
 	}
+}
+
+// #2205: picking and the raycasts of a game go through the triangles of the loaded file.
+BOOST_AUTO_TEST_CASE(TheAddedSphere_IsHitByRaysOnItsSurface_AndPickedOnce)
+{
+	const base_shape& sphere = *find_base_shape("sphere");
+	auto& resources = storage.require<res::resource_system>();
+	const auto geometry = resources.require_sync<rnd::geometry_desc>(res::tag{ base_shape_path(sphere) });
+	BOOST_REQUIRE(geometry.is_ready());
+	const material_range range = base_shape_range(sphere);
+
+	entt::registry world;
+	scn::geometry_holds::attach(world, &resources);
+	const entt::entity ball = world.create();
+	world.emplace<scn::world_transform>(ball, scn::world_transform{ glm::mat4{ 1.f } });
+	world.emplace<scn::renderable>(ball);
+	world.emplace<scn::mesh_component>(ball, scn::mesh_component{ scn::mesh_view{ range.vx_begin, range.vx_end, range.ind_begin, range.ind_end } });
+	world.emplace<scn::geometry_component>(ball, scn::geometry_component{ .geom_tag = geometry.get_tag() });
+	BOOST_REQUIRE(scn::geometry_holds::of(world).find(ball));
+
+	const auto down_z = [](float x, float y) { return scn::ray{ glm::vec3{ x, y, 5.f }, glm::vec3{ 0.f, 0.f, -1.f } }; };
+	for (const glm::vec2 point : { glm::vec2{ 0.f, 0.f }, glm::vec2{ 0.3f, 0.3f }, glm::vec2{ -0.45f, 0.1f }, glm::vec2{ 0.498f, 0.031f } }) {
+		BOOST_TEST_CONTEXT(point.x << ", " << point.y) {
+			const auto hit = scn::raycast_closest(world, down_z(point.x, point.y));
+			BOOST_REQUIRE(hit);
+			BOOST_TEST((hit->entity == ball));
+			BOOST_TEST(!hit->back_face);
+			BOOST_TEST(glm::length(hit->point) == 0.5f, boost::test_tools::tolerance(0.01f));
+		}
+	}
+	BOOST_TEST(!scn::raycast_any(world, down_z(0.51f, 0.f)));
+	std::vector<scn::ray_hit> hits;
+	scn::raycast_all(world, down_z(0.1f, 0.1f), {}, hits);
+	BOOST_TEST(hits.size() == 1u);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
