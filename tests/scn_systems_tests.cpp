@@ -12,6 +12,8 @@
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_animation_job.h>
 #include <snk/scene/scn_skinning_desc.h>
+#include <snk/scene/scn_skin_weights_desc.h>
+#include <snk/render/skinning/rnd_skinning_manager.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_timeline_player.h>
@@ -708,6 +710,36 @@ BOOST_FIXTURE_TEST_CASE(Anim_ModelsOfAWorldWithoutAnAnchor_PoseEachBySelf, place
 
 	BOOST_TEST(drawn_at(first.mesh) == 1.f);
 	BOOST_TEST(drawn_at(second.mesh) == 2.f);
+}
+
+BOOST_FIXTURE_TEST_CASE(Anim_AModelInsideAnotherWithoutItsMesh_LeavesTheBonesOfTheOther, placed_models)
+{
+	const model hero = place(group, "res://hero.desc", "res://hero.desc", 1.f);
+	// The pet's skinned mesh was removed: its root keeps the skeleton of its weights and has no palette.
+	const entt::entity pet = node(*reg, hero.bone, { 4, 0, 0 });
+	reg->emplace<scn::skeleton_component>(pet, scn::skeleton_component{ .skinning_tag = res::tag{ "res://pet.desc" } });
+	const entt::entity bone = node(*reg, pet, {});
+	reg->emplace<scn::bone_component>(bone, scn::bone_component{ .index = 0 });
+	frame(anchor);
+
+	BOOST_TEST(drawn_at(hero.mesh) == 1.f);
+}
+
+BOOST_FIXTURE_TEST_CASE(Anim_AnotherModelOnTheSameNode_GivesItsMeshesItsOwnSkeleton, placed_models)
+{
+	rnd::skinning_manager skins;
+	const entt::entity root = node(*reg, group, {});
+	for (const char* model : { "res://old.desc", "res://new.desc" }) {
+		scn::skin_weights_desc weights;
+		weights.registration_tag = res::tag{ model };
+		weights.weights = { { 1u }, { 0u } };
+		scn::assemble_skin_weights(skins, *reg, root, weights, "model");
+	}
+	const entt::entity under = node(*reg, node(*reg, root, {}), {});
+	reg->emplace<scn::prefab_instance>(under, scn::prefab_instance{ res::tag{ "res://part.desc" }, {}, res::tag{ "res://new.desc" } });
+	skin(under, "res://new.desc");
+
+	BOOST_TEST((reg->get<scn::skinning_component>(under).skeleton_entity == root));
 }
 
 // A prefab around the model is what an instance names there, not the model the weights number.

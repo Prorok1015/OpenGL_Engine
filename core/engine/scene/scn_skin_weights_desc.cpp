@@ -53,6 +53,6 @@ void scn::assemble_skin_weights(rnd::skinning_manager& skinning, entt::registry&
 	skinning.register_weights(desc.registration_tag, desc.weights);
 
 	// The weights stand on the root of their model, assembled before its meshes, which look for their skeleton there (#2241).
-	auto& skeleton = reg.get_or_emplace<scn::skeleton_component>(e);
-	if (!skeleton.skinning_tag.is_valid()) skeleton.skinning_tag = desc.registration_tag;
+	// Also over the tag of a model that stood on this node before.
+	reg.get_or_emplace<scn::skeleton_component>(e).skinning_tag = desc.registration_tag;
 }
