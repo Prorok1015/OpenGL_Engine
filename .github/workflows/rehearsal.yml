@@ -56,6 +56,15 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
+      # A machine without the Visual C++ runtime: the package's own beside the decoder is the only one, and no container reads it.
+      - name: Take the system's Visual C++ runtime away
+        run: |
+          for v in v0.3.0 v0.4.0; do echo "$v deps:"; cat "C:/Users/runneradmin/Snake/$v/bin/snk_model_decoder.deps"; echo; done
+          cd C:/Windows/System32
+          for f in vcruntime140.dll vcruntime140_1.dll msvcp140.dll; do
+            MSYS_NO_PATHCONV=1 takeown /f "$f" /a > /dev/null; MSYS_NO_PATHCONV=1 icacls "$f" /grant '*S-1-5-32-544:F' /Q; mv "$f" "$f.away"
+          done
+          ls vcruntime140* msvcp140*
       - name: Rehearse
         run: python tmp_rehearsal/rehearse.py C:/Users/runneradmin/Snake/v0.3.0 C:/Users/runneradmin/Snake/v0.4.0 D:/rehearsal rehearsal_out
       - uses: actions/upload-artifact@v4
