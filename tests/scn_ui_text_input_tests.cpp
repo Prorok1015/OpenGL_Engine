@@ -123,6 +123,18 @@ BOOST_AUTO_TEST_CASE(APointStandsForTheNearestCharacterBoundary)
 	BOOST_TEST(scn::detail::boundary_nearest(text, 100.f, width) == 4u);
 }
 
+BOOST_AUTO_TEST_CASE(APointInALongLine_IsFoundWithAFewMeasures)
+{
+	const std::string text(4096, 'a');
+	int measures = 0;
+	const auto width = [&measures](std::string_view part) {
+		++measures;
+		return static_cast<float>(part.size()) * 10.f;
+	};
+	BOOST_TEST(scn::detail::boundary_nearest(text, 12344.f, width) == 1234u);
+	BOOST_TEST(measures <= 16);
+}
+
 BOOST_AUTO_TEST_SUITE_END()
 
 namespace {

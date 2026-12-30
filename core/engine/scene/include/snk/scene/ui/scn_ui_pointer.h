@@ -32,7 +32,7 @@ namespace scn
 		bool inside = false;
 		// No button is down, or the one that is went down over this display: a press seen now is one.
 		bool may_press = false;
-		// Shift is held: the wheel scrolls sideways.
+		// Shift is held: the wheel scrolls sideways, a press in a text field extends its selection.
 		bool shift = false;
 	};
 
