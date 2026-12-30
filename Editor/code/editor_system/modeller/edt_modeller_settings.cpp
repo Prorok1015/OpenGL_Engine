@@ -25,6 +25,13 @@ namespace
 	{
 		return std::isfinite(value) ? std::clamp(value, edt::k_modeller_min_step, high) : fallback;
 	}
+
+	json::object fields_of(const edt::modeller_settings& settings)
+	{
+		const edt::modeller_settings safe = edt::clamped(settings);
+		return { { "move_step", static_cast<double>(safe.move_step) },
+			{ "rotate_step_degrees", static_cast<double>(safe.rotate_step_degrees) }, { "scale_step", static_cast<double>(safe.scale_step) } };
+	}
 }
 
 edt::modeller_settings edt::clamped(const modeller_settings& settings)
@@ -53,10 +60,7 @@ edt::modeller_settings_result edt::parse_modeller_settings(std::string_view text
 		if (name == "move_step") target = &parsed.move_step;
 		else if (name == "rotate_step_degrees") target = &parsed.rotate_step_degrees;
 		else if (name == "scale_step") target = &parsed.scale_step;
-		if (!target) {
-			out.error = "unknown key '" + std::string(name) + "'";
-			return out;
-		}
+		if (!target) continue;
 		const std::optional<float> number = number_of(member.value());
 		if (!number) {
 			out.error = "\"" + std::string(name) + "\" must be a number";
@@ -70,12 +74,7 @@ edt::modeller_settings_result edt::parse_modeller_settings(std::string_view text
 
 std::string edt::serialize_modeller_settings(const modeller_settings& settings)
 {
-	const modeller_settings safe = clamped(settings);
-	json::object root;
-	root["move_step"] = static_cast<double>(safe.move_step);
-	root["rotate_step_degrees"] = static_cast<double>(safe.rotate_step_degrees);
-	root["scale_step"] = static_cast<double>(safe.scale_step);
-	return prj::to_indented_json(root);
+	return prj::to_indented_json(fields_of(settings));
 }
 
 edt::modeller_settings edt::load_modeller_settings(res::resource_system& resources)
@@ -92,5 +91,5 @@ edt::modeller_settings edt::load_modeller_settings(res::resource_system& resourc
 
 bool edt::save_modeller_settings(res::resource_system& resources, const modeller_settings& settings)
 {
-	return write_setting(resources, k_modeller_settings_name, serialize_modeller_settings(settings));
+	return write_setting_fields(resources, k_modeller_settings_name, fields_of(settings));
 }

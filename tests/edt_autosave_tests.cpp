@@ -830,7 +830,9 @@ BOOST_AUTO_TEST_CASE(TheSettings_ParseClampAndRefuse)
 	BOOST_TEST(!parsed.settings.enabled);
 	BOOST_TEST(parsed.settings.interval_seconds == edt::k_autosave_min_interval);
 	BOOST_TEST(!edt::parse_autosave_settings(R"({"enabled": 1})").error.empty());
-	BOOST_TEST(!edt::parse_autosave_settings(R"({"other": true})").error.empty());
+	const edt::autosave_settings_result later = edt::parse_autosave_settings(R"({"enabled": false, "of_a_later_version": [1]})");
+	BOOST_TEST(later.error.empty());
+	BOOST_TEST(!later.settings.enabled);
 	const edt::autosave_settings round = edt::parse_autosave_settings(edt::serialize_autosave_settings({ .enabled = true, .interval_seconds = 90 })).settings;
 	BOOST_TEST(round.interval_seconds == 90);
 	BOOST_TEST(round.enabled);

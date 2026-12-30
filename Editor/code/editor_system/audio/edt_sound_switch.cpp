@@ -4,7 +4,6 @@
 #include <snk/common/logger/engine_log.h>
 #include <boost/json/object.hpp>
 #include <boost/json/parse.hpp>
-#include <boost/json/serialize.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -35,7 +34,7 @@ edt::sound_settings edt::load_sound_settings(res::resource_system& resources)
 
 bool edt::save_sound_settings(res::resource_system& resources, const sound_settings& settings)
 {
-	return write_setting(resources, k_settings_name, json::serialize(json::object{ { k_muted, settings.game_is_muted } }));
+	return write_setting_fields(resources, k_settings_name, { { k_muted, settings.game_is_muted } });
 }
 
 edt::sound_switch::sound_switch(std::function<aud::audio_system*()> audio, res::resource_system& resources)
