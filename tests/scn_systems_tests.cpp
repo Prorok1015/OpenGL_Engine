@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "scn_bone_problem_rows.h"
 #include "test_scene_env.hpp"
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/scn_camera_pipeline.h>
@@ -10,6 +11,8 @@
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_animation_job.h>
+#include <snk/scene/scn_skinning_desc.h>
+#include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_camera_controller_system.h>
@@ -130,6 +133,49 @@ BOOST_AUTO_TEST_CASE(AMovedNode_AsksTheCamerasOfItsWorldForARedraw)
 	step(0.1f);
 	BOOST_TEST(reg.get<scn::world_transform>(node).world[3].x == 2.f);
 	BOOST_TEST(reg.get<scn::camera_pipeline>(camera).redraw);
+}
+
+// #2237: a prefab imported before names the bones of one mesh, while its weights number the bones of the file.
+BOOST_AUTO_TEST_CASE(ASkeletonNamingFewerBonesThanItsNodesNumber_GrowsToThem_AndAnUnplacedBoneIsNamed)
+{
+	auto& reg = make_world({ "scn::animation_system_matrix" }).state();
+	const entt::entity root = reg.create();
+	reg.emplace<scn::skeleton_component>(root, scn::skeleton_component{ .bone_count = 1 });
+	reg.emplace<scn::bone_matrices_component>(root).matrices.assign(1, glm::mat4{ 1.f });
+	const auto bone = [&](int index) {
+		const entt::entity entity = reg.create();
+		reg.emplace<scn::bone_component>(entity, scn::bone_component{ .index = index });
+		reg.emplace<scn::parent_component>(entity, root);
+		reg.emplace<scn::world_transform>(entity, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3(index, 0, 0)) });
+		return entity;
+	};
+	bone(0);
+	bone(2);
+
+	step(0.016f);
+
+	const auto& matrices = reg.get<scn::bone_matrices_component>(root).matrices;
+	BOOST_REQUIRE_EQUAL(matrices.size(), 3u);
+	BOOST_TEST(matrices[2][3].x == 2.f);
+	BOOST_TEST(reg.get<scn::skeleton_component>(root).bone_count == 3);
+	BOOST_TEST(!reg.ctx().find<scn::bone_place_problems>());
+
+	bone(-1);
+	bone(1'000'000);
+	step(0.016f);
+
+	BOOST_TEST(reg.get<scn::bone_matrices_component>(root).matrices.size() == 3u);
+	const auto* problems = reg.ctx().find<scn::bone_place_problems>();
+	BOOST_REQUIRE(problems);
+	BOOST_REQUIRE_EQUAL(problems->rows.size(), 1u);
+	BOOST_TEST(problems->rows[0].starts_with("2 bone(s)"), problems->rows[0]);
+
+	// A palette longer than the growth limit still takes its bones.
+	reg.get<scn::bone_matrices_component>(root).matrices.resize(5000, glm::mat4{ 1.f });
+	bone(4500);
+	step(0.016f);
+	BOOST_TEST(reg.get<scn::bone_matrices_component>(root).matrices[4500][3].x == 4500.f);
+	BOOST_TEST(reg.ctx().get<scn::bone_place_problems>().rows[0].starts_with("2 bone(s)"));
 }
 
 // ---------------------------------------------------------------- depth + transform systems
@@ -561,6 +607,132 @@ struct anim_fixture : systems_fixture
 	entt::entity bone = entt::null;
 };
 
+// #2241: each model has a skeleton of its own, wherever the node it stands on is.
+struct placed_models : systems_fixture
+{
+	struct model
+	{
+		entt::entity root, bone, mesh;
+	};
+
+	placed_models()
+	{
+		reg = &make_world({ "scn::depth_system", "scn::transform_system", "scn::animation_system_matrix" }).state();
+		anchor = node(*reg, entt::null, {});
+		reg->emplace<scn::scene_anchor_component>(anchor);
+		group = node(*reg, anchor, {});
+	}
+
+	model place(entt::entity parent, const char* instance_of, const char* skinning, float x)
+	{
+		model placed;
+		placed.root = node(*reg, parent, { x, 0, 0 });
+		reg->emplace<scn::prefab_instance>(placed.root, scn::prefab_instance{ res::tag{ instance_of }, {}, res::tag{ "res://level.desc" } });
+		// As the model's skin_weights_desc leaves it, before its meshes are assembled.
+		reg->emplace<scn::skeleton_component>(placed.root, scn::skeleton_component{ .skinning_tag = res::tag{ skinning } });
+		placed.bone = node(*reg, placed.root, {});
+		reg->emplace<scn::bone_component>(placed.bone, scn::bone_component{ .index = 0 });
+		placed.mesh = node(*reg, placed.root, {});
+		skin(placed.mesh, skinning);
+		return placed;
+	}
+
+	void skin(entt::entity mesh, const char* skinning)
+	{
+		scn::skinning_desc desc;
+		desc.skinning_tag = res::tag{ skinning };
+		desc.bone_count = 1;
+		scn::assemble_skinning(*reg, mesh, desc, "mesh");
+	}
+
+	void frame(entt::entity from)
+	{
+		emit_hierarchy(*reg, from);
+		emit_transform(*reg, from);
+		step(0.016f);
+	}
+
+	// Where the matrices the mesh is drawn with put its bone.
+	float drawn_at(entt::entity mesh) const
+	{
+		const auto skeleton = reg->get<scn::skinning_component>(mesh).skeleton_entity;
+		return reg->get<scn::bone_matrices_component>(skeleton).matrices[0][3].x;
+	}
+
+	entt::registry* reg = nullptr;
+	entt::entity anchor = entt::null;
+	entt::entity group = entt::null;
+};
+
+BOOST_FIXTURE_TEST_CASE(Anim_TwoModelsUnderOneNode_PoseEachBySelf, placed_models)
+{
+	const model first = place(group, "res://hero.desc", "res://hero.desc", 1.f);
+	const model second = place(group, "res://hero.desc", "res://hero.desc", 2.f);
+	frame(anchor);
+
+	BOOST_TEST(drawn_at(first.mesh) == 1.f);
+	BOOST_TEST(drawn_at(second.mesh) == 2.f);
+}
+
+BOOST_FIXTURE_TEST_CASE(Anim_AModelInsideAnother_LeavesItsBones, placed_models)
+{
+	const model hero = place(group, "res://hero.desc", "res://hero.desc", 1.f);
+	const model pet = place(hero.bone, "res://pet.desc", "res://pet.desc", 4.f);
+	frame(anchor);
+
+	BOOST_TEST(drawn_at(hero.mesh) == 1.f);
+	BOOST_TEST(drawn_at(pet.mesh) == 5.f);
+}
+
+BOOST_FIXTURE_TEST_CASE(Anim_AModelHungElsewhereInPlay_KeepsItsSkeleton, placed_models)
+{
+	const model first = place(group, "res://hero.desc", "res://hero.desc", 1.f);
+	const model second = place(group, "res://hero.desc", "res://hero.desc", 2.f);
+	frame(anchor);
+	const entt::entity cart = node(*reg, anchor, { 10, 0, 0 });
+	std::erase(reg->get<scn::children_component>(group).children, first.root);
+	reg->get<scn::parent_component>(first.root).parent = cart;
+	reg->emplace<scn::children_component>(cart, std::vector{ first.root });
+	frame(anchor);
+
+	BOOST_TEST(drawn_at(first.mesh) == 11.f);
+	BOOST_TEST(drawn_at(second.mesh) == 2.f);
+}
+
+BOOST_FIXTURE_TEST_CASE(Anim_ModelsOfAWorldWithoutAnAnchor_PoseEachBySelf, placed_models)
+{
+	reg->remove<scn::scene_anchor_component>(anchor);
+	const model first = place(anchor, "res://hero.desc", "res://hero.desc", 1.f);
+	const model second = place(anchor, "res://hero.desc", "res://hero.desc", 2.f);
+	frame(anchor);
+
+	BOOST_TEST(drawn_at(first.mesh) == 1.f);
+	BOOST_TEST(drawn_at(second.mesh) == 2.f);
+}
+
+// A prefab around the model is what an instance names there, not the model the weights number.
+BOOST_FIXTURE_TEST_CASE(Anim_AModelInAPrefabOfItsOwn_PosesEachBySelf, placed_models)
+{
+	const model first = place(group, "res://enemy.desc", "res://hero.desc", 1.f);
+	const model second = place(group, "res://enemy.desc", "res://hero.desc", 2.f);
+	frame(anchor);
+
+	BOOST_TEST(drawn_at(first.mesh) == 1.f);
+	BOOST_TEST(drawn_at(second.mesh) == 2.f);
+}
+
+BOOST_FIXTURE_TEST_CASE(Anim_AMeshThatIsAPrefabInsideItsModel_UsesTheSkeletonOfTheModel, placed_models)
+{
+	const model hero = place(group, "res://hero.desc", "res://hero.desc", 1.f);
+	const entt::entity cloak = node(*reg, hero.root, {});
+	reg->emplace<scn::prefab_instance>(cloak, scn::prefab_instance{ res::tag{ "res://cloak.desc" }, {}, res::tag{ "res://hero.desc" } });
+	skin(cloak, "res://hero.desc");
+	frame(anchor);
+
+	BOOST_TEST((reg->get<scn::skinning_component>(cloak).skeleton_entity == hero.root));
+	BOOST_TEST(drawn_at(cloak) == 1.f);
+}
+
 BOOST_FIXTURE_TEST_CASE(Anim_AClipMovesTheLocalAndTheWorldTransformOfItsBone, anim_fixture)
 {
 	run_for(0.5f); // halfway
@@ -623,11 +795,14 @@ BOOST_FIXTURE_TEST_CASE(Anim_BonesWalkedFromTheRootDown_FillTheirSkeleton, anim_
 	}
 }
 
-BOOST_FIXTURE_TEST_CASE(Anim_BoneWithOutOfRangeIndexIsIgnored, anim_fixture)
+// #2237
+BOOST_FIXTURE_TEST_CASE(Anim_APaletteGrowsToTheNumberOfItsBone, anim_fixture)
 {
 	reg->get<scn::bone_component>(bone).index = 7;
-	BOOST_CHECK_NO_THROW(step(0.5f));
-	BOOST_TEST(reg->get<scn::bone_matrices_component>(root).matrices.size() == 2u);
+	run_for(0.5f);
+	const auto& m = reg->get<scn::bone_matrices_component>(root).matrices;
+	BOOST_REQUIRE(m.size() == 8u);
+	BOOST_TEST((glm::vec3(m[7][3]) == glm::vec3{ 5, 0, 1 }));
 }
 
 // Each model finds the bones below itself, wherever it stands: a model inside another node plays too (#1474).

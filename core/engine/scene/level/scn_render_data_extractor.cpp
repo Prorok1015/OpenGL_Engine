@@ -15,6 +15,7 @@
 #include "scn_texture_views.h"
 #include "scn_view_refresh.h"
 #include "scn_view_rows.h"
+#include "scn_bone_problem_rows.h"
 #include "scn_ui_draw.h"
 #include <snk/scene/scn_light_picking.h>
 #include <snk/render/rnd_compiled_pipeline.h>
@@ -1146,7 +1147,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                         auto skel_ent = skin->skeleton_entity;
                         if (skel_ent != entt::null &&
                             reg.valid(skel_ent) &&
-                            reg.all_of<scn::bone_matrices_component>(skel_ent)) {
+                            reg.all_of<scn::bone_matrices_component>(skel_ent) &&
+                            // Without a matrix the mesh is drawn without its skeleton: a count of 0 would check nothing.
+                            !reg.get<scn::bone_matrices_component>(skel_ent).matrices.empty()) {
 
                             auto& matrices = reg.get<scn::bone_matrices_component>(skel_ent);
 
@@ -1391,6 +1394,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     }
     if (context.textures) {
         m_contexts.for_each([&](world_context& world) {
+            if (const auto* bones = world.state().ctx().find<scn::bone_place_problems>()) {
+                for (const std::string& row : bones->rows) view_rows.push_back({ &world, row });
+            }
             if (const auto* sizes = world.state().ctx().find<scn::display_fit_problems>()) {
                 for (const std::string& row : sizes->rows) view_rows.push_back({ &world, row });
             }

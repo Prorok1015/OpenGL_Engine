@@ -4,6 +4,7 @@
 #include <snk/common/fs_paths.h>
 #include <snk/game_cook/gck_command.h>
 #include <snk/platform/plt_file_lock.h>
+#include <snk/project/prj_cmake_presets.h>
 #include <snk/resource/res_pack.h>
 #include <boost/json.hpp>
 #include <algorithm>
@@ -204,6 +205,41 @@ std::optional<platform::file_lock> edt::lock_packaging(const fs::path& root, std
 	return lock;
 }
 
+namespace {
+	bool names_preset(const boost::json::object& presets, std::string_view list, std::string_view name)
+	{
+		const boost::json::value* found = presets.if_contains(list);
+		if (!found || !found->is_array()) return false;
+		return std::ranges::any_of(found->get_array(), [name](const boost::json::value& preset) {
+			const boost::json::value* own = preset.is_object() ? preset.get_object().if_contains("name") : nullptr;
+			return own && own->is_string() && std::string_view(own->get_string()) == name;
+		});
+	}
+
+	// Empty also for presets this cannot read in full (a broken file, "include"): CMake says what is wrong with those.
+	std::string shipping_preset_problem(const fs::path& code_dir)
+	{
+		std::error_code ec;
+		bool configure = false;
+		bool build = false;
+		for (const std::string_view name : { prj::k_cmake_presets_file_name, prj::k_cmake_user_presets_file_name }) {
+			const fs::path file = code_dir / name;
+			if (!fs::exists(file, ec)) continue;
+			std::ifstream in(file, std::ios::binary);
+			const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+			boost::system::error_code parse_ec;
+			const boost::json::value doc = boost::json::parse(text, parse_ec);
+			if (parse_ec || !doc.is_object() || doc.get_object().contains("include")) return {};
+			configure = configure || names_preset(doc.get_object(), "configurePresets", "shipping");
+			build = build || names_preset(doc.get_object(), "buildPresets", "shipping");
+		}
+		if (configure && build) return {};
+		return "code/CMakePresets.json of the project has no 'shipping' configure and build preset, which Package Game builds "
+			"the game with: add it and the if(SNK_SHIPPING) branch of code/CMakeLists.txt, as a new project of this editor has "
+			"them (the guide \"package-game.md\", section on an older project)";
+	}
+}
+
 std::string edt::package_refusal(const package_request& request, const std::function<bool(const fs::path& exe)>& is_running)
 {
 	std::error_code ec;
@@ -219,6 +255,7 @@ std::string edt::package_refusal(const package_request& request, const std::func
 	if (!fs::is_regular_file(request.sdk_dir / "snake_sdk_staticTargets.cmake", ec)) {
 		return std::format("the SDK in '{}' has no static engine (snake_sdk_staticTargets.cmake)", utf8_of(request.sdk_dir));
 	}
+	if (std::string why = shipping_preset_problem(request.root / "code"); !why.empty()) return why;
 	for (const fs::path& file : request.beside_exe) {
 		if (fs::is_regular_file(file, ec)) continue;
 		if (is_cpp_runtime_file(utf8_of(file.filename()))) {

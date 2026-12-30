@@ -353,3 +353,23 @@ M6: EPIC-71 (cook) ← EPIC-57, EPIC-54 · EPIC-72 (SDK) ← EPIC-41, EPIC-52 ·
 4. Бюджеты: время открытия проекта, память на коллекцию 1000 карт, время сборки — какие числа принимаем для приёмки?
 5. Визуальный стиль UI: нужны ли SDF-шрифты, 9-slice, эффекты (тени, градиенты) на этапе А?
 6. Порядок вех: подтверждаете ли приоритет «данные → документы → UI» над Play, или Play нужен раньше для проверки геймплейного кода?
+
+---
+
+## 10. После этапа Б
+
+Порядок утвердил владелец 2026-12-30. Состав и статусы ведутся в [вехах GitHub](https://github.com/Prorok1015/OpenGL_Engine/milestones), здесь только порядок.
+
+| Выпуск | Что входит | Issues |
+|---|---|---|
+| 0.4.1 | Исправления после 0.4.0; лаунчер: установка версий рядом и переключение между ними | [веха 0.4.1](https://github.com/Prorok1015/OpenGL_Engine/milestone/14), [#226](https://github.com/Prorok1015/OpenGL_Engine/issues/226) |
+| 0.5 | Чего не хватает первой игре на движке: | |
+| | поле ввода текста в UI игры | [#2249](https://github.com/Prorok1015/OpenGL_Engine/issues/2249) |
+| | линии между элементами UI и прокрутка в две стороны | [#2261](https://github.com/Prorok1015/OpenGL_Engine/issues/2261) |
+| | сжатие текстур для видеокарты (BC7, BC5) | [#2103](https://github.com/Prorok1015/OpenGL_Engine/issues/2103) |
+| | проверка UI игры агентом без человека | [#2252](https://github.com/Prorok1015/OpenGL_Engine/issues/2252) |
+| | ошибки данных модуля в Problems и при упаковке | [#2256](https://github.com/Prorok1015/OpenGL_Engine/issues/2256) |
+| | камера превью в редакторе префаба | [#2255](https://github.com/Prorok1015/OpenGL_Engine/issues/2255) |
+| | проба: сборка Emscripten рисует один экран UI в браузере | [#2264](https://github.com/Prorok1015/OpenGL_Engine/issues/2264) |
+| 0.6 | Собранная игра в браузере (эпик) | [#2263](https://github.com/Prorok1015/OpenGL_Engine/issues/2263) |
+| После 0.6 | Сетевой слой (эпик) | [#571](https://github.com/Prorok1015/OpenGL_Engine/issues/571) |
