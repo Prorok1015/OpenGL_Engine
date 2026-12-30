@@ -720,9 +720,30 @@ BOOST_FIXTURE_TEST_CASE(Anim_AModelInsideAnotherWithoutItsMesh_LeavesTheBonesOfT
 	reg->emplace<scn::skeleton_component>(pet, scn::skeleton_component{ .skinning_tag = res::tag{ "res://pet.desc" } });
 	const entt::entity bone = node(*reg, pet, {});
 	reg->emplace<scn::bone_component>(bone, scn::bone_component{ .index = 0 });
+	// What hangs under a model is that model's, with a palette or without one: a bone of the hero put there too.
+	const entt::entity hung = node(*reg, node(*reg, bone, {}), { 7, 0, 0 });
+	reg->emplace<scn::bone_component>(hung, scn::bone_component{ .index = 0 });
 	frame(anchor);
 
 	BOOST_TEST(drawn_at(hero.mesh) == 1.f);
+}
+
+// A variant writes the weights under the key of its parent's: one component on the node, the variant's.
+BOOST_FIXTURE_TEST_CASE(Anim_AVariantWithWeightsOfItsOwn_GivesTheNodeItsTag, systems_fixture)
+{
+	const auto weighted = [](std::string_view head, std::string_view tag) {
+		return std::format(R"({{"__type":"prefab_desc","__version":5,{}"components":{{"skin_weights_desc":)"
+			R"({{"__type":"skin_weights_desc","tag":"{}","weights":[[0,1065353216]]}}}}}})", head, tag);
+	};
+	put("model.prefab.desc", weighted("", "memory://a.skin").c_str());
+	const auto variant = load<scn::prefab_desc>(put("variant.prefab.desc",
+		weighted(R"("__parent":"memory://t/model.prefab.desc","__layer":2,)", "memory://b.skin").c_str()));
+	entt::registry reg;
+	const entt::entity root = reg.create();
+	scn::assemble_prefab(*assembler, reg, root, *variant, "variant", res::tag{ "memory://t/variant.prefab.desc" });
+
+	BOOST_REQUIRE(reg.all_of<scn::skeleton_component>(root));
+	BOOST_TEST(reg.get<scn::skeleton_component>(root).skinning_tag.view() == "memory://b.skin");
 }
 
 BOOST_FIXTURE_TEST_CASE(Anim_AnotherModelOnTheSameNode_GivesItsMeshesItsOwnSkeleton, placed_models)
