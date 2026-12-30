@@ -1,5 +1,6 @@
 #include <snk/launcher/lnc_install_store.h>
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <string_view>
 #include <system_error>
@@ -43,11 +44,17 @@ namespace {
 		return extension == ".snkproj";
 	}
 
-	// The sandbox and any project beside it. The editor makes .cache and the build makes build: neither is work of the person.
+	// The sandbox and any project beside it, without what the editor and the build make there: .cache, build outside of the
+	// resources, and the address of the agent server, which a crash leaves behind.
 	bool is_project_file(const fs::path& relative)
 	{
 		if (relative.empty() || *relative.begin() != "projects") return false;
-		return std::ranges::none_of(relative, [](const fs::path& part) { return part == ".cache" || part == "build"; });
+		if (relative.filename() == "mcp.json" && relative.parent_path().filename() == ".snk") return false;
+		for (const fs::path& part : relative) {
+			if (part == "res") return true;
+			if (part == ".cache" || part == "build") return false;
+		}
+		return true;
 	}
 
 	// Asks the file itself: Windows updates the times in a folder's listing late.
@@ -219,6 +226,8 @@ lnc::removal lnc::install_store::remove(const std::string& tag, const recycle_fo
 
 void lnc::install_store::remove_leftovers() const
 {
+	// The person may never try that version again.
+	const auto old = fs::file_time_type::clock::now() - std::chrono::days(7);
 	std::vector<fs::path> entries;
 	std::error_code error;
 	for (fs::directory_iterator it(m_root, error), end; !error && it != end; it.increment(error)) entries.push_back(it->path());
@@ -231,6 +240,8 @@ void lnc::install_store::remove_leftovers() const
 			if (!fs::exists(version, error)) fs::rename(path, version, error);
 		} else if (name.starts_with(k_staging) || (name.starts_with(k_download) && name.ends_with(k_partial))) {
 			fs::remove_all(path, error);
+		} else if (name.starts_with(k_download) && name.ends_with(k_ready)) {
+			if (const auto written = fs::last_write_time(path, error); !error && written < old) fs::remove(path, error);
 		}
 	}
 }

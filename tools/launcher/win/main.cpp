@@ -55,7 +55,7 @@ namespace {
 	// Without a window, for scripts and CI:
 	//   --install <tag> --root <folder>
 	//   --install-file <zip> --sha256 <hex> --tag <tag> --root <folder>
-	//   --remove <tag> --root <folder>
+	//   --remove <tag> --root <folder>: for good when the version does not fit into the Recycle Bin, nobody is asked
 	int run_silently(const std::vector<std::wstring>& args)
 	{
 		std::map<std::wstring, std::wstring> named;

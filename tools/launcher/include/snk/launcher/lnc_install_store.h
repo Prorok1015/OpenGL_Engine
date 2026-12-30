@@ -47,7 +47,8 @@ namespace lnc
 		std::string place_problem(const std::string& tag) const;
 
 		std::filesystem::path partial_download(const std::string& tag) const;
-		// A whole archive. It outlives an install that failed after its download, so the next try does not download it again.
+		// A whole archive. It outlives an install that failed after its download, so the next try does not download it again;
+		// remove_leftovers() takes it after a week.
 		std::filesystem::path ready_download(const std::string& tag) const;
 
 		// An empty folder to unpack the package of `tag` into; nullopt with `error` set when it cannot be made.

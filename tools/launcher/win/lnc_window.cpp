@@ -333,10 +333,11 @@ void launcher_window::selection_changed()
 	const row* entry = selected();
 	const bool installing = !m_installing.empty();
 	const bool runs = entry && entry->runs();
+	const bool starts = runs && entry->tag != m_removing;
 	EnableWindow(item(id_install), installing || (!busy() && entry && !runs && entry->release));
 	SetWindowTextW(item(id_install), installing ? L"Cancel" : entry && entry->installed && !runs ? L"Reinstall" : L"Install");
-	EnableWindow(item(id_start), runs);
-	EnableWindow(item(id_project), runs);
+	EnableWindow(item(id_start), starts);
+	EnableWindow(item(id_project), starts);
 	EnableWindow(item(id_remove), entry && entry->installed && !busy());
 
 	std::wstring notes;
@@ -497,7 +498,7 @@ void launcher_window::start(const lnc::installed_version& version, const fs::pat
 void launcher_window::start_selected() const
 {
 	const row* entry = selected();
-	if (entry && entry->runs()) start(lnc::installed_version(*entry->installed), {});
+	if (entry && entry->runs() && entry->tag != m_removing) start(lnc::installed_version(*entry->installed), {});
 }
 
 std::optional<fs::path> launcher_window::pick_project() const

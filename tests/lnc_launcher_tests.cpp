@@ -253,6 +253,9 @@ BOOST_AUTO_TEST_CASE(Install_InterruptedIsNotInstalledAndLeavesNothing)
 	BOOST_TEST(!fs::exists(store.partial_download("v0.4.0")));
 	// Whole and with the right checksum: the next try takes it.
 	BOOST_TEST(fs::exists(store.ready_download("v0.4.0")));
+	fs::last_write_time(store.ready_download("v0.4.0"), fs::file_time_type::clock::now() - std::chrono::days(8));
+	store.remove_leftovers();
+	BOOST_TEST(!fs::exists(store.ready_download("v0.4.0")));
 	BOOST_TEST(store.installed().size() == 1u);
 }
 
@@ -319,14 +322,15 @@ BOOST_AUTO_TEST_CASE(Remove_LeavesAChangedSandbox)
 	BOOST_REQUIRE(install("v0.4.0") == "");
 	write(in_version("projects/sandbox/.cache/logs/editor.log"));
 	write(in_version("projects/sandbox/code/build/game.dll"));
-	write(in_version("projects/sandbox/new.desc"));
+	write(in_version("projects/sandbox/.snk/mcp.json"));
+	write(in_version("projects/sandbox/res/build/house.desc"));
 	std::ofstream(in_version("projects/sandbox/main.desc"), std::ios::app) << "more";
 	const lnc::removal outcome = remove("v0.4.0");
 	BOOST_TEST(outcome.error != "");
 	BOOST_TEST(outcome.persons.size() == 2u);
 
 	// The same size, another time.
-	fs::remove(in_version("projects/sandbox/new.desc"));
+	fs::remove(in_version("projects/sandbox/res/build/house.desc"));
 	std::ofstream(in_version("projects/sandbox/main.desc"), std::ios::trunc) << "y";
 	fs::last_write_time(in_version("projects/sandbox/main.desc"), fs::file_time_type::clock::now() + std::chrono::hours(1));
 	BOOST_TEST(remove("v0.4.0").persons.size() == 1u);
