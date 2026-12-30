@@ -326,6 +326,7 @@ edt::editor_system::~editor_system()
 		ctx_mgr->set_on_reload_result(nullptr);
 		ctx_mgr->set_on_level_switched(nullptr);
 	}
+	if (m_problems) m_problems->forget_data_documents(m_context_alive.lock() != nullptr);
 #if SNK_HAS_FREETYPE
 	// Last: the jobs and Play that may load a font are over. The handles that keep the fonts loaded go before the adapter that made them;
 	// with the context gone its problem list is gone too (the handles only).
@@ -779,6 +780,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_game_layer = std::make_unique<game_layer_component>(game_layer_component::ports{ .services = m_services, .level_ctrl = m_level_ctrl,
 		.level_load = *m_level_load, .prefab = *m_prefab, .asset_open = *m_asset_open,
 		.stop_play = [this] { if (m_play && m_play->active()) m_play->stop(play_reason::user); },
+		.data_before = [this] { m_problems->forget_data_documents(true); },
 		.meshes_before = [this] {
 			m_modeller->park_for_layer_change();
 			m_asset_open->release_previews();
@@ -1584,6 +1586,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context && data.has_value<rnd::text_services>()) m_problems->follow_atlas(data.require<rnd::text_services>());
 		if (m_context) m_problems->follow_texts();
 		if (m_context) m_problems->follow_localization();
+		if (m_context) m_problems->follow_data_documents();
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
 		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
 		if (m_particle_preview) m_particle_preview->tick();

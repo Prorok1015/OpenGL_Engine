@@ -31,6 +31,7 @@ void edt::game_layer_component::follow(bool before)
 		if (m_ports.stop_play) m_ports.stop_play();
 		m_ports.prefab.close_for_layer_change();
 		if (m_ports.meshes_before) m_ports.meshes_before();
+		if (m_ports.data_before) m_ports.data_before();
 		m_ports.asset_open.drop_pending();
 		m_level_after_change = res::tag{};
 		if (m_ports.level_load.in_progress()) {

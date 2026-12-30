@@ -1,0 +1,171 @@
+#include <boost/test/unit_test.hpp>
+#include "null_engine_fixture.hpp"
+#include "edt_data_problems.h"
+#include <snk/desc/desc_describe.h>
+#include <snk/desc/desc_hints.hpp>
+#include <snk/desc/desc_system.h>
+#include <snk/editor/edt_editor_events.h>
+#include <algorithm>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// #2256: a number outside its field's range is a warning of the load, and the load warnings of documents only the game
+// reads are the rows of the source "data".
+
+namespace data_test {
+
+	struct entry
+	{
+		int price = 0;
+		float weight = 1.0f;
+	};
+	BOOST_DESCRIBE_STRUCT(entry, (), (price, weight))
+
+	class catalog : public desc::schema_desc<catalog>
+	{
+	public:
+		static constexpr std::string_view __type = "data_test.catalog";
+
+		int money = 10;
+		float chance = 0.5f;
+		std::vector<entry> items;
+
+		BOOST_DESCRIBE_CLASS(catalog, (), (money, chance, items), (), ())
+	};
+}
+
+template<> inline constexpr auto desc::field_attrs<data_test::entry> = desc::attrs(
+	desc::f("price").range(0, 100),
+	desc::f("weight").range(0.1, 2));
+
+template<> inline constexpr auto desc::field_attrs<data_test::catalog> = desc::attrs(
+	desc::f("money").range(0, 1000),
+	desc::f("chance").range(0.1, 0.9),
+	desc::f("items").ref("data_test.entry"));
+
+namespace {
+
+struct data_fixture : test_util::null_engine_fixture
+{
+	data_fixture() : null_engine_fixture(false)
+	{
+		auto& descs = storage.require<desc::desc_system>();
+		BOOST_REQUIRE(descs.register_schema(desc::schema_generator<data_test::entry>::make("data_test.entry", 1, desc::schema_kind::structure)));
+		BOOST_REQUIRE(descs.register_document<data_test::catalog>("data_test.catalog"));
+	}
+
+	res::resource_system& resources() { return storage.require<res::resource_system>(); }
+
+	res::tag file(std::string_view name, std::string_view body)
+	{
+		const res::tag tag{ "memory://data_problems/" + std::string(name) };
+		const std::string text = R"({"__type":"data_test.catalog",)" + std::string(body) + "}";
+		BOOST_REQUIRE(resources().store(tag, test_util::to_bytes(text)));
+		listed.push_back(tag);
+		return tag;
+	}
+
+	void follow(std::uint64_t revision = 1, std::uint64_t code = 1)
+	{
+		publisher.follow(problems, revision, code, [this] { return listed; },
+			[this](const res::tag& tag) { return stamps[std::string(tag.view())] + "x"; },
+			[this](const res::tag& tag) {
+				++loads;
+				return resources().require<desc::desc_base>(tag);
+			});
+	}
+
+	void follow_to_the_end(std::uint64_t revision = 1, std::uint64_t code = 1)
+	{
+		follow(revision, code);
+		for (int i = 0; i < 200 && publisher.reading(); ++i) {
+			test_util::pump(tasks);
+			follow(revision, code);
+		}
+		BOOST_REQUIRE(!publisher.reading());
+	}
+
+	std::vector<edt::problem> rows() const
+	{
+		std::vector<edt::problem> out;
+		for (const auto& item : problems.list()) {
+			if (item.source == edt::data_problem_publisher::source) out.push_back(item.item);
+		}
+		return out;
+	}
+
+	std::vector<std::string> pointers() const
+	{
+		std::vector<std::string> out;
+		for (const edt::problem& row : rows()) out.push_back(row.notes.empty() ? std::string{} : row.notes.front());
+		std::ranges::sort(out);
+		return out;
+	}
+
+	edt::editor_events events;
+	edt::problem_list problems{ &events };
+	edt::data_problem_publisher publisher;
+	std::vector<res::tag> listed;
+	std::map<std::string, std::string> stamps;
+	int loads = 0;
+};
+
+}
+
+BOOST_FIXTURE_TEST_SUITE(EdtDataProblems, data_fixture)
+
+BOOST_AUTO_TEST_CASE(ANumberOutsideItsRange_IsAWarningAtItsPointer_AndIsKept)
+{
+	const res::tag tag = file("out.desc", R"("money":5000,"chance":0.1,"items":[{"price":1},{"price":101,"weight":0.1}])");
+
+	follow_to_the_end();
+
+	const std::vector<std::string> expected{ "/items/1/price", "/money" };
+	BOOST_TEST(pointers() == expected, boost::test_tools::per_element());
+	for (const edt::problem& row : rows()) {
+		BOOST_TEST((row.severity == edt::problem_severity::warning));
+		BOOST_TEST(row.file == tag.view());
+	}
+	const auto document = resources().require_sync<data_test::catalog>(tag).get_sync();
+	BOOST_REQUIRE(document);
+	BOOST_TEST(document->money == 5000);
+}
+
+BOOST_AUTO_TEST_CASE(TheRowsGoWithTheCodeThatReadThem)
+{
+	file("out.desc", R"("money":-1)");
+	follow_to_the_end();
+	BOOST_TEST(rows().size() == 1u);
+
+	listed.clear();
+	follow_to_the_end(1, 2);
+
+	BOOST_TEST(rows().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ManyDocuments_AreReadAFewAtATime_AndClearStopsThem)
+{
+	for (int i = 0; i < 20; ++i) file(std::to_string(i) + ".desc", R"("money":-1)");
+
+	follow();
+
+	BOOST_TEST(loads == static_cast<int>(edt::data_problem_publisher::k_max_at_once));
+	publisher.clear(problems);
+	test_util::pump(tasks);
+	BOOST_TEST(!publisher.reading());
+	BOOST_TEST(rows().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AnUnchangedDocument_IsNotReadAgain)
+{
+	file("same.desc", R"("money":1)");
+	follow_to_the_end(1);
+
+	follow_to_the_end(2);
+
+	BOOST_TEST(loads == 1);
+}
+
+BOOST_AUTO_TEST_SUITE_END()

@@ -1,4 +1,5 @@
 #include <snk/desc/adapters/desc_adapter_t.h>
+#include "../desc_range_check.h"
 #include <snk/desc/desc_system.h>
 #include <snk/desc/desc_base.hpp>
 #include <snk/resource/res_diagnostics.h>
@@ -74,6 +75,10 @@ std::shared_ptr<::res::resource_entry> core::desc::desc_adapter_t::deserialize(c
 	}
 
     instance->deserialize(m_desc_system, json_body);
+
+	if (const ::desc::type_schema* schema = m_desc_system.find_schema(type_id); schema && schema->is_document) {
+		::desc::report_values_out_of_range(*schema, json_body, m_desc_system.schemas());
+	}
 
     // Read regardless of protocol: the editor loads level files through a memory:// copy, and that copy must keep the guid.
     // Only serialize() decides where __guid is written.

@@ -17,6 +17,7 @@
 #include "edt_shader_source_documents.h"
 #include "edt_world_controller.h"
 #include <snk/audio/aud_audio_system.h>
+#include <snk/desc/desc_system.h>
 #include <snk/common/logger/engine_log.h>
 #include <format>
 #include <snk/editor/edt_asset_kind_registry.h>
@@ -285,6 +286,41 @@ void edt::problems_component::follow_sounds(const aud::audio_system* audio)
 		});
 }
 
+void edt::problems_component::follow_data_documents()
+{
+	asset_component* assets = m_ports.assets ? m_ports.assets() : nullptr;
+	const desc::desc_system* layer = m_ports.services.descs();
+	const desc::desc_system* base = m_ports.services.base_descs;
+	const std::shared_ptr<scn::context_manager> manager = m_ports.services.ctx_manager.lock();
+	if (!assets || !manager || !layer || !base || layer == base) {
+		m_data.clear(m_ports.context.problems());
+		return;
+	}
+	const asset_database& database = assets->database();
+	m_data.follow(m_ports.context.problems(), database.revision(), manager->game_layer_generation(),
+		[&database, layer, base] {
+			const std::vector<std::string> engine = base->document_types();
+			std::vector<std::string> module_types;
+			std::ranges::set_difference(layer->document_types(), engine, std::back_inserter(module_types));
+			std::vector<res::tag> out;
+			for (const auto& [path, record] : database.records()) {
+				if (record.desc_type && std::ranges::binary_search(module_types, *record.desc_type)) out.push_back(record.path);
+			}
+			return out;
+		},
+		[&database](const res::tag& tag) -> std::string {
+			const asset_record* record = database.find_any_case(tag);
+			return record ? std::format("{}:{}", record->size, record->mtime) : std::string{};
+		},
+		[this](const res::tag& tag) { return m_ports.services.resources()->require<desc::desc_base>(tag); });
+}
+
+void edt::problems_component::forget_data_documents(bool context_alive)
+{
+	if (context_alive) m_data.clear(m_ports.context.problems());
+	else m_data.drop_loads();
+}
+
 void edt::problems_component::follow_fonts()
 {
 #if SNK_HAS_FREETYPE
@@ -429,6 +465,14 @@ void edt::problems_component::go_to_problem(const std::string& source, const pro
 	}
 	if (source == text_problem_publisher::source) {
 		if (const auto target = m_texts.target_of(item)) go_to(*target);
+		return;
+	}
+	if (source == data_problem_publisher::source) {
+		if (item.file.empty()) return;
+		if (!item.notes.empty() && m_ports.open_field && m_ports.open_field(res::tag{ item.file }, item.notes.front())) return;
+		desc_target target;
+		target.resource = item.file;
+		go_to(target);
 		return;
 	}
 	if (source == shader_problem_publisher::source) {

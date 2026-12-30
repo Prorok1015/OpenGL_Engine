@@ -2,6 +2,7 @@
 #include "../controller/edt_render_pipeline_problems.h"
 #include "edt_anim_problems.h"
 #include "edt_atlas_problems.h"
+#include "edt_data_problems.h"
 #include "edt_localization_problems.h"
 #include "edt_text_problems.h"
 #include "edt_desc_location.h"
@@ -113,6 +114,11 @@ namespace edt
 		// The sounds of the project that do not load, and those known to be damaged, are rows of the source "audio" (#1976; the frame hook, only when the
 		// asset database's revision moved or a sound is being judged). Nothing without a project.
 		void follow_sounds(const aud::audio_system* audio);
+		// The load warnings of the game module's data documents are rows of the source "data" (#2256; the frame hook, reads only when
+		// the asset database's revision or the game layer moved, or while documents load). Nothing without a project or a module.
+		void follow_data_documents();
+		// Drops the rows of "data" and its loads: before the game layer goes. With the context gone only the loads.
+		void forget_data_documents(bool context_alive);
 		// Found by an import.
 		void sound_is_damaged(const res::tag& file) { m_sounds.file_is_damaged(file); }
 		// What the glyph atlas reported (an atlas full, a glyph that cannot be rasterized) as rows of the source "fonts.atlas" (#1658; the frame
@@ -158,6 +164,7 @@ namespace edt
 		// The source "fonts.texts" (#1658).
 		text_problem_publisher m_texts;
 		localization_problem_publisher m_localization;
+		data_problem_publisher m_data;
 		const void* m_embedded_set = nullptr;
 		std::uint64_t m_embedded_generation = 0;
 		const void* m_ui_layout_set = nullptr;
