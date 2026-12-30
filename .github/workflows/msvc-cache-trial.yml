@@ -1,0 +1,67 @@
+name: Compiler caches on MSVC (#2226)
+
+# Branch wip/2226-msvc-cache only, never merged. Stores no cache.
+on:
+  push:
+    branches: [wip/2226-msvc-cache]
+    paths: [.github/workflows/msvc-cache-trial.yml, tmp_trial/**]
+
+permissions:
+  contents: read
+
+jobs:
+  trial:
+    name: ${{ matrix.tool }} ${{ matrix.version }}
+    runs-on: windows-2025
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tool: sccache
+            version: 0.23.0
+            url: https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-x86_64-pc-windows-msvc.zip
+          - tool: ccache
+            version: 4.14.4
+            url: https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip
+    defaults:
+      run:
+        shell: bash
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 5G
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 5G
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DEPEND: 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: "14.44"
+      - name: The cache
+        run: |
+          curl -fsSL -o cache.zip "${{ matrix.url }}"
+          sha256sum cache.zip
+          7z x -y -o"C:/cache_tool" cache.zip > /dev/null
+          exe="$(find /c/cache_tool -name ${{ matrix.tool }}.exe | head -1)"
+          cygpath -w "$(dirname "$exe")" >> "$GITHUB_PATH"
+          "$exe" --version
+      - uses: ./.github/actions/boost-tarball
+      - run: |
+          cmake --preset ci-windows-msvc-debug "-DFETCHCONTENT_BASE_DIR=${FC_DIR}" -DCMAKE_C_COMPILER_LAUNCHER=${{ matrix.tool }} -DCMAKE_CXX_COMPILER_LAUNCHER=${{ matrix.tool }}
+      - run: python tmp_trial/trial.py ${{ matrix.tool }} build/ci-windows-msvc-debug
+      - name: Size of the cache
+        if: always()
+        run: du -sm .sccache .ccache 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trial-${{ matrix.tool }}
+          path: trial_*.log
+          retention-days: 14
+          if-no-files-found: warn
