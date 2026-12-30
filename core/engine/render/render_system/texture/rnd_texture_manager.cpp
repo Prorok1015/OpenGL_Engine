@@ -338,7 +338,9 @@ namespace
 		} else if (pictures.channels > 0) {
 			header.data.extent.width = static_cast<std::uint32_t>(std::max(pictures.size.x, 1));
 			header.data.extent.height = static_cast<std::uint32_t>(std::max(pictures.size.y, 1));
-			header.data.format = pictures.channels == 1 ? type::R8 : pictures.channels == 3 ? type::RGB8 : type::RGBA8;
+			// The loader makes a grey cubemap RGB8.
+			const bool grey = pictures.channels == 1 && dynamic_cast<const rnd::texture_cubemap_desc*>(&description) == nullptr;
+			header.data.format = grey ? type::R8 : pictures.channels == 1 || pictures.channels == 3 ? type::RGB8 : type::RGBA8;
 		}
 		return rnd::texture_bytes(header);
 	}
@@ -858,6 +860,16 @@ bool rnd::texture_manager::has_failed(texture_id id) const
 {
 	const slot* found = find_slot(id);
 	return found && found->failed;
+}
+
+std::vector<res::tag> rnd::texture_manager::loading() const
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::loading: main thread only");
+	std::vector<res::tag> out;
+	for (const slot& s : m_slots) {
+		if (!s.owner && !s.failed && s.tag.is_valid() && s.last_used + 1 >= m_upload_frame) out.push_back(s.tag);
+	}
+	return out;
 }
 
 rnd::texture_binding rnd::texture_manager::binding_or_placeholder(texture_id id) const

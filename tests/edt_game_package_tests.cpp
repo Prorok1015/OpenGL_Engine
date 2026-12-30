@@ -62,10 +62,17 @@ struct package_fixture
 		request.sdk_dir = root / "sdk";
 		request.engine_resources = root / "engine_res";
 		request.content_roots = { request.root / "res" };
-		request.beside_exe = { root / "editor" / "THIRD_PARTY_NOTICES.md" };
+		request.beside_exe = { root / "editor" / "bin" / "vcruntime140.dll" };
+		request.notices = root / "editor" / "THIRD_PARTY_NOTICES.md";
+		request.licenses = root / "editor" / "licenses";
 		write(request.sdk_dir / "snake_sdk_staticTargets.cmake", "");
-		write(request.beside_exe.front(), "notices");
+		write(request.beside_exe.front(), "runtime");
+		write(request.notices, "notices");
+		write(request.licenses / "zlib" / "LICENSE", "text of zlib\n");
+		write(request.licenses / "entt" / "LICENSE", "text of entt");
 		write(request.root / "code" / "src" / "game.cpp", "one");
+		write(request.root / "code" / "CMakePresets.json",
+			R"({"version":3,"configurePresets":[{"name":"shipping"}],"buildPresets":[{"name":"shipping","configurePreset":"shipping"}]})");
 		write(root / "built" / "game", "executable 1");
 
 		ports.build_module = [this](std::stop_token) {
@@ -129,7 +136,10 @@ BOOST_AUTO_TEST_CASE(APackageIsTheGameItsPackAndWhatGoesBesideIt)
 	BOOST_TEST((steps == std::vector<std::string>{ "module", "host", "cook", "run" }));
 	BOOST_TEST(read(folder() / k_exe) == "executable 1");
 	BOOST_TEST(fs::is_regular_file(folder() / "My Game.pak"));
-	BOOST_TEST(read(folder() / "THIRD_PARTY_NOTICES.md") == "notices");
+	BOOST_TEST(read(folder() / "vcruntime140.dll") == "runtime");
+	BOOST_TEST(read(folder() / "THIRD_PARTY_NOTICES.md") == "notices\n\n# Texts of the licences\n"
+		"\n## licenses/entt/LICENSE\n\n```text\ntext of entt\n```\n"
+		"\n## licenses/zlib/LICENSE\n\n```text\ntext of zlib\n```\n");
 	BOOST_TEST(fs::is_regular_file(request.output / "report.json"));
 	BOOST_TEST(!fs::exists(request.output / ".snk-package-staging"));
 
@@ -138,6 +148,23 @@ BOOST_AUTO_TEST_CASE(APackageIsTheGameItsPackAndWhatGoesBesideIt)
 	BOOST_TEST(package().code == edt::k_package_done);
 	BOOST_TEST(read(folder() / k_exe) == "executable 2");
 	BOOST_TEST(!fs::exists(request.output / ".previous-My Game"));
+}
+
+BOOST_AUTO_TEST_CASE(WithoutTheTextsOfTheLicencesNothingIsBuilt)
+{
+	fs::remove(request.licenses / "zlib" / "LICENSE");
+	fs::remove(request.licenses / "entt" / "LICENSE");
+	edt::package_result result = package();
+	BOOST_TEST(result.code == edt::k_package_refused);
+	BOOST_TEST(result.message.find("licenses") != std::string::npos, result.message);
+	BOOST_TEST(steps.empty());
+
+	write(request.licenses / "entt" / "LICENSE", "text of entt");
+	fs::remove(request.notices);
+	result = package();
+	BOOST_TEST(result.code == edt::k_package_refused);
+	BOOST_TEST(result.message.find("THIRD_PARTY_NOTICES.md") != std::string::npos, result.message);
+	BOOST_TEST(steps.empty());
 }
 
 BOOST_AUTO_TEST_CASE(AFailureOrACancelAtAnyStepKeepsThePreviousPackage)
@@ -259,6 +286,32 @@ BOOST_AUTO_TEST_CASE(RefusalsBeforeAnythingIsBuilt)
 	ports.is_running = [](const fs::path&) { return true; };
 	fs::create_directories(folder());
 	refused("running");
+}
+
+BOOST_AUTO_TEST_CASE(AProjectWithoutTheShippingPresetIsRefusedBeforeItsBuild)
+{
+	const fs::path presets = request.root / "code" / "CMakePresets.json";
+	const fs::path user_presets = request.root / "code" / "CMakeUserPresets.json";
+	const std::string with_shipping = read(presets);
+
+	write(presets, R"({"version":3,"configurePresets":[{"name":"release"}],"buildPresets":[{"name":"release"}]})");
+	edt::package_result result = package();
+	BOOST_TEST(result.code == edt::k_package_refused, result.message);
+	BOOST_TEST(result.message.find("shipping") != std::string::npos, result.message);
+	BOOST_TEST(steps.empty());
+
+	write(presets, R"({"version":3,"configurePresets":[{"name":"shipping"}]})");
+	BOOST_TEST(package().code == edt::k_package_refused);
+
+	write(user_presets, with_shipping);
+	BOOST_TEST(package().code == edt::k_package_done);
+	fs::remove(user_presets);
+
+	write(presets, R"({"version":4,"include":["team.json"]})");
+	BOOST_TEST(package().code == edt::k_package_done);
+
+	fs::remove(presets);
+	BOOST_TEST(package().code == edt::k_package_refused);
 }
 
 BOOST_AUTO_TEST_CASE(WhatIsNotThisCommandsOwnInTheOutputIsNeverTouched)

@@ -49,13 +49,14 @@ namespace aud
 			mixer_voice voice = 0;
 			std::shared_ptr<pcm_stream> stream;
 			std::shared_ptr<const clip_resource> file;
+			sound_bank::sound_ptr sound;
 			std::uint32_t interruptions = 0;
 		};
 
 		// The sound asked for, until it can start.
 		struct next_track
 		{
-			sound_bank::sound* sound = nullptr;
+			sound_bank::sound_ptr sound;
 			float fade_seconds = 0.f;
 			std::shared_ptr<const clip_resource> file{};
 			bool as_stream = false;

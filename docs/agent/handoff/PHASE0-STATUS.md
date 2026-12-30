@@ -1,10 +1,26 @@
 # Handoff: Фаза 0 (подготовка движка к ТЗ «Химера») — статус
 
-**Обновлено:** 2026-11-17 (§0; §3–§5 — история до 2026-10-20) · **Ветка:** `main` (с 2026-11-17; `aibranch` влит в `main` и будет удалён) · **Трекер:** [GitHub Issues](https://github.com/Prorok1015/OpenGL_Engine/issues), [milestones](https://github.com/Prorok1015/OpenGL_Engine/milestones)
+**Обновлено:** 2026-12-30 (§0; §0.1 — состояние на 2026-11-17, §3–§5 — история до 2026-10-20) · **Ветка:** `main` (с 2026-11-17; `aibranch` влит в `main` и будет удалён) · **Трекер:** [GitHub Issues](https://github.com/Prorok1015/OpenGL_Engine/issues), [milestones](https://github.com/Prorok1015/OpenGL_Engine/milestones)
 
 Этот файл — точка входа для новой сессии: прочитав его, можно продолжить работу.
 
-## 0. Состояние на 2026-11-17
+## 0. Состояние на 2026-12-30
+
+**Выпуски.** Владелец принял 0.3.0 и 0.4.0 30.12.2026 без прохождения списка; замеры и звук на слух он проверит на последней версии ([#47](https://github.com/Prorok1015/OpenGL_Engine/issues/47)). Черновики публикует владелец.
+
+| Версия | Тег на коммите | Ночь |
+|---|---|---|
+| 0.3.0 | `1f9999a50bc1cf3feba25b3c2ac42f56c34fe3fe` (`release/0.3.0`) | [зелёная](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52218025568) |
+| 0.4.0 | `326fc25baecc4eeb3f8097f20c869e0da2359b2f` (`main`) | [зелёная](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52716695560) |
+
+**Дальше** (порядок утверждён, таблица — [CHIMERA_ROADMAP.md, §10](../../roadmap/CHIMERA_ROADMAP.md)): 0.4.1 — исправления и лаунчер [#226](https://github.com/Prorok1015/OpenGL_Engine/issues/226); 0.5 — чего не хватает первой игре на движке, в том числе собранная игра с UI в браузере [#2281](https://github.com/Prorok1015/OpenGL_Engine/issues/2281); 0.6 — 3D в браузере [#2280](https://github.com/Prorok1015/OpenGL_Engine/issues/2280); затем сеть [#571](https://github.com/Prorok1015/OpenGL_Engine/issues/571). Состав — в [вехах](https://github.com/Prorok1015/OpenGL_Engine/milestones).
+
+**Договорённости.**
+- Сессии не ставят теги и не меняют выпуски: облачная среда отвечает 403. Это делает владелец.
+- Кандидаты выходят предварительными выпусками `vX.Y.Z-rc.N`, публикует их владелец ([#226](https://github.com/Prorok1015/OpenGL_Engine/issues/226)).
+- Чек-лист выпуска — [docs/releases/CHECKLIST.md](../../releases/CHECKLIST.md).
+
+## 0.1. Состояние на 2026-11-17
 
 **Фаза 0 закрыта по коду.** Этап D закрыт 2026-11-17: #123 (glslang/SPIRV-Reflect) перенесена в веху «Позже: второй графический API». Открыт только этап C: #57 (переписать историю git при переезде `aibranch` → `main`) и эпик #4, который закрывается вместе с ней. Решение владельца 2026-11-17: #57 выполняется в момент переезда в `main`, после вливания текущих PR и зелёного nightly; список путей и сам force-push — только после отдельного «да» владельца.
 
@@ -70,7 +86,7 @@
 **Этап B (корректность):** планировщик ECS (топологический порядок, системы всех миров при reload), потокобезопасность ресурсов (BL-006), ошибки загрузки desc вместо падений, ассерты на `NDEBUG` + `ENGINE_VERIFY`, периметр исключений (BL-002/004), аллокатор и сброс кадра (BL-005), баги редактора (commit по отпусканию, Save & Continue).
 
 **Инфраструктура качества:**
-- CI: Windows MSVC Debug/Release, Linux GCC/Clang (все блокирующие), ASan+UBSan, TSan, coverage (неблокирующий, HTML-артефакт). Релиз редактора по тегу `v*` (`release.yml`).
+- CI: Windows MSVC Debug/Release, Linux GCC/Clang (все блокирующие), ASan+UBSan, TSan, coverage (неблокирующий, HTML-артефакт). Релиз редактора: `release.yml` вручную по SHA и версии, тег ставит GitHub при публикации черновика (#226).
 - Тесты: `tests/` (было `unittests/`), ~596 кейсов, покрытие строк 16% → 35%.
 - Headless-запуск редактора без GPU: `tools/run_headless.sh` (Xvfb + Mesa llvmpipe, xdotool, скриншоты), сценарии `tools/headless/*.actions`, уровень `projects/sandbox/res/levels/smoke_level.desc`, опция `--set editor/startup_level levels/smoke_level.desc`.
 - Ручной чек-лист рендера после EPIC-49 пройден headless (9/9).

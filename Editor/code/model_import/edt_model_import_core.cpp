@@ -36,6 +36,18 @@ mdl::import_options read_options(const edt::import_source& source, ds::task_cont
 	return options;
 }
 
+edt::import_intermediate::map_fault fault_of(mdl::map_fault fault)
+{
+	using out = edt::import_intermediate::map_fault;
+	switch (fault) {
+	case mdl::map_fault::other_uv_set: return out::other_uv_set;
+	case mdl::map_fault::no_tangents: return out::no_tangents;
+	case mdl::map_fault::transformed: return out::transformed;
+	case mdl::map_fault::no_glow: return out::no_glow;
+	}
+	return out::other_uv_set;
+}
+
 } // anonymous namespace
 
 edt::model_file_scan edt::scan_model_files(const import_source& source, ds::task_context* ctx)
@@ -235,9 +247,7 @@ edt::import_intermediate edt::import_model_into(const import_source& source, mdl
 	im.renamed_clips_not_listed = imported.renamed_clips_not_listed;
 	im.map_warnings.reserve(imported.map_warnings.size());
 	for (mdl::map_warning& warning : imported.map_warnings) {
-		im.map_warnings.push_back({ std::move(warning.material), std::move(warning.map),
-			warning.fault == mdl::map_fault::no_tangents ? import_intermediate::map_fault::no_tangents
-				: import_intermediate::map_fault::other_uv_set });
+		im.map_warnings.push_back({ std::move(warning.material), std::move(warning.map), fault_of(warning.fault) });
 	}
 	im.map_warnings_not_listed = imported.map_warnings_not_listed;
 	im.unstated_metals = std::move(imported.unstated_metals);

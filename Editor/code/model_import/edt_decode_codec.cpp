@@ -289,7 +289,7 @@ json::object edt::to_json(const import_intermediate& imported)
 	json::array maps;
 	for (const import_intermediate::map_warning& warning : imported.map_warnings) {
 		maps.push_back(json::object{ { "material", warning.material }, { "map", warning.map },
-			{ "no_tangents", warning.fault == import_intermediate::map_fault::no_tangents } });
+			{ "fault", static_cast<std::uint64_t>(warning.fault) } });
 	}
 	out["map_warnings"] = std::move(maps);
 	out["map_warnings_not_listed"] = imported.map_warnings_not_listed;
@@ -363,11 +363,11 @@ std::optional<edt::import_intermediate> edt::import_intermediate_from_json(const
 			if (!warning.is_object()) return std::nullopt;
 			const auto material = string_from(warning.as_object().if_contains("material"));
 			const auto map = string_from(warning.as_object().if_contains("map"));
-			const json::value* no_tangents = warning.as_object().if_contains("no_tangents");
-			if (!material || !map || !fits_name(*material, 0) || !fits_name(*map, 1)) return std::nullopt;
-			if (!no_tangents || !no_tangents->is_bool()) return std::nullopt;
-			out.map_warnings.push_back({ *material, *map, no_tangents->as_bool() ? import_intermediate::map_fault::no_tangents
-				: import_intermediate::map_fault::other_uv_set });
+			const json::value* number = warning.as_object().if_contains("fault");
+			if (!material || !map || !fits_name(*material, 0) || !fits_name(*map, 1) || !number) return std::nullopt;
+			const std::optional<std::size_t> fault = not_listed_from(*number);
+			if (!fault || *fault > static_cast<std::size_t>(import_intermediate::map_fault::no_glow)) return std::nullopt;
+			out.map_warnings.push_back({ *material, *map, static_cast<import_intermediate::map_fault>(*fault) });
 		}
 	}
 	if (const json::value* not_listed = object.if_contains("map_warnings_not_listed")) {

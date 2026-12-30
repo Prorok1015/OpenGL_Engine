@@ -183,6 +183,7 @@ namespace edt
 			return render_generic_json_value(label, value);
 		}, m_map_state, m_asset_source ? m_asset_source() : nullptr, colors());
 		if (m_field_menu) ctx.field_menu = [this, &schema](std::string_view pointer) { m_field_menu(schema.name, pointer); };
+		mark_revealed(key, ctx);
 		const std::string parent_name = comp.parent_desc.is_valid() ? std::string{ comp.parent_desc.get_tag().view() } : std::string{};
 		return schema_ui::edit_component_marked(schema, registry, parent_json(key, comp), comp.overrides, parent_name, {},
 			[&](boost::json::value& shown, const schema_ui::field_origin& origin) {
@@ -194,6 +195,39 @@ namespace edt
 				if (schema.name == aud::audio_source_desc::__type) draw_sound_button(key, shown);
 				return changed;
 			});
+	}
+
+	std::uint64_t inspector_panel::shown_node_id() const
+	{
+		if (m_owner) return m_target.empty() ? 0 : m_target.back();
+		return m_selected_node ? m_selected_node->node_id : 0;
+	}
+
+	bool inspector_panel::reveals(const std::string& component) const
+	{
+		return m_reveal && m_reveal->component == component && m_reveal->node_id == shown_node_id();
+	}
+
+	void inspector_panel::open_revealed(const std::string& component) const
+	{
+		if (reveals(component) && m_reveal->scroll) ImGui::SetNextItemOpen(true);
+	}
+
+	void inspector_panel::mark_revealed(const std::string& component, schema_ui::context& context)
+	{
+		if (!reveals(component)) return;
+		m_reveal_outlined = false;
+		context.reveal = m_reveal->pointer;
+		context.revealed = &m_reveal_outlined;
+		context.scroll = &m_reveal->scroll;
+	}
+
+	// A component drawn without the field (its own renderer, a section not drawn) is still scrolled to.
+	void inspector_panel::end_reveal(const std::string& component)
+	{
+		if (!reveals(component)) return;
+		m_reveal->shown = true;
+		if (std::exchange(m_reveal->scroll, false)) ImGui::SetScrollHereY();
 	}
 
 	void inspector_panel::draw_sound_button(const std::string& key, const boost::json::value& shown)
@@ -258,6 +292,7 @@ namespace edt
 				m_open_material_error_key = key;
 			};
 		}
+		mark_revealed(key, ctx);
 		const bool changed = schema_ui::draw_fields(schema, after, ctx);
 		if (schema.name == aud::audio_source_desc::__type) draw_sound_button(key, after);
 		if (!changed)
@@ -305,6 +340,8 @@ namespace edt
 			ImGui::TextDisabled("No node selected");
 			return;
 		}
+
+		if (m_reveal && m_reveal->shown && m_reveal->node_id != shown_node_id()) m_reveal.reset();
 
 		if (m_owner) {
 			render_override_target();
@@ -361,6 +398,7 @@ namespace edt
 				effective_type = std::string(comp.parent_desc->get_type());
 			}
 
+			open_revealed(key);
 			if (component_header(effective_type, key)) {
 				if (m_readonly) ImGui::BeginDisabled();
 				// Field labels repeat across components, so scope their IDs per component.
@@ -419,6 +457,7 @@ namespace edt
 					}
 					ImGui::PopID();
 				}
+				end_reveal(key);
 				ImGui::PopID();
 				if (m_readonly) ImGui::EndDisabled();
 				if (changed && std::ranges::find(m_dragged_components, key) == m_dragged_components.end()) m_dragged_components.push_back(key);
@@ -516,6 +555,7 @@ namespace edt
 			if (effective_type.empty() && comp.parent_desc.is_valid() && comp.parent_desc.is_ready()) {
 				effective_type = std::string(comp.parent_desc->get_type());
 			}
+			open_revealed(key);
 			if (!component_header(effective_type, key))
 				continue;
 
@@ -557,6 +597,7 @@ namespace edt
 				oe::reset(*m_owner, m_target, key);
 				changed = true;
 			}
+			end_reveal(key);
 			ImGui::PopID();
 		}
 

@@ -20,10 +20,12 @@
 #include <snk/ecs/ecs_system.h>
 #include <snk/game/gs_audio_frame_stage.h>
 #include <snk/game/gs_audio_settings.h>
+#include <snk/game/gs_first_picture.h>
 #include <snk/game/gs_game_settings_registry.h>
 #include <snk/game/gs_input_replay.h>
 #include <snk/game/gs_settings.h>
 #include <snk/input/inp_input_system.h>
+#include <snk/render/rnd_frame_context.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_scene_switch.h>
 #include <snk/scene/level/scn_world_snapshot.h>
@@ -177,7 +179,7 @@ struct audio_env : test_util::scene_env
 			mgr->update(std::chrono::duration<float>(seconds));
 			pump();
 			heard = 0.f;
-			frame.run(*mgr, audio.get(), seconds);
+			frame.run(*mgr, audio.get(), seconds, picture);
 		}
 		return heard;
 	}
@@ -185,6 +187,24 @@ struct audio_env : test_util::scene_env
 	float settle() { return frames(4); }
 
 	std::size_t voices() const { return audio->stats().voices; }
+
+	// `name`.wav as the sounds share it; expired once none of them is loaded.
+	std::weak_ptr<const aud::clip_resource> loaded_file(std::string_view name)
+	{
+		return std::shared_ptr<const aud::clip_resource>(rs->require<aud::clip_resource>(tag_of(std::format("{}.wav", name))).get());
+	}
+
+	// One short sound after another, each in a file of its own and heard to its end.
+	void play_in_turn(entt::registry& reg, std::string_view prefix, int count)
+	{
+		for (int i = 0; i < count; ++i) {
+			const std::string name = std::format("{}{}", prefix, i);
+			aud::play(reg, sound(name, name, 0.1f, 0.1f));
+			settle();
+			frames(10);
+		}
+	}
+	static std::size_t file_bytes(float seconds) { return wav_of(0.1f, seconds).size(); }
 
 	// A music of stairs(); stair() is the one heard at the end of the last frame, counted from 1.
 	res::tag climb(std::string_view name, std::string_view load)
@@ -200,6 +220,7 @@ struct audio_env : test_util::scene_env
 	std::unique_ptr<scn::context_manager> mgr;
 	std::unique_ptr<aud::audio_system> audio;
 	gs::audio_frame frame;
+	const gs::first_picture* picture = nullptr;
 	float heard = 0.f;
 };
 
@@ -513,6 +534,236 @@ BOOST_AUTO_TEST_CASE(PastTheBudget_WhatDoesNotPlayGoesFirst_AndWhatDoesNotFitIsD
 	aud::play(w, named("d"));
 	BOOST_TEST(near(settle(), 0.1f));
 	BOOST_TEST(audio->stats().streams == 0u);
+}
+
+// #2002
+BOOST_AUTO_TEST_CASE(ManySoundsInTurn_StayWithinTheClipBudget_AndTheirFilesAreUnloaded)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	const std::size_t one = file_bytes(0.1f);
+	audio->set_clip_budget(3 * one);
+	play_in_turn(w, "s", 1);
+	BOOST_TEST(audio->stats().clip_bytes == one);
+	const auto first = loaded_file("s0");
+	BOOST_REQUIRE(!first.expired());
+	for (int i = 0; i < 8; ++i) {
+		play_in_turn(w, std::format("more{}_", i), 1);
+		BOOST_TEST(audio->stats().clip_bytes <= 3 * one);
+	}
+	BOOST_TEST(audio->stats().clip_bytes == 3 * one);
+	BOOST_TEST(audio->stats().pcm_bytes == 3 * 9'600u);
+	BOOST_TEST(first.expired());
+	BOOST_TEST(logs.count("audio/clip_budget_mb") == 0u);
+
+	aud::play(w, named("s0"));
+	BOOST_TEST(near(settle(), 0.1f));
+}
+
+BOOST_AUTO_TEST_CASE(APreloadedSound_OutlastsTheOthers_UntilItsFirstStart)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	audio->set_clip_budget(3 * file_bytes(0.1f));
+	aud::preload(w, sound("kept", "kept", 0.3f, 0.1f));
+	settle();
+	const auto file = loaded_file("kept");
+	play_in_turn(w, "a", 5);
+	BOOST_TEST(!file.expired());
+	aud::play(w, named("kept"));
+	BOOST_TEST(near(frames(1), 0.3f));
+	frames(10);
+	play_in_turn(w, "b", 3);
+	BOOST_TEST(file.expired());
+	BOOST_TEST(logs.count("was preloaded") == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(PreloadsPastTheClipBudget_LoseTheOldest_WithOneWarning)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	const std::size_t one = file_bytes(0.1f);
+	audio->set_clip_budget(2 * one);
+	for (const char* name : { "a", "b", "c", "d" }) {
+		aud::preload(w, sound(name, name, 0.1f, 0.1f));
+		settle();
+	}
+	BOOST_TEST(audio->stats().clip_bytes == 2 * one);
+	BOOST_TEST(logs.count("was preloaded") == 1u);
+	aud::play(w, named("d"));
+	BOOST_TEST(near(frames(1), 0.1f));
+}
+
+BOOST_AUTO_TEST_CASE(TheSoundUnheardForLongest_GoesFirst_NotTheOneLoadedFirst)
+{
+	entt::registry& w = world();
+	audio->set_clip_budget(3 * file_bytes(0.1f));
+	for (const char* name : { "a", "b", "c" }) {
+		aud::play(w, sound(name, name, 0.1f, 0.1f));
+		settle();
+		frames(10);
+	}
+	aud::play(w, named("a"));
+	settle();
+	frames(10);
+	const auto a = loaded_file("a");
+	const auto b = loaded_file("b");
+	play_in_turn(w, "d", 1);
+	BOOST_TEST(!a.expired());
+	BOOST_TEST(b.expired());
+}
+
+BOOST_AUTO_TEST_CASE(APreloadOfALoadedSound_CountsAsItsUse)
+{
+	entt::registry& w = world();
+	audio->set_clip_budget(2 * file_bytes(0.1f));
+	aud::play(w, sound("played", "played", 0.1f, 0.1f));
+	settle();
+	frames(10);
+	aud::preload(w, sound("other", "other", 0.1f, 0.1f));
+	settle();
+	aud::preload(w, named("played"));
+	settle();
+	const auto played = loaded_file("played");
+	const auto other = loaded_file("other");
+	aud::preload(w, sound("last", "last", 0.1f, 0.1f));
+	settle();
+	BOOST_TEST(!played.expired());
+	BOOST_TEST(other.expired());
+}
+
+BOOST_AUTO_TEST_CASE(ASoundWhoseFileAnotherOneUses_DoesNotGoInVain)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	audio->set_clip_budget(file_bytes(1.f));
+	aud::play(w, named("hum"));
+	settle();
+	aud::preload(w, put("same.sound.desc", R"({"__type":"sound_desc","__version":1,"clips":["memory://t/hum.wav"]})"));
+	settle();
+	aud::preload(w, sound("own", "own", 0.1f, 0.1f));
+	settle();
+	BOOST_TEST(audio->stats().clip_bytes == file_bytes(1.f));
+	BOOST_TEST(logs.count("own.sound.desc' was preloaded") == 1u);
+	BOOST_TEST(logs.count("same.sound.desc' was preloaded") == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(TwoSetsThatPreloadOneSound_KeepItEachForItself)
+{
+	entt::registry& first = world();
+	entt::registry& second = world("w", "other");
+	audio->set_clip_budget(3 * file_bytes(0.1f));
+	const res::tag kept = sound("kept", "kept", 0.3f, 0.1f);
+	aud::preload(first, kept);
+	aud::preload(second, kept);
+	settle();
+	const auto file = loaded_file("kept");
+	aud::play(second, kept);
+	settle();
+	frames(10);
+	play_in_turn(first, "a", 4);
+	BOOST_TEST(!file.expired());
+	mgr->destroy_set("other");
+	play_in_turn(first, "b", 4);
+	BOOST_TEST(!file.expired());
+	aud::play(first, kept);
+	settle();
+	frames(10);
+	play_in_turn(first, "c", 4);
+	BOOST_TEST(file.expired());
+}
+
+BOOST_AUTO_TEST_CASE(APreloadedMusic_IsLikeAnyOtherSound_OnceItHasStarted)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	audio->set_clip_budget(3 * file_bytes(0.1f));
+	aud::preload(w, sound("theme", "theme", 0.2f, 0.1f, R"("loop":true)"));
+	settle();
+	const auto file = loaded_file("theme");
+	play_in_turn(w, "a", 4);
+	BOOST_TEST(!file.expired());
+	aud::play_music(w, named("theme"), 0.f);
+	BOOST_TEST(near(settle(), 0.2f));
+	aud::stop_music(w, 0.f);
+	frames(5);
+	play_in_turn(w, "b", 4);
+	BOOST_TEST(file.expired());
+	BOOST_TEST(logs.count("was preloaded") == 0u);
+}
+
+BOOST_AUTO_TEST_CASE(APreloadOfTheOldLevel_IsNotKeptInTheNext)
+{
+	const res::tag next = put("next.desc", R"({"__type":"level_desc","name":"next","worlds":[{"__type":"world_desc","name":"n","systems":[]}]})");
+	entt::registry& w = world();
+	audio->set_clip_budget(3 * file_bytes(0.1f));
+	aud::preload(w, sound("kept", "kept", 0.3f, 0.1f));
+	settle();
+	const auto file = loaded_file("kept");
+	BOOST_REQUIRE(!file.expired());
+	BOOST_REQUIRE(scn::request_level(w, next));
+	settle();
+	BOOST_REQUIRE(play_set().has("n"));
+	BOOST_TEST(!file.expired());
+	play_in_turn(play_set().get("n").state(), "a", 3);
+	BOOST_TEST(file.expired());
+}
+
+BOOST_AUTO_TEST_CASE(SoundsInUse_StayWhateverTheClipBudget_WithOneWarning)
+{
+	log_capture logs;
+	entt::registry& w = world();
+	audio->set_clip_budget(1);
+	sound("rain", "rain", 0.1f, 1.f, R"("loop":true)");
+	const entt::entity rain = source(w, named("rain"));
+	sound("told", "told", 0.05f, 3.f, R"("load":"stream","loop":true)");
+	aud::play(w, named("told"));
+	aud::play_music(w, sound("theme", "theme", 0.2f, 1.f, R"("loop":true)"), 0.f);
+	BOOST_TEST(near(settle(), 0.35f));
+	const auto of_source = loaded_file("rain");
+	const auto of_stream = loaded_file("told");
+	const auto of_music = loaded_file("theme");
+	play_in_turn(w, "s", 3);
+	BOOST_TEST(near(heard, 0.35f));
+	BOOST_TEST(audio->stats().clip_bytes == 2 * file_bytes(1.f) + file_bytes(3.f));
+	BOOST_TEST((!of_source.expired() && !of_stream.expired() && !of_music.expired()));
+	BOOST_TEST(logs.count("audio/clip_budget_mb") == 1u);
+
+	w.destroy(rain);
+	aud::stop_music(w, 0.f);
+	frames(5);
+	BOOST_TEST((of_source.expired() && of_music.expired()));
+	BOOST_TEST(audio->stats().clip_bytes == file_bytes(3.f));
+}
+
+BOOST_AUTO_TEST_CASE(ASoundLeftWhileItLoads_CountsToo_AndGoes)
+{
+	aud::play(world("w", "other"), named("hum"));
+	settle();
+	audio->set_clip_budget(1);
+	aud::play(world(), sound("late", "late", 0.1f, 0.5f));
+	mgr->update(std::chrono::duration<float>(k_frame));
+	frame.run(*mgr, audio.get(), k_frame);
+	BOOST_TEST_REQUIRE(audio->stats().waiting == 1u);
+	mgr->destroy_set("play");
+	settle();
+	BOOST_TEST(audio->stats().clip_bytes == file_bytes(1.f));
+	BOOST_TEST(loaded_file("late").expired());
+}
+
+BOOST_AUTO_TEST_CASE(ASoundThatWent_IsHeardAsItsFileIsNow)
+{
+	entt::registry& w = world();
+	audio->set_clip_budget(1);
+	aud::play(w, named("step"));
+	settle();
+	frames(10);
+	BOOST_TEST_REQUIRE(audio->stats().clip_bytes == 0u);
+	const res::tag file = tag_of("short.wav");
+	rs->store(file, wav_of(0.125f, 0.1f));
+	rs->signal_changed(file);
+	aud::play(w, named("step"));
+	BOOST_TEST(near(settle(), 0.125f));
 }
 
 BOOST_AUTO_TEST_CASE(WhatCannotFitAnyway_TakesNothingOut)
@@ -910,6 +1161,7 @@ BOOST_AUTO_TEST_CASE(TwoSoundsOfOneFile_ShareWhatIsDecoded)
 	aud::play(w, named("high"));
 	BOOST_TEST(near(settle(), 0.75f));
 	BOOST_TEST(audio->stats().pcm_bytes == 48'000u);
+	BOOST_TEST(audio->stats().clip_bytes == file_bytes(0.5f));
 }
 
 BOOST_AUTO_TEST_CASE(AChangedFile_IsHeardFromTheNextStart_TheOldVoiceGoesOn)
@@ -968,6 +1220,40 @@ BOOST_AUTO_TEST_CASE(TheFrameStage_PlaysWithTheSystem_AndDropsTheCommandsWithout
 		stages.run(context);
 	}
 	BOOST_TEST(storage.require<aud::audio_system>().stats().voices == 1u);
+	storage.destruct<aud::audio_system>();
+	storage.destruct<scn::context_manager>();
+}
+
+BOOST_AUTO_TEST_CASE(TheFrameStage_TakesTheClipBudgetFromTheSettings)
+{
+	struct budget_guard
+	{
+		~budget_guard() { cfg::set_variable("audio/clip_budget_mb", "64"); }
+	} guard;
+	log_capture logs;
+	ds::app_data_storage storage;
+	auto& contexts = storage.construct<scn::context_manager>(*rs, *assembler, systems, hot);
+	auto& system = storage.construct<aud::audio_system>(*rs, tasks);
+	system.set_output(std::make_unique<ear>(heard));
+	app::frame_stage_registry stages;
+	gs::register_audio_frame_stage(stages);
+	app::stage_context context{ storage, std::chrono::duration<float>(k_frame) };
+	const auto run = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			pump();
+			stages.run(context);
+		}
+	};
+	contexts.create_set("play");
+	entt::registry& w = contexts.create_context("play", "w", scn::context_kind::runtime).state();
+	aud::preload(w, sound("long", "long", 0.1f, 12.f));
+	run(4);
+	BOOST_TEST(system.stats().clip_bytes == file_bytes(12.f));
+	cfg::set_variable("audio/clip_budget_mb", "1");
+	run(1);
+	BOOST_TEST(system.stats().clip_bytes == 0u);
+	BOOST_TEST(logs.count("the 1024 KB of audio/clip_budget_mb") == 1u);
+
 	storage.destruct<aud::audio_system>();
 	storage.destruct<scn::context_manager>();
 }
@@ -1261,6 +1547,55 @@ BOOST_AUTO_TEST_CASE(TheMusic_GoesOnInTheNextLevel)
 	frames(10);
 	BOOST_TEST(stair() == there + 2);
 	BOOST_TEST(there >= 2);
+}
+
+// #2195: a game that waits for the picture of its next level.
+BOOST_AUTO_TEST_CASE(WhileTheNextLevelWaitsForItsPicture_TheMusicGoesOnAndChanges_TheSoundsStand)
+{
+	sound("day", "day", 0.2f, 5.f, R"("loop":true)");
+	sound("night", "night", 0.3f, 5.f, R"("loop":true)");
+	const res::tag next = put("next.desc", R"({"__type":"level_desc","name":"next","worlds":[{"__type":"world_desc","name":"n","systems":[]}]})");
+	gs::first_picture first(*mgr, *rs, tasks);
+	picture = &first;
+	rnd::frame_context drawn;
+	drawn.backbuffer_size = { 64, 64 };
+	const auto show = [&] {
+		for (int i = 0; i < 2; ++i) first.frame_drawn(drawn);
+		BOOST_REQUIRE((first.shows() == gs::first_picture::screen::picture));
+	};
+
+	// Of the first level nothing is heard before its picture.
+	entt::registry& w = world();
+	first.wait_for(play_set(), std::chrono::seconds{ 5 });
+	aud::play_music(w, named("day"), 0.f);
+	BOOST_TEST(frames(5) == 0.f);
+	show();
+	BOOST_TEST(near(settle(), 0.2f));
+
+	mgr->set_on_level_switched([&first](scn::context_set& set) { first.wait_for(set, std::chrono::seconds{ 5 }); });
+	BOOST_REQUIRE(scn::request_level(w, next));
+	float least = 1.f;
+	float most = 0.f;
+	const auto listen = [&](int count) {
+		for (int i = 0; i < count; ++i) {
+			least = std::min(least, frames(1));
+			most = std::max(most, heard);
+		}
+	};
+	listen(5);
+	BOOST_REQUIRE(play_set().has("n"));
+	entt::registry& n = mgr->find("play", "n")->state();
+	aud::play_music(n, named("night"), 0.2f);
+	aud::play(n, named("hum"));
+	listen(20);
+	BOOST_TEST((play_set().mode() == ecs::run_mode::pause));
+	BOOST_TEST(least > 0.19f);
+	BOOST_TEST(most < 0.31f);
+	BOOST_TEST(near(heard, 0.3f));
+	show();
+	BOOST_TEST(near(settle(), 0.55f));
+	mgr->set_on_level_switched(nullptr);
+	picture = nullptr;
 }
 
 BOOST_AUTO_TEST_CASE(MusicAskedForBesideTheNextLevel_Plays_ThatOfWorldsBeingDestroyedDoesNot)

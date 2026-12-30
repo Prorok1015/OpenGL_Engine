@@ -38,6 +38,7 @@
 #include <memory_resource>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <snk/common/eng_transform_3d.hpp>
 #include <snk/render/rnd_gpu_blocks.h>
 #include <snk/render/rnd_light_data.hpp>
@@ -496,6 +497,8 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         // Unit vectors: a camera under a scaled node does not change how large a particle is.
         const glm::vec3 right = glm::normalize(glm::vec3{ view[0][0], view[1][0], view[2][0] });
         const glm::vec3 up = glm::normalize(glm::vec3{ view[0][1], view[1][1], view[2][1] });
+        // The quads face any camera, but one that mirrors sees their corners go the other way round.
+        const bool mirrored = glm::determinant(glm::mat3{ view }) < 0.f;
         const ds::frustum seen = ds::frustum_from(packet.camera.projection_matrix * view);
         std::pmr::vector<rnd::stream_quad> quads(ds::frame_allocator());
         const auto draw_one = [&](entt::entity entity, const scn::particle_emitter& emitter,
@@ -512,6 +515,9 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
             if (ds::test_frustum(seen, scn::particles::bounds_of(params, living, place)) == ds::frustum_test::outside) return;
             quads.clear();
             scn::particles::build_quads(params, living, place, right, up, quads);
+            if (mirrored) {
+                for (rnd::stream_quad& quad : quads) std::swap(quad[1], quad[3]);
+            }
             const rnd::stream_range range = stream.append_quads(quads);
 
             rnd::draw_call_t draw;
@@ -612,6 +618,24 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
                 "and there is none", scn::detail::node_path_text(world.state(), entity),
                 sky.ambient > 0.f ? "ambient gives no light" : "reflection shows nothing") });
         }
+    }
+
+    // One row a world: each of its skies that is ready takes the place of the one before it, as the views draw them.
+    void report_other_skies(const scn::world_context& world, std::vector<scn::detail::view_row>& rows)
+    {
+        std::string left_out;
+        entt::entity drawn = entt::null;
+        for (const auto [entity, sky, mat] : world.state().view<const scn::sky_component, const scn::material_desc_component, const scn::renderable>().each()) {
+            if (!mat.mlt_desc.get()) continue;
+            if (drawn != entt::null) {
+                if (!left_out.empty()) left_out += ", ";
+                left_out += scn::detail::node_path_text(world.state(), drawn);
+            }
+            drawn = entity;
+        }
+        if (left_out.empty()) return;
+        rows.push_back({ &world, std::format("world '{}' has more than one sky: {} is drawn, {} left out",
+            world.get_name(), scn::detail::node_path_text(world.state(), drawn), left_out) });
     }
 
     // One row a world, at the first emitter that a limit cut short.
@@ -1357,6 +1381,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             if (view) {
                 view->redraw = waits;
             }
+            context.waits = context.waits || waits;
             if (context.content) {
                 m_view_refresh->remember(w, ent, packet, !reg.view<scn::text_component>().empty(), sees_too_many_lights, context);
             }
@@ -1370,6 +1395,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
     m_contexts.for_each([&](scn::world_context& w) {
         if (!w.extract()) return;
         if (context.textures) report_dark_skies(w, context, view_rows);
+        report_other_skies(w, view_rows);
         for (const entt::entity camera : w.state().view<scn::camera_component>()) {
             const bool drawn_so = std::ranges::find(lights_left_out, std::pair{ static_cast<const scn::world_context*>(&w), camera }) != lights_left_out.end();
             if (drawn_so || m_view_refresh->keeps_lights_left_out(w, camera)) {

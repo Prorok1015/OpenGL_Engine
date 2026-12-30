@@ -31,7 +31,7 @@ editor --headless --project <папка проекта> --trust-project --packag
 |---|---|
 | `<имя>` (`<имя>.exe`) | движок и код игры |
 | `<имя>.pak` | ресурсы игры и движка, до которых дошла упаковка |
-| `THIRD_PARTY_NOTICES.md` | лицензии |
+| `THIRD_PARTY_NOTICES.md` | сторонние библиотеки движка и полные тексты их лицензий. Раздавайте игру вместе с ним |
 | `msvcp140*.dll`, `vcruntime140*.dll`, `concrt140.dll` | библиотеки Microsoft C++, только Windows |
 
 Имя исполняемого файла и пака должно совпадать: игра ищет пак рядом с собой по своему имени.
@@ -48,6 +48,49 @@ editor --headless --project <папка проекта> --trust-project --packag
 | 5 | не собрался код | ошибки компилятора в логе |
 | 6 | пакет собран, но игра не запустилась | хвост лога игры в сообщении |
 
+## Старый проект без `shipping`
+
+Игру собирает пресет `shipping` из `code/CMakePresets.json`. В проектах из шаблонов 0.3.0 и новее он есть. Если его нет, упаковка откажет до сборки. Добавьте три вещи, как в новом проекте этого редактора.
+
+В `code/CMakePresets.json`, в `configurePresets` (`inherits` — ваш общий пресет с генератором и `binaryDir`):
+
+```json
+{
+    "name": "shipping",
+    "displayName": "Shipping",
+    "inherits": "base",
+    "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "SNK_SHIPPING": "ON" }
+}
+```
+
+Туда же, в `buildPresets`:
+
+```json
+{ "name": "shipping", "configurePreset": "shipping" }
+```
+
+`binaryDir` этого пресета должен быть `${sourceDir}/../build/shipping`: там редактор ищет готовую игру.
+
+В `code/CMakeLists.txt`, после `find_package(snake_sdk ...)` и до первого `add_library`:
+
+```cmake
+option(SNK_SHIPPING "Build a game executable with the module and the static engine compiled in" OFF)
+if(SNK_SHIPPING)
+	if(NOT snake_sdk_HAS_STATIC)
+		message(FATAL_ERROR "The SDK has no static engine: a shipping build compiles the engine into the game executable.")
+	endif()
+	add_library(game_objects OBJECT src/game_module.cpp)
+	if(MSVC)
+		target_compile_options(game_objects PRIVATE /utf-8)
+	endif()
+	snk_add_game_host(game MODULE game_objects NAME game SHIPPING)
+	set_target_properties(game PROPERTIES OUTPUT_NAME "game")
+	return()
+endif()
+```
+
+`game` здесь — имя модуля из `project.snkproj`, `src/game_module.cpp` — файлы игры (перечислите все).
+
 ## Настройки в `project.snkproj`
 
 ```json
@@ -58,6 +101,20 @@ editor --headless --project <папка проекта> --trust-project --packag
 - `platforms`: где игру можно упаковать. Пустой список или нет поля — везде.
 - `package.icon`: файл `.ico` от корня проекта, `package.version`: `a.b.c` или `a.b.c.d`. Оба видны в свойствах файла в Windows.
 - `package.include`: ресурсы, которые надо взять, даже если на них никто не ссылается.
+
+## Первый кадр
+
+Игра показывает уровень, когда он загрузился целиком. До этого окно чёрное, а при смене уровня держит последний кадр прежнего. Миры в это время сделали один шаг и стоят, поэтому время и звук начинаются вместе с картинкой. Музыка прежнего уровня играет дальше, и новый уровень может её сменить. Ждёт игра не дольше 5 секунд, потом показывает то, что есть, и пишет в лог, чего не дождалась.
+
+```json
+"first_picture_wait": 2.5
+```
+
+- `first_picture_wait` в `project.snkproj` — предел в секундах, от 0 до 60. Поставьте 0, если у игры свой экран загрузки, например маленький уровень, который сам просит большой: пока идёт ожидание, игрок такого уровня не увидит.
+- Для одного запуска: `--set game/first_picture_wait_seconds 0`.
+- То, что игра создаёт позже первого шага, загружается уже на глазах.
+- Загрузка впрок, которую игра начала сама, тоже задерживает картинку, как и любая другая.
+- Без окна и с `game/exit_after_level_loaded` игра не ждёт.
 
 ## Забытые теги
 

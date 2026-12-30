@@ -54,5 +54,7 @@ namespace rnd {
 		const sky_lights* skies = nullptr;
 		// What surfaces mirror of the skies that reflect (#2185); null mirrors none.
 		sky_mirrors* mirrors = nullptr;
+		// Set by the extractor: a view of this frame lacks something that is on its way, a material, a glyph or a reflection.
+		bool waits = false;
 	};
 }

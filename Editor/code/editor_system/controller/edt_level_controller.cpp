@@ -1,4 +1,5 @@
 #include "edt_level_controller.h"
+#include "../settings/edt_project_settings.h"
 #include <snk/desc/desc_node_id.h>
 #include "edt_code_commands.h"
 #include "edt_desc_file_commands.h"
@@ -212,6 +213,11 @@ namespace {
 	};
 }
 
+std::string_view edt::new_level_template(std::string_view project_pipeline)
+{
+	return project_pipeline == project_settings::k_linear_pipeline ? "level_linear.desc" : "level.desc";
+}
+
 void edt::level_controller::new_level()
 {
 	const notify_worlds_replaced notify{ on_worlds_replaced };
@@ -220,9 +226,9 @@ void edt::level_controller::new_level()
 
 	namespace json = boost::json;
 
-	json::object level_json = load_desc_template("level.desc");
+	json::object level_json = load_desc_template(std::string{ new_level_template(project_pipeline ? project_pipeline() : std::string{}) });
 	if (level_json.empty()) {
-		egLOG("Editor/NewLevel", "level.desc template missing — aborting");
+		egLOG("Editor/NewLevel", "the level template is missing: aborting");
 		return;
 	}
 

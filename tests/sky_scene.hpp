@@ -43,22 +43,22 @@ namespace test_util
 		return rs.store(tag, bytes);
 	}
 
-	inline bool store_sky_face(res::resource_system& rs, std::string_view sky, std::size_t face, const sky_color& color)
+	inline bool store_sky_face(res::resource_system& rs, std::string_view sky, std::size_t face, const sky_color& color, int channels = 4)
 	{
-		const res::raw_image_adapter::raw_image_header header{ { 1, 1 }, 4 };
+		const res::raw_image_adapter::raw_image_header header{ { 1, 1 }, channels };
 		const std::array<unsigned char, 4> texel{ color[0], color[1], color[2], 255 };
-		std::vector<std::byte> bytes(sizeof(header) + texel.size());
+		std::vector<std::byte> bytes(sizeof(header) + static_cast<std::size_t>(channels));
 		std::memcpy(bytes.data(), &header, sizeof(header));
-		std::memcpy(bytes.data() + sizeof(header), texel.data(), texel.size());
+		std::memcpy(bytes.data() + sizeof(header), texel.data(), static_cast<std::size_t>(channels));
 		return rs.store(sky_face_tag(sky, face), bytes);
 	}
 
-	// The material of the sky.
-	inline res::tag store_sky(res::resource_system& rs, std::string_view sky, const sky_colors& colors)
+	// The material of the sky. Of one channel the pictures hold the red of the colours alone.
+	inline res::tag store_sky(res::resource_system& rs, std::string_view sky, const sky_colors& colors, int channels = 4)
 	{
 		std::string faces;
 		for (std::size_t face = 0; face < colors.size(); ++face) {
-			if (!store_sky_face(rs, sky, face, colors[face])) return {};
+			if (!store_sky_face(rs, sky, face, colors[face], channels)) return {};
 			faces += std::format(R"({}"{}":"{}")", face == 0 ? "" : ",", k_sky_face_names[face], sky_face_tag(sky, face).view());
 		}
 		const res::tag cubemap{ std::format("memory://sky/{}.desc", sky) };

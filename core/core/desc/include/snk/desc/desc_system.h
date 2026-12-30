@@ -163,6 +163,12 @@ namespace desc
 		// register_desc plus mark_document, for a type the editor opens as a data document (EPIC-56). A custom field that has a
 		// json_codec counts as being on the schema. The type stays a registered desc when it cannot be a document (logged);
 		// false then, and false when the registration itself is refused.
+		//
+		// A field that is a described structure, or a list of them, is on the schema when it names the structure's own schema,
+		// registered before ("game.card" is any name no other type has):
+		//   template<> inline constexpr auto desc::field_attrs<deck_desc> = attrs(f("cards").ref("game.card")); // before deck_desc
+		//   descs.register_schema(desc::schema_generator<card>::make("game.card", 1, desc::schema_kind::structure));
+		//   descs.register_document<deck_desc>("game.deck");
 		template<typename T>
 		bool register_document(const std::string_view type_name)
 		{

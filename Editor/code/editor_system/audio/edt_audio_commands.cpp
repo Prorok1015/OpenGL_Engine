@@ -61,6 +61,7 @@ namespace
 			"music":{"type":"integer"},
 			"music_fading":{"type":"integer"},
 			"pcm_bytes":{"type":"integer","description":"Of the decoded sounds in memory."},
+			"clip_bytes":{"type":"integer","description":"Of the loaded sound files, as they are on the disk."},
 			"preview":{"type":"string","enum":["none","loading","playing","failed"],"description":"The sound the person listens to in a window of the editor; in none of the numbers above."}},
 			"required":["available"],"additionalProperties":false})json");
 	}
@@ -99,6 +100,7 @@ namespace
 			{ "music", static_cast<std::int64_t>(now.music) },
 			{ "music_fading", static_cast<std::int64_t>(now.music_fading) },
 			{ "pcm_bytes", static_cast<std::int64_t>(now.pcm_bytes) },
+			{ "clip_bytes", static_cast<std::int64_t>(now.clip_bytes) },
 			{ "preview", name_of(audio.preview().state) },
 		};
 	}

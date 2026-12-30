@@ -401,6 +401,7 @@ struct play_fixture : test_util::module_env
 	std::vector<std::string> notices;
 	// What reads the worlds of Play a last time.
 	std::function<void(edt::play_reason)> before_worlds_go;
+	std::function<void()> before_start;
 	std::function<void()> paused_by_break;
 	std::function<bool()> breaks_are_off;
 	// What the check before Play finds (#597), and how often it ran.
@@ -410,6 +411,7 @@ struct play_fixture : test_util::module_env
 		.start_blocker = [this] { return start_blocked; }, .forget_runtime_entities = [this] { ++forgotten; },
 		.each_frame = [this](const std::string& id, std::function<bool()> poll) { reload_polls.emplace_back(id, std::move(poll)); },
 		.before_worlds_go = [this](edt::play_reason reason) { if (before_worlds_go) before_worlds_go(reason); },
+		.before_start = [this] { if (before_start) before_start(); },
 		.paused_by_break = [this] { if (paused_by_break) paused_by_break(); },
 		.breaks_are_off = [this] { return breaks_are_off && breaks_are_off(); },
 		.now = [this] { return clock; }, .pending_resources = [this] { return pending_resources; },
@@ -1630,6 +1632,37 @@ BOOST_AUTO_TEST_CASE(a_system_the_new_build_lacks_and_a_system_with_fields_are_n
 	loader.unload("play_game", root);
 }
 
+// #2262: a start that throws keeps nothing of the module, so its binary may go; the next build plays.
+BOOST_AUTO_TEST_CASE(a_start_that_throws_keeps_no_copy_of_the_level_and_play_starts_after_a_reload)
+{
+	loader.load(build_of(v2_entry()), root);
+	open_level(SYSTEMS_LEVEL);
+	const res::tag stat = put("held_stat.desc", R"({"__type":"stat_desc","hp":7})");
+	scn::prefab_desc::prefab_comp_node held;
+	held.type_name = "stat_desc";
+	held.parent_desc = rs->require_sync<desc::desc_base>(stat);
+	BOOST_REQUIRE(held.parent_desc.is_ready());
+	const auto block = held.parent_desc.get_control_block();
+	state.world_descs[0].get_root().components["held"] = std::move(held);
+	pump();
+	const long holders = block.use_count();
+
+	g_keeper_trap = true;
+	BOOST_CHECK_THROW(play.start(), std::runtime_error);
+	g_keeper_trap = false;
+	BOOST_TEST(!play.active());
+	BOOST_TEST(play_set() == nullptr);
+	BOOST_TEST(block.use_count() == holders);
+
+	const auto report = host.reload("play_game", build_of(v1_entry()), [] { return build_of(v2_entry()); }, gate.hooks());
+	BOOST_TEST((report.status == core::reload_status::reloaded));
+	BOOST_REQUIRE(play.start());
+	BOOST_TEST(play_set() != nullptr);
+	play.stop();
+	BOOST_TEST(play_set() == nullptr);
+	loader.unload("play_game", root);
+}
+
 namespace {
 
 // A play_session that asks for a revert when a restore fails (the editor's), routed through the fixture's gate; the
@@ -2119,6 +2152,84 @@ BOOST_AUTO_TEST_CASE(the_queued_user_writes_are_finished_before_the_profile_is_e
 	fs::remove_all(base);
 }
 
+// What a system did with the saves in its constructor and a spawner of the module in its call; `saves` is null for the worlds
+// of the level.
+struct saver_state
+{
+	gs::saves* saves = nullptr;
+	bool fail = false;
+	int made = 0;
+	gs::save_ticket loading;
+	gs::save_ticket saving;
+	int spawned = 0;
+	gs::save_ticket spawn_loading;
+	gs::save_ticket spawn_saving;
+};
+saver_state g_saver;
+
+void spawn_saver(entt::registry&, entt::entity, const desc::desc_base&, std::string_view)
+{
+	if (!g_saver.saves) return;
+	++g_saver.spawned;
+	g_saver.spawn_loading = g_saver.saves->load("slot");
+	g_saver.spawn_saving = g_saver.saves->save("spawned", "y", 1, 1);
+}
+
+struct constructor_saver : ecs::system_interface
+{
+	constructor_saver()
+	{
+		if (!g_saver.saves) return;
+		++g_saver.made;
+		g_saver.loading = g_saver.saves->load("slot");
+		g_saver.saving = g_saver.saves->save("made", "x", 1, 1);
+		if (g_saver.fail) throw std::runtime_error("the system cannot start");
+	}
+	void run(entt::view<entt::get_t<play_marker>>) {}
+};
+
+// The check before Play is the editor's own. The editor's profile holds the slot "slot"; a system of the level uses the saves in its constructor, a node's component as
+// it is spawned.
+struct saves_in_play_fixture : play_fixture
+{
+	saves_in_play_fixture()
+	{
+		std::filesystem::create_directories(editor_profile);
+		const bool registered =
+			contexts().game_layer()->systems().register_system<&constructor_saver::run, constructor_saver>("play_test::saver", {});
+		BOOST_REQUIRE(registered);
+		contexts().game_layer()->descs().register_component_desc<play_game_desc>("play_saver_desc");
+		BOOST_REQUIRE(contexts().game_layer()->assembler().register_desc_spawner("play_saver_desc", &spawn_saver));
+		open_level(R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+			{"__type":"world_desc","__version":5,"name":"w0","systems":["play_test::saver"],"children":[
+				{"__id":"00000000000000a2","name":"Saver","components":{"saver":{"__type":"play_saver_desc"}}}]}]})");
+		const gs::save_ticket kept = game_saves.save("slot", "editor", 6, 1);
+		saves_service.flush();
+		gs::save_outcome outcome;
+		BOOST_REQUIRE(game_saves.poll_save(kept, outcome));
+		BOOST_REQUIRE(outcome.status == gs::save_state::ok);
+		g_saver = {};
+		g_saver.saves = &game_saves;
+	}
+	~saves_in_play_fixture() { g_saver = {}; }
+
+	test_util::temp_dir base{ "edt_play_constructor_saves" };
+	std::filesystem::path editor_profile = base.path() / "user_profile";
+	std::filesystem::path play_profile = base.path() / "play_profile";
+	res::resource_system profile_rs{ tasks, res::mount_table{ res::mount{ .protocol = res::tag::user, .roots = { editor_profile } } } };
+	res::save_service saves_service{ tasks, profile_rs };
+	gs::saves game_saves{ saves_service };
+	edt::play_session session{ state, services, world_ctrl, selection, events,
+		{ .profile_resources = &profile_rs,
+			.finish_user_writes = [this] { edt::finish_user_saves(&saves_service, &game_saves); },
+			.play_profile = play_profile, .editor_profile = { editor_profile }, .project_root = base.path(),
+			.preflight = [this] {
+				edt::play_preflight_services checked;
+				checked.systems = &contexts().game_layer()->systems().registry();
+				return edt::run_play_preflight(state, checked);
+			} } };
+};
+
 // US-66-C: what the game saves through gs::saves during Play lands in the play profile, never in the editor's; the tickets
 // of a session are gone at its stop; the next session starts with an empty profile.
 BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_profile_and_its_tickets_end_with_the_session)
@@ -2157,6 +2268,8 @@ BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_prof
 		session.stop();
 		BOOST_TEST(game_saves.live() == 0u);
 		gs::load_outcome loaded;
+		BOOST_REQUIRE(game_saves.poll_load(forgotten, loaded));
+		BOOST_TEST((loaded.status == gs::load_state::io_error));
 		BOOST_TEST(!game_saves.poll_load(forgotten, loaded));
 		BOOST_TEST(!fs::exists(editor_profile / "saves"));
 
@@ -2164,6 +2277,55 @@ BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_prof
 		BOOST_TEST(!fs::exists(play_profile / "saves" / "slot.sav"));
 		session.stop();
 	}
+}
+
+// #2262: Play's folder is served before its worlds are made, so what a system does with the saves in its constructor is of
+// this session: the ticket lives, the load reads Play's folder and the save lands there.
+BOOST_FIXTURE_TEST_CASE(what_a_system_loads_and_saves_in_its_constructor_is_of_the_play_session, saves_in_play_fixture)
+{
+	BOOST_REQUIRE(session.start());
+	BOOST_REQUIRE_EQUAL(g_saver.made, 1);
+	saves_service.flush();
+	gs::load_outcome loaded;
+	BOOST_REQUIRE(game_saves.poll_load(g_saver.loading, loaded));
+	BOOST_TEST((loaded.status == gs::load_state::missing));
+	gs::save_outcome saved;
+	BOOST_REQUIRE(game_saves.poll_save(g_saver.saving, saved));
+	BOOST_TEST(saved.status == gs::save_state::ok);
+	BOOST_TEST(std::filesystem::exists(play_profile / "saves" / "made.sav"));
+	BOOST_TEST(!std::filesystem::exists(editor_profile / "saves" / "made.sav"));
+	session.stop();
+	BOOST_TEST(std::filesystem::exists(editor_profile / "saves" / "slot.sav"));
+}
+
+BOOST_FIXTURE_TEST_CASE(what_a_spawner_loads_and_saves_while_play_builds_its_worlds_is_of_the_play_session, saves_in_play_fixture)
+{
+	BOOST_REQUIRE(session.start());
+	BOOST_REQUIRE_EQUAL(g_saver.spawned, 1);
+	saves_service.flush();
+	gs::load_outcome loaded;
+	BOOST_REQUIRE(game_saves.poll_load(g_saver.spawn_loading, loaded));
+	BOOST_TEST((loaded.status == gs::load_state::missing));
+	gs::save_outcome saved;
+	BOOST_REQUIRE(game_saves.poll_save(g_saver.spawn_saving, saved));
+	BOOST_TEST(saved.status == gs::save_state::ok);
+	BOOST_TEST(std::filesystem::exists(play_profile / "saves" / "spawned.sav"));
+	BOOST_TEST(!std::filesystem::exists(editor_profile / "saves" / "spawned.sav"));
+	session.stop();
+}
+
+BOOST_FIXTURE_TEST_CASE(a_play_whose_system_cannot_be_made_gives_user_back_to_the_editor, saves_in_play_fixture)
+{
+	g_saver.fail = true;
+	BOOST_CHECK_THROW(session.start(), std::runtime_error);
+	BOOST_TEST((session.state() == edt::play_state::stopped));
+	BOOST_TEST((profile_rs.mount_roots(res::tag::user) == std::vector<std::filesystem::path>{ editor_profile }));
+	BOOST_TEST(play_set() == nullptr);
+	BOOST_TEST(!std::filesystem::exists(editor_profile / "saves" / "made.sav"));
+
+	g_saver.fail = false;
+	BOOST_REQUIRE(session.start());
+	session.stop();
 }
 
 // #936: the profile is emptied at every start and Play writes into it. A project whose .cache or play_profile is a link
@@ -3993,6 +4155,45 @@ BOOST_AUTO_TEST_CASE(a_component_given_as_a_tag_has_the_type_of_the_desc_it_refe
 	BOOST_TEST(edt::run_play_preflight(state, checks()).empty());
 }
 
+// #2262: a constructor is code of the game: the check reads the registrations, the layer's and its parent's, with its phases
+// and orders, and makes nothing.
+BOOST_AUTO_TEST_CASE(the_check_of_the_systems_makes_none_and_finds_what_it_found)
+{
+	open_level();
+	int made = 0;
+	const auto make = [&made] {
+		++made;
+		return ecs::system_instance{};
+	};
+	const auto run = [](void*, const ecs::runtime_context&) {};
+	ecs::system_registry base;
+	base.phases().add_game_phase("test::base_phase", ecs::phase::update, ecs::phase_side::before);
+	BOOST_REQUIRE(base.add("test::of_base", { .phase = "test::base_phase" }, run, make, {}));
+	ecs::system_registry layer(&base);
+	layer.phases().add_game_phase("test::late", ecs::phase::late_update, ecs::phase_side::after);
+	BOOST_REQUIRE(layer.add("test::unlisted", {}, run, make, {}));
+	BOOST_REQUIRE(layer.add("test::fine", { .phase = "test::late", .after = { "test::unlisted" } }, run, make, {}));
+	BOOST_REQUIRE(layer.add("test::a", { .after = { "test::b" } }, run, make, {}));
+	BOOST_REQUIRE(layer.add("test::b", { .after = { "test::a" } }, run, make, {}));
+	BOOST_REQUIRE(layer.add("test::lost_phase", { .phase = "test::gone" }, run, make, {}));
+	BOOST_REQUIRE(layer.add("test::wrong", { .before = { "test::of_base" } }, run, make, {}));
+	edt::play_preflight_services services;
+	services.systems = &layer;
+	const auto codes = [&](std::vector<std::string> listed) {
+		state.worlds_systems_list[0] = std::move(listed);
+		std::vector<std::string> out;
+		for (const edt::preflight_problem& p : edt::run_play_preflight(state, services)) out.push_back(p.item.code);
+		return out;
+	};
+	using list = std::vector<std::string>;
+	BOOST_TEST(codes({ "test::of_base", "test::fine" }) == list{}, boost::test_tools::per_element());
+	BOOST_TEST(codes({ "test::a", "test::b" }) == list{ "cycle" }, boost::test_tools::per_element());
+	BOOST_TEST(codes({ "test::lost_phase" }) == list{ "unknown_phase" }, boost::test_tools::per_element());
+	BOOST_TEST(codes({ "test::of_base", "test::wrong" }) == list{ "wrong_phase_constraint" }, boost::test_tools::per_element());
+	BOOST_TEST(codes({ "test::nobody" }) == list{ "unknown_system" }, boost::test_tools::per_element());
+	BOOST_TEST(made == 0);
+}
+
 BOOST_AUTO_TEST_CASE(a_parent_that_did_not_load_is_an_error)
 {
 	open_level();
@@ -4417,6 +4618,7 @@ struct replay_fixture : play_fixture
 	replay_fixture()
 	{
 		before_worlds_go = [this](edt::play_reason reason) { replay.before_stop(reason); };
+		before_start = [this] { replay.before_play_start(); };
 		paused_by_break = [this] { replay.paused_by_break(); };
 		breaks_are_off = [this] { return replay.replaying(); };
 		open_level();
@@ -4609,6 +4811,35 @@ BOOST_AUTO_TEST_CASE(a_recording_of_play_takes_the_language_from_the_strings_of_
 
 	const std::filesystem::path file = record(5);
 	BOOST_TEST(read(file)->header().language == "en");
+	strings_service = nullptr;
+}
+
+BOOST_AUTO_TEST_CASE(a_recording_started_while_the_tables_load_builds_the_worlds_with_the_strings)
+{
+	put("ui.en.strings.desc", R"({"__type":"string_table_desc","language":"en","strings":{"play":"Play"}})");
+	const res::tag manifest = put("localization.desc", R"({"__type":"localization_desc","base":"en","languages":[
+		{"code":"en","name":"English","tables":["memory://t/ui.en.strings.desc"]}]})");
+	loc::localization service(*rs, manifest, "en");
+	service.update();
+	BOOST_REQUIRE(service.strings_pending());
+	strings_service = &service;
+
+	std::string at_start;
+	before_start = [&] {
+		replay.before_play_start();
+		at_start = service.language();
+	};
+	replay.set_recording(true);
+	BOOST_REQUIRE(play.start());
+	BOOST_TEST(at_start == "en");
+	BOOST_TEST(!service.strings_pending());
+	// What the frame stage of the engine does: the recorder holds the worlds until the change is told.
+	loc::strings_changed shown{};
+	BOOST_TEST(service.take_change(shown));
+	frames(5);
+	play.stop();
+	replay.set_recording(false);
+	BOOST_TEST(read(replay.recorded_file())->header().language == "en");
 	strings_service = nullptr;
 }
 
