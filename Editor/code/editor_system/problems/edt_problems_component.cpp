@@ -317,7 +317,7 @@ void edt::problems_component::follow_data_documents(ds::task_system* tasks)
 			if (again) resources.evict_cached(tag);
 			return resources.require<desc::desc_base>(tag);
 		},
-		{ .descs = layer, .tasks = tasks });
+		{ .descs = layer, .tasks = tasks, .paused = m_ports.play_active() });
 }
 
 void edt::problems_component::forget_data_documents(bool context_alive)

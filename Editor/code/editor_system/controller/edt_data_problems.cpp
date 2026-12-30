@@ -1,6 +1,7 @@
 #include "edt_data_problems.h"
 #include "edt_desc_problems.h"
 #include <snk/common/text_escape.h>
+#include <snk/common/logger/engine_log.h>
 #include <snk/desc/desc_system.h>
 #include <snk/resource/resolvers/res_control_block.hpp>
 #include <algorithm>
@@ -69,7 +70,7 @@ void edt::data_problem_publisher::relist(const lister& list, const stamper& stam
 	std::erase_if(m_verdicts, [&](const auto& known) { return !listed(known.first); });
 	std::erase_if(m_loading, [&](const loading& now) {
 		if (listed(now.document.view())) return false;
-		if (!now.check.done()) m_abandoned.push_back(now.check);
+		if (!now.check.task.done()) m_abandoned.push_back(now.check);
 		return true;
 	});
 	m_waiting.clear();
@@ -81,31 +82,51 @@ void edt::data_problem_publisher::relist(const lister& list, const stamper& stam
 	std::ranges::reverse(m_waiting);
 }
 
-bool edt::data_problem_publisher::check_running() const
+const edt::data_problem_publisher::running_check* edt::data_problem_publisher::running() const
 {
-	return std::ranges::any_of(m_loading, [](const loading& now) { return !now.check.done(); })
-		|| std::ranges::any_of(m_abandoned, [](const auto& check) { return !check.done(); });
+	for (const loading& now : m_loading) {
+		if (!now.check.task.done()) return &now.check;
+	}
+	for (const running_check& check : m_abandoned) {
+		if (!check.task.done()) return &check;
+	}
+	return nullptr;
+}
+
+long long edt::data_problem_publisher::slow_seconds() const
+{
+	const running_check* check = running();
+	if (!check) return 0;
+	const auto elapsed = std::chrono::steady_clock::now() - check->started;
+	if (elapsed < slow_after) return 0;
+	const auto step = std::max(std::chrono::duration_cast<std::chrono::seconds>(slow_after).count(), std::chrono::seconds::rep{ 1 });
+	return std::max<long long>(std::chrono::duration_cast<std::chrono::seconds>(elapsed).count() / step * step, 1);
 }
 
 bool edt::data_problem_publisher::judge(loading& now, const stamper& stamp, const checks& check)
 {
 	if (!now.handle.is_ready() && !now.handle.has_error()) return false;
-	const references refers = references_of(now.handle.get_control_block());
-	if (!refers.settled) return false;
 	const std::shared_ptr<desc::desc_base> document = now.handle.is_ready() ? now.handle.get() : nullptr;
-	if (document && check.descs && check.tasks && !now.check.valid() && check.descs->has_validator(document->get_type())) {
-		if (check_running()) return false;
-		now.check = check.tasks->run(ds::lane::compute, ds::task_desc{ "Check a data document", "desc", false },
-			[descs = check.descs, document](ds::task_context&) { return descs->validate(*document); });
+	if (now.files.empty()) {
+		const references refers = references_of(now.handle.get_control_block());
+		if (!refers.settled) return false;
+		now.files.push_back(now.document);
+		if (document) {
+			if (const res::tag parent = document->get_parent(); parent.is_valid()) now.files.push_back(parent);
+		}
+		now.files.insert(now.files.end(), refers.files.begin(), refers.files.end());
+		now.stamp = stamp_of(now.files, stamp);
 	}
-	if (!now.check.done()) return false;
+	if (document && check.descs && check.tasks && !now.check.task.valid() && check.descs->has_validator(document->get_type())) {
+		if (check.paused || running()) return false;
+		now.check = { .task = check.tasks->run(ds::lane::compute, ds::task_desc{ "Check a data document", "desc", false },
+				[descs = check.descs, document](ds::task_context&) { return descs->validate(*document); }),
+			.type = std::string(document->get_type()), .document = now.document, .started = std::chrono::steady_clock::now() };
+	}
+	if (!now.check.task.done()) return false;
 
 	verdict out;
-	out.files.push_back(now.document);
-	if (document) {
-		if (const res::tag parent = document->get_parent(); parent.is_valid()) out.files.push_back(parent);
-	}
-	out.files.insert(out.files.end(), refers.files.begin(), refers.files.end());
+	out.files = now.files;
 	res::diagnostics_collector collector;
 	now.handle.collect_into(collector);
 	for (const res::diagnostic& item : collector.items()) {
@@ -115,10 +136,13 @@ bool edt::data_problem_publisher::judge(loading& now, const stamper& stamp, cons
 	if (now.handle.has_error() && out.rows.empty()) {
 		out.rows.push_back(row_of(now.document, { res::diagnostic_severity::error, std::string{ res::diagnostic_kind::load }, {}, {}, now.handle.error_text() }));
 	}
-	if (now.check.valid() && now.check.status() == ds::task_status::ready) {
-		for (const res::diagnostic& item : now.check.get()) out.rows.push_back(row_of(now.document, item));
+	if (now.check.task.valid() && now.check.task.status() == ds::task_status::ready) {
+		for (const res::diagnostic& item : now.check.task.get()) out.rows.push_back(row_of(now.document, item));
 	}
-	out.stamp = stamp_of(out.files, stamp);
+	// A file changed while it was read or checked: read again, the verdict is of what it held before.
+	const bool stale = stamp_of({ now.document }, stamp) != now.stamp_at_load || stamp_of(now.files, stamp) != now.stamp;
+	if (stale) m_waiting.push_back(now.document);
+	else out.stamp = now.stamp;
 	m_verdicts.insert_or_assign(std::string(now.document.view()), std::move(out));
 	return true;
 }
@@ -133,11 +157,13 @@ void edt::data_problem_publisher::follow(problem_list& problems, std::uint64_t r
 	}
 	const bool moved = std::exchange(m_revision, revision) != revision || new_code;
 	if (moved) relist(list, stamp);
-	if (!moved && !reading()) return;
+	if (!moved && !reading() && m_slow_seconds == 0) return;
 	while (!m_waiting.empty() && m_loading.size() < k_max_at_once) {
 		const res::tag document = m_waiting.back();
 		m_waiting.pop_back();
-		m_loading.push_back({ .document = document, .handle = load(document, m_verdicts.contains(document.view())) });
+		std::string at_load = stamp_of({ document }, stamp);
+		m_loading.push_back({ .document = document, .handle = load(document, m_verdicts.contains(document.view())),
+			.stamp_at_load = std::move(at_load) });
 	}
 	std::size_t judged = 0;
 	for (auto it = m_loading.begin(); it != m_loading.end();) {
@@ -148,7 +174,8 @@ void edt::data_problem_publisher::follow(problem_list& problems, std::uint64_t r
 			++it;
 		}
 	}
-	if (moved || judged > 0) publish(problems);
+	const bool slower = std::exchange(m_slow_seconds, slow_seconds()) != m_slow_seconds;
+	if (moved || judged > 0 || slower) publish(problems);
 }
 
 void edt::data_problem_publisher::publish(problem_list& problems)
@@ -160,6 +187,10 @@ void edt::data_problem_publisher::publish(problem_list& problems)
 			if (rows.size() < k_max_rows) rows.push_back(item);
 			else ++left_out;
 		}
+	}
+	if (const running_check* check = running(); check && m_slow_seconds > 0) {
+		rows.push_back(row_of(check->document, { res::diagnostic_severity::warning, "check", {}, {},
+			std::format("the check of '{}' has been running for {} s", check->type, m_slow_seconds) }));
 	}
 	if (left_out > 0) {
 		problem rest;
@@ -173,18 +204,21 @@ void edt::data_problem_publisher::publish(problem_list& problems)
 	else problems.set(source, std::move(rows));
 }
 
+void edt::data_problem_publisher::wait_for(const running_check& check)
+{
+	check.task.cancel();
+	if (check.task.done()) return;
+	egLOG_WARN("editor", "waiting for the check of '{}' of '{}' to finish", check.type, check.document.view());
+	check.task.wait();
+}
+
 void edt::data_problem_publisher::drop_loads()
 {
 	// A check runs the module's code over its data: nothing of them may go while it does.
-	for (const loading& now : m_loading) {
-		now.check.cancel();
-		now.check.wait();
-	}
-	for (const auto& check : m_abandoned) {
-		check.cancel();
-		check.wait();
-	}
+	for (const loading& now : m_loading) wait_for(now.check);
+	for (const running_check& check : m_abandoned) wait_for(check);
 	m_abandoned.clear();
+	m_slow_seconds = 0;
 	m_waiting.clear();
 	m_loading.clear();
 	m_revision = ~std::uint64_t{ 0 };

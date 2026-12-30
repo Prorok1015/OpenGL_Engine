@@ -6,6 +6,9 @@
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_events.h>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -76,7 +79,7 @@ struct data_fixture : test_util::null_engine_fixture
 				++loads;
 				return resources().require<desc::desc_base>(tag);
 			},
-			{ .descs = &storage.require<desc::desc_system>(), .tasks = &tasks });
+			{ .descs = &storage.require<desc::desc_system>(), .tasks = check_tasks });
 	}
 
 	void follow_to_the_end(std::uint64_t revision = 1, std::uint64_t code = 1)
@@ -112,6 +115,7 @@ struct data_fixture : test_util::null_engine_fixture
 	std::vector<res::tag> listed;
 	std::map<std::string, std::string> stamps;
 	int loads = 0;
+	ds::task_system* check_tasks = &tasks;
 };
 
 }
@@ -210,6 +214,45 @@ BOOST_AUTO_TEST_CASE(ACheckThatThrows_IsARowNamingTheType)
 	BOOST_REQUIRE(rows().size() == 1u);
 	BOOST_TEST(rows().front().message.find("data_test.catalog") != std::string::npos);
 	BOOST_TEST(rows().front().message.find("no item 7") != std::string::npos);
+}
+
+// Runs under TSan at night: the check reads on a pool thread while the file of its document changes on the main one.
+BOOST_AUTO_TEST_CASE(ADocumentChangedDuringItsCheck_IsSaidSlow_AndCheckedAgain)
+{
+	ds::task_system pool;
+	check_tasks = &pool;
+	publisher.slow_after = std::chrono::milliseconds(0);
+	std::atomic<bool> entered = false;
+	std::atomic<bool> release = false;
+	storage.require<desc::desc_system>().register_validator<data_test::catalog>([&](const data_test::catalog& catalog, desc::validation_report& report) {
+		entered = true;
+		while (!release) std::this_thread::yield();
+		if (catalog.money == 1) report.error("/money", "one coin buys nothing");
+	});
+	const res::tag tag = file("edited.desc", R"("money":1)");
+	while (!entered) {
+		follow();
+		test_util::pump(tasks);
+	}
+	follow();
+	BOOST_REQUIRE(rows().size() == 1u);
+	BOOST_TEST(rows().front().message.find("has been running for") != std::string::npos);
+
+	BOOST_REQUIRE(resources().store(tag, test_util::to_bytes(R"({"__type":"data_test.catalog","money":2})")));
+	resources().signal_changed(tag);
+	test_util::pump(tasks);
+	stamps[std::string(tag.view())] = "changed";
+	follow(2);
+	release = true;
+	for (int i = 0; i < 100000 && (publisher.reading() || !rows().empty()); ++i) {
+		test_util::pump(tasks);
+		follow(2);
+		std::this_thread::yield();
+	}
+
+	BOOST_TEST(rows().empty());
+	BOOST_TEST(loads == 2);
+	publisher.drop_loads();
 }
 
 BOOST_AUTO_TEST_SUITE_END()

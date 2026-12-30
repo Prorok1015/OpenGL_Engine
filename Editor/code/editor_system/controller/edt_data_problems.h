@@ -5,6 +5,7 @@
 #include <snk/resource/resources/res_resource_handle.hpp>
 #include <snk/common/ds/ds_task_system.hpp>
 #include <snk/resource/res_diagnostics.h>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -37,7 +38,12 @@ namespace edt
 		{
 			const desc::desc_system* descs = nullptr;
 			ds::task_system* tasks = nullptr;
+			// Play's systems may write the documents they read: no check starts meanwhile.
+			bool paused = false;
 		};
+
+		// A check running longer than this is a row of its own.
+		std::chrono::steady_clock::duration slow_after = std::chrono::seconds(10);
 
 		// Once a frame. When `revision` (of the asset database) moved, the documents whose files changed are read again; when
 		// `code` (the game layer's generation) moved, all of them.
@@ -60,18 +66,34 @@ namespace edt
 			std::string stamp;
 		};
 
+		struct running_check
+		{
+			ds::task_handle<std::vector<res::diagnostic>> task;
+			std::string type;
+			res::tag document;
+			std::chrono::steady_clock::time_point started;
+		};
+
+		// A check reads its document on another thread: a change of a file makes a new instance in the cache, never writes this one.
 		struct loading
 		{
 			res::tag document;
 			res::res_handle<desc::desc_base> handle;
-			ds::task_handle<std::vector<res::diagnostic>> check = {};
+			std::string stamp_at_load;
+			// The files the verdict is about and their stamps before the check read them.
+			std::vector<res::tag> files = {};
+			std::string stamp = {};
+			running_check check = {};
 		};
 
 		static std::string stamp_of(const std::vector<res::tag>& files, const stamper& stamp);
 		void relist(const lister& list, const stamper& stamp);
 		// True once the document has its verdict.
 		bool judge(loading& now, const stamper& stamp, const checks& check);
-		bool check_running() const;
+		const running_check* running() const;
+		// The seconds of the running check in steps of slow_after; 0 while it is not slow.
+		long long slow_seconds() const;
+		static void wait_for(const running_check& check);
 		void publish(problem_list& problems);
 
 		std::uint64_t m_revision = ~std::uint64_t{ 0 };
@@ -80,7 +102,8 @@ namespace edt
 		std::vector<res::tag> m_waiting;
 		std::vector<loading> m_loading;
 		// Checks of documents that are gone, still running: drop_loads() waits for them too.
-		std::vector<ds::task_handle<std::vector<res::diagnostic>>> m_abandoned;
+		std::vector<running_check> m_abandoned;
+		long long m_slow_seconds = 0;
 		std::vector<problem> m_rows;
 	};
 }
