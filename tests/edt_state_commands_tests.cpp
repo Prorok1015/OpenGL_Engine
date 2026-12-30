@@ -686,7 +686,8 @@ BOOST_AUTO_TEST_CASE(DescTypes_NameWhatComponentSchemaDescribes)
 	for (const json::value& item : at(result, "/items").as_array()) {
 		const std::string type(item.at("type").as_string());
 		BOOST_TEST_CONTEXT(type) {
-			BOOST_TEST(before < type);
+			// Extra parentheses: Boost.Test compares two strings by length first.
+			BOOST_TEST((before < type));
 			BOOST_TEST((item.at("from").as_string() == "engine"));
 			json::object args;
 			args["type"] = json::string(type);
