@@ -1021,4 +1021,81 @@ BOOST_FIXTURE_TEST_CASE(Erase_RemovesThroughTheOpenedFoldersAndAnEmptyFolderToo,
 	BOOST_TEST(!fs::exists(memory / "a" / "empty"));
 }
 
+// file_work::calling_thread (#2281): what a platform without threads does.
+struct threadless_fixture : mounts_fixture
+{
+	fs::path root = dir.path() / "threadless";
+	res::vfs_resolver resolver{ "memory", { root }, res::mount_access::read_write, res::write_policy::allow_all(),
+		res::watch_options{}, true, true, res::file_work::calling_thread };
+};
+
+BOOST_FIXTURE_TEST_CASE(CallingThread_AFileIsWrittenAndReadWhenTheCallReturns, threadless_fixture)
+{
+	const res::tag tag{ "memory://folder/a.txt" };
+	BOOST_TEST(resolver.store(tag, to_bytes("text")));
+	BOOST_TEST(read_text(root / "folder" / "a.txt") == "text");
+	const auto block = resolver.resolve(tag);
+	BOOST_REQUIRE(block->is_ready());
+	BOOST_TEST(to_string(block->data) == "text");
+	BOOST_TEST(resolver.resolve(res::tag{ "memory://none.txt" })->has_error());
+}
+
+// Each of these waits for the io thread where there is one.
+BOOST_FIXTURE_TEST_CASE(CallingThread_WhatWaitsForTheWriteDoesNotHang, threadless_fixture)
+{
+	const res::tag first{ "memory://first.txt" };
+	const res::tag second{ "memory://second.txt" };
+	BOOST_TEST(resolver.store_sync(first, to_bytes("1")));
+	BOOST_TEST(resolver.create_sync(res::tag{ "memory://new.txt" }, to_bytes("n")).ok);
+	BOOST_TEST(resolver.rename(first, second).ok);
+	BOOST_TEST(read_text(root / "second.txt") == "1");
+	BOOST_TEST(resolver.remove(second).ok);
+	BOOST_TEST(!fs::exists(root / "second.txt"));
+	BOOST_TEST(resolver.erase(res::tag{ "memory://new.txt" }));
+	BOOST_TEST(!fs::exists(root / "new.txt"));
+}
+
+// A callback of a write reads and writes while that write is still on the stack.
+BOOST_FIXTURE_TEST_CASE(CallingThread_AChangeCallbackMayReadAndWrite, mounts_fixture)
+{
+	const fs::path root = dir.path() / "reported";
+	res::watch_options watch;
+	watch.report_changes = true;
+	res::vfs_resolver resolver("memory", { root }, res::mount_access::read_write, res::write_policy::allow_all(), watch,
+		true, true, res::file_work::calling_thread);
+	const res::tag first{ "memory://first.txt" };
+	const res::tag second{ "memory://second.txt" };
+	std::vector<std::string> reported;
+	std::string read_back;
+	resolver.set_changes_callback([&](std::vector<res::file_change> batch) {
+		for (const res::file_change& change : batch) {
+			reported.emplace_back(change.tag.view());
+			if (change.tag == first && change.kind == res::change_kind::created) {
+				const auto block = resolver.resolve(first);
+				read_back = block->is_ready() ? to_string(block->data) : "not read";
+				BOOST_TEST(resolver.store_sync(second, to_bytes("2")));
+				BOOST_TEST(resolver.store(first, to_bytes("1 again")));
+			}
+		}
+	});
+
+	BOOST_TEST(resolver.store_sync(first, to_bytes("1")));
+
+	const std::vector<std::string> expected{ "memory://first.txt", "memory://second.txt", "memory://first.txt" };
+	BOOST_TEST(reported == expected, boost::test_tools::per_element());
+	BOOST_TEST(read_back == "1");
+	BOOST_TEST(read_text(root / "first.txt") == "1 again");
+	BOOST_TEST(read_text(root / "second.txt") == "2");
+	BOOST_TEST(load(resolver, "memory://first.txt") == "1 again");
+}
+
+// registrate_resolver allocates the resolver in the module that calls it, and the layout key does not list the type: with
+// another size a module built before the change gives the engine too little memory (#2281).
+#if defined(__GLIBCXX__) && defined(__x86_64__)
+BOOST_AUTO_TEST_CASE(TheSizeOfTheResolverIsTheOneModulesWereBuiltWith)
+{
+	BOOST_TEST(sizeof(res::vfs_resolver) == 1376u);
+}
+#endif
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -8,6 +8,7 @@
 #include <boost/asio/thread_pool.hpp>
 #include <exception>
 #include <format>
+#include <optional>
 #include <utility>
 // Last: it brings windows.h.
 #include <snk/common/core_thread_utils.hpp>
@@ -23,8 +24,14 @@ namespace
 	class pack_reader
 	{
 	public:
-		explicit pack_reader(std::shared_ptr<const res::pack_file> pack) : m_pack(std::move(pack)) {}
-		~pack_reader() { m_threads.join(); }
+		pack_reader(std::shared_ptr<const res::pack_file> pack, res::file_work work) : m_pack(std::move(pack))
+		{
+			if (work == res::file_work::own_threads) m_threads.emplace(k_reader_threads);
+		}
+		~pack_reader()
+		{
+			if (m_threads) m_threads->join();
+		}
 		pack_reader(const pack_reader&) = delete;
 		pack_reader& operator=(const pack_reader&) = delete;
 
@@ -32,25 +39,35 @@ namespace
 
 		void read(const res::pack_entry& entry, async_raw_data block)
 		{
+			if (!m_threads) {
+				read_now(*m_pack, entry, *block);
+				return;
+			}
 			// noexcept: as in ds::task_system, for the stack in crash.log (#1867).
-			boost::asio::post(m_threads, [pack = m_pack, &entry, block = std::move(block)]() noexcept {
+			boost::asio::post(*m_threads, [pack = m_pack, &entry, block = std::move(block)]() noexcept {
 				thread_local const bool named = [] {
 					core::thread::set_current_name("snk-pack");
 					return true;
 				}();
 				static_cast<void>(named);
-				std::vector<std::byte> bytes;
-				if (const std::string error = pack->read(entry, bytes); !error.empty()) {
-					block->set_error(std::format("'{}' cannot be read from the pack: {}", entry.paths.front(), error));
-					return;
-				}
-				block->set_ready(std::move(bytes));
+				read_now(*pack, entry, *block);
 			});
 		}
 
 	private:
+		static void read_now(const res::pack_file& pack, const res::pack_entry& entry, async_raw_data::element_type& block)
+		{
+			std::vector<std::byte> bytes;
+			if (const std::string error = pack.read(entry, bytes); !error.empty()) {
+				block.set_error(std::format("'{}' cannot be read from the pack: {}", entry.paths.front(), error));
+				return;
+			}
+			block.set_ready(std::move(bytes));
+		}
+
 		std::shared_ptr<const res::pack_file> m_pack;
-		boost::asio::thread_pool m_threads{ k_reader_threads };
+		// Empty with file_work::calling_thread.
+		std::optional<boost::asio::thread_pool> m_threads;
 	};
 
 	class pack_resolver final : public core::res::res_resolver_interface
@@ -101,10 +118,10 @@ namespace
 	};
 }
 
-void res::mount_pack(resource_system& system, std::shared_ptr<const pack_file> pack)
+void res::mount_pack(resource_system& system, std::shared_ptr<const pack_file> pack, file_work work)
 {
 	ASSERT_MSG(pack, "mount_pack: no pack");
-	const auto reader = std::make_shared<pack_reader>(pack);
+	const auto reader = std::make_shared<pack_reader>(pack, work);
 	system.registrate_resolver<pack_resolver>(tag::default_protocol(), reader);
 	system.registrate_resolver<pack_resolver>(tag::engine, reader);
 	system.set_asset_index(std::make_shared<pack_index>(pack));

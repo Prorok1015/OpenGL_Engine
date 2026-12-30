@@ -518,6 +518,10 @@ namespace ds {
 		// `manual` policy only: runs the oldest queued task of the lane on the calling thread.
 		bool run_one(lane which);
 
+		// `manual` policy only: runs queued tasks of both lanes in turn on the calling thread until none is left or `budget` is spent,
+		// at least one. For a frame loop without threads (#2281). Returns the number of tasks run.
+		std::size_t run_queued(std::chrono::nanoseconds budget);
+
 		// Any policy, any thread: if task `task_id` (task_handle_base::id()) is still queued, claims it and runs it on
 		// the calling thread; its pool job then finds it claimed. False if it is already running, done or unknown.
 		// For a pool thread that must wait for exactly that task: running it beats blocking while the lane is short

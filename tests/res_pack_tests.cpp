@@ -450,6 +450,21 @@ BOOST_FIXTURE_TEST_CASE(OneFileIsOneResourceByPathAliasAndId, mounted_fixture)
 	BOOST_TEST(sys.require_sync<res::text_resource>(resolved).get_sync().get() == by_path.get());
 }
 
+// file_work::calling_thread (#2281): nothing is left to wait for once the queued tasks have run.
+BOOST_AUTO_TEST_CASE(WithoutThreadsAFileIsReadByTheCall)
+{
+	const res::pack_open_result opened = res::pack_file::open(path);
+	BOOST_REQUIRE_MESSAGE(opened.file, opened.error);
+	ds::task_system tasks{ test_util::manual_tasks() };
+	res::resource_system sys{ tasks, res::mount_table{} };
+	res::mount_pack(sys, opened.file, res::file_work::calling_thread);
+	const auto text = sys.require<res::text_resource>(res::tag{ "res://shaders/pass.frag" });
+	const auto missing = sys.require<res::text_resource>(res::tag{ "res://none.txt" });
+	while (tasks.run_one(ds::lane::io) || tasks.run_one(ds::lane::compute)) {}
+	BOOST_TEST(text.is_ready());
+	BOOST_TEST(missing.has_error());
+}
+
 BOOST_FIXTURE_TEST_CASE(ShaderIncludesComeFromThePack, mounted_fixture)
 {
 	const res::tag origin = sys.engine_file("shaders/pass.frag");

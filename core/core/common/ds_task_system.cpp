@@ -338,6 +338,19 @@ namespace ds::detail {
 			return true;
 		}
 
+		bool run_next_lane()
+		{
+			const lane first = next_lane;
+			const lane second = first == lane::compute ? lane::io : lane::compute;
+			// Before the task: it may call run_queued itself.
+			next_lane = second;
+			if (run_one(first)) {
+				return true;
+			}
+			next_lane = first;
+			return run_one(second);
+		}
+
 		void post_main(std::function<void()> fn, main_class cls)
 		{
 			std::lock_guard lock(main_mutex);
@@ -389,6 +402,8 @@ namespace ds::detail {
 
 		std::mutex lane_mutex;
 		std::array<work_queue, 2> lane_queues;
+		// run_queued only: the turn is kept between frames, else a busy lane would starve the other.
+		lane next_lane = lane::compute;
 
 		std::mutex main_mutex;
 		std::array<work_queue, 2> main_queues;
@@ -1053,6 +1068,23 @@ namespace ds {
 	{
 		ASSERT_MSG(m_impl->cfg.mode == policy::manual, "task_system::run_one: manual policy only");
 		return m_impl->cfg.mode == policy::manual && m_impl->run_one(which);
+	}
+
+	std::size_t task_system::run_queued(std::chrono::nanoseconds budget)
+	{
+		ASSERT_MSG(m_impl->cfg.mode == policy::manual, "task_system::run_queued: manual policy only");
+		if (m_impl->cfg.mode != policy::manual) {
+			return 0;
+		}
+		const auto start = m_impl->cfg.clock();
+		std::size_t ran = 0;
+		while (m_impl->run_next_lane()) {
+			++ran;
+			if (m_impl->cfg.clock() - start >= budget) {
+				break;
+			}
+		}
+		return ran;
 	}
 
 	bool task_system::try_run_inline(std::uint64_t task_id)

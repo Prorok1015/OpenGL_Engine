@@ -19,6 +19,7 @@
 #include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/common/logger/engine_log_sinks.h>
+#include <snk/common/snk_threads.h>
 #include <snk/platform/plt_hardware.h>
 #include <snk/config/cfg_variables.h>
 #include <snk/core/core_log_location.h>
@@ -45,6 +46,8 @@ namespace {
 
 	// Main-thread queue limits (ds::task_system, `tasks` frame stage).
 	CFG_VAR_DEF_FLOAT(cfg_tasks_main_budget_ms, "tasks/main_budget_ms", 2.0f);
+	// Without threads (core::thread::available): how long a frame runs the tasks that threads would run.
+	CFG_VAR_DEF_FLOAT(cfg_tasks_inline_budget_ms, "tasks/inline_budget_ms", 8.0f);
 	CFG_VAR_DEF_INT(cfg_tasks_gpu_upload_per_frame, "tasks/gpu_upload_per_frame", 4);
 
 	// Headless determinism (tools/run_headless.sh --frames): constant frame dt instead of wall clock.
@@ -259,7 +262,11 @@ namespace {
 void core::core_module::register_services(ds::app_data_storage& data)
 {
 	// Before resource_system (and so destroyed after it): resource work will run on its lanes.
-	auto& task_system = data.construct<ds::task_system>();
+	ds::task_system_config task_config;
+	if constexpr (!core::thread::available) {
+		task_config.mode = ds::policy::manual;
+	}
+	auto& task_system = data.construct<ds::task_system>(std::move(task_config));
 	auto& metrics = data.construct<ds::frame_metrics>();
 	// One command registry per process: the engine registers into it here, the editor and the game add theirs.
 	// Created on the main thread, which is the only one that may invoke commands.
@@ -279,7 +286,12 @@ void core::core_module::register_services(ds::app_data_storage& data)
 	auto& stages = data.construct<app::frame_stage_registry>();
 	app::register_core_frame_stages(stages);
 	stages.add_stage("tasks", app::builtin_stage::input, app::stage_side::after, [](app::stage_context& ctx) {
-		ctx.storage.require<ds::task_system>().drain_main();
+		auto& tasks = ctx.storage.require<ds::task_system>();
+		if (tasks.mode() == ds::policy::manual) {
+			tasks.run_queued(std::chrono::duration_cast<std::chrono::nanoseconds>(
+				std::chrono::duration<float, std::milli>(std::max(0.f, static_cast<float>(cfg_tasks_inline_budget_ms)))));
+		}
+		tasks.drain_main();
 	});
 	const app::deterministic_time time{ std::max(0.f, static_cast<float>(cfg_fixed_frame_dt)), std::max(0, static_cast<int>(cfg_freeze_after_frames)) };
 	// Kept in storage so the GUI layer can feed ImGui the same dt.
