@@ -1,0 +1,57 @@
+name: Upgrade rehearsal on Windows (#1906)
+
+# Branch wip/1906-windows only, never merged. Two packages other runs have built, side by side; nothing is published.
+on:
+  push:
+    branches: [wip/1906-windows]
+    paths: [.github/workflows/rehearsal.yml, tmp_rehearsal/**]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rehearsal
+
+jobs:
+  rehearse:
+    name: 0.3.0 and 0.4.0 on one Windows
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 18022253241
+          run-id: 52218516955
+          github-token: ${{ github.token }}
+          path: dist/old
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 18212731309
+          run-id: 52673155138
+          github-token: ${{ github.token }}
+          path: dist/new
+          merge-multiple: true
+      # The folders a person gets from the two releases.
+      - name: Unpack side by side
+        run: |
+          ls -l dist/old dist/new
+          for v in old:v0.3.0 new:v0.4.0; do
+            7z x -y "-oC:/unpack/${v%%:*}" "$(ls dist/${v%%:*}/Snake-*-windows-x64.zip)" > /dev/null
+            mkdir -p C:/Snake
+            mv C:/unpack/${v%%:*}/Snake/* "C:/Snake/${v##*:}"
+          done
+          ls C:/Snake C:/Snake/*
+      - name: Rehearse
+        run: python tmp_rehearsal/rehearse.py C:/Snake/v0.3.0 C:/Snake/v0.4.0 D:/rehearsal rehearsal_out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rehearsal
+          path: rehearsal_out
+          retention-days: 14
