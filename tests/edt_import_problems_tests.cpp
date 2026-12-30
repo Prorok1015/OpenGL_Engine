@@ -67,6 +67,12 @@ BOOST_AUTO_TEST_CASE(AMapThatDoesNotShow_SaysWhy_AndTheRestAreCounted)
 	BOOST_TEST(two[0].message.find('\n') == std::string::npos);
 	BOOST_TEST(two[1].message.starts_with("'m.glb': the normal map of the material 'Steel' is off"), two[1].message);
 
+	imported.map_warnings = { { "Atlas", "base color", fault::transformed }, { "Lamp", "glow", fault::no_glow } };
+	const std::vector<edt::problem> silent_before = edt::import_problems(imported, "m.glb");
+	BOOST_REQUIRE_EQUAL(silent_before.size(), 2u);
+	BOOST_TEST(silent_before[0].message.find("KHR_texture_transform") != std::string::npos, silent_before[0].message);
+	BOOST_TEST(silent_before[1].message.starts_with("'m.glb': the glow of the material 'Lamp' is off"), silent_before[1].message);
+
 	imported.map_warnings.assign(edt::k_import_problem_rows + 1, { "Steel", "normal", fault::no_tangents });
 	imported.map_warnings_not_listed = 4;
 	const std::vector<edt::problem> many = edt::import_problems(imported, "m.glb");

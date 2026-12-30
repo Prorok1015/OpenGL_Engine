@@ -183,11 +183,13 @@ namespace mdl
 		std::string to;
 	};
 
-	// A map of a metal/rough material that is in the model and does not show (#2044).
+	// What of a material is in the model and does not show as the model has it (#2044).
 	enum class map_fault
 	{
 		other_uv_set, // it lies by another uv set than the first, the only one the meshes keep: the material lacks it
 		no_tangents,  // a normal map on a mesh without tangents: it is in its slot, its define is off
+		transformed,  // KHR_texture_transform (#2182), which is not applied: the map is in its slot and may lie wrong
+		no_glow,      // an emissive colour with a strength of 0, which assimp also reads from an empty extension
 	};
 
 	struct map_warning

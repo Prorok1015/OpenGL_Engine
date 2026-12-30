@@ -52,7 +52,7 @@ struct memory_sink final : mdl::import_sink
 // A triangle for each material, the last of which has no name, and one without a material;
 // the points of the first material are dropped by the import.
 constexpr std::string_view k_model = R"GLTF({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Root","mesh":0}],
-"extensionsUsed":["KHR_materials_unlit","KHR_materials_pbrSpecularGlossiness","KHR_materials_emissive_strength"],
+"extensionsUsed":["KHR_texture_transform","KHR_materials_unlit","KHR_materials_pbrSpecularGlossiness","KHR_materials_emissive_strength"],
 "buffers":[{"byteLength":60,"uri":"data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/"}],
 "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":24}],
 "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}],
@@ -180,6 +180,23 @@ BOOST_AUTO_TEST_CASE(AMaterialThatSaysNothing_IsWhiteRoughAndNoMetal)
 	BOOST_TEST(number(bare, "roughness") == 1.0);
 	BOOST_TEST(!bare.contains("samplers"));
 	BOOST_TEST(bare.at("defines").as_array().empty());
+}
+
+// #2182: neither is applied or repaired, both are said.
+BOOST_AUTO_TEST_CASE(AMovedMap_AndAGlowOfNoStrength_AreWarnedOf)
+{
+	files = memory_files{ "m.gltf", with_materials(R"({"name":"Atlas","pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0.5,0],"scale":[0.5,0.5]}}}}},
+{"name":"InPlace","pbrMetallicRoughness":{"baseColorTexture":{"index":0,"extensions":{"KHR_texture_transform":{"offset":[0,0],"scale":[1,1]}}}}},
+{"name":"EmptyStrength","emissiveFactor":[1,1,1],"extensions":{"KHR_materials_emissive_strength":{}}},
+{"name":"NoColour","extensions":{"KHR_materials_emissive_strength":{}}},
+{"name":"A"},{"name":"B"},{"name":"C"},{"name":"D"})") };
+	run();
+	std::map<std::string, mdl::map_fault> warned;
+	for (const mdl::map_warning& warning : result.map_warnings) warned.emplace(warning.material, warning.fault);
+	BOOST_REQUIRE_EQUAL(warned.size(), 2u);
+	BOOST_CHECK(warned.at("Atlas") == mdl::map_fault::transformed);
+	BOOST_CHECK(warned.at("EmptyStrength") == mdl::map_fault::no_glow);
+	BOOST_TEST(material("Atlas").at("samplers").as_array().at(0).is_string());
 }
 
 // #2209
