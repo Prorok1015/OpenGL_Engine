@@ -28,6 +28,40 @@
 
 namespace json = boost::json;
 
+// #2251: a game's document with a list of its own structures, as desc_system.h says to write it.
+namespace ops_test {
+	struct card_entry
+	{
+		std::string name;
+		int power = 0;
+	};
+	BOOST_DESCRIBE_STRUCT(card_entry, (), (name, power))
+
+	class card_deck;
+	class unnamed_deck;
+}
+
+template<>
+inline constexpr auto desc::field_attrs<ops_test::card_deck> = desc::attrs(desc::f("cards").ref("ops.card_entry"));
+
+namespace ops_test {
+	class card_deck : public desc::schema_desc<card_deck>
+	{
+	public:
+		static constexpr std::string_view __type = "ops.card_deck";
+		std::vector<card_entry> cards;
+		BOOST_DESCRIBE_CLASS(card_deck, (), (cards), (), ())
+	};
+
+	class unnamed_deck : public desc::schema_desc<unnamed_deck>
+	{
+	public:
+		static constexpr std::string_view __type = "ops.unnamed_deck";
+		std::vector<card_entry> cards;
+		BOOST_DESCRIBE_CLASS(unnamed_deck, (), (cards), (), ())
+	};
+}
+
 namespace ops_test {
 
 	enum class mode { off, on, automatic };
@@ -1335,6 +1369,21 @@ BOOST_AUTO_TEST_CASE(ACustomFieldInAStructureOrAListRefusesTheDocument)
 	const std::string_view codecs[] = { "direct", "list" };
 	BOOST_CHECK_MESSAGE(!fx.ds.mark_document("ops.ctx_holder", codecs), "a structure without a registered schema, and a list of custom values, are not described");
 	BOOST_TEST(fx.ds.document_types().empty());
+}
+
+BOOST_AUTO_TEST_CASE(AListOfStructuresIsADocumentWhenItNamesTheirSchema)
+{
+	ops_fixture fx;
+	BOOST_REQUIRE(fx.ds.register_schema(desc::schema_generator<ops_test::card_entry>::make("ops.card_entry", 1, desc::schema_kind::structure)));
+	BOOST_TEST(fx.ds.register_document<ops_test::card_deck>("ops.card_deck"));
+	BOOST_TEST(!fx.ds.register_document<ops_test::unnamed_deck>("ops.unnamed_deck"));
+
+	auto deck = std::dynamic_pointer_cast<ops_test::card_deck>(fx.ds.create_instance("ops.card_deck", res::tag{}));
+	BOOST_REQUIRE(deck);
+	deck->deserialize(fx.ds, boost::json::parse(R"({"cards":[{"name":"a","power":7}]})").as_object());
+	BOOST_REQUIRE_EQUAL(deck->cards.size(), 1u);
+	BOOST_TEST(deck->cards[0].name == "a");
+	BOOST_TEST(deck->cards[0].power == 7);
 }
 
 BOOST_AUTO_TEST_CASE(ADocumentIsAPlainDescNotAComponent)

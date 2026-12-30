@@ -744,6 +744,10 @@ namespace desc
 				if (depth >= max_document_depth) {
 					return std::format("field '{}' is nested deeper than {} levels", where, max_document_depth);
 				}
+				if (name.empty()) {
+					return std::format("field '{}' is a structure with no schema named: name it with f(\"{}\").ref(\"<name>\") in field_attrs "
+						"and register_schema the structure under that name first", where, field.name);
+				}
 				const type_schema* nested = schemas.find(name);
 				if (!nested) {
 					return std::format("field '{}' is of structure '{}', which has no schema", where, name);
