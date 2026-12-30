@@ -276,9 +276,9 @@ void sandbox::skill_tree_system(entt::registry& reg, const ecs::event_reader<scn
 	if (!layout || layout->generation == state->layout) return;
 	state->layout = layout->generation;
 
-	// The skills of the tree by name, gathered only when a line does not know its ends yet: a search by name for every
+	// The skills of each tree by name, gathered only when a line does not know its ends yet: a search by name for every
 	// line would cost the square of the tree.
-	std::unordered_map<std::string_view, entt::entity> skills;
+	std::unordered_map<entt::entity, std::unordered_map<std::string_view, entt::entity>> trees;
 	for (const auto [link, line, rect, named, parent] :
 			reg.view<scn::ui_line, const scn::ui_rect, const scn::name_component, const scn::parent_component>().each()) {
 		const std::string_view name = named.name;
@@ -286,6 +286,7 @@ void sandbox::skill_tree_system(entt::registry& reg, const ecs::event_reader<scn
 		if (split == std::string_view::npos) continue;
 		auto& [from, to] = state->ends.try_emplace(link, entt::entity{ entt::null }, entt::entity{ entt::null }).first->second;
 		if (!reg.valid(from) || !reg.valid(to)) {
+			auto& skills = trees[parent.parent];
 			if (skills.empty()) {
 				for (const auto [skill, skill_name, under] : reg.view<const scn::name_component, const scn::parent_component>().each()) {
 					if (under.parent == parent.parent) skills.emplace(skill_name.name, skill);

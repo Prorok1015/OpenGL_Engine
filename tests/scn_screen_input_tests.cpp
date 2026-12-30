@@ -6,6 +6,7 @@
 #include <snk/render/geom/rnd_geometry_desc.h>
 #include <snk/scene/scn_geometry_holds.h>
 #include <snk/ecs/ecs_system.h>
+#include <snk/game/gs_input_replay.h>
 #include <snk/game/gs_input_routing.h>
 #include <snk/input/inp_ecs_input_manager.h>
 #include <snk/input/inp_events.hpp>
@@ -1893,6 +1894,71 @@ BOOST_AUTO_TEST_CASE(TheWheelAndADragScrollAListOnAMonitor_AlsoBesideTheMesh)
 	BOOST_TEST(offset_of(made, list) == 50.f, boost::test_tools::tolerance(0.01f));
 	left(KEY_ACTION::UP);
 	frame();
+}
+
+BOOST_AUTO_TEST_CASE(AnAreaUnderAModalWorld_GetsNeitherTheWheelNorADrag)
+{
+	auto& made = hud("hud");
+	const entt::entity area = add_area(made, layout_of(made), { 0, 0, 160, 90 }, { 100.f, 100.f });
+	show("hud");
+	hud("top");
+	show("top", 1, true, true);
+	move_to({ 80.f, 45.f });
+	frame();
+	turn_wheel(-1.f);
+	left(KEY_ACTION::DOWN);
+	frame();
+	move_to({ 80.f, 5.f });
+	frame();
+	BOOST_TEST((area_offset(made, area) == glm::vec2{ 0.f }));
+}
+
+BOOST_AUTO_TEST_CASE(ARecordedDragOverAnArea_ScrollsItAgainInAReplay)
+{
+	const auto build = [](screen_fixture& game) {
+		auto& made = game.hud("hud");
+		const entt::entity area = add_area(made, layout_of(made), { 0, 0, 160, 90 }, { 100.f, 100.f });
+		game.show("hud");
+		return std::pair{ &made, area };
+	};
+	const auto taped = [](screen_fixture& game, gs::input_tape& tape) {
+		game.router.clear_bindings();
+		game.router.bind_game_view({ "level", "room" }, { 0, 0, 640, 360 });
+		gs::tape_frame now{ std::chrono::duration<float>(0.016f), {}, { 640, 360 } };
+		tape.begin_frame(now);
+		gs::route_input(game.router, game.mgr);
+		game.mgr.find_set("level")->update(now.dt);
+		tape.end_frame();
+		game.source->reset_frame_deltas();
+	};
+
+	std::string text;
+	const auto [made, area] = build(*this);
+	{
+		gs::input_recorder tape(mgr, router, { .set = "level", .header = {}, .check_every = 1 },
+			[&text](std::string_view lines) { text += lines; return std::string{}; });
+		move_to({ 80.f, 45.f });
+		taped(*this, tape);
+		left(KEY_ACTION::DOWN);
+		taped(*this, tape);
+		move_to({ 40.f, 5.f });
+		taped(*this, tape);
+		left(KEY_ACTION::UP);
+		taped(*this, tape);
+		tape.finish("done");
+	}
+	const glm::vec2 recorded = area_offset(*made, area);
+	BOOST_TEST(recorded.y > 0.f);
+
+	screen_fixture again;
+	const auto [replayed, same_area] = build(again);
+	std::string error;
+	auto recording = gs::recording::read(std::move(text), error);
+	BOOST_REQUIRE_MESSAGE(recording, error);
+	gs::input_replayer tape(again.mgr, again.router, std::move(recording), { .set = "level" });
+	for (int i = 0; i < 100 && tape.report().status == gs::replay_status::running; ++i) taped(again, tape);
+	BOOST_TEST((tape.report().status == gs::replay_status::matched), tape.report().message);
+	BOOST_TEST((area_offset(*replayed, same_area) == recorded));
 }
 
 BOOST_AUTO_TEST_CASE(AnAreaInADraggablePanel_IsScrolledByADrag_AndTheWheelAndDragReachItOnAMonitor)
