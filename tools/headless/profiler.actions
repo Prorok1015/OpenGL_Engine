@@ -1,0 +1,8 @@
+# View > Profiler opens the window, F7 writes the last frame to the log (#2307). Needs --set editor/ui_probe true.
+click_item menu View
+sleep 1
+click_item menu Profiler
+wait_log 20 item profiler 'window' center
+sleep 1
+key F7
+wait_log 10 End profiler dump

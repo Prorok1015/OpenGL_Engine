@@ -444,7 +444,7 @@ void edt::panels_component::install(std::vector<registration>& out, const std::f
 	m_metrics = std::make_shared<metrics_panel>(
 		[this](std::string_view id, boost::json::value args) { return m_ports.context.actions().invoke(id, args); });
 	add(out, m_metrics, dock_slot::bottom_right, false);
-	if (gui::profiler_overlay::available()) add(out, std::make_shared<profiler_panel>(), dock_slot::bottom_right, false);
+	if (gui::profiler_overlay::available()) add(out, std::make_shared<profiler_panel>(m_ui_probe), dock_slot::bottom_right, false);
 	task_list_model::ports task_ports;
 	task_ports.invoke = [this](std::string_view id, boost::json::value args) { return m_ports.context.actions().invoke(id, args); };
 	task_ports.tasks = [this] { return m_ports.context.tasks().snapshot(); };

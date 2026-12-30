@@ -1909,6 +1909,22 @@ jobs:
           tools/headless/check_smoke.sh headless_out/drag_drop/final.png headless_out/drag_drop/editor.log 200x200+860+450 0
           tools/headless/check_log.sh headless_out/drag_drop/editor.log 'Editor/Drop' "Added 'base_material' to scene"
 
+      # #2307, #2308: View > Profiler, and the GPU zones of two views with bloom, all of them measured. The times differ
+      # from run to run, so the picture is only kept in the artifact.
+      - name: Smoke run (Profiler)
+        run: |
+          log=headless_out/profiler/editor.log
+          tools/run_headless.sh --editor "$EDITOR_BIN" --frames 120 --actions tools/headless/profiler.actions --size 1920x1080 \
+            --shot headless_out/profiler/final.png \
+            -- --project projects/sandbox --set editor/startup_level levels/smoke_level.desc editor/ui_probe true \
+            editor/show_game_view true editor/user_data_path "${RUNNER_TEMP}/profiler_user" \
+            render/default_pipeline res://pipelines/linear.pipeline.desc render/bloom 0.25
+          tools/headless/check_smoke.sh headless_out/profiler/final.png "$log" 200x200+860+450 0
+          grep -q '\[profiler\] \[GPU\] Pass.Fullscreen' "$log"
+          if grep -E '\[profiler\] \[GPU\] [0-9]+ more|a frame has more than [0-9]+ GPU zones' "$log"; then
+            echo "::error::two views with bloom do not fit the GPU zones of a frame (#2308)"; exit 1
+          fi
+
       # Its own user folder: the run switches the sound of the game off, which the editor remembers.
       - name: Smoke run (listening to a sound)
         run: |
