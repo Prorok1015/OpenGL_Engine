@@ -29,7 +29,8 @@ namespace edt
 	// As bind_item_input, for the image of the game's view: what its set shows by screen displays takes input too (#1634).
 	inline bool bind_item_game_view(inp::input_router* router, const std::optional<inp::input_target>& target)
 	{
-		if (!router || !target || !ImGui::IsItemHovered()) return false;
+		// A captured cursor hovers nothing: the view it was captured over stays the game's.
+		if (!router || !target || (!ImGui::IsItemHovered() && !router->cursor_held())) return false;
 		const ImVec2 min = ImGui::GetItemRectMin();
 		const ImVec2 max = ImGui::GetItemRectMax();
 		const ImVec2 fb_scale = ImGui::GetIO().DisplayFramebufferScale;

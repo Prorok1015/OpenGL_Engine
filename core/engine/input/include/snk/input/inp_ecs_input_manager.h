@@ -43,14 +43,14 @@ namespace inp
 		const inp::input_state& raw() const { return m_raw; }
 		// What was typed since the end of the last frame, in the order it came.
 		std::span<const inp::text_event> text() const { return m_text; }
-		// What Ctrl+V takes, set by a host that has a window: the text then comes as typed characters (a recording and a
-		// replay never read the clipboard themselves).
 		// The state of the device now, set by a host that polls one, after its dead zone.
 		void set_gamepad(const inp::gamepad_state& state) { m_raw.gamepad = state; }
 		// Whether a window lost the focus since the end of the last frame.
 		bool focus_lost() const { return m_focus_lost; }
 		// The cursor jumped by itself (it was captured or let go): where it is next is no step.
 		void forget_cursor() { m_cursor_seen = false; m_raw.mouse_dir = glm::vec2{}; }
+		// What Ctrl+V takes, set by a host that has a window: the text then comes as typed characters (a recording and a
+		// replay never read the clipboard themselves).
 		void set_clipboard_reader(std::function<std::string()> reader) { m_clipboard = std::move(reader); }
 		void set_clipboard_writer(std::function<void(std::string_view)> writer) { m_copy = std::move(writer); }
 		void copy(std::string_view text) const { if (m_copy) m_copy(text); }

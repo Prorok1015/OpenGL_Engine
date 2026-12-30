@@ -43,7 +43,13 @@ namespace core::inp
 		bool connected = false;
 		std::array<bool, gamepad_button_count> buttons{};
 		std::array<float, gamepad_axis_count> axes{};
+		// Room for new buttons and axes: the type is in the module layout key.
+		std::array<std::uint64_t, 2> reserved{};
 	};
+
+	// A trigger as GLFW reports it, -1 released to 1, as the engine has it, 0 to 1. A device without an analog trigger
+	// reports 0 for one that is released: exactly 0 is released, not half way.
+	inline float trigger_from_glfw(float raw) { return raw == 0.f ? 0.f : (raw + 1.f) * 0.5f; }
 
 	// Every axis nearer to its rest than `deadzone` reads 0.
 	inline void apply_dead_zone(gamepad_state& state, float deadzone)
