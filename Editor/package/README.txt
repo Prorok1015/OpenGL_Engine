@@ -14,6 +14,8 @@ Keep the folders side by side: the config refers to the engine's base resources 
 config file. projects\sandbox is the test project; open another one with --project <folder>.
 Logs are written to .cache\logs\ in the project folder, without a project to %LOCALAPPDATA%\Snake\logs\.
 
+docs\guides holds the guides, with pictures (in Russian): start with first-project.md.
+
 The SDK (include/, lib/, lib/cmake/snake_sdk) builds game modules: the editor finds it next to
 itself. find_package(snake_sdk) gives snk::engine (snk_engine.dll, the editor and game.dll) and
 snk::engine_static (one executable, Shipping). The Debug engine is a separate archive

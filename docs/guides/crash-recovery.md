@@ -103,5 +103,3 @@ addr2line -Cfe MyGame.debug 0x1A2B3C
 Игру, собранную Clang, `addr2line` может читать с ошибками `DWARF error`; тогда берите `llvm-symbolizer --obj=MyGame.debug 0x1A2B3C`.
 
 Если причины нет, а стоит `the report hung…` или `the report broke…`, отчёт сам не смог закончиться: память процесса была испорчена. При порче кучи (`0xc0000374`) Windows завершает игру без нашего отчёта, причина тогда только в журнале событий Windows.
-
-Устройство: [EPIC-60](../epics/editor/EPIC-60.md), автосохранение и восстановление.
