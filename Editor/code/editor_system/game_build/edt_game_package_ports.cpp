@@ -230,7 +230,8 @@ std::variant<edt::package_request, std::string> edt::make_package_request(const 
 #ifdef _WIN32
 	out.beside_exe = cpp_runtime_files(bin);
 #endif
-	out.beside_exe.push_back((bin / ".." / "THIRD_PARTY_NOTICES.md").lexically_normal());
+	out.notices = (bin / ".." / "THIRD_PARTY_NOTICES.md").lexically_normal();
+	out.licenses = (bin / ".." / "licenses").lexically_normal();
 
 	const auto manifest = prj::read_project_file(project.root, project.manifest_file.filename());
 	boost::system::error_code parse_ec;
