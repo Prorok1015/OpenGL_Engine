@@ -861,6 +861,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	{
 		edt::desc_file_deps desc_files{ m_res, desc_system };
 		desc_file_layout layout = m_asset_open->desc_layout();
+		desc_files.layer_descs = [this] { return m_services.descs(); };
 		desc_files.top_layer = std::move(layout.top_layer);
 		desc_files.layers = std::move(layout.layers);
 		desc_files.open_level_files = std::move(layout.open_level_files);

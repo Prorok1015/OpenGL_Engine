@@ -39,7 +39,6 @@ CFG_VAR_EXT_PATH(cfg_edt_data_path);
 namespace
 {
 	// Switching projects restarts the editor (EPIC-42 #158): the same program and config file, the other project.
-	// Overrides given with --set are not carried over.
 	// --open-migration (#761): the new editor opens the Project Migration window once the project is open.
 	std::optional<std::string> start_editor_on(const std::filesystem::path& manifest_file, bool allow_engine_version_mismatch,
 		bool open_migration)
@@ -48,17 +47,8 @@ namespace
 		if (program.empty()) {
 			return std::string{ "the editor cannot find its own program file" };
 		}
-		std::vector<std::string> args;
-		if (const auto config = cfg::loaded_config_path(); !config.empty()) {
-			args.insert(args.end(), { "--config", edt::utf8_of(config) });
-		}
-		args.insert(args.end(), { "--project", edt::utf8_of(manifest_file) });
-		if (allow_engine_version_mismatch) {
-			args.push_back("--allow-engine-version-mismatch");
-		}
-		if (open_migration) {
-			args.push_back("--open-migration");
-		}
+		const std::vector<std::string> args = edt::restart_arguments(edt::utf8_of(cfg::loaded_config_path()),
+			edt::utf8_of(manifest_file), allow_engine_version_mismatch, open_migration, cfg::command_line_sets());
 		egLOG_INFO("Editor/Project", "restarting the editor on '{}'", edt::utf8_of(manifest_file));
 		auto started = platform::spawn_detached(program, args);
 		if (!started) {

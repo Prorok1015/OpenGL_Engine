@@ -13,7 +13,7 @@
 | 0.3.0 | `1f9999a50bc1cf3feba25b3c2ac42f56c34fe3fe` (`release/0.3.0`) | [зелёная](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52218025568) |
 | 0.4.0 | `326fc25baecc4eeb3f8097f20c869e0da2359b2f` (`main`) | [зелёная](https://github.com/Prorok1015/OpenGL_Engine/actions/runs/52716695560) |
 
-**Дальше** (порядок утверждён, таблица — [CHIMERA_ROADMAP.md, §10](../../roadmap/CHIMERA_ROADMAP.md)): 0.4.1 — исправления и лаунчер [#226](https://github.com/Prorok1015/OpenGL_Engine/issues/226); 0.5 — чего не хватает первой игре на движке; 0.6 — собранная игра в браузере [#2263](https://github.com/Prorok1015/OpenGL_Engine/issues/2263); затем сеть [#571](https://github.com/Prorok1015/OpenGL_Engine/issues/571). Состав — в [вехах](https://github.com/Prorok1015/OpenGL_Engine/milestones).
+**Дальше** (порядок утверждён, таблица — [CHIMERA_ROADMAP.md, §10](../../roadmap/CHIMERA_ROADMAP.md)): 0.4.1 — исправления и лаунчер [#226](https://github.com/Prorok1015/OpenGL_Engine/issues/226); 0.5 — чего не хватает первой игре на движке, в том числе собранная игра с UI в браузере [#2281](https://github.com/Prorok1015/OpenGL_Engine/issues/2281); 0.6 — 3D в браузере [#2280](https://github.com/Prorok1015/OpenGL_Engine/issues/2280); затем сеть [#571](https://github.com/Prorok1015/OpenGL_Engine/issues/571). Состав — в [вехах](https://github.com/Prorok1015/OpenGL_Engine/milestones).
 
 **Договорённости.**
 - Сессии не ставят теги и не меняют выпуски: облачная среда отвечает 403. Это делает владелец.

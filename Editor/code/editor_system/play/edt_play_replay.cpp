@@ -110,6 +110,12 @@ std::function<std::size_t()> edt::play_replay::unfinished_of_play() const
 	};
 }
 
+void edt::play_replay::before_play_start()
+{
+	if (!m_record || m_replayer || m_starting) return;
+	if (loc::localization* const strings = m_ports.strings ? m_ports.strings() : nullptr) strings->finish_loading();
+}
+
 void edt::play_replay::on_play_state(play_state state, play_reason reason)
 {
 	if (state == play_state::stopped) restore_seed();

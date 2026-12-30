@@ -45,7 +45,7 @@ namespace edt {
 		std::size_t                        renamed_clips_not_listed = 0;
 
 		// Maps of the model's materials that do not show (#2044), and how many more (mdl::k_max_map_warnings).
-		enum class map_fault : std::uint8_t { other_uv_set, no_tangents };
+		enum class map_fault : std::uint8_t { other_uv_set, no_tangents, transformed, no_glow };
 		struct map_warning {
 			std::string material;
 			std::string map;

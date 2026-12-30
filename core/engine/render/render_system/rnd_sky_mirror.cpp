@@ -2,6 +2,7 @@
 #include "rnd_cube_faces.h"
 #include "texture/rnd_texture_cubemap_desc.h"
 
+#include <snk/common/eng_memory_report.h>
 #include <snk/driver/rnd_driver_interface.h>
 #include <snk/resource/res_system.h>
 
@@ -227,9 +228,7 @@ rnd::sky_mirror rnd::sky_mirror_of(std::span<const sky_face, 6> faces)
 	while (halvings.back().side > 2) halvings.push_back(halved(halvings.back()));
 
 	sky_mirror out;
-	std::size_t bytes = 0;
-	for (int level = 0; level < sky_mirror::levels; ++level) bytes += k_faces * sky_mirror::face_bytes(level);
-	out.texels.reserve(bytes);
+	out.texels.reserve(sky_mirror::bytes());
 	for (int level = 0; level < sky_mirror::levels; ++level) {
 		const int count = samples[static_cast<std::size_t>(level)];
 		faces_of_light light = count == 0 ? halvings[static_cast<std::size_t>(level)] : blurred(halvings, sky_mirror::side >> level, sky_mirror::roughness_of(level), count);
@@ -293,6 +292,12 @@ bool rnd::sky_mirrors::is_loading(const res::tag& tag) const
 bool rnd::sky_mirrors::has_failed(const res::tag& tag) const
 {
 	return std::ranges::any_of(m_entries, [&tag](const entry& each) { return each.tag == tag && each.failed; });
+}
+
+void rnd::sky_mirrors::report_memory(ds::memory_rows& rows) const
+{
+	const auto made = static_cast<std::uint64_t>(std::ranges::count_if(m_entries, [](const entry& each) { return static_cast<bool>(each.texture); }));
+	rows.video("sky reflections", made * sky_mirror::bytes(), made);
 }
 
 void rnd::sky_mirrors::restart(entry& of, driver::texture_handle cubemap)

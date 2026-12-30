@@ -182,15 +182,18 @@ BOOST_AUTO_TEST_CASE(MapWarnings_RoundTripWithTheirCount_AndAListTheImporterNeve
 	edt::import_intermediate imported;
 	imported.geom_tag = res::tag("memory://m/m.geom.desc");
 	imported.prefab_tag = res::tag("memory://m/m.prefab.desc");
-	imported.map_warnings = { { "Wood", "occlusion", fault::other_uv_set }, { "", "normal", fault::no_tangents } };
+	imported.map_warnings = { { "Wood", "occlusion", fault::other_uv_set }, { "", "normal", fault::no_tangents },
+		{ "Atlas", "base color", fault::transformed }, { "Lamp", "glow", fault::no_glow } };
 	imported.map_warnings_not_listed = 3;
 	const auto back = edt::import_intermediate_from_json(edt::to_json(imported));
 	BOOST_REQUIRE(back.has_value());
-	BOOST_REQUIRE_EQUAL(back->map_warnings.size(), 2u);
+	BOOST_REQUIRE_EQUAL(back->map_warnings.size(), 4u);
 	BOOST_CHECK_EQUAL(back->map_warnings[0].material, "Wood");
 	BOOST_CHECK_EQUAL(back->map_warnings[0].map, "occlusion");
 	BOOST_CHECK(back->map_warnings[0].fault == fault::other_uv_set);
 	BOOST_CHECK(back->map_warnings[1].fault == fault::no_tangents);
+	BOOST_CHECK(back->map_warnings[2].fault == fault::transformed);
+	BOOST_CHECK(back->map_warnings[3].fault == fault::no_glow);
 	BOOST_CHECK_EQUAL(back->map_warnings_not_listed, 3u);
 
 	const auto refused = [&imported](boost::json::value maps) {
@@ -198,12 +201,13 @@ BOOST_AUTO_TEST_CASE(MapWarnings_RoundTripWithTheirCount_AndAListTheImporterNeve
 		object["map_warnings"] = std::move(maps);
 		return !edt::import_intermediate_from_json(object).has_value();
 	};
-	const boost::json::object good{ { "material", "Wood" }, { "map", "normal" }, { "no_tangents", true } };
+	const boost::json::object good{ { "material", "Wood" }, { "map", "normal" }, { "fault", 1 } };
 	BOOST_CHECK(!refused(boost::json::array{ good }));
 	BOOST_CHECK(refused(boost::json::array(257, good)));
 	BOOST_CHECK(refused("Wood"));
 	BOOST_CHECK(refused(boost::json::array{ boost::json::object{ { "material", "Wood" }, { "map", "normal" } } }));
-	BOOST_CHECK(refused(boost::json::array{ boost::json::object{ { "material", "Wood" }, { "map", "" }, { "no_tangents", true } } }));
+	BOOST_CHECK(refused(boost::json::array{ boost::json::object{ { "material", "Wood" }, { "map", "" }, { "fault", 1 } } }));
+	BOOST_CHECK(refused(boost::json::array{ boost::json::object{ { "material", "Wood" }, { "map", "normal" }, { "fault", 4 } } }));
 }
 
 BOOST_AUTO_TEST_CASE(UnstatedMetals_RoundTripWithTheirCount_AndAListTheImporterNeverMakesIsRefused)
