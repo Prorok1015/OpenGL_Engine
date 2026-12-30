@@ -180,6 +180,7 @@ add_subdirectory(tools/game_cook)
 add_subdirectory(tools/asset_references)
 add_subdirectory(tools/desc_resave)
 add_subdirectory(tools/model_decoder)
+add_subdirectory(tools/launcher)
 # The editor loads the models descs refer to through the decoder, which it starts from its own folder (#925): so in the
 # build tree too the decoder sits next to it, and building the editor builds it.
 if(TARGET snk_model_decoder AND TARGET editor)
@@ -215,6 +216,7 @@ target_link_libraries(unit_tests PRIVATE snk::editor_system PRIVATE color_text_e
 target_link_libraries(unit_tests PRIVATE snk::project_migration)
 target_link_libraries(unit_tests PRIVATE snk::game_cook)
 target_link_libraries(unit_tests PRIVATE snk::asset_references)
+target_link_libraries(unit_tests PRIVATE snk::launcher_core)
 # The model import library (#1108): the engine's model adapter and the editor's importer run in the tests.
 if(TARGET snk::model_import_assimp)
 	target_link_libraries(unit_tests PRIVATE snk::model_import_assimp)
