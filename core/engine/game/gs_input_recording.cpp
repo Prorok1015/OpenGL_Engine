@@ -581,7 +581,7 @@ namespace
 			if (!pad_of(*pad, frame.input.gamepad)) from.fail<int>("pad");
 			if (const json::object* object = pad->if_object(); object && object->contains("press")) {
 				const auto press = fields::real_of(object->at("press"));
-				if (press) frame.input.gamepad_press_threshold = static_cast<float>(*press);
+				if (press && *press >= 0.f && *press <= 1.f) frame.input.gamepad_press_threshold = *press;
 				else from.fail<int>("pad");
 			}
 		}

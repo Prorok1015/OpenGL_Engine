@@ -175,6 +175,9 @@ namespace inp
 		// The memory of fronts of a layer (arm_actions writes it); dropped with the layer, its world or the set, and when the
 		// world's desc_index changes (put: the world was made again).
 		const layer_memory* find_memory(std::string_view world, std::string_view layer) const;
+		// For a world whose gamepad is kept from it for a while (a text field, the host's own UI): what is held now gives its
+		// layers no press until it is seen up. After arm_actions of the frame.
+		void disarm_held_pad(std::string_view world, const input_state& physical, const action_map* actions);
 		// True the first time `key` is asked for in this stack: a refused command is said once per session of the set (the stack
 		// goes with the set), not every frame it is asked again.
 		bool warn_once(std::string key);

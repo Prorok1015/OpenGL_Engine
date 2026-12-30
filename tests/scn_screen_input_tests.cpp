@@ -2429,4 +2429,78 @@ BOOST_AUTO_TEST_CASE(TheFocusGoes_WithAPressElsewhere_ItsElement_ItsItemAndItsDi
 	BOOST_TEST(!reg.ctx().contains<scn::ui_focus>());
 }
 
+// #2267: a gamepad button held while the game did not get the gamepad gives no press.
+BOOST_AUTO_TEST_CASE(APadButtonHeldWhileTheGamepadWasAway_GivesNoPressUntilItIsLetGo)
+{
+	systems = { "scn::ui_pointer", "test::hear", "inp::update_actions" };
+	mgr.add_event<inp::action_event>();
+	auto map = std::make_shared<inp::action_map>();
+	map->add("Jump", { inp::GAMEPAD_BUTTONS::A });
+	const std::shared_ptr<const inp::action_map> actions = map;
+
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	auto& reg = made.state();
+	reg.emplace<scn::ui_text_input>(button);
+	show("hud");
+	move_to({ 80.f, 45.f });
+
+	bool host_types = false;
+	router.set_host_typing([&host_types] { return host_types; });
+	inp::gamepad_state pad;
+	pad.connected = true;
+	const auto frames = [&](bool down) {
+		pad.buttons[static_cast<std::size_t>(inp::GAMEPAD_BUTTONS::A)] = down;
+		bool pressed = false;
+		for (int i = 0; i < 3; ++i) {
+			source->set_gamepad(pad.connected ? pad : inp::gamepad_state{});
+			router.clear_bindings();
+			router.bind_game_view({ "level", "room" }, { 0, 0, 640, 360 });
+			gs::route_input(router, mgr, actions);
+			mgr.find_set("level")->update(std::chrono::duration<float>(0.016f));
+			source->reset_frame_deltas();
+			pressed = pressed || reg.ctx().get<inp::action_state>().pressed("Jump");
+		}
+		return pressed;
+	};
+	frames(false);
+	BOOST_TEST(frames(true));
+	frames(false);
+
+	reg.ctx().emplace<scn::ui_focus>(button);
+	BOOST_TEST(!frames(true));
+	reg.ctx().erase<scn::ui_focus>();
+	BOOST_TEST(!frames(true));
+	frames(false);
+	BOOST_TEST(frames(true));
+	frames(false);
+
+	host_types = true;
+	BOOST_TEST(!frames(true));
+	host_types = false;
+	BOOST_TEST(!frames(true));
+	frames(false);
+	BOOST_TEST(frames(true));
+	frames(false);
+
+	pad.connected = false;
+	BOOST_TEST(!frames(true));
+	pad.connected = true;
+	BOOST_TEST(!frames(true));
+	frames(false);
+	BOOST_TEST(frames(true));
+	frames(false);
+
+	const entt::entity menu = [this] {
+		hud("menu");
+		return show("menu", 1, true, true);
+	}();
+	BOOST_TEST(!frames(true));
+	mgr.find("level", "room")->state().destroy(menu);
+	BOOST_TEST(!frames(true));
+	frames(false);
+	BOOST_TEST(frames(true));
+	router.set_host_typing({});
+}
+
 BOOST_AUTO_TEST_SUITE_END()

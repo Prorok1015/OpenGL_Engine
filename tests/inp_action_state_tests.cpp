@@ -905,4 +905,44 @@ BOOST_AUTO_TEST_CASE(PressedPadBinding_IsWhatWentDownSinceTheStateBefore)
 	BOOST_TEST((inp::pressed_pad_binding(before, now) == inp::action_binding{ inp::GAMEPAD_BUTTONS::B }));
 }
 
+BOOST_AUTO_TEST_CASE(AKeyAndAPadButtonOfOneAction_OverlapWithoutExtraEdges)
+{
+	auto map = std::make_shared<inp::action_map>();
+	map->add("Jump", { KB::SPACE, inp::GAMEPAD_BUTTONS::A });
+	ref = inp::action_map_ref{ map };
+	const auto a = static_cast<std::size_t>(inp::GAMEPAD_BUTTONS::A);
+	frame();
+
+	set(KB::SPACE, true);
+	frame();
+	BOOST_TEST(state.pressed(JUMP));
+	keys.gamepad.buttons[a] = true;
+	frame();
+	BOOST_TEST(edge_free(JUMP));
+	set(KB::SPACE, false);
+	frame();
+	BOOST_TEST(edge_free(JUMP));
+	BOOST_TEST(state.held(JUMP));
+	keys.gamepad.buttons[a] = false;
+	frame();
+	BOOST_TEST(state.released(JUMP));
+}
+
+BOOST_AUTO_TEST_CASE(APadPressAndReleaseBetweenFixedSteps_AreBothSeen)
+{
+	auto map = std::make_shared<inp::action_map>();
+	map->add("Jump", { inp::GAMEPAD_BUTTONS::A });
+	ref = inp::action_map_ref{ map };
+	const auto a = static_cast<std::size_t>(inp::GAMEPAD_BUTTONS::A);
+	frame();
+	keys.gamepad.buttons[a] = true;
+	frame();
+	keys.gamepad.buttons[a] = false;
+	frame();
+
+	BOOST_TEST(step().pressed);
+	BOOST_TEST(step().released);
+	BOOST_TEST(!step().held);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

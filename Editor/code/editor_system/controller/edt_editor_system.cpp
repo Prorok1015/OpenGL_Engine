@@ -1547,7 +1547,11 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		.open_level = [this](const res::tag& level, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string)> done) {
 			open_level_of_recording(level, std::move(bytes), std::move(done));
 		},
-		.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr });
+		.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr,
+		.panel_waits_for_input = [this] {
+			const auto panel = m_panels ? m_panels->input_actions() : nullptr;
+			return panel && panel->capturing();
+		} });
 	m_play_component->install(m_registrations);
 	m_audio->install(m_registrations);
 	m_panels->game_view()->set_sound_button({ .is_muted = [this] { return m_audio->game_sound().is_muted(); },

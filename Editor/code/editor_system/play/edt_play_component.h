@@ -95,6 +95,8 @@ namespace edt
 			std::function<void(const res::tag& level, std::optional<std::vector<std::byte>> bytes, std::function<void(std::string)> done)> open_level;
 			// What log.read asks: play.status hands the game's pause reason through it. Null: as it is.
 			const cmd::log_read_filter* log_filter = nullptr;
+			// A panel of the editor waits for the next key or gamepad input: it is not the game's. Null: none does.
+			std::function<bool()> panel_waits_for_input;
 		};
 
 		explicit play_component(ports from);

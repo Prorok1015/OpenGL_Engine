@@ -759,6 +759,7 @@ namespace
 					action.pad = 0;
 					action.armed_pad = 0;
 				}
+				stack.disarm_held_pad(e.context->get_name(), raw, live_actions.get());
 			}
 			const bool had_it = std::ranges::find(focused, e.context) != focused.end();
 			if (in && (router.escape_is_eaten() || escape_cancels || (escape_takes && !had_it))) hide_key(*in, escape);
@@ -801,7 +802,10 @@ namespace
 			cursor_asked = cursor_asked || (request && request->capture && plays && set.active() && e.routed.focused
 				&& reached && std::ranges::any_of(reached->keys, std::identity{}) && !edits_text(*e.context) && !router.replaying(set_name));
 			// Not while the host's own UI takes what is typed: it may be driven by the same device.
-			if (router.host_types() && !router.replaying(set_name)) e.context->state().ctx().get<inp::input_state>().gamepad = {};
+			if (router.host_types() && !router.replaying(set_name)) {
+				e.context->state().ctx().get<inp::input_state>().gamepad = {};
+				stack.disarm_held_pad(e.context->get_name(), raw, live_actions.get());
+			}
 			if (auto* input = e.context->state().ctx().find<inp::text_input>(); input && !input->copied.empty()) {
 				router.copy(set_name, input->copied);
 				input->copied.clear();

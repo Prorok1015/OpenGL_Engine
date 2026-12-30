@@ -949,6 +949,7 @@ BOOST_AUTO_TEST_CASE(AStickHeldWhenAMenuCloses_GivesNoPressUntilItComesBack)
 	stack.put("ui", 1, modal);
 
 	physical_state physical;
+	physical.state.gamepad.connected = true;
 	auto& x = physical.state.gamepad.axes[static_cast<std::size_t>(inp::GAMEPAD_AXIS_IDS::LEFT_X)];
 	frame_of(stack, both, outside, false, physical, map);
 	x = 0.9f;
@@ -964,6 +965,30 @@ BOOST_AUTO_TEST_CASE(AStickHeldWhenAMenuCloses_GivesNoPressUntilItComesBack)
 	x = 0.9f;
 	resolved = frame_of(stack, both, outside, false, physical, map);
 	BOOST_TEST(resolved.find("game")->actions[0].armed_pad == right);
+}
+
+BOOST_AUTO_TEST_CASE(AButtonHeldWhenTheGamepadComesBack_GivesNoPressUntilItIsLetGo)
+{
+	inp::action_map map;
+	map.add("Jump", { inp::GAMEPAD_BUTTONS::A });
+	const auto index = static_cast<std::size_t>(inp::GAMEPAD_BUTTONS::A);
+	const std::uint64_t a = std::uint64_t{ 1 } << index;
+	inp::input_stack stack;
+	stack.put("game", 0, declaring("base", 0, { "Jump" }));
+	physical_state physical;
+	const auto armed_of_frame = [&] {
+		return frame_of(stack, { "game" }, outside, false, physical, map).find("game")->actions[0].armed_pad;
+	};
+	armed_of_frame();
+
+	physical.state.gamepad.connected = true;
+	physical.state.gamepad.buttons[index] = true;
+	BOOST_TEST(armed_of_frame() == 0u);
+	BOOST_TEST(armed_of_frame() == 0u);
+	physical.state.gamepad.buttons[index] = false;
+	armed_of_frame();
+	physical.state.gamepad.buttons[index] = true;
+	BOOST_TEST(armed_of_frame() == a);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

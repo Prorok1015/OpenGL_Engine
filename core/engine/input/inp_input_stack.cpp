@@ -452,6 +452,14 @@ inp::stack_resolution inp::resolve(const input_stack& stack, const std::vector<s
 	return out;
 }
 
+void inp::input_stack::disarm_held_pad(std::string_view world, const input_state& physical, const action_map* actions)
+{
+	const std::uint64_t held = held_pad_inputs(physical, actions);
+	for (auto& [key, memory] : m_memory) {
+		if (key.first == world) memory.armed_pad &= ~held;
+	}
+}
+
 void inp::arm_actions(input_stack& stack, stack_resolution& resolved, const input_state& physical, const action_map* actions)
 {
 	std::bitset<key_count> held;
@@ -466,7 +474,7 @@ void inp::arm_actions(input_stack& stack, stack_resolution& resolved, const inpu
 			memory.initialized = true;
 			memory.armed_keys = ~held;
 			memory.armed_buttons = ~held_buttons;
-			memory.armed_pad = ~held_pad;
+			memory.armed_pad = physical.gamepad.connected ? ~held_pad : 0;
 		}
 
 		std::bitset<key_count> reached_keys;
@@ -493,7 +501,8 @@ void inp::arm_actions(input_stack& stack, stack_resolution& resolved, const inpu
 		const std::bitset<mouse_count> reached_mask = reached_buttons ? ~std::bitset<mouse_count>() : std::bitset<mouse_count>();
 		memory.armed_keys = ~held | (held & reached_keys & memory.armed_keys);
 		memory.armed_buttons = ~held_buttons | (held_buttons & reached_mask & memory.armed_buttons);
-		memory.armed_pad = ~held_pad | (held_pad & reached_pad & memory.armed_pad);
+		// A gamepad that is not there looks like nothing held: what is held when it comes back must not count as seen up.
+		memory.armed_pad = physical.gamepad.connected ? ~held_pad | (held_pad & reached_pad & memory.armed_pad) : 0;
 	}
 }
 

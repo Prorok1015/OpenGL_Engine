@@ -892,6 +892,39 @@ BOOST_AUTO_TEST_CASE(TheGamepadIsRecordedAndReplayed)
 	BOOST_TEST((heard == recorded), boost::test_tools::per_element());
 }
 
+// #2267: an action the gamepad fires is fired the same by a replay, at the threshold of the recording.
+BOOST_AUTO_TEST_CASE(AnActionOfTheGamepadIsReplayed_AtTheRecordedThreshold)
+{
+	auto map = std::make_shared<inp::action_map>();
+	map->add("Jump", { inp::GAMEPAD_AXES::LEFT_X_POS });
+	std::string text;
+	int jumps = 0;
+	{
+		host first;
+		first.actions = map;
+		auto tape = recorder_of(first, text);
+		for (const float x : { 0.f, 0.f, 0.6f, 0.f, 0.75f, 0.f, 0.f }) {
+			inp::gamepad_state pad;
+			pad.connected = true;
+			pad.axes[0] = x;
+			first.source->set_gamepad(pad, 0.7f);
+			first.frame(0.01f, tape.get());
+			first.pump();
+		}
+		tape->finish("done");
+		jumps = first.walker_of("table").jumps;
+	}
+	BOOST_TEST(jumps == 1);
+
+	host second;
+	gs::input_replayer tape(second.mgr, second.router, read(text), { .set = "level", .unfinished = second.loads() });
+	for (int i = 0; i < 100 && tape.report().status == gs::replay_status::running; ++i) {
+		second.frame(0.25f, &tape);
+		second.pump();
+	}
+	BOOST_TEST(second.walker_of("table").jumps == jumps);
+}
+
 BOOST_AUTO_TEST_CASE(LiveInputDuringAReplay_DoesNotReachTheGame)
 {
 	std::string text;

@@ -172,7 +172,9 @@ gs::recording_header edt::play_component::describe_run()
 
 void edt::play_component::create_replay()
 {
-	const auto person_types = [] { return ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput; };
+	const auto person_types = [waits = m_ports.panel_waits_for_input] {
+		return ImGui::GetCurrentContext() && (ImGui::GetIO().WantTextInput || (waits && waits()));
+	};
 	if (m_ports.input_router) {
 		m_ports.input_router->set_host_typing(person_types);
 		// A captured mouse moves over nothing of the editor.
@@ -287,6 +289,8 @@ void edt::play_component::shutdown(bool context_alive)
 {
 	m_mode_changed.disconnect();
 	m_modes.reset();
+	// The router outlives the editor; the check reads its panels.
+	if (m_ports.input_router) m_ports.input_router->set_host_typing({});
 	if (!m_play) return;
 	// Stop brings the level back and reports through the context: only while the context is there.
 	if (context_alive) {
