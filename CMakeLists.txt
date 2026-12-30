@@ -254,6 +254,10 @@ if(MSVC)
 	# Test files that describe and register several component schemas exceed the default section count (C1128).
 	target_compile_options(unit_tests PRIVATE /bigobj)
 endif()
+if(TARGET snk_launcher)
+	# So that CI builds it: tools/ci/check_launcher.sh runs it beside the tests.
+	add_dependencies(unit_tests snk_launcher)
+endif()
 # desc_repo_roundtrip_tests loads the descs the repository ships.
 if(SNK_WITH_ASSIMP AND NOT TARGET snk_model_decoder)
 	message(FATAL_ERROR "snk_model_decoder is not configured: the decoder process tests would silently not run (#647)")
