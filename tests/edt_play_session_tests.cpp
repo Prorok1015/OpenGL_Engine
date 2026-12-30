@@ -2119,6 +2119,63 @@ BOOST_AUTO_TEST_CASE(the_queued_user_writes_are_finished_before_the_profile_is_e
 	fs::remove_all(base);
 }
 
+// What a system did with the saves in its constructor; `saves` is null for the worlds of the level.
+struct saver_state
+{
+	gs::saves* saves = nullptr;
+	bool fail = false;
+	int made = 0;
+	gs::save_ticket loading;
+	gs::save_ticket saving;
+};
+saver_state g_saver;
+
+struct constructor_saver : ecs::system_interface
+{
+	constructor_saver()
+	{
+		if (!g_saver.saves) return;
+		++g_saver.made;
+		g_saver.loading = g_saver.saves->load("slot");
+		g_saver.saving = g_saver.saves->save("made", "x", 1, 1);
+		if (g_saver.fail) throw std::runtime_error("the system cannot start");
+	}
+	void run(entt::view<entt::get_t<play_marker>>) {}
+};
+
+// The editor's profile holds the slot "slot"; a system of the level uses the saves in its constructor.
+struct saves_in_play_fixture : play_fixture
+{
+	saves_in_play_fixture()
+	{
+		std::filesystem::create_directories(editor_profile);
+		const bool registered =
+			contexts().game_layer()->systems().register_system<&constructor_saver::run, constructor_saver>("play_test::saver", {});
+		BOOST_REQUIRE(registered);
+		open_level(R"({"__type":"level_desc","__version":2,"name":"lv","worlds":[
+			{"__type":"world_desc","__version":5,"name":"w0","systems":["play_test::saver"]}]})");
+		const gs::save_ticket kept = game_saves.save("slot", "editor", 6, 1);
+		saves_service.flush();
+		gs::save_outcome outcome;
+		BOOST_REQUIRE(game_saves.poll_save(kept, outcome));
+		BOOST_REQUIRE(outcome.status == gs::save_state::ok);
+		g_saver = {};
+		g_saver.saves = &game_saves;
+	}
+	~saves_in_play_fixture() { g_saver = {}; }
+
+	test_util::temp_dir base{ "edt_play_constructor_saves" };
+	std::filesystem::path editor_profile = base.path() / "user_profile";
+	std::filesystem::path play_profile = base.path() / "play_profile";
+	res::resource_system profile_rs{ tasks, res::mount_table{ res::mount{ .protocol = res::tag::user, .roots = { editor_profile } } } };
+	res::save_service saves_service{ tasks, profile_rs };
+	gs::saves game_saves{ saves_service };
+	edt::play_session session{ state, services, world_ctrl, selection, events,
+		{ .profile_resources = &profile_rs,
+			.finish_user_writes = [this] { edt::finish_user_saves(&saves_service, &game_saves); },
+			.play_profile = play_profile, .editor_profile = { editor_profile }, .project_root = base.path() } };
+};
+
 // US-66-C: what the game saves through gs::saves during Play lands in the play profile, never in the editor's; the tickets
 // of a session are gone at its stop; the next session starts with an empty profile.
 BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_profile_and_its_tickets_end_with_the_session)
@@ -2157,6 +2214,8 @@ BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_prof
 		session.stop();
 		BOOST_TEST(game_saves.live() == 0u);
 		gs::load_outcome loaded;
+		BOOST_REQUIRE(game_saves.poll_load(forgotten, loaded));
+		BOOST_TEST((loaded.status == gs::load_state::io_error));
 		BOOST_TEST(!game_saves.poll_load(forgotten, loaded));
 		BOOST_TEST(!fs::exists(editor_profile / "saves"));
 
@@ -2164,6 +2223,40 @@ BOOST_AUTO_TEST_CASE(a_save_made_through_gs_saves_in_play_stays_in_the_play_prof
 		BOOST_TEST(!fs::exists(play_profile / "saves" / "slot.sav"));
 		session.stop();
 	}
+}
+
+// #2262: Play's folder is served before its worlds are made, so what a system does with the saves in its constructor is of
+// this session: the ticket lives, the load reads Play's folder and the save lands there.
+BOOST_FIXTURE_TEST_CASE(what_a_system_loads_and_saves_in_its_constructor_is_of_the_play_session, saves_in_play_fixture)
+{
+	BOOST_REQUIRE(session.start());
+	BOOST_REQUIRE_EQUAL(g_saver.made, 1);
+	BOOST_TEST(game_saves.live() == 2u);
+	saves_service.flush();
+	gs::load_outcome loaded;
+	BOOST_REQUIRE(game_saves.poll_load(g_saver.loading, loaded));
+	BOOST_TEST((loaded.status == gs::load_state::missing));
+	gs::save_outcome saved;
+	BOOST_REQUIRE(game_saves.poll_save(g_saver.saving, saved));
+	BOOST_TEST(saved.status == gs::save_state::ok);
+	BOOST_TEST(std::filesystem::exists(play_profile / "saves" / "made.sav"));
+	BOOST_TEST(!std::filesystem::exists(editor_profile / "saves" / "made.sav"));
+	session.stop();
+	BOOST_TEST(std::filesystem::exists(editor_profile / "saves" / "slot.sav"));
+}
+
+BOOST_FIXTURE_TEST_CASE(a_play_whose_system_cannot_be_made_gives_user_back_to_the_editor, saves_in_play_fixture)
+{
+	g_saver.fail = true;
+	BOOST_CHECK_THROW(session.start(), std::runtime_error);
+	BOOST_TEST((session.state() == edt::play_state::stopped));
+	BOOST_TEST((profile_rs.mount_roots(res::tag::user) == std::vector<std::filesystem::path>{ editor_profile }));
+	BOOST_TEST(play_set() == nullptr);
+	BOOST_TEST(!std::filesystem::exists(editor_profile / "saves" / "made.sav"));
+
+	g_saver.fail = false;
+	BOOST_REQUIRE(session.start());
+	session.stop();
 }
 
 // #936: the profile is emptied at every start and Play writes into it. A project whose .cache or play_profile is a link

@@ -148,6 +148,8 @@ bool edt::play_session::start(play_reason reason)
 	m_breaks.restart();
 	m_checked_frame = 0;
 	m_seen_frame = 0;
+	// Before the set: what its systems and spawners load and save as they are made is this session's (#2262).
+	mount_user({ m_options.play_profile }, true);
 	// Before the set: what its spawners ask for is heard too.
 	contexts->watch_set(k_play_set, [this](scn::context_set& set, const std::optional<std::string>& pause_reason) {
 		on_play_frame(set, pause_reason);
@@ -163,7 +165,7 @@ bool edt::play_session::start(play_reason reason)
 	play.set_seed(m_seed);
 	play.set_time_scale(m_time_scale);
 	m_time_scale = play.time_scale();
-	{
+	try {
 		// The tasks the systems and spawners start while the worlds are built belong to the set: Stop cancels them.
 		const scn::context_set::current_scope as_current(play);
 		for (std::size_t i = 0; i < m_worlds_copy.size(); ++i) {
@@ -180,6 +182,12 @@ bool edt::play_session::start(play_reason reason)
 			const res::tag tag = i < m_world_tags_copy.size() ? m_world_tags_copy[i] : res::tag{};
 			scn::spawn_world(*m_services.assembler(), world.state(), root, copy, name, tag);
 		}
+	} catch (...) {
+		// The half-built worlds go before user:// is the editor's again: they must not write there.
+		unwatch_play();
+		contexts->destroy_set(k_play_set);
+		mount_user(m_options.editor_profile, false);
+		throw;
 	}
 
 	// The level stays as it is, frozen and not drawn; its cameras come back on Stop.
@@ -187,7 +195,6 @@ bool edt::play_session::start(play_reason reason)
 	level.for_each([](scn::world_context& world) { world.set_extract(false); });
 
 	m_document.set_edits_locked(true);
-	mount_user({ m_options.play_profile }, true);
 	m_play_camera = m_document.camera;
 	m_camera_world.clear();
 	follow_active_world();

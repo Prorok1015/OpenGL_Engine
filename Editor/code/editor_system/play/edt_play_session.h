@@ -33,8 +33,8 @@ namespace scn { class context_set; }
 namespace edt
 {
 	// What Play does before user:// is swapped: the game's queued writes are finished, then the tickets of gs::saves are dropped
-	// (a ticket of one session never meets the next one's profile). The order matters: a write's ticket is still there to be polled
-	// until the flush is over. Either may be null.
+	// (a ticket of one session never meets the next one's profile). The order matters: a write that finished by then still
+	// gives its result to a later poll (#2262). Either may be null.
 	void finish_user_saves(res::save_service* service, gs::saves* saves);
 
 	class scene_document;

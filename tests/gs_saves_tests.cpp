@@ -244,11 +244,104 @@ BOOST_FIXTURE_TEST_CASE(DropAll_ForgetsEveryTicket_AndTheirBytes, saves_fixture)
 	char sink[8] = {};
 	BOOST_TEST(api.take_loaded(reading, sink, sizeof(sink)) == 0u);
 	gs::save_outcome out;
+	BOOST_TEST(api.poll_save(writing, out));
 	BOOST_TEST(!api.poll_save(writing, out));
 	pump();
 	service.flush();
 	BOOST_TEST(api.load("slot").valid());
 	pump();
+}
+
+BOOST_FIXTURE_TEST_CASE(ADroppedLoad_AnswersOnceWithAnError_WithoutItsBytes, saves_fixture)
+{
+	BOOST_REQUIRE(save_text("slot", "bytes").status == gs::save_state::ok);
+	const gs::save_ticket reading = api.load("slot");
+	pump();
+	service.flush();
+	api.drop_all();
+	gs::save_outcome of_a_write;
+	BOOST_TEST(!api.poll_save(reading, of_a_write));
+	gs::load_outcome out;
+	BOOST_REQUIRE(api.poll_load(reading, out));
+	BOOST_TEST(out.status == gs::load_state::io_error);
+	BOOST_TEST(out.size == 0u);
+	BOOST_TEST(std::string{ out.error }.find("dropped") != std::string::npos);
+	char sink[8] = {};
+	BOOST_TEST(api.take_loaded(reading, sink, sizeof(sink)) == 0u);
+	BOOST_TEST(!api.poll_load(reading, out));
+}
+
+BOOST_FIXTURE_TEST_CASE(ADroppedWriteThatHadFinished_AnswersWithItsResult, saves_fixture)
+{
+	const gs::save_ticket writing = api.save("slot", "bytes", 5, 1);
+	const gs::save_ticket refused = api.save("Bad Name!", "bytes", 5, 1);
+	pump();
+	service.flush();
+	api.drop_all();
+	gs::save_outcome out;
+	BOOST_REQUIRE(api.poll_save(writing, out));
+	BOOST_TEST(out.status == gs::save_state::ok);
+	BOOST_TEST(out.bytes > 5u);
+	BOOST_REQUIRE(api.poll_save(refused, out));
+	BOOST_TEST(out.status == gs::save_state::refused);
+	BOOST_TEST(!api.poll_save(writing, out));
+	BOOST_TEST(fs::exists(saves_dir() / "slot.sav"));
+}
+
+// The old ticket must not take the result of a new one.
+BOOST_FIXTURE_TEST_CASE(ATicketTakenAfterDropAll_IsNotOneOfTheDropped, saves_fixture)
+{
+	BOOST_REQUIRE(save_text("slot", "new bytes").status == gs::save_state::ok);
+	const gs::save_ticket old_load = api.load("nothing");
+	const gs::save_ticket old_write = api.save("other", "x", 1, 1);
+	api.drop_all();
+	const gs::save_ticket new_load = api.load("slot");
+	const gs::save_ticket new_write = api.save("third", "y", 1, 1);
+	for (const gs::save_ticket made : { new_load, new_write }) {
+		BOOST_TEST(made.valid());
+		BOOST_TEST(made.id != old_load.id);
+		BOOST_TEST(made.id != old_write.id);
+	}
+	pump();
+	service.flush();
+	gs::load_outcome out;
+	BOOST_REQUIRE(api.poll_load(old_load, out));
+	BOOST_TEST(out.status == gs::load_state::io_error);
+	const gs::load_outcome fresh = finish_load(new_load);
+	BOOST_TEST(fresh.status == gs::load_state::ok);
+	BOOST_TEST(take(new_load, fresh.size) == "new bytes");
+	BOOST_TEST(finish_save(new_write).status == gs::save_state::ok);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADroppedTicket_OutlivesTheNextDropAll_AndGoesWithDrop, saves_fixture)
+{
+	const gs::save_ticket kept = api.load("nothing");
+	const gs::save_ticket forgotten = api.load("nothing");
+	pump();
+	service.flush();
+	api.drop_all();
+	api.drop_all();
+	api.drop(forgotten);
+	gs::load_outcome out;
+	BOOST_TEST(!api.poll_load(forgotten, out));
+	BOOST_REQUIRE(api.poll_load(kept, out));
+	BOOST_TEST(out.status == gs::load_state::io_error);
+	BOOST_TEST(api.live() == 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(OnlyTheNewestDroppedTicketsAreRemembered, saves_fixture)
+{
+	const gs::save_ticket first = api.load("nothing");
+	gs::save_ticket last;
+	for (int session = 0; session < 5; ++session) {
+		while (api.live() < gs::saves::k_max_tickets) last = api.load("nothing");
+		pump();
+		service.flush();
+		api.drop_all();
+	}
+	gs::load_outcome out;
+	BOOST_TEST(!api.poll_load(first, out));
+	BOOST_TEST(api.poll_load(last, out));
 }
 
 BOOST_FIXTURE_TEST_CASE(TheErrorText_IsCutAtACharacterBoundary, saves_fixture)
