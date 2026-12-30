@@ -209,6 +209,16 @@ BOOST_AUTO_TEST_CASE(APointerLeadsThroughWorldsAndChildrenToTheNode)
 	BOOST_TEST((node.path == std::vector<std::uint64_t>{ 0xa1, 0xff }));
 	BOOST_TEST(edt::package_node_of(level, "/worlds/9/children/0").path.empty());
 	BOOST_TEST(edt::package_node_of(level, "/name").path.empty());
+
+	const edt::package_node field = edt::package_node_of(level, "/worlds/1/children/0/children/1/components/a~1b/material/0");
+	BOOST_TEST(field.node_id == 0xffu);
+	BOOST_TEST(field.component == "a/b");
+	BOOST_TEST(field.field == "/material/0");
+	const edt::package_node of_root = edt::package_node_of(boost::json::parse(R"({"__id":"b2"})"), "/components/mesh/material");
+	BOOST_TEST(of_root.path.empty());
+	BOOST_TEST(of_root.node_id == 0xb2u);
+	BOOST_TEST(of_root.component == "mesh");
+	BOOST_TEST(edt::package_node_of(level, "/name").component.empty());
 }
 
 BOOST_AUTO_TEST_SUITE_END()

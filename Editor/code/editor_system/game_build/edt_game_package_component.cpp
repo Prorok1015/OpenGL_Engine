@@ -65,7 +65,17 @@ edt::package_node edt::package_node_of(const json::value& document, std::string_
 		pointer.remove_prefix(end == std::string_view::npos ? pointer.size() : end);
 		return found;
 	};
-	for (std::string_view name = token(); name == "worlds" || name == "children"; name = token()) {
+	const auto id_of = [](const json::value& holder) -> std::optional<std::uint64_t> {
+		const json::object* object = holder.if_object();
+		const json::value* id = object ? object->if_contains("__id") : nullptr;
+		if (!id || !id->is_string()) return std::nullopt;
+		const std::string_view text = id->as_string();
+		std::uint64_t value = 0;
+		if (std::from_chars(text.data(), text.data() + text.size(), value, 16).ec != std::errc{}) return std::nullopt;
+		return value;
+	};
+	std::string_view name = token();
+	for (; name == "worlds" || name == "children"; name = token()) {
 		const std::string_view number = token();
 		std::size_t index = 0;
 		const auto parsed = std::from_chars(number.data(), number.data() + number.size(), index);
@@ -78,14 +88,19 @@ edt::package_node edt::package_node_of(const json::value& document, std::string_
 			out.world = index;
 			continue;
 		}
-		const json::object* child = node->if_object();
-		const json::value* id = child ? child->if_contains("__id") : nullptr;
-		if (!id || !id->is_string()) break;
-		const std::string_view text = id->as_string();
-		std::uint64_t value = 0;
-		if (std::from_chars(text.data(), text.data() + text.size(), value, 16).ec != std::errc{}) break;
-		out.path.push_back(value);
+		const std::optional<std::uint64_t> id = id_of(*node);
+		if (!id) return out;
+		out.path.push_back(*id);
 	}
+	if (name != "components") return out;
+	const std::string_view key = token();
+	if (key.empty()) return out;
+	for (std::size_t at = 0; at < key.size(); ++at) {
+		if (key[at] == '~' && at + 1 < key.size()) out.component += key[++at] == '1' ? '/' : '~';
+		else out.component += key[at];
+	}
+	out.field = std::string(pointer);
+	out.node_id = id_of(*node).value_or(0);
 	return out;
 }
 
