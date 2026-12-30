@@ -2,7 +2,6 @@
 #include <snk/gui/gui_system.h>
 #include <snk/window/wnd_window_system.h>
 #include <snk/render/rnd_render_system.h>
-#include <snk/gui/gui_debug_layer.h>
 #include <snk/gui_gl/gui_gl_backend.h>
 #include <snk/gui/gui_null_backend.h>
 #include <snk/gui/gui_theme_desc.h>
@@ -105,7 +104,6 @@ void engine::gui::gui_init(ds::app_data_storage& data)
 	wnd_system.add_event_listener(data.require_shared<::gui::platform_backend>());
 
 	auto& gui_sys = data.construct<::gui::gui_system>(&backend, &platform);
-	gui_sys.push_layer(std::make_shared<::gui::debug_layer>());
 
 	// Without a renderer there is no look to change.
 	if (gl_backend_ptr) {

@@ -229,7 +229,6 @@
    "root": "core/engine/gui/gui_system",
    "dest": "snk/gui",
    "public": [
-    "gui_debug_layer.h",
     "gui_gui_service_init.h",
     "gui_layer_interface.h",
     "gui_menu_layout.h",

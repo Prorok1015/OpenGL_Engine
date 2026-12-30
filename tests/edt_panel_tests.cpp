@@ -6,12 +6,13 @@
 #include "edt_ui_probe.h"
 #include <snk/scene/level/scn_world_desc.h>
 #include "edt_editor_layer.h"
+#include "edt_profiler_panel.h"
 #include "edt_ui_metrics.h"
 #include "edt_window_footer.h"
 #include "edt_window_fit.h"
-#include <snk/gui/gui_debug_layer.h>
 #include <snk/gui/gui_theme.h>
 #include <imgui.h>
+#include <imgui_internal.h>
 #include <cstdint>
 #include <map>
 #include <sstream>
@@ -22,7 +23,6 @@
 
 // Layers are owned via shared_ptr<gui::layer_interface>; a non-virtual dtor would be UB (#173).
 static_assert(std::has_virtual_destructor_v<gui::layer_interface>);
-static_assert(std::has_virtual_destructor_v<gui::debug_layer>);
 static_assert(std::has_virtual_destructor_v<edt::editor_layer>);
 
 // Mock-панель: наследует panel_base, НЕ вызывает ImGui. Закрытая панель рисуется через on_hidden(),
@@ -621,6 +621,36 @@ BOOST_AUTO_TEST_CASE(ATallWindowStaysOnTheScreenWithItsButtons)
 	BOOST_TEST(panel.pos.y + panel.size.y <= 768.f);
 	BOOST_TEST(panel.button_bottom <= panel.pos.y + panel.size.y);
 	ImGui::DestroyContext(ctx);
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+// #2307: the profiler is a window of the editor, not of a second menu bar of the engine.
+BOOST_AUTO_TEST_SUITE(EditorProfilerPanelTests)
+
+BOOST_AUTO_TEST_CASE(TheProfiler_DrawsInItsOwnPanel_AndNoMenuBarOfTheEngine)
+{
+	ImGuiContext* context = ImGui::CreateContext();
+	ImGuiIO& io = ImGui::GetIO();
+	io.IniFilename = nullptr;
+	io.DisplaySize = ImVec2(1280.f, 720.f);
+	unsigned char* pixels = nullptr;
+	int width = 0, height = 0;
+	io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+	{
+		edt::profiler_panel panel;
+		for (int i = 0; i < 3; ++i) {
+			ImGui::NewFrame();
+			panel.render();
+			ImGui::EndFrame();
+		}
+		const ImGuiWindow* window = ImGui::FindWindowByName("Profiler");
+		BOOST_REQUIRE(window);
+		BOOST_TEST(window->Active);
+		BOOST_TEST(window->DC.CursorMaxPos.y > window->DC.CursorStartPos.y);
+		BOOST_TEST((ImGui::FindWindowByName("##MainMenuBar") == nullptr));
+	}
+	ImGui::DestroyContext(context);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

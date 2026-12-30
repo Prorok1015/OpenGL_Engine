@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <chrono>
 #include <snk/common/eng_profiler.h>
+#include <snk/common/snk_api.h>
 
 namespace gui
 {
@@ -22,11 +23,13 @@ namespace gui
 		seconds = 2
 	};
 
-	class profiler_overlay
+	// The content of a profiler window; the window is the caller's (the editor's View > Profiler).
+	class SNK_API profiler_overlay
 	{
 	public:
-		// Render the profiler window. Returns false if user closed it.
-		bool render();
+		// Whether this engine measures zones (ENGINE_PROFILE_MODE); the release packages for Windows do not.
+		static bool available();
+		void draw();
 
 		// Check if F7 was pressed and dump to log
 		void check_hotkey();

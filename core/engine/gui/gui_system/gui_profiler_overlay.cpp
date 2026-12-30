@@ -313,63 +313,60 @@ void profiler_overlay::render_controls()
 	ImGui::TextDisabled("(%zu zones)", display_stats_.size());
 }
 
-bool profiler_overlay::render()
+bool profiler_overlay::available()
 {
-	bool is_open = true;
+#if defined(ENGINE_PROFILE_ENABLED)
+	return true;
+#else
+	return false;
+#endif
+}
 
+void profiler_overlay::draw()
+{
 #if defined(ENGINE_PROFILE_ENABLED)
 	drop_forgotten_names();
 	if (!pause_) {
 		refresh_stats();
 	}
 
-	ImGui::SetNextWindowSize(ImVec2{620, 500}, ImGuiCond_FirstUseEver);
-	if (ImGui::Begin("Profiler", &is_open)) {
-		render_controls();
+	render_controls();
 
-		ImGui::Separator();
-		render_frame_bar();
+	ImGui::Separator();
+	render_frame_bar();
 
-		// Copy buttons
-		if (view_mode_ == profiler_view_mode::flat) {
-			if (ImGui::SmallButton("[=] Copy All")) {
-				copy_table_to_clipboard();
+	// Copy buttons
+	if (view_mode_ == profiler_view_mode::flat) {
+		if (ImGui::SmallButton("[=] Copy All")) {
+			copy_table_to_clipboard();
+		}
+		ImGui::SameLine();
+
+		size_t sel_count = 0;
+		for (size_t i = 0; i < selected_.size() && i < display_stats_.size(); ++i) {
+			if (selected_[i]) ++sel_count;
+		}
+
+		if (sel_count > 0) {
+			auto label = std::format("[=] Copy {} selected", sel_count);
+			if (ImGui::SmallButton(label.c_str())) {
+				copy_selected_to_clipboard();
 			}
 			ImGui::SameLine();
-
-			size_t sel_count = 0;
-			for (size_t i = 0; i < selected_.size() && i < display_stats_.size(); ++i) {
-				if (selected_[i]) ++sel_count;
-			}
-
-			if (sel_count > 0) {
-				auto label = std::format("[=] Copy {} selected", sel_count);
-				if (ImGui::SmallButton(label.c_str())) {
-					copy_selected_to_clipboard();
-				}
-				ImGui::SameLine();
-			}
-
-			ImGui::TextDisabled("(Ctrl/Shift+click to multi-select)");
 		}
 
-		// Render the selected view
-		if (view_mode_ == profiler_view_mode::flat) {
-			render_stats_table();
-		} else {
-			render_hierarchy_view();
-		}
+		ImGui::TextDisabled("(Ctrl/Shift+click to multi-select)");
 	}
-	ImGui::End();
+
+	// Render the selected view
+	if (view_mode_ == profiler_view_mode::flat) {
+		render_stats_table();
+	} else {
+		render_hierarchy_view();
+	}
 #else
-	ImGui::SetNextWindowSize(ImVec2{300, 80}, ImGuiCond_FirstUseEver);
-	if (ImGui::Begin("Profiler", &is_open)) {
-		ImGui::TextWrapped("Profiling disabled. Build with ENGINE_PROFILE_MODE=INTERNAL");
-	}
-	ImGui::End();
+	ImGui::TextWrapped("Profiling disabled. Build with ENGINE_PROFILE_MODE=INTERNAL");
 #endif
-
-	return is_open;
 }
 
 void profiler_overlay::render_stats_table()
