@@ -1,4 +1,5 @@
 #include <snk/project/prj_manifest.h>
+#include <snk/project/prj_game_version.h>
 #include <snk/project/prj_project.h>
 #include <cctype>
 #include <cstdint>
@@ -306,6 +307,20 @@ namespace
 		return result;
 	}
 
+	// The rest of "package" is read by the cook and the packager, which refuse a wrong version.
+	std::string parse_package_version(const json::object& root, std::vector<std::string>& warnings)
+	{
+		const json::value* package = root.if_contains("package");
+		const json::value* version = package && package->is_object() ? package->get_object().if_contains("version") : nullptr;
+		if (!version) return {};
+		const std::string_view text = version->is_string() ? std::string_view{ version->get_string() } : std::string_view{};
+		if (prj::parse_game_version(text)) return std::string{ text };
+		if (!version->is_string() || !text.empty()) {
+			warnings.push_back(std::format("$.package.version: expected {}, ignored", prj::k_game_version_form));
+		}
+		return {};
+	}
+
 	prj::manifest parse_object(const json::object& root, std::vector<std::string>& warnings,
 		prj::prefab_spawn_limits& prefab_limits, std::string& default_pipeline, std::optional<float>& bloom)
 	{
@@ -484,6 +499,7 @@ prj::manifest_result prj::parse_manifest(std::string_view text)
 
 	try {
 		result.data = parse_object(root.get_object(), result.warnings, result.prefab_limits, result.default_pipeline, result.bloom);
+		result.game_version = parse_package_version(root.get_object(), result.warnings);
 	} catch (const manifest_failure& failure) {
 		result.error = manifest_error{ failure.json_path, failure.reason };
 	}

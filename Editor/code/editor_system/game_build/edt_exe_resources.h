@@ -1,4 +1,5 @@
 #pragma once
+#include <snk/project/prj_game_version.h>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,10 +13,7 @@
 // The icon and version of a packaged game's executable (#224), written without the SDK's tools.
 namespace edt
 {
-	using exe_version = std::array<std::uint16_t, 4>;
-
-	// "a.b.c" or "a.b.c.d", each 0..65535.
-	std::optional<exe_version> parse_exe_version(std::string_view text);
+	using exe_version = prj::game_version;
 
 	// An .ico file as the resources of an executable hold it: the group and the images it numbers from 1.
 	struct icon_resources

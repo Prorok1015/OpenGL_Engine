@@ -6,8 +6,8 @@
 #include <string>
 #include <string_view>
 
-// The manifest's settings a person edits in the editor: `default_pipeline` (#2110), `bloom` (#2045) and `start_scene`
-// (#2173). No ImGui here.
+// The manifest's settings a person edits in the editor: `default_pipeline` (#2110), `bloom` (#2045), `start_scene`
+// (#2173) and `package.version` (#2131). No ImGui here.
 namespace edt::project_settings
 {
 	inline constexpr std::string_view k_linear_pipeline = "res://pipelines/linear.pipeline.desc";
@@ -70,6 +70,9 @@ namespace edt::project_settings
 		// The manifest's `start_scene`; empty when it has none.
 		std::string start_level;
 		bool start_level_missing = false;
+		// The manifest's `package.version`; empty when it has none or a wrong one.
+		std::string game_version;
+		bool game_version_wrong = false;
 		// Why the manifest cannot be edited.
 		std::string error;
 	};
@@ -101,6 +104,8 @@ namespace edt::project_settings
 		std::string revert();
 		// Returns why nothing was written, empty when it was.
 		std::string set_start_level(const std::string& tag);
+		// An empty text takes the version out of the manifest. Returns why nothing was written, empty when it was.
+		std::string set_game_version(const std::string& version);
 		const std::string& opened() const { return m_opened; }
 
 	private:
