@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include <stdexcept>
 #include <string>
+#include <snk/application/app_loop_run.h>
 #include <snk/application/application.h>
 #include <snk/application/app_loop_service_interface.h>
 
@@ -78,6 +79,39 @@ BOOST_AUTO_TEST_CASE(RunWithoutLoopReturnsMinusOne) {
 	ds::app_data_storage storage;
 	app::application app;
 	BOOST_TEST(app.run(storage) == -1);
+}
+
+// What a host does whose frames are called from outside (#2281).
+BOOST_AUTO_TEST_CASE(LoopRun_EachStepIsOneFrame) {
+	ds::app_data_storage storage;
+	auto& loop = static_cast<recording_loop&>(storage.construct<app::app_loop_service_interface, recording_loop>(2));
+	app::loop_run frames{ storage };
+	BOOST_TEST(loop.trace == "");
+	BOOST_TEST(frames.step());
+	BOOST_TEST(loop.trace == "IS");
+	BOOST_TEST(frames.step());
+	BOOST_TEST(loop.trace == "ISS");
+	BOOST_TEST(!frames.step());
+	BOOST_TEST(loop.trace == "ISST");
+}
+
+BOOST_AUTO_TEST_CASE(LoopRun_AStepAfterTheEndDoesNothing) {
+	ds::app_data_storage storage;
+	auto& loop = static_cast<recording_loop&>(storage.construct<app::app_loop_service_interface, recording_loop>(0));
+	app::loop_run frames{ storage };
+	BOOST_TEST(!frames.step());
+	BOOST_TEST(!frames.step());
+	BOOST_TEST(loop.trace == "IT");
+}
+
+BOOST_AUTO_TEST_CASE(LoopRun_AFailedFrameEndsTheRun) {
+	ds::app_data_storage storage;
+	auto& loop = static_cast<recording_loop&>(storage.construct<app::app_loop_service_interface, recording_loop>(5, 1));
+	app::loop_run frames{ storage };
+	BOOST_TEST(frames.step());
+	BOOST_CHECK_THROW(frames.step(), std::runtime_error);
+	BOOST_TEST(!frames.step());
+	BOOST_TEST(loop.trace == "IS!T");
 }
 
 BOOST_AUTO_TEST_SUITE_END()
