@@ -1,0 +1,51 @@
+name: Probe of the launcher (#226)
+on:
+  push:
+    branches: [wip/226-launcher-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+          toolset: "14.44"
+      - uses: ./.github/actions/boost-tarball
+      - name: Build the launcher alone
+        run: |
+          cmake --preset ci-windows-msvc-release "-DFETCHCONTENT_BASE_DIR=$(cygpath -m "$FC_DIR")" -DSNK_COMPILER_CACHE=OFF
+          cmake --build build/ci-windows-msvc-release --target snk_launcher --parallel
+      - name: Made-up packages and the window
+        timeout-minutes: 5
+        run: bash tools/ci/check_launcher.sh build/ci-windows-msvc-release/tools/launcher/SnakeLauncher.exe
+      - name: Release 0.3.0 from GitHub
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: |
+          launcher="$PWD/build/ci-windows-msvc-release/tools/launcher/SnakeLauncher.exe"
+          root="$RUNNER_TEMP/versions"
+          win="$(cygpath -w "$root")"
+          time "$launcher" --install v0.3.0 --root "$win" | cat
+          ls -A "$root"; du -sh "$root/v0.3.0"; wc -l "$root/v0.3.0/.launcher-files"
+          "$root/v0.3.0/bin/editor.exe" --headless --project "$(cygpath -w "$root/v0.3.0/projects/sandbox")" \
+            --set app/exit_after_frames 300 app/headless_target_fps 60 >/dev/null 2>"$RUNNER_TEMP/editor.log" || { tail -20 "$RUNNER_TEMP/editor.log"; exit 1; }
+          "$root/v0.3.0/bin/editor.exe" --headless --project "$(cygpath -w "$root/v0.3.0/projects/sandbox")" \
+            --set app/exit_after_frames 100000 app/headless_target_fps 60 >/dev/null 2>&1 &
+          editor=$!
+          sleep 10
+          if "$launcher" --remove v0.3.0 --root "$win" | cat; then echo "::error::removed while it runs"; exit 1; fi
+          kill "$editor"; wait "$editor" || true; sleep 2
+          time "$launcher" --remove v0.3.0 --root "$win" | cat
+          ls -A "$root"
+          powershell -NoProfile -Command '(New-Object -ComObject Shell.Application).Namespace(10).Items() | ForEach-Object { $_.Name + " " + $_.Size }'
