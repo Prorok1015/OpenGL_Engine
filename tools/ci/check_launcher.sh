@@ -14,9 +14,9 @@ fail() { echo "::error::launcher: $*"; exit 1; }
 
 pack() { # <zip> <version in the package>
 	"$python" - "$1" "$2" <<'PY'
-import sys, zipfile
+import os, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as package:
-    package.writestr(f'Snake/{sys.argv[2]}/bin/editor.exe', b'x' * 100000)
+    package.writestr(f'Snake/{sys.argv[2]}/bin/editor.exe', os.urandom(100000))
     package.writestr(f'Snake/{sys.argv[2]}/README.txt', b'readme')
 PY
 }
@@ -37,6 +37,7 @@ install "$work/good.zip" "$good" v0.4.0 || fail "a good package: $(cat "$work/ou
 only v0.4.0
 
 head -c 1000 "$work/good.zip" >"$work/cut.zip"
+cmp -s "$work/good.zip" "$work/cut.zip" && fail "the damaged package is a good one"
 if install "$work/cut.zip" "$good" v0.4.1; then fail "a damaged package was installed"; fi
 grep -q "SHA-256" "$work/out.txt" || fail "a damaged package: $(cat "$work/out.txt")"
 only v0.4.0
