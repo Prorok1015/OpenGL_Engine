@@ -43,7 +43,7 @@
 **Из командной строки** — в `x64 Native Tools Command Prompt for VS 2022`, из папки `code`:
 
 ```bat
-set SNAKE_SDK_DIR=C:\Snake\v0.4.0\lib\cmake\snake_sdk
+set SNAKE_SDK_DIR=C:\Snake\v0.4.1\lib\cmake\snake_sdk
 cmake --preset debuggame
 cmake --build --preset debuggame
 ```
