@@ -1532,7 +1532,8 @@ BOOST_FIXTURE_TEST_CASE(ALayerOverTheFinishedPicture_DoesNotGlow, bloom_picture_
 // #1788: a mirrored object, whose triangles go the other way round on the screen, shows the sides that any other shows.
 BOOST_FIXTURE_TEST_CASE(AMirroredObject_IsCulledFromTheSideAnyOtherIs, linear_picture_fixture, * tt::disabled())
 {
-	const res::tag green = pin_material(unlit(0.f, 1.f, 0.f));
+	// Not brighter: the tone curve changes a full green.
+	const res::tag green = pin_material(unlit(0.f, 0.5f, 0.f));
 	face_the_camera(add_quad(k_bottom_left, green), 1.f, 1.f);
 	face_the_camera(add_quad(k_bottom_right, green), -1.f, 1.f);
 	add_quad(k_top_left, green);
@@ -1551,8 +1552,8 @@ BOOST_FIXTURE_TEST_CASE(AMirroredObject_IsCulledFromTheSideAnyOtherIs, linear_pi
 			camera[0].x = side;
 			draw();
 			BOOST_TEST_CONTEXT("cull " << each.cull << (side < 0.f ? ", a mirrored camera" : "")) {
-				const color faces = each.faces ? color{ 0, 255, 0 } : color{ 0, 0, 0 };
-				const color backs = each.backs ? color{ 0, 255, 0 } : color{ 0, 0, 0 };
+				const color faces = each.faces ? color{ 0, 128, 0 } : color{ 0, 0, 0 };
+				const color backs = each.backs ? color{ 0, 128, 0 } : color{ 0, 0, 0 };
 				for (const glm::vec3& place : { k_bottom_left, k_bottom_right }) check_point(glm::vec2{ place }, faces);
 				for (const glm::vec3& place : { k_top_left, k_top_right }) check_point(glm::vec2{ place }, backs);
 			}
