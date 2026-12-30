@@ -564,6 +564,7 @@ namespace
 		frame.input.mouse_pos = vec2_of(from, "at", frame.input.mouse_pos);
 		frame.input.scroll = vec2_of(from, "wheel", glm::vec2{ 0.f });
 		frame.cursor_jumped = from.flag("jumped", false);
+		frame.cursor_held = from.flag("held", frame.cursor_held);
 		if (const json::object* feed = from.object("feed")) frame.feed = feed_of(*feed, bad);
 		frame.window = ints_of<2>(from, "window", frame.window);
 		if (!is_size(frame.window)) from.fail<int>("window");
@@ -727,6 +728,7 @@ std::string gs::recording_writer::add(const recorded_frame& frame)
 	if (json::array buttons = changes_of(m_last.input.mouse, frame.input.mouse); !buttons.empty()) line["buttons"] = std::move(buttons);
 	if (frame.input.mouse_pos != m_last.input.mouse_pos) line["at"] = json_of(frame.input.mouse_pos);
 	if (frame.cursor_jumped) line["jumped"] = true;
+	if (frame.cursor_held != m_last.cursor_held) line["held"] = frame.cursor_held;
 	if (frame.input.scroll != glm::vec2{ 0.f }) line["wheel"] = json_of(frame.input.scroll);
 	if (frame.feed != m_last.feed) line["feed"] = json_of(frame.feed);
 	if (frame.window != m_last.window) line["window"] = json_of(frame.window);
@@ -845,7 +847,7 @@ std::string gs::recording::read_line(const json::object& line, text_line where, 
 	}
 	if (line.contains("f")) {
 		if (from.whole("f", 0) != m_frames) return "a frame out of its order";
-		if (m_version < 3 && (line.contains("text") || line.contains("pad"))) return "a line that is none of a recording's";
+		if (m_version < 3 && (line.contains("text") || line.contains("pad") || line.contains("held"))) return "a line that is none of a recording's";
 		if (line.contains("actions") && ++m_action_maps > k_recording_max_action_maps) return "the actions change too often";
 		if (std::string problem = apply_frame(line, frame); !problem.empty()) return problem;
 		++m_frames;

@@ -333,6 +333,10 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 	m_frame.actions = frame.actions;
 	m_frame.feed = m_router.feed_of(m_options.set);
 	m_frame.input = m_router.raw_state();
+	// The capture of this frame, and the click that took the cursor again is no world's: recorded so.
+	m_router.update_cursor();
+	m_frame.cursor_held = m_router.cursor_held();
+	if (m_router.swallows_click()) m_frame.input.mouse[static_cast<std::size_t>(core::inp::MOUSE_BUTTONS::LEFT)] = false;
 	m_frame.cursor_jumped = m_frame.input.mouse_prev != cursor_before;
 	step_cursor(m_frame, cursor_before);
 	fill_keyboard(*set, m_frame);
@@ -358,7 +362,8 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 		close(std::move(error));
 		return;
 	}
-	m_router.substitute({ .set = m_options.set, .state = m_frame.input, .feed = m_frame.feed, .owner = this, .text = m_frame.text });
+	m_router.substitute({ .set = m_options.set, .state = m_frame.input, .feed = m_frame.feed, .owner = this, .text = m_frame.text,
+		.cursor_held = m_frame.cursor_held });
 	m_in_frame = true;
 }
 
@@ -579,7 +584,7 @@ void gs::input_replayer::begin_frame(tape_frame& frame)
 	recorded_frame stepped = *m_next;
 	step_cursor(stepped, std::exchange(m_last_cursor, stepped.input.mouse_pos));
 	m_router.substitute({ .set = m_options.set, .state = stepped.input, .feed = std::move(stepped.feed), .owner = this,
-		.text = std::move(stepped.text) });
+		.text = std::move(stepped.text), .replayed = true, .cursor_held = stepped.cursor_held });
 	set->set_next_dt(std::chrono::duration<float>(m_next->dt));
 	frame.actions = m_next->actions;
 	frame.window = m_next->window;

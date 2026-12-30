@@ -128,6 +128,7 @@ namespace gs
 		inp::input_state input{};
 		// The cursor came to be where it is without a step: its first event.
 		bool cursor_jumped = false;
+		bool cursor_held = false;
 		inp::input_feed feed{};
 		glm::ivec2 window{ 0 };
 		float ui_scale = 1.f;

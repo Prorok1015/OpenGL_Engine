@@ -1867,14 +1867,20 @@ BOOST_AUTO_TEST_CASE(AFocusedWorldSeenOnAMonitorOnly_KeepsTheKeyboardWhenTheCurs
 
 // The monitor shows the hud's 160 x 90 over 180 x 180 window pixels around (320, 180).
 // #2248: the game asks, the routing decides, a person can always take the cursor back.
-BOOST_AUTO_TEST_CASE(TheCursorAGameAsksFor_IsLetGoByEscapeAndPause_AndTakenAgainByAClick)
+BOOST_AUTO_TEST_CASE(TheCursorAGameAsksFor_IsLetGoByEscapeAndPause_AndTakenAgainByAClickNoUiTakes)
 {
 	auto& made = *mgr.find("level", "room");
-	hud("hud");
+	entt::entity button = entt::null;
+	hud("hud", &button);
 	show("hud");
+	// What a routing tells is taken by the next frame.
+	const auto frames = [this] {
+		frame();
+		frame();
+	};
 	made.state().ctx().insert_or_assign(inp::cursor_request{ true });
-	move_to({ 80.f, 45.f });
-	frame();
+	move_to({ 500.f, 300.f });
+	frames();
 	BOOST_TEST(router.cursor_held());
 	// Captured, the cursor runs past the view and the game still hears the mouse.
 	move_to({ 5000.f, 45.f });
@@ -1883,34 +1889,52 @@ BOOST_AUTO_TEST_CASE(TheCursorAGameAsksFor_IsLetGoByEscapeAndPause_AndTakenAgain
 	BOOST_TEST(router.cursor_held());
 	BOOST_TEST(clicks("room"));
 	left(KEY_ACTION::UP);
-	move_to({ 80.f, 45.f });
+	move_to({ 500.f, 300.f });
 	frame();
 
 	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::DOWN);
 	frame();
 	BOOST_TEST(!router.cursor_held());
 	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::UP);
+	frames();
+	BOOST_TEST(!router.cursor_held());
+	// Over the button of the HUD the click is the button's.
+	move_to({ 80.f, 45.f });
+	frames();
+	left(KEY_ACTION::DOWN);
 	frame();
 	BOOST_TEST(!router.cursor_held());
+	left(KEY_ACTION::UP);
+	frame();
+	// Beside it the click takes the cursor, and no world hears the button until it is up.
+	move_to({ 500.f, 300.f });
+	frames();
 	left(KEY_ACTION::DOWN);
 	frame();
 	BOOST_TEST(router.cursor_held());
+	BOOST_TEST(!clicks("room"));
+	frame();
+	BOOST_TEST(!clicks("room"));
 	left(KEY_ACTION::UP);
 	frame();
 
 	mgr.find_set("level")->set_mode(ecs::run_mode::pause);
-	frame();
+	frames();
 	BOOST_TEST(!router.cursor_held());
 	mgr.find_set("level")->set_mode(ecs::run_mode::play);
-	frame();
+	frames();
 	BOOST_TEST(router.cursor_held());
 	source->on_focus_lost(nullptr);
 	frame();
 	BOOST_TEST(!router.cursor_held());
+
+	// A menu opened and closed by Escape, the key still down when the game asks again.
 	made.state().ctx().insert_or_assign(inp::cursor_request{ false });
-	frame();
+	frames();
+	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::DOWN);
+	frames();
 	made.state().ctx().insert_or_assign(inp::cursor_request{ true });
-	frame();
+	frames();
 	BOOST_TEST(router.cursor_held());
 }
 
