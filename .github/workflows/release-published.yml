@@ -1,0 +1,28 @@
+# A person can change the tag or its target in a draft: checks after publishing that the tag is on the commit the archives
+# are built from, and that the night on it is green (#226).
+name: Release published
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    name: Tag of the release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ github.event.release.tag_name }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP"
+          python3 tools/ci/check_release_published.py "$TAG" "$RUNNER_TEMP/SHA256SUMS.txt"
+          python3 tools/ci/check_release_night.py "$(git rev-parse HEAD)"
