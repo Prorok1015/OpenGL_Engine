@@ -45,6 +45,14 @@ namespace core::inp
 		std::array<float, gamepad_axis_count> axes{};
 	};
 
+	// Every axis nearer to its rest than `deadzone` reads 0.
+	inline void apply_dead_zone(gamepad_state& state, float deadzone)
+	{
+		for (float& axis : state.axes) {
+			if (!(axis >= deadzone || axis <= -deadzone)) axis = 0.f;
+		}
+	}
+
 	// Shared by the bindings of a device: below `deadzone` an axis reads 0, and a directed axis counts as pressed past
 	// `press_threshold`. Per device, not per binding, so a binding stays one byte.
 	struct gamepad_config

@@ -3,6 +3,7 @@
 #include <snk/core_input/inp_gamepad.hpp>
 #include <glm/glm.hpp>
 #include <array>
+#include <cstdint>
 #include <type_traits>
 #include <vector>
 
@@ -24,6 +25,11 @@ namespace inp
 		glm::vec2 mouse_prev{};
 		glm::vec2 mouse_dir{};
 		glm::vec2 scroll{};
+		// The first gamepad, its axes past the project's dead zone: all zero and not connected without a device, without
+		// the focus of the window, and in a world the keys do not reach.
+		gamepad_state gamepad{};
+		// Room for what a gamepad is yet to say (#2267): the type is in the module layout key.
+		std::array<std::uint64_t, 4> reserved{};
 	};
 
 	// Per-world flag: set by viewport panels to gate camera input.

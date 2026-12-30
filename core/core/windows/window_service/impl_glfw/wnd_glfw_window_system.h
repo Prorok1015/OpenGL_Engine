@@ -22,6 +22,8 @@ namespace wnd
 		void process_windows() const override;
 
 		std::shared_ptr<glfw_window> find_window(GLFWwindow* handle) const;
+		// Whether any window of the engine, the torn off ones of the editor too, has the focus.
+		bool has_focus() const;
 
 	private:
 		std::shared_ptr<glfw_window> make_window();

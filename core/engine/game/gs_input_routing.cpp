@@ -242,6 +242,8 @@ namespace
 		for (std::size_t k = 0; k < state.keyboard.size(); ++k) {
 			state.keyboard[k] = state.keyboard[k] && in && in->keys[k];
 		}
+		// The gamepad goes where the keys go.
+		if (!in || std::ranges::none_of(in->keys, std::identity{})) state.gamepad = {};
 		auto& ctx = e.context->state().ctx();
 		ctx.insert_or_assign(state);
 		ctx.insert_or_assign(inp::input_focus{ in && (in->mouse_focus || in->keyboard_focus) });
@@ -762,6 +764,8 @@ namespace
 			const auto* reached = resolved.find(e.context->get_name());
 			const bool types = e.context == typing && reached && reached->keyboard_focus && !router.host_types()
 				&& !bound.frozen && e.context->get_name() != lost;
+			// Not while the host's own UI takes what is typed: it may be driven by the same device.
+			if (router.host_types()) e.context->state().ctx().get<inp::input_state>().gamepad = {};
 			if (auto* input = e.context->state().ctx().find<inp::text_input>(); input && !input->copied.empty()) {
 				router.copy(set_name, input->copied);
 				input->copied.clear();

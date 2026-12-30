@@ -107,4 +107,21 @@ BOOST_AUTO_TEST_CASE(AFrameHoldsNoMoreThanItsBounds)
 	BOOST_TEST(keys.text().size() == inp::k_max_text_events);
 }
 
+BOOST_AUTO_TEST_CASE(TheGamepadIsAState_GoneWithTheFocusOfTheWindow_AndRestingNearItsMiddle)
+{
+	inp::gamepad_state pad;
+	pad.connected = true;
+	pad.buttons[static_cast<std::size_t>(core::inp::GAMEPAD_BUTTONS::A)] = true;
+	pad.axes = { 0.1f, -0.9f, -0.2f, 0.f, 0.3f, 1.f };
+	core::inp::apply_dead_zone(pad, 0.25f);
+	BOOST_TEST((pad.axes == std::array{ 0.f, -0.9f, 0.f, 0.f, 0.3f, 1.f }));
+
+	keys.set_gamepad(pad);
+	keys.reset_frame_deltas();
+	BOOST_TEST(keys.raw().gamepad.connected);
+	keys.on_focus_lost({});
+	BOOST_TEST(!keys.raw().gamepad.connected);
+	BOOST_TEST(!keys.raw().gamepad.buttons[static_cast<std::size_t>(core::inp::GAMEPAD_BUTTONS::A)]);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -124,6 +124,7 @@
 #include <snk/scene/scn_timeline_player_desc.h>
 #include <snk/scene/scn_tween.h>
 #include <snk/window/wnd_window.h>
+#include <snk/window/wnd_gamepad_source.h>
 #include <snk/window/wnd_window_system.h>
 
 // The type list of the module layout key (gs_module_layout.h, which says what belongs in it). Its includes are heavy, so
@@ -143,7 +144,7 @@ namespace gs
 			ecs::detail::channel_slot_abi_revision, ecs::detail::channel_type_abi_revision,
 			ds::detail::task_state_base_abi_revision, desc::entity_remap_abi_revision, ecs::system_interface_abi_revision,
 			rnd::render_context_abi_revision, wnd::window_abi_revision, rnd::driver::gl_surface_abi_revision,
-			wnd::window_system_abi_revision, wnd::window_listener_interface_abi_revision,
+			wnd::window_system_abi_revision, wnd::window_listener_interface_abi_revision, wnd::gamepad_source_abi_revision,
 			rnd::driver::driver_interface_abi_revision, rnd::driver::shader_interface_abi_revision,
 			rnd::driver::vertex_array_interface_abi_revision, rnd::driver::buffer_interface_abi_revision,
 			rnd::render_pass_interface_abi_revision, rnd::material_compiler_interface_abi_revision,
@@ -201,7 +202,7 @@ namespace gs
 			ecs::rng, ecs::entity_changer,
 			ecs::entity_spawner, inp::action_state, inp::fixed_action_state, inp::action_map_ref, inp::action_trace,
 			inp::action_trace::edge, inp::action_input, inp::action_reach, inp::action_injection, inp::injected_edge,
-			inp::input_capture, inp::text_input, inp::text_event, scn::node_index, ecs::event<int>,
+			inp::input_capture, inp::text_input, inp::text_event, inp::gamepad_state, scn::node_index, ecs::event<int>,
 			// Passed by value to and from the exports of scn::spatial_world and the raycast functions; a module builds a shape for
 			// overlap_shape (#1328).
 			scn::ray, scn::ray_filter, scn::ray_hit, scn::ray_request, scn::ray_result, scn::ray_batch, scn::shape, scn::point_hit, scn::shape_hit, scn::shapecast_result,

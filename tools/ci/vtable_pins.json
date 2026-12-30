@@ -261,6 +261,17 @@
       ]
     },
     {
+      "class": "gamepad_source",
+      "header": "core/core/windows/window_service/include/snk/window/wnd_gamepad_source.h",
+      "constant": "gamepad_source_abi_revision",
+      "revision": 1,
+      "bases": [],
+      "virtuals": [
+        "~gamepad_source()",
+        "bool poll(core::inp::gamepad_state&)"
+      ]
+    },
+    {
       "class": "window_system",
       "header": "core/core/windows/window_service/include/snk/window/wnd_window_system.h",
       "constant": "window_system_abi_revision",

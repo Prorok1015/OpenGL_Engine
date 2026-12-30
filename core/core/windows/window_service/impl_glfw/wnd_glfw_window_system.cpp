@@ -5,6 +5,7 @@
 #include <snk/core_input/inp_input_event.hpp>
 #include <snk/common/logger/engine_log.h>
 #include <snk/window/wnd_coordinates.h>
+#include <algorithm>
 #include <filesystem>
 
 namespace {
@@ -193,6 +194,11 @@ wnd::glfw_window_system::~glfw_window_system()
     // The swapchain (render_term) is already gone: it holds a reference into these windows.
     m_windows_list.clear();
     glfwTerminate();
+}
+
+bool wnd::glfw_window_system::has_focus() const
+{
+    return std::ranges::any_of(m_windows_list, [](const auto& each) { return glfwGetWindowAttrib(each.first, GLFW_FOCUSED) != 0; });
 }
 
 float wnd::glfw_window_system::get_active_content_scale() const

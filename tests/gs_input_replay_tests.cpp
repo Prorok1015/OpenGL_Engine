@@ -850,6 +850,45 @@ BOOST_AUTO_TEST_CASE(TypedTextIsRecordedForAWorldThatTakesTheKeyboard_AndReplaye
 	BOOST_TEST((heard[1].what == inp::text_event::kind::key && heard[1].key == KB::BACKSPACE));
 }
 
+// #2267: the gamepad is part of the run, its coming and going too.
+BOOST_AUTO_TEST_CASE(TheGamepadIsRecordedAndReplayed)
+{
+	std::string text;
+	std::vector<float> recorded;
+	const auto stick = [](host& game) {
+		return game.mgr.get_set("level").get("table").state().ctx().get<inp::input_state>().gamepad.axes[0];
+	};
+	{
+		host first;
+		auto tape = recorder_of(first, text);
+		for (int i = 0; i < 6; ++i) {
+			inp::gamepad_state pad;
+			if (i >= 1 && i < 4) {
+				pad.connected = true;
+				pad.axes[0] = 0.5f;
+				pad.buttons[2] = i == 2;
+			}
+			first.source->set_gamepad(pad);
+			first.frame(0.01f, tape.get());
+			recorded.push_back(stick(first));
+			first.pump();
+		}
+		tape->finish("done");
+	}
+	BOOST_TEST(text.find("\"pad\":null") != std::string::npos, text);
+	BOOST_TEST(std::ranges::count(recorded, 0.5f) == 3);
+
+	host second;
+	gs::input_replayer tape(second.mgr, second.router, read(text), { .set = "level", .unfinished = second.loads() });
+	std::vector<float> heard;
+	for (int i = 0; i < 100 && tape.report().status == gs::replay_status::running; ++i) {
+		second.frame(0.25f, &tape);
+		second.pump();
+		if (tape.report().status == gs::replay_status::running) heard.push_back(stick(second));
+	}
+	BOOST_TEST((heard == recorded), boost::test_tools::per_element());
+}
+
 BOOST_AUTO_TEST_CASE(LiveInputDuringAReplay_DoesNotReachTheGame)
 {
 	std::string text;

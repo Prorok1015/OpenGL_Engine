@@ -141,6 +141,7 @@ void inp::ecs_input_manager::on_focus_lost(wnd::handle)
 	}
 	m_raw.keyboard.fill(false);
 	m_raw.mouse.fill(false);
+	m_raw.gamepad = {};
 }
 
 bool inp::ecs_input_manager::on_handle_event(wnd::handle win, const inp::input_event& evt)

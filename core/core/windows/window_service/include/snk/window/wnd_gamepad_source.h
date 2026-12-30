@@ -1,12 +1,15 @@
 #pragma once
 #include <snk/core_input/inp_gamepad.hpp>
+#include <cstdint>
 
 // Where the state of a gamepad comes from (EPIC-42 #542, US-542-B0): an interface without GLFW types, so the engine reads a
-// device the same way from the real backend, from nothing and from a test. Only the first device is read. Nothing polls it
-// into input_state yet; that is the gamepad story proper.
+// device the same way from the real backend, from nothing and from a test. Only the first device is read; the input stage
+// of a frame polls it into input_state.
 namespace wnd
 {
-	// Not in vtable_pins.json: no engine code takes or calls one yet. Pin it when input polls it (#542, #1256).
+	// Pinned: raised with any change of its bases or virtual functions (check_vtable_pins.py).
+	inline constexpr std::uint32_t gamepad_source_abi_revision = 1;
+
 	class gamepad_source
 	{
 	public:

@@ -225,6 +225,8 @@ namespace inp
 		// or never held through a layer that took them since (INPUT_STACK.md 5). A press needs a binding that is armed.
 		std::bitset<key_count> armed_keys;
 		std::bitset<mouse_count> armed_buttons;
+		// For the gamepad bindings of the action (#2267): the type is in the module layout key.
+		std::array<std::uint64_t, 2> reserved{};
 	};
 
 	// What of the keys and the buttons reached one layer of the walk (the layer sees what it takes).

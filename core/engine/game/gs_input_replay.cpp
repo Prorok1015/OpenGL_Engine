@@ -297,6 +297,7 @@ void gs::input_recorder::fill_keyboard(const scn::context_set& set, recorded_fra
 		m_down[i] = keys[i];
 		frame.input.keyboard[i] = keys[i] && !m_not_ours[i];
 	}
+	if (!ours) frame.input.gamepad = {};
 }
 
 void gs::input_recorder::begin_frame(tape_frame& frame)

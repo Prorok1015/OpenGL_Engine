@@ -510,6 +510,48 @@ namespace
 		return bad;
 	}
 
+	bool same_pad(const inp::gamepad_state& a, const inp::gamepad_state& b)
+	{
+		return a.connected == b.connected && a.buttons == b.buttons && a.axes == b.axes;
+	}
+
+	// A device as a line says it: null for none, else the numbers of the buttons that are down and every axis.
+	json::value json_of(const inp::gamepad_state& pad)
+	{
+		if (!pad.connected) return nullptr;
+		json::array buttons;
+		for (std::size_t i = 0; i < pad.buttons.size(); ++i) {
+			if (pad.buttons[i]) buttons.push_back(i);
+		}
+		json::array axes;
+		for (const float axis : pad.axes) axes.push_back(static_cast<double>(axis));
+		return json::object{ { "buttons", std::move(buttons) }, { "axes", std::move(axes) } };
+	}
+
+	bool pad_of(const json::value& value, inp::gamepad_state& out)
+	{
+		out = {};
+		if (value.is_null()) return true;
+		const json::object* object = value.if_object();
+		const json::value* buttons = object ? object->if_contains("buttons") : nullptr;
+		const json::value* axes = object ? object->if_contains("axes") : nullptr;
+		if (!buttons || !buttons->is_array() || !axes || !axes->is_array() || axes->get_array().size() != out.axes.size()) return false;
+		out.connected = true;
+		for (const json::value& button : buttons->get_array()) {
+			boost::system::error_code failed;
+			const std::uint64_t index = button.to_number<std::uint64_t>(failed);
+			if (failed || index >= out.buttons.size()) return false;
+			out.buttons[static_cast<std::size_t>(index)] = true;
+		}
+		for (std::size_t i = 0; i < out.axes.size(); ++i) {
+			boost::system::error_code failed;
+			const double axis = axes->get_array()[i].to_number<double>(failed);
+			if (failed || !(axis >= -1.0 && axis <= 1.0)) return false;
+			out.axes[i] = static_cast<float>(axis);
+		}
+		return true;
+	}
+
 	// The changes of `line` over the frame before, which `frame` holds.
 	std::string apply_frame(const json::object& line, gs::recorded_frame& frame)
 	{
@@ -534,6 +576,7 @@ namespace
 		if (const json::object* run = from.object("run")) frame.run = run_of(*run, bad);
 		frame.views = views_of(from, "views", bad);
 		frame.text = typed_of(from, "text");
+		if (const json::value* pad = line.if_contains("pad"); pad && !pad_of(*pad, frame.input.gamepad)) from.fail<int>("pad");
 		return bad;
 	}
 
@@ -705,6 +748,7 @@ std::string gs::recording_writer::add(const recorded_frame& frame)
 	}
 	if (!frame.views.empty()) line["views"] = json_of(frame.views);
 	if (!frame.text.empty()) line["text"] = json_of(frame.text);
+	if (!same_pad(m_last.input.gamepad, frame.input.gamepad)) line["pad"] = json_of(frame.input.gamepad);
 	const std::uint64_t index = m_frames++;
 	if (line.empty()) {
 		return put({ { "dt", static_cast<double>(frame.dt) } });
@@ -801,7 +845,7 @@ std::string gs::recording::read_line(const json::object& line, text_line where, 
 	}
 	if (line.contains("f")) {
 		if (from.whole("f", 0) != m_frames) return "a frame out of its order";
-		if (m_version < 3 && line.contains("text")) return "a line that is none of a recording's";
+		if (m_version < 3 && (line.contains("text") || line.contains("pad"))) return "a line that is none of a recording's";
 		if (line.contains("actions") && ++m_action_maps > k_recording_max_action_maps) return "the actions change too often";
 		if (std::string problem = apply_frame(line, frame); !problem.empty()) return problem;
 		++m_frames;

@@ -1,6 +1,7 @@
 #include <snk/game/gs_engine_frame_stages.h>
 #include <snk/window/wnd_window_system.h>
 #include <snk/scene/level/scn_context_manager.h>
+#include <snk/window/wnd_gamepad_source.h>
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/level/scn_display_resize.h>
@@ -137,6 +138,14 @@ void gs::register_platform_frame_stages(app::frame_stage_registry& registry)
 	registry.set_body(app::builtin_stage::input, [](app::stage_context& c) {
 		PROFILE_SCOPE("PollEvents");
 		c.storage.require<wnd::window_system>().pool_events();
+		if (c.storage.has_value<wnd::gamepad_source>() && c.storage.has_value<inp::ecs_input_manager>()) {
+			inp::gamepad_state pad;
+			c.storage.require<wnd::gamepad_source>().poll(pad);
+			const inp::gamepad_config config = c.storage.has_value<gs::input_actions>()
+				? c.storage.require<gs::input_actions>().gamepad_config() : inp::gamepad_config{};
+			core::inp::apply_dead_zone(pad, config.deadzone);
+			c.storage.require<inp::ecs_input_manager>().set_gamepad(pad);
+		}
 	});
 	// begin_frame injects the render managers into the frame_context before the extractors read
 	// them (EPIC-49 US-49-6).
