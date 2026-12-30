@@ -80,6 +80,18 @@ namespace {
 		return error;
 	}
 
+	// A program that runs, or a library it uses, cannot be opened for writing. The folder around it can be moved all the same.
+	bool is_in_use(const fs::path& version)
+	{
+		std::error_code error;
+		for (fs::directory_iterator it(version / "bin", error), end; !error && it != end; it.increment(error)) {
+			const fs::path extension = it->path().extension();
+			if (extension != ".exe" && extension != ".dll") continue;
+			if (!std::fstream(it->path(), std::ios::in | std::ios::out | std::ios::binary)) return true;
+		}
+		return false;
+	}
+
 	std::string write_record(const fs::path& version)
 	{
 		std::string text;
@@ -211,10 +223,12 @@ lnc::removal lnc::install_store::remove(const std::string& tag, const recycle_fo
 	removal found = find_persons_files(version, tag);
 	if (!found.error.empty()) return found;
 
-	// Windows refuses to rename a folder with a running program in it, so a version in use stays whole.
+	const std::string in_use = "Cannot remove " + tag + ", is its editor running?";
+	if (is_in_use(version)) return { in_use, {} };
+	// Windows refuses to move a folder with an open file in it, and the Recycle Bin could take only a part of it.
 	const fs::path checked = m_root / (std::string(k_checked) + tag);
 	fs::rename(version, checked, error);
-	if (error) return { "Cannot remove " + tag + ", is its editor running? " + error.message(), {} };
+	if (error) return { in_use + " " + error.message(), {} };
 	if (const std::error_code failed = move_folder(checked, version, again)) {
 		return { "Another program took hold of " + tag + ", start the launcher again: " + failed.message(), {} };
 	}

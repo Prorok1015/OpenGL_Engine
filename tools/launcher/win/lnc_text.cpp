@@ -25,5 +25,5 @@ std::string lnc::error_text(unsigned long code)
 			| FORMAT_MESSAGE_MAX_WIDTH_MASK, GetModuleHandleW(L"winhttp.dll"), code, 0, text, static_cast<DWORD>(std::size(text)), nullptr);
 	std::string out = to_utf8({ text, size });
 	while (!out.empty() && out.back() == ' ') out.pop_back();
-	return out + " (" + std::to_string(code) + ")";
+	return (out.empty() ? "Windows error" : out) + " (" + std::to_string(code) + ")";
 }
