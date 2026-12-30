@@ -93,6 +93,8 @@ if(SNK_ENGINE_SHARED AND MSVC)
 	target_link_libraries(snk_editor_api PRIVATE Boost::json)
 endif()
 target_link_libraries(${PROJECT_NAME} PUBLIC snk_editor_api PRIVATE snk::engine PRIVATE snk::engine_api PRIVATE ${_edt_boost_json} PRIVATE snk::mcp_server)
+# #2285: the deflate of the package archive. Headers only: the target of stb would define its implementations in every file.
+target_include_directories(${PROJECT_NAME} PRIVATE "${THIRD_PARTY_PATH}/stb_image")
 # #1202: the syntax-highlighting text widget of the GLSL editor (a submodule of lib3dparty, built as third-party code).
 add_subdirectory(${THIRD_PARTY_PATH}/color_text_edit color_text_edit)
 target_link_libraries(${PROJECT_NAME} PRIVATE color_text_edit)

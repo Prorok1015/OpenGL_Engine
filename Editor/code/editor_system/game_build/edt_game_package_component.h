@@ -62,7 +62,7 @@ namespace edt
 			std::function<std::optional<std::string>()> busy_reason{};
 			// The refusals that need no build, on the main thread; what it returns is held until the job ends (the lock of
 			// the project).
-			std::function<std::variant<std::shared_ptr<void>, std::string>(const std::filesystem::path& output)> precheck{};
+			std::function<std::variant<std::shared_ptr<void>, std::string>(const std::filesystem::path& output, bool archive)> precheck{};
 			// source_stamp of code/.
 			std::function<std::string()> sources{};
 			// The job's thread: builds the module the editor loads; why it failed, or empty.
@@ -70,7 +70,7 @@ namespace edt
 			// Runs `fn` on the main thread; safe from the job's thread.
 			std::function<void(std::function<void()> fn)> post_main{};
 			// Main thread, after the module is built: loads it and gathers the work of the rest, or says why there is none.
-			std::function<std::variant<package_work, std::string>(const std::filesystem::path& output,
+			std::function<std::variant<package_work, std::string>(const std::filesystem::path& output, bool archive,
 				const std::string& sources_before)> prepare{};
 			// Save All, for the person's "Save All and Package".
 			std::function<void()> save_all{};
@@ -86,7 +86,7 @@ namespace edt
 		game_package_component& operator=(const game_package_component&) = delete;
 
 		// Starts the pass; `output` empty: <project>/build/package. `person`: questions and dialogs are allowed.
-		action_result start(std::filesystem::path output, bool person);
+		action_result start(std::filesystem::path output, bool person, bool archive = false);
 		// While the job runs the module may not be built or reloaded, but by the job itself: the cook reads its types on
 		// another thread.
 		std::optional<std::string> blocker() const;
@@ -98,7 +98,7 @@ namespace edt
 		void finished(const package_result& result, bool person);
 		void fail(const std::string& why, bool person);
 		// The person pressed Package: asks to save first when something is unsaved, and about trust.
-		void package_by_person(const std::filesystem::path& folder);
+		void package_by_person(const std::filesystem::path& folder, bool archive);
 		void open_window();
 		bool draw();
 
@@ -106,6 +106,7 @@ namespace edt
 		registration m_action;
 		// The job is loading the module it built: the reload is its own.
 		bool m_loading = false;
+		bool m_archive = false;
 		std::uint64_t m_job = 0;
 		std::stop_source m_stop;
 		bool m_window_open = false;

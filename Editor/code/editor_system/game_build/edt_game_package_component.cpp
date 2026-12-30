@@ -24,9 +24,9 @@ namespace json = boost::json;
 namespace
 {
 	constexpr const char* k_window = "Package Game##edt_package";
-	constexpr int k_stages = 6;
+	constexpr int k_stages = 7;
 	constexpr const char* k_stage_names[k_stages] = { "Building the game module", "Building the game", "Cooking the resources",
-		"Putting the package together", "Trying the packaged game", "Replacing the previous package" };
+		"Putting the package together", "Trying the packaged game", "Making the archive", "Replacing the previous package" };
 }
 
 std::vector<edt::problem> edt::package_problems(const gck::cook_report& report)
@@ -107,7 +107,7 @@ edt::game_package_component::game_package_component(ports from)
 	command.id = k_action_id;
 	command.summary = "Package Game";
 	command.category = cmd::agent_category::build;
-	command.args_schema = json::parse(R"({"type":"object","properties":{"output":{"type":"string","description":"a folder inside the project; <project>/build/package by default"}},"additionalProperties":false})");
+	command.args_schema = json::parse(R"({"type":"object","properties":{"output":{"type":"string","description":"a folder inside the project; <project>/build/package by default"},"archive":{"type":"boolean","description":"also the game as one file beside its folder: .zip on Windows, .tar.gz on Linux"}},"additionalProperties":false})");
 	command.result_schema = json::parse(R"({"type":"object","properties":{"started":{"type":"boolean"},"job":{"type":"integer"}},"required":["started","job"],"additionalProperties":false})");
 	command.starts_job = true;
 	command.expose_as_tool = true;
@@ -121,7 +121,8 @@ edt::game_package_component::game_package_component(ports from)
 		const bool person = request.from.kind == cmd::origin_kind::ui;
 		fs::path folder = output.empty() ? fs::path{} : fs_paths::path_from_utf8(output);
 		if (!folder.empty() && folder.is_relative()) folder = m_ports.project_root / folder;
-		return start(std::move(folder), person);
+		const json::value* archive = request.args.as_object().if_contains("archive");
+		return start(std::move(folder), person, archive && archive->as_bool());
 	};
 
 	action_ui ui;
@@ -153,7 +154,7 @@ void edt::game_package_component::cancel()
 	m_stop.request_stop();
 }
 
-edt::action_result edt::game_package_component::start(fs::path output, bool person)
+edt::action_result edt::game_package_component::start(fs::path output, bool person, bool archive)
 {
 	if (const std::string reason = m_ports.disabled_reason(); !reason.empty()) return action_result::failure("disabled", reason);
 	if (running()) return action_result::failure("busy", "A game is being packaged already");
@@ -165,7 +166,7 @@ edt::action_result edt::game_package_component::start(fs::path output, bool pers
 		}
 	}
 	if (auto why = m_ports.unsaved_reason()) return action_result::failure(cmd::codes::needs_input, *why);
-	auto checked = m_ports.precheck(output);
+	auto checked = m_ports.precheck(output, archive);
 	if (const std::string* why = std::get_if<std::string>(&checked)) return action_result::failure("refused", *why);
 
 	m_stop = std::stop_source{};
@@ -174,7 +175,7 @@ edt::action_result edt::game_package_component::start(fs::path output, bool pers
 	// Taken before the module is built: the shipping build must see the same sources.
 	const std::string sources = m_ports.sources();
 	// What the job asks of the main thread; `alive` there, for this component may be gone by then.
-	const auto load = [this, alive = std::weak_ptr<int>(m_alive), output, sources](std::stop_token stop,
+	const auto load = [this, alive = std::weak_ptr<int>(m_alive), output, archive, sources](std::stop_token stop,
 		const std::shared_ptr<std::promise<std::variant<package_work, std::string>>>& answer) {
 		if (alive.expired() || stop.stop_requested()) {
 			answer->set_value(std::string("cancelled"));
@@ -186,7 +187,7 @@ edt::action_result edt::game_package_component::start(fs::path output, bool pers
 			return;
 		}
 		m_loading = true;
-		answer->set_value(m_ports.prepare(output, sources));
+		answer->set_value(m_ports.prepare(output, archive, sources));
 		m_loading = false;
 	};
 	m_job = m_ports.jobs.start(ds::lane::io, { "Package game", "build" }, m_lifetime,
@@ -238,11 +239,11 @@ edt::action_result edt::game_package_component::start(fs::path output, bool pers
 	return action_result::success(json::object{ { "started", true }, { "job", m_job } });
 }
 
-void edt::game_package_component::package_by_person(const fs::path& folder)
+void edt::game_package_component::package_by_person(const fs::path& folder, bool archive)
 {
-	const auto package = [this, folder, alive = std::weak_ptr<int>(m_alive)] {
+	const auto package = [this, folder, archive, alive = std::weak_ptr<int>(m_alive)] {
 		if (alive.expired()) return;
-		if (const auto outcome = start(folder, true); !outcome.ok) {
+		if (const auto outcome = start(folder, true, archive); !outcome.ok) {
 			m_ports.dialogs.message(message_level::warning, std::format("The game was not packaged: {}", outcome.error));
 		}
 	};
@@ -321,10 +322,12 @@ bool edt::game_package_component::draw()
 		m_output_text.copy(buffer, std::min(m_output_text.size(), sizeof(buffer) - 1));
 		ImGui::SetNextItemWidth(edt::em(300.0f));
 		if (ImGui::InputTextWithHint("Folder", "build/package", buffer, sizeof(buffer))) m_output_text = buffer;
+		ImGui::Checkbox("Archive", &m_archive);
+		ImGui::SetItemTooltip("Also the game as one file, to send to a player");
 		if (ImGui::Button("Package")) {
 			fs::path folder = m_output_text.empty() ? fs::path{} : fs_paths::path_from_utf8(m_output_text);
 			if (!folder.empty() && folder.is_relative()) folder = m_ports.project_root / folder;
-			package_by_person(folder);
+			package_by_person(folder, m_archive);
 		}
 		ImGui::EndDisabled();
 		if (busy) {

@@ -31,7 +31,7 @@ struct component_fixture
 		ports.disabled_reason = [] { return std::string{}; };
 		ports.trusted = [this] { return trusted; };
 		ports.unsaved_reason = [this] { return unsaved; };
-		ports.precheck = [this](const fs::path&) -> std::variant<std::shared_ptr<void>, std::string> {
+		ports.precheck = [this](const fs::path&, bool) -> std::variant<std::shared_ptr<void>, std::string> {
 			if (!refusal.empty()) return refusal;
 			return std::shared_ptr<void>{};
 		};
@@ -49,9 +49,10 @@ struct component_fixture
 			++saves;
 			unsaved.reset();
 		};
-		ports.prepare = [this](const fs::path& output, const std::string& sources)
+		ports.prepare = [this](const fs::path& output, bool archive, const std::string& sources)
 			-> std::variant<edt::game_package_component::package_work, std::string> {
 			prepared_output = output;
+			prepared_archive = archive;
 			BOOST_TEST(sources == "sources");
 			return edt::game_package_component::package_work(
 				[result = outcome](std::stop_token, const std::function<void(edt::package_stage)>&) { return result; });
@@ -104,6 +105,7 @@ struct component_fixture
 	int module_builds = 0;
 	int saves = 0;
 	fs::path prepared_output;
+	bool prepared_archive = false;
 	edt::package_result outcome;
 	std::unique_ptr<edt::game_package_component> component;
 };
@@ -149,6 +151,14 @@ BOOST_AUTO_TEST_CASE(OneJobBuildsTheModuleAndPackages_AndTheAnswerNamesIt)
 	BOOST_TEST((prepared_output == root / "dist"));
 	BOOST_TEST(!component->running());
 	BOOST_TEST(rows().empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheArchiveAnAgentAsksForReachesTheWork)
+{
+	const edt::action_result started = agent(boost::json::object{ { "archive", true } });
+	BOOST_TEST_REQUIRE(started.ok, started.error);
+	run_to_end();
+	BOOST_TEST(prepared_archive);
 }
 
 BOOST_AUTO_TEST_CASE(AFailedModuleOrPackageIsARowInProblems)

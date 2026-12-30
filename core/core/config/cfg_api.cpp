@@ -608,6 +608,7 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 			"5 the build failed, 6 the packaged game did not run, -1 (255) an unexpected error")
 		("cook-only", "with --package: write only the resource pack, build no executable")
 		("allow-outdated", "with --package: migrate outdated data in a copy of the project and pack that; the project is not changed")
+		("archive", "with --package: also the game as one file beside its folder, .zip on Windows and .tar.gz on Linux")
 		("output", po::value<std::string>(), "with --package: the folder for the package and its report, outside the content roots; "
 			"<project>/build/package by default")
 		("replay", po::value<std::string>(), "editor only, with --headless: replay a recording of the input of Play (a .replay file of "
@@ -714,8 +715,11 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 		set_registered("scene/hot_reload", "false");
 	}
 	const bool package = vm.count("package") > 0;
-	if (!package && (vm.count("cook-only") || vm.count("output") || vm.count("allow-outdated"))) {
-		throw std::invalid_argument("--cook-only, --allow-outdated and --output go with --package");
+	if (!package && (vm.count("cook-only") || vm.count("output") || vm.count("allow-outdated") || vm.count("archive"))) {
+		throw std::invalid_argument("--cook-only, --allow-outdated, --archive and --output go with --package");
+	}
+	if (vm.count("cook-only") && vm.count("archive")) {
+		throw std::invalid_argument("--archive takes the packaged game, which --cook-only does not make");
 	}
 	if (package) {
 		if (!vm.count("headless")) {
@@ -731,6 +735,7 @@ bool cfg::initialize_configs(int argc, char* argv[], const std::filesystem::path
 			set_registered("project/allow_engine_version_mismatch", "true");
 		}
 		if (vm.count("output")) set_registered("package/output", vm["output"].as<std::string>());
+		if (vm.count("archive")) set_registered("package/archive", "true");
 		// Only <output> is written: the project itself is mounted as a shipped game mounts it.
 		set_registered("logger/file", "");
 		set_registered("res/read_only_project", "true");

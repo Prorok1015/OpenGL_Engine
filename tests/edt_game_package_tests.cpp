@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_game_package.h"
+#include "edt_package_archive.h"
 #include "edt_game_package_ports.h"
 #include <snk/resource/res_pack_writer.h>
 #include <filesystem>
@@ -157,14 +158,51 @@ BOOST_AUTO_TEST_CASE(AFailureOrACancelAtAnyStepKeepsThePreviousPackage)
 		BOOST_TEST(!fs::exists(request.output / ".snk-package-staging"));
 	}
 	fail_at.clear();
+	request.archive = true;
 	for (const auto stage : { edt::package_stage::module_build, edt::package_stage::host_build, edt::package_stage::cook,
-			edt::package_stage::assemble, edt::package_stage::trial_run }) {
+			edt::package_stage::assemble, edt::package_stage::trial_run, edt::package_stage::archive }) {
 		cancel_at = stage;
 		stop = std::stop_source{};
 		const edt::package_result result = package();
 		BOOST_TEST(result.cancelled, static_cast<int>(stage));
 		BOOST_TEST((contents(folder()) == before));
 	}
+}
+
+BOOST_AUTO_TEST_CASE(TheArchiveLiesBesideTheFolderAndOnlyItsOwnIsReplaced)
+{
+	request.archive = true;
+	request.version = "1.2.3";
+	const fs::path archive = request.output
+		/ edt::package_archive_name("My Game", "1.2.3", edt::package_platform(), edt::platform_archive_format());
+
+	edt::package_result result = package();
+	BOOST_TEST_REQUIRE(result.code == edt::k_package_done, result.message);
+	BOOST_TEST(result.archive == archive);
+	BOOST_TEST(edt::is_package_archive(archive, "My Game"));
+	BOOST_TEST(!edt::is_package_archive(archive, "Other"));
+	BOOST_TEST(package().code == edt::k_package_done);
+
+	write(archive, "a player's own file");
+	result = package();
+	BOOST_TEST(result.code == edt::k_package_refused, result.message);
+	BOOST_TEST(steps.empty());
+	BOOST_TEST(read(archive) == "a player's own file");
+}
+
+BOOST_AUTO_TEST_CASE(EachFormatNamesItsFilesBelowTheGamesFolder)
+{
+	const fs::path packed = root / "packed";
+	write(packed / "Игра", "program");
+	write(packed / "Игра.pak", "data");
+	for (const auto format : { edt::archive_format::zip, edt::archive_format::tar_gz }) {
+		const fs::path file = root / edt::package_archive_name("game", "", "any", format);
+		BOOST_TEST(edt::write_package_archive(packed, "Игра", "Игра", file, format, {}) == "");
+		BOOST_TEST(edt::is_package_archive(file, "Игра"));
+	}
+	BOOST_TEST(read(root / "game-any.zip").find("Игра/Игра.pak") != std::string::npos);
+	fs::create_directories(packed / "folder");
+	BOOST_TEST(edt::write_package_archive(packed, "Игра", "Игра", root / "no.zip", edt::archive_format::zip, {}) != "");
 }
 
 BOOST_AUTO_TEST_CASE(TheCppRuntimeIsEveryReleaseDllOfItBesideTheEditor)

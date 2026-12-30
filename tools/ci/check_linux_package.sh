@@ -95,7 +95,7 @@ run_editor_on "$sandbox" package_sandbox 1800 --package
 "$repo/tools/ci/check_packed_sound.sh" "$sandbox/build/package/Sandbox/Sandbox" "$work/user_sandbox" "$out/sandbox_sound.log"
 grep -q "module 'sandbox_ui_scene' loaded" "$out/sandbox_sound.log" || fail "the packaged sandbox runs without its module"
 
-run_editor package 1800 --package
+run_editor package 1800 --package --archive
 
 cp "$project/build/package/report.json" "$project/build/package/report.md" "$out/"
 jq -e '.files[] | select(.path == "res://package/message.desc" and .reached_by == "module game")' \
@@ -112,8 +112,12 @@ if grep -q "not found" <<< "$libraries"; then echo "$libraries"; fail "the game 
 
 # ---- a player's machine ----
 clean="$work/clean/game"
-mkdir -p "$work/clean" "$work/broken" "$work/home" "$work/elsewhere"
-cp -r "$package" "$clean"
+mkdir -p "$work/clean" "$work/broken" "$work/home" "$work/elsewhere" "$work/unpacked"
+# The player gets the archive (#2285): what it unpacks to is the folder, and the game runs from that.
+tar -xzf "$project/build/package/$name"-*linux.tar.gz -C "$work/unpacked"
+diff -r "$package" "$work/unpacked/$name" || fail "the archive does not hold the package"
+[[ -x "$work/unpacked/$name/$name" ]] || fail "the archive did not keep the right to run"
+mv "$work/unpacked/$name" "$clean"
 cp -r "$package" "$work/broken/game"
 tree_hash() {
 	(cd "$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum && find . | LC_ALL=C sort) | sha256sum

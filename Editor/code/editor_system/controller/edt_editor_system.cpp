@@ -1733,14 +1733,15 @@ void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::ed
 		if (std::string reason = m_build->reloader().defer_reason(); !reason.empty()) return reason;
 		return std::nullopt;
 	};
-	ports.precheck = [project](const std::filesystem::path& output) -> std::variant<std::shared_ptr<void>, std::string> {
+	ports.precheck = [project](const std::filesystem::path& output, bool archive) -> std::variant<std::shared_ptr<void>, std::string> {
 		std::string why;
 		auto lock = lock_packaging(project->root, why);
 		if (!lock) return why;
 		const package_tools tools = configured_package_tools();
 		auto made = make_package_request(*project, res::resource_system::configured_engine_base(), tools.sdk_dir, output);
 		if (const std::string* error = std::get_if<std::string>(&made)) return *error;
-		const package_request request = std::get<package_request>(std::move(made));
+		package_request request = std::get<package_request>(std::move(made));
+		request.archive = archive;
 		if (why = package_refusal(request, make_package_ports(request, tools).is_running); !why.empty()) return why;
 		return std::shared_ptr<void>(std::make_shared<platform::file_lock>(std::move(*lock)));
 	};
@@ -1758,7 +1759,7 @@ void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::ed
 		}
 	};
 	const auto post_main = ports.post_main;
-	ports.prepare = [this, &data, project, post_main](const std::filesystem::path& output, const std::string& sources)
+	ports.prepare = [this, &data, project, post_main](const std::filesystem::path& output, bool archive, const std::string& sources)
 		-> std::variant<game_package_component::package_work, std::string> {
 		const package_tools tools = configured_package_tools();
 		auto made = make_package_request(*project, res::resource_system::configured_engine_base(), tools.sdk_dir, output);
@@ -1766,6 +1767,7 @@ void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::ed
 		if (std::string why = load_built_modules(*project); !why.empty()) return why;
 		package_request request = std::get<package_request>(std::move(made));
 		request.sources_before = sources;
+		request.archive = archive;
 		package_ports ports = make_package_ports(request, tools);
 		std::vector<gck::declared_asset> declared;
 		for (const gs::package_assets::entry& entry : data.require<gs::package_assets>().all()) {

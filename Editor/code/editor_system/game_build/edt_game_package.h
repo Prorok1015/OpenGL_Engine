@@ -24,7 +24,7 @@ namespace edt
 
 	inline constexpr std::chrono::seconds k_package_trial_limit{ 120 };
 
-	enum class package_stage { module_build, host_build, cook, assemble, trial_run, replace };
+	enum class package_stage { module_build, host_build, cook, assemble, trial_run, archive, replace };
 
 	struct package_request
 	{
@@ -44,6 +44,8 @@ namespace edt
 		// "package.icon" and "package.version" of the manifest.
 		std::optional<std::filesystem::path> icon;
 		std::string version;
+		// Also <output>/<package_archive_name>, the folder as one file (#2285).
+		bool archive = false;
 		// source_stamp() from before the module was built, when the caller built it; else taken here.
 		std::optional<std::string> sources_before;
 	};
@@ -69,6 +71,8 @@ namespace edt
 		bool cancelled = false;
 		std::string message;
 		std::filesystem::path folder;
+		// Empty when none was asked for.
+		std::filesystem::path archive;
 		std::optional<gck::cook_report> report;
 		// What the compiler and CMake said about a build that failed, for a caller that asked build_preset for it.
 		std::vector<problem> build_problems;

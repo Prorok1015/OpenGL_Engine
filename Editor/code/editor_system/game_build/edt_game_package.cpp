@@ -1,5 +1,6 @@
 #include "edt_game_package.h"
 #include "edt_exe_resources.h"
+#include "edt_package_archive.h"
 #include "edt_path_text.h"
 #include <snk/common/fs_paths.h>
 #include <snk/game_cook/gck_command.h>
@@ -283,6 +284,12 @@ std::string edt::package_refusal(const package_request& request, const std::func
 		return std::format("'{}' is not a folder this made: it is left as it is", utf8_of(staging));
 	}
 	if (std::string why = foreign_report(request.output); !why.empty()) return why;
+	if (request.archive) {
+		const fs::path archive = request.output / named(package_archive_name(name, request.version, platform, platform_archive_format()));
+		if (fs::exists(fs::symlink_status(archive, ec)) && !is_package_archive(archive, name)) {
+			return std::format("'{}' is not an archive this made of the game: it is left as it is", utf8_of(archive));
+		}
+	}
 	const fs::path folder = request.output / named(name);
 	if (fs::exists(folder, ec)) {
 		if (is_running && is_running(folder / named(name + std::string(k_exe_suffix)))) {
@@ -409,6 +416,21 @@ edt::package_result edt::package_game(const package_request& request, const pack
 	if (stop.stop_requested()) return cancelled();
 	if (!failed_run.empty()) return fail(k_package_run, failed_run);
 
+	// Written beside the staged folder and renamed with it: no half of an archive ever has the final name.
+	const fs::path packed = staging.path / "archive.tmp";
+	if (request.archive) {
+		stage(package_stage::archive);
+		const std::string why = write_package_archive(staged, name, utf8_of(exe_name), packed, platform_archive_format(), stop);
+		if (stop.stop_requested()) return cancelled();
+		if (!why.empty()) return fail(k_package_build, why);
+		result.archive = request.output
+			/ named(package_archive_name(name, request.version, package_platform(), platform_archive_format()));
+		if (fs::exists(fs::symlink_status(result.archive, ec)) && !is_package_archive(result.archive, name)) {
+			return fail(k_package_refused, std::format("'{}' is not an archive this made of the game: it is left as it is",
+				utf8_of(result.archive)));
+		}
+	}
+
 	// From here a cancel is not taken: the two renames are done or undone together.
 	stage(package_stage::replace);
 	if (const std::string why = folder_problem(); !why.empty()) return fail(k_package_refused, why);
@@ -423,8 +445,16 @@ edt::package_result edt::package_game(const package_request& request, const pack
 		if (had_previous) fs::rename(previous, folder, ec);
 		return fail(k_package_refused, std::format("the new package cannot be put at '{}': {}", utf8_of(folder), why));
 	}
+	if (request.archive) {
+		fs::rename(packed, result.archive, ec);
+		if (ec) {
+			return fail(k_package_refused, std::format("the game is packaged in '{}', but its archive cannot be put at '{}': {}",
+				utf8_of(folder), utf8_of(result.archive), ec.message()));
+		}
+	}
 	result.code = k_package_done;
 	result.message = std::format("the game is packaged in '{}'", utf8_of(folder));
+	if (request.archive) result.message += std::format(" and '{}'", utf8_of(result.archive));
 	fs::remove_all(previous, ec);
 	if (ec) result.message += std::format("; the previous package was not removed from '{}': {}", utf8_of(previous), ec.message());
 	return result;

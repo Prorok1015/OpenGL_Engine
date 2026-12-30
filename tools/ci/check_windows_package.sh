@@ -316,12 +316,16 @@ tail -40 "${work}/package_migrate.stderr"
 if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --migrate exited with ${rc}"; exit 1; fi
 rc=0
 (cd "$elsewhere" && as_a_person /usr/bin/timeout 1800 "${root}/bin/editor.exe" --headless --project "$game_project" \
-	--trust-project --package > "${work}/package.stdout" 2> "${work}/package.stderr") || rc=$?
+	--trust-project --package --archive > "${work}/package.stdout" 2> "${work}/package.stderr") || rc=$?
 tail -60 "${work}/package.stderr"
 if [[ $rc -ne 0 ]]; then echo "::error::editor.exe --package exited with ${rc}"; exit 1; fi
 packaged="${work}/clean/game"
-mkdir -p "${work}/clean"
-cp -r "${game_project}/build/package/Empty Project" "$packaged"
+mkdir -p "${work}/clean" "${work}/unpacked"
+# The player gets the archive (#2285): what it unpacks to is the folder, and the game runs from that.
+archive="${game_project}/build/package/Empty Project-1.2.3-windows.zip"
+powershell -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$archive")' -DestinationPath '$(cygpath -w "${work}/unpacked")'"
+diff -r "${game_project}/build/package/Empty Project" "${work}/unpacked/Empty Project"
+mv "${work}/unpacked/Empty Project" "$packaged"
 ls -l "$packaged"
 test -f "${packaged}/Empty Project.pak"
 if [[ -e "${game_project}/build/package/.snk-package-staging" ]]; then echo "::error::the staging folder was left"; exit 1; fi

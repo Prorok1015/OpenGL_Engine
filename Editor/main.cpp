@@ -42,6 +42,7 @@ namespace
 	CFG_VAR_DEF_STRING(cfg_package_command, "package/command", "");
 	CFG_VAR_DEF_STRING(cfg_package_output, "package/output", "");
 	CFG_VAR_DEF_BOOL(cfg_package_allow_outdated, "package/allow_outdated", false);
+	CFG_VAR_DEF_BOOL(cfg_package_archive, "package/archive", false);
 	// --trust-project (#921): the project's modules load and build without the person's answer, for this run only.
 	// Rewritten from the command line by the core; a config file cannot set it.
 	CFG_VAR_DEF_BOOL(cfg_trust_project, "project/trust", false);
@@ -123,6 +124,7 @@ namespace
 			fs_paths::path_from_utf8(*cfg_package_output));
 		if (const std::string* error = std::get_if<std::string>(&made)) return refused(*error);
 		out.request = std::get<edt::package_request>(std::move(made));
+		out.request.archive = cfg_package_archive;
 		if (why = edt::package_refusal(out.request, edt::make_package_ports(out.request, out.tools).is_running); !why.empty()) {
 			return refused(why);
 		}
