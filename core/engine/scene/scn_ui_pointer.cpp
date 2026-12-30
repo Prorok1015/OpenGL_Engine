@@ -47,7 +47,7 @@ namespace
 		glm::vec2 press_at{ 0.f };
 		// The container a drag of the pointer moves, and its offset when the drag began.
 		entt::entity scrolling = entt::null;
-		float scroll_from = 0.f;
+		glm::vec2 scroll_from{ 0.f };
 		// The element a move from this press would drag, the item it then showed, and whether the drag is on.
 		entt::entity drag_source = entt::null;
 		std::int32_t source_item = -1;
@@ -115,7 +115,8 @@ namespace
 			stack.pop_back();
 			if (!reg.valid(entity) || entity == aside) continue;
 			if (const auto* rect = reg.try_get<scn::ui_rect>(entity); rect
-				&& (reg.all_of<scn::ui_capture>(entity) || (what == hit::elements_and_scrolls && reg.all_of<scn::ui_scroll>(entity)))
+				&& (reg.all_of<scn::ui_capture>(entity)
+					|| (what == hit::elements_and_scrolls && reg.any_of<scn::ui_scroll, scn::ui_scroll_area>(entity)))
 				&& !reg.all_of<scn::hidden_component>(entity) && holds(rect->min, rect->max, at)) {
 				const auto* clip = reg.try_get<scn::ui_clip_rect>(entity);
 				if (!clip || holds(clip->min, clip->max, at)) found = entity;
@@ -157,12 +158,26 @@ namespace
 		return entt::null;
 	}
 
-	// The nearest container from `from` up whose offset can move by the sign of `by`; a disabled one does not scroll.
-	entt::entity scroller_of(const entt::registry& reg, entt::entity from, float by)
+	// Of a ui_scroll_area, or of a list, which moves along y alone.
+	struct scroll_range
+	{
+		glm::vec2 offset{ 0.f };
+		glm::vec2 max{ 0.f };
+	};
+
+	std::optional<scroll_range> scroll_of(const entt::registry& reg, entt::entity container)
+	{
+		if (const auto* area = reg.try_get<scn::ui_scroll_area>(container)) return scroll_range{ area->offset, area->max };
+		if (const auto* list = reg.try_get<scn::ui_scroll>(container)) return scroll_range{ { 0.f, list->offset }, { 0.f, list->max } };
+		return std::nullopt;
+	}
+
+	// The nearest container from `from` up whose offset can move by the sign of `by` along `axis`; a disabled one does not scroll.
+	entt::entity scroller_of(const entt::registry& reg, entt::entity from, int axis, float by)
 	{
 		for (std::size_t depth = 0; from != entt::null && reg.valid(from) && depth < k_max_depth; ++depth) {
-			if (const auto* scroll = reg.try_get<scn::ui_scroll>(from);
-				scroll && !is_disabled(reg, from) && (by > 0.f ? scroll->offset < scroll->max : scroll->offset > 0.f)) {
+			if (const auto range = scroll_of(reg, from); range && !is_disabled(reg, from)
+				&& (by > 0.f ? range->offset[axis] < range->max[axis] : by < 0.f && range->offset[axis] > 0.f)) {
 				return from;
 			}
 			const auto* parent = reg.try_get<scn::parent_component>(from);
@@ -171,10 +186,16 @@ namespace
 		return entt::null;
 	}
 
-	void scroll_to_offset(entt::registry& reg, entt::entity container, float offset)
+	void scroll_to_offset(entt::registry& reg, entt::entity container, glm::vec2 offset)
 	{
+		if (const auto* area = reg.try_get<scn::ui_scroll_area>(container)) {
+			scn::ui_scroll_area next = *area;
+			next.offset = glm::clamp(offset, glm::vec2{ 0.f }, glm::max(next.max, glm::vec2{ 0.f }));
+			if (next != *area) reg.replace<scn::ui_scroll_area>(container, next);
+			return;
+		}
 		const scn::ui_scroll& now = reg.get<scn::ui_scroll>(container);
-		const scn::ui_scroll next{ std::clamp(offset, 0.f, std::max(now.max, 0.f)), now.max };
+		const scn::ui_scroll next{ std::clamp(offset.y, 0.f, std::max(now.max, 0.f)), now.max };
 		if (next != now) reg.replace<scn::ui_scroll>(container, next);
 	}
 
@@ -243,17 +264,22 @@ namespace
 						hovered = element_at(reg, base->root, at, order.nodes, hit::elements, aside);
 						// It is still the one on top: what lies under it hears nothing either.
 						if (is_disabled(reg, hovered)) hovered = entt::null;
-						const bool starts = input->scroll.y != 0.f || (cursor->may_press && !memory->down);
+						const bool starts = input->scroll != glm::vec2{ 0.f } || (cursor->may_press && !memory->down);
 						if (starts) under = element_at(reg, base->root, at, order.nodes, hit::elements_and_scrolls, aside);
 					}
 				}
 			}
 		}
-		if (input && under != entt::null && input->scroll.y != 0.f) {
+		if (input && under != entt::null && input->scroll != glm::vec2{ 0.f }) {
 			// A turn of the wheel away from the user moves the content down, towards its start.
-			const float by = -input->scroll.y * std::max(*cfg_ui_wheel_step, 0.f);
-			if (const entt::entity container = scroller_of(reg, under, by); container != entt::null) {
-				scroll_to_offset(reg, container, reg.get<scn::ui_scroll>(container).offset + by);
+			glm::vec2 by = -input->scroll * std::max(*cfg_ui_wheel_step, 0.f);
+			if (cursor->shift && by.x == 0.f) by = { by.y, 0.f };
+			for (int axis = 0; axis < 2; ++axis) {
+				const entt::entity container = scroller_of(reg, under, axis, by[axis]);
+				if (container == entt::null) continue;
+				glm::vec2 offset = scroll_of(reg, container)->offset;
+				offset[axis] += by[axis];
+				scroll_to_offset(reg, container, offset);
 			}
 		}
 		const auto say = [&](entt::entity element, scn::ui_pointer_kind kind) {
@@ -302,17 +328,22 @@ namespace
 				say_drag(source, scn::ui_pointer_kind::drag_start, hovered);
 			}
 		} else if (down && memory->down && memory->press_node != entt::null) {
-			const float by = memory->press_at.y - at.y;
-			if (memory->scrolling == entt::null && std::abs(by) > std::max(*cfg_ui_drag_threshold, 0.f)) {
-				memory->scrolling = scroller_of(reg, memory->press_node, by);
+			const glm::vec2 by = memory->press_at - at;
+			if (memory->scrolling == entt::null) {
+				const int longer = std::abs(by.x) > std::abs(by.y) ? 0 : 1;
+				for (const int axis : { longer, 1 - longer }) {
+					if (std::abs(by[axis]) <= std::max(*cfg_ui_drag_threshold, 0.f)) continue;
+					memory->scrolling = scroller_of(reg, memory->press_node, axis, by[axis]);
+					if (memory->scrolling != entt::null) break;
+				}
 				if (memory->scrolling != entt::null) {
-					memory->scroll_from = reg.get<scn::ui_scroll>(memory->scrolling).offset;
+					memory->scroll_from = scroll_of(reg, memory->scrolling)->offset;
 					// The press became a scroll: no click.
 					say(memory->pressed, scn::ui_pointer_kind::release);
 					memory->pressed = entt::null;
 				}
 			}
-			if (memory->scrolling != entt::null && reg.valid(memory->scrolling) && reg.all_of<scn::ui_scroll>(memory->scrolling)
+			if (memory->scrolling != entt::null && reg.valid(memory->scrolling) && scroll_of(reg, memory->scrolling)
 				&& !is_disabled(reg, memory->scrolling)) {
 				scroll_to_offset(reg, memory->scrolling, memory->scroll_from + by);
 			}

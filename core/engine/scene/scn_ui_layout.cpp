@@ -69,6 +69,8 @@ namespace
 		std::pmr::vector<laid_element> elements{ ds::frame_allocator() };
 		// Every node under a ui_clip, with a rect or without.
 		std::pmr::vector<std::pair<entt::entity, scn::ui_clip_rect>> clips{ ds::frame_allocator() };
+		// The scroll areas whose offset or max changes: written after the walk, which their observers must not disturb.
+		std::pmr::vector<std::pair<entt::entity, scn::ui_scroll_area>> scrolled{ ds::frame_allocator() };
 	};
 
 	struct pending_element
@@ -87,11 +89,22 @@ namespace
 		return { min, glm::max(min, max) };
 	}
 
+	scn::ui_scroll_area kept_in(scn::ui_scroll_area area, const scn::ui_rect& rect)
+	{
+		const glm::vec2 past = area.content - (rect.max - rect.min);
+		for (int axis = 0; axis < 2; ++axis) {
+			area.max[axis] = std::isfinite(past[axis]) ? std::max(past[axis], 0.f) : 0.f;
+			area.offset[axis] = std::isfinite(area.offset[axis]) ? std::clamp(area.offset[axis], 0.f, area.max[axis]) : 0.f;
+		}
+		return area;
+	}
+
 	// An element whose rect is not finite gets none, and neither does its subtree.
 	laid_tree lay_out(entt::registry& reg, entt::entity root, glm::vec2 root_size)
 	{
 		laid_tree out;
 		out.elements.reserve(reg.view<scn::ui_anchor>().size());
+		out.scrolled.reserve(reg.view<scn::ui_scroll_area>().size());
 		if (!reg.view<scn::ui_clip>().empty()) out.clips.reserve(reg.view<scn::parent_component>().size());
 		std::pmr::vector<pending_element> stack(ds::frame_allocator());
 		stack.reserve(64);
@@ -104,8 +117,14 @@ namespace
 		const auto push_children = [&](entt::entity parent, const scn::ui_rect& rect, std::optional<scn::ui_clip_rect> clip, std::size_t depth) {
 			if (depth >= max_ui_depth) return;
 			if (reg.all_of<scn::ui_clip>(parent)) clip = cut_clip(clip, rect);
+			scn::ui_rect content = rect;
+			if (const auto* area = reg.try_get<scn::ui_scroll_area>(parent)) {
+				const scn::ui_scroll_area kept = kept_in(*area, rect);
+				if (kept != *area) out.scrolled.emplace_back(parent, kept);
+				content = { rect.min - kept.offset, rect.max - kept.offset };
+			}
 			if (const auto* kids = reg.try_get<scn::children_component>(parent)) {
-				for (auto it = kids->children.rbegin(); it != kids->children.rend(); ++it) stack.push_back({ *it, rect, clip, depth });
+				for (auto it = kids->children.rbegin(); it != kids->children.rend(); ++it) stack.push_back({ *it, content, clip, depth });
 			}
 		};
 		push_children(root, scn::ui_rect{ glm::vec2{ 0.f }, root_size }, std::nullopt, 1);
@@ -226,6 +245,7 @@ namespace
 	bool takes_capture_region(const entt::registry& reg, entt::entity e)
 	{
 		if (reg.all_of<scn::ui_capture>(e)) return true;
+		if (const auto* area = reg.try_get<scn::ui_scroll_area>(e); area && (area->max.x > 0.f || area->max.y > 0.f)) return true;
 		const auto* scroll = reg.try_get<scn::ui_scroll>(e);
 		return scroll && scroll->max > 0.f;
 	}
@@ -295,6 +315,7 @@ namespace
 
 		laid_tree tree;
 		if (laid_out) tree = lay_out(reg, base->root, base->size);
+		for (const auto& [area, kept] : tree.scrolled) reg.replace<scn::ui_scroll_area>(area, kept);
 		const std::pmr::vector<laid_element>& laid = tree.elements;
 
 		std::pmr::vector<std::pair<entt::entity, scn::ui_rect>> rects(ds::frame_allocator());
@@ -405,6 +426,24 @@ void scn::assemble_ui_image(entt::registry& reg, entt::entity e, const ui_image_
 {
 	reg.emplace_or_replace<ui_image>(e, ui_image{ .texture = desc.texture, .uv_rect = desc.uv_rect, .color = desc.color,
 		.border = desc.border, .uv_border = desc.uv_border, .premultiplied = desc.premultiplied, .size = desc.size });
+}
+
+bool scn::ui_scroll_area_to(entt::registry& reg, entt::entity area, glm::vec2 point)
+{
+	if (!reg.valid(area) || !finite(point)) return false;
+	const auto* now = reg.try_get<ui_scroll_area>(area);
+	const auto* rect = reg.try_get<ui_rect>(area);
+	if (!now || !rect) return false;
+	ui_scroll_area next = *now;
+	next.offset = point - (rect->max - rect->min) * 0.5f;
+	next = kept_in(next, *rect);
+	if (next != *now) reg.replace<ui_scroll_area>(area, next);
+	return true;
+}
+
+void scn::assemble_ui_scroll_area(entt::registry& reg, entt::entity e, const ui_scroll_area_desc& desc, std::string_view)
+{
+	reg.emplace_or_replace<ui_scroll_area>(e, ui_scroll_area{ .content = desc.content });
 }
 
 glm::mat4 scn::ui_element_matrix(const ui_rect& rect)

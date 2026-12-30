@@ -59,6 +59,7 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(ui_style, (), (disabled, pressed, hovered, focused))
 	BOOST_DESCRIBE_STRUCT(hidden_component, (), ())
 	BOOST_DESCRIBE_STRUCT(ui_clip, (), ())
+	BOOST_DESCRIBE_STRUCT(ui_scroll_area, (), (content, offset, max))
 	BOOST_DESCRIBE_STRUCT(ui_grid, (), (item_prefab, item_size, spacing, count, columns))
 	BOOST_DESCRIBE_STRUCT(ui_scroll, (), (offset, max))
 	BOOST_DESCRIBE_STRUCT(ui_item, (), (index))
@@ -102,6 +103,7 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<text_effects>(catalog, "scn.text_effects");
 	add_engine_component<hidden_component>(catalog, "scn.hidden");
 	add_engine_component<ui_clip>(catalog, "scn.ui_clip");
+	add_engine_component<ui_scroll_area>(catalog, "scn.ui_scroll_area");
 	add_engine_component<ui_image>(catalog, "scn.ui_image");
 	add_engine_component<ui_grid>(catalog, "scn.ui_grid");
 	add_engine_component<ui_scroll>(catalog, "scn.ui_scroll");

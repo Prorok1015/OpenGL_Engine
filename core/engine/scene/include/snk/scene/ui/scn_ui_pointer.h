@@ -32,6 +32,8 @@ namespace scn
 		bool inside = false;
 		// No button is down, or the one that is went down over this display: a press seen now is one.
 		bool may_press = false;
+		// Shift is held: the wheel scrolls sideways.
+		bool shift = false;
 	};
 
 	// World ctx: the element that has the focus. One world of a set at a time: its base layer takes the whole keyboard.

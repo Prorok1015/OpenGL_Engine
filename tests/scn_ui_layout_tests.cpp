@@ -76,6 +76,14 @@ std::string level_with(std::string_view nodes)
 		{{"__type":"world_desc","__version":5,"name":"ui","systems":["scn::ui_layout"],"children":[{}]}}]}})", nodes);
 }
 
+std::string area_tree()
+{
+	return std::format(R"({},{{"name":"layout","components":{{"root":{{"__type":"ui_root_desc","size":[1000,1000]}}}},"children":[
+		{{"name":"area","components":{{{},"clip":{{"__type":"ui_clip_desc"}},"scroll":{{"__type":"ui_scroll_area_desc","content":[600,300]}}}},"children":[
+			{{"name":"dot","components":{{{}}}}}]}}]}})", k_camera,
+		anchor("[0,0]", "[0,0]", "[100,200]", "[500,600]"), anchor("[0,0]", "[0,0]", "[10,20]", "[30,40]"));
+}
+
 bool near(float a, float b)
 {
 	return std::abs(a - b) < 0.05f;
@@ -175,6 +183,29 @@ struct layout_fixture : test_util::scene_env
 }
 
 BOOST_FIXTURE_TEST_SUITE(UiLayoutTests, layout_fixture)
+
+BOOST_AUTO_TEST_CASE(AScrollAreaShiftsItsChildrenByTheOffsetItKeepsWithinTheContent)
+{
+	load_level(level_with(area_tree()));
+	frames(2);
+	const entt::entity area = node("area");
+	// 600 x 300 of content in 400 x 400: nothing to scroll down.
+	BOOST_TEST((reg().get<scn::ui_scroll_area>(area).max == glm::vec2{ 200.f, 0.f }));
+
+	reg().patch<scn::ui_scroll_area>(area, [](scn::ui_scroll_area& scroll) { scroll.offset = { 50.f, 70.f }; });
+	frames(1);
+	BOOST_TEST((reg().get<scn::ui_scroll_area>(area).offset == glm::vec2{ 50.f, 0.f }));
+	BOOST_TEST((reg().get<scn::ui_rect>(node("dot")) == scn::ui_rect{ { 60.f, 220.f }, { 80.f, 240.f } }));
+	BOOST_TEST((reg().get<scn::ui_rect>(area) == scn::ui_rect{ { 100.f, 200.f }, { 500.f, 600.f } }));
+	BOOST_TEST((clip("dot") == scn::ui_clip_rect{ { 100.f, 200.f }, { 500.f, 600.f } }));
+
+	// The middle of the area 400 units wide at x = 1000: as far as the content goes.
+	BOOST_TEST(scn::ui_scroll_area_to(reg(), area, { 1000.f, 0.f }));
+	BOOST_TEST((reg().get<scn::ui_scroll_area>(area).offset == glm::vec2{ 200.f, 0.f }));
+	BOOST_TEST(scn::ui_scroll_area_to(reg(), area, { 300.f, 0.f }));
+	BOOST_TEST((reg().get<scn::ui_scroll_area>(area).offset == glm::vec2{ 100.f, 0.f }));
+	BOOST_TEST(!scn::ui_scroll_area_to(reg(), node("dot"), { 0.f, 0.f }));
+}
 
 BOOST_AUTO_TEST_CASE(scale_and_root_size)
 {

@@ -7,6 +7,7 @@
 #include <boost/describe.hpp>
 #include <entt/fwd.hpp>
 #include <glm/glm.hpp>
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -22,6 +23,7 @@ namespace scn
 	class ui_anchor_desc;
 	class ui_capture_desc;
 	class ui_image_desc;
+	class ui_scroll_area_desc;
 }
 
 namespace desc
@@ -44,6 +46,10 @@ namespace desc
 		f("disabled").tooltip("The element and what is under it take the pointer and do not react to it"),
 		f("focusable").write_if_not_default().tooltip("A press on the element gives its world the focus and the keyboard"),
 		f("draggable").write_if_not_default().tooltip("A move of the pointer drags the element instead of scrolling the list it is in"));
+
+	template<>
+	inline constexpr auto field_attrs<scn::ui_scroll_area_desc> = attrs(
+		f("content").tooltip("Width and height of the content in UI units; on an axis where it fits the node's rect there is nothing to scroll"));
 
 	template<>
 	inline constexpr auto field_attrs<scn::ui_image_desc> = attrs(
@@ -121,6 +127,22 @@ namespace scn
 		bool empty() const { return !(max.x > min.x && max.y > min.y); }
 
 		bool operator==(const ui_clip_rect&) const = default;
+	};
+
+	// A node whose children scroll in two directions (#2261): the layout places them `offset` up and left of where the
+	// anchors put them. Put a ui_clip on the same node to cut them to it. The wheel (with Shift: sideways) and a drag of the
+	// pointer move `offset`; of nested containers the inner one first, until it is at its end.
+	struct ui_scroll_area
+	{
+		// The size of what scrolls, in UI units from the node's top left corner: the prefab's or the game's to write.
+		glm::vec2 content{ 0.f };
+		// The game's or the input's to write; the layout keeps it in 0..max.
+		glm::vec2 offset{ 0.f };
+		// Written by the layout: how far `content` reaches past the node's rect.
+		glm::vec2 max{ 0.f };
+		std::array<std::uint64_t, 2> reserved{};
+
+		bool operator==(const ui_scroll_area&) const = default;
 	};
 
 	// A picture or a panel. Laid out, it covers the element's ui_rect; on a node without one (a 3D world) it covers `size`
@@ -253,6 +275,28 @@ namespace scn
 		BOOST_DESCRIBE_CLASS(ui_image_desc, (), (texture, uv_rect, color, border, uv_border, premultiplied, size), (), ())
 	};
 
+	class SNK_API ui_scroll_area_desc : public desc::schema_desc<ui_scroll_area_desc, desc::schema_kind::component>
+	{
+	public:
+		static constexpr std::string_view __type = "ui_scroll_area_desc";
+		using base_type = desc::desc_base;
+		ui_scroll_area_desc() = default;
+		~ui_scroll_area_desc() = default;
+		ui_scroll_area_desc(const ui_scroll_area_desc&) = default;
+		ui_scroll_area_desc(ui_scroll_area_desc&&) = default;
+		ui_scroll_area_desc& operator=(const ui_scroll_area_desc&) = default;
+		ui_scroll_area_desc& operator=(ui_scroll_area_desc&&) = default;
+
+		glm::vec2 content{ 0.f };
+
+		BOOST_DESCRIBE_CLASS(ui_scroll_area_desc, (), (content), (), ())
+	};
+
+	// Scrolls the area so that `point` of its content is in the middle of it, as near as its ends let. False, and nothing
+	// changes, for a node without a ui_scroll_area and for one that is not laid out.
+	SNK_API bool ui_scroll_area_to(entt::registry& reg, entt::entity area, glm::vec2 point);
+
+	SNK_API void assemble_ui_scroll_area(entt::registry& reg, entt::entity e, const ui_scroll_area_desc& desc, std::string_view name);
 	SNK_API void assemble_ui_root(entt::registry& reg, entt::entity e, const ui_root_desc& desc, std::string_view name);
 	SNK_API void assemble_ui_anchor(entt::registry& reg, entt::entity e, const ui_anchor_desc& desc, std::string_view name);
 	SNK_API void assemble_ui_capture(entt::registry& reg, entt::entity e, const ui_capture_desc& desc, std::string_view name);

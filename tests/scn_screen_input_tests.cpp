@@ -138,6 +138,17 @@ struct screen_fixture : test_util::scene_env
 		return made;
 	}
 
+	// A scroll area of a hud over `region`, with `max` as the layout writes it.
+	static entt::entity add_area(scn::world_context& in, entt::entity parent, glm::ivec4 region, glm::vec2 max)
+	{
+		const entt::entity made = add_list(in, parent, region, 0.f);
+		in.state().remove<scn::ui_scroll>(made);
+		in.state().emplace<scn::ui_scroll_area>(made, scn::ui_scroll_area{ .content = max, .max = max });
+		return made;
+	}
+
+	static glm::vec2 area_offset(scn::world_context& in, entt::entity area) { return in.state().get<scn::ui_scroll_area>(area).offset; }
+
 	static entt::entity layout_of(scn::world_context& in) { return in.state().view<scn::ui_root>().front(); }
 
 	static void move_under(scn::world_context& in, entt::entity node, entt::entity parent)
@@ -1034,6 +1045,65 @@ BOOST_AUTO_TEST_CASE(ADragPastTheThresholdScrollsTheList_AndClicksNothing)
 	left(KEY_ACTION::UP);
 	frame();
 	BOOST_TEST(heard_in("hud").empty());
+}
+
+BOOST_AUTO_TEST_CASE(TheWheelOverAnArea_ScrollsItAlongY_AndWithShiftAlongX)
+{
+	auto& made = hud("hud");
+	const entt::entity area = add_area(made, layout_of(made), { 0, 0, 160, 90 }, { 100.f, 100.f });
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+
+	turn_wheel(-1.f);
+	BOOST_TEST((area_offset(made, area) == glm::vec2{ 0.f, 80.f }));
+	key(KEYBOARD_BUTTONS::LEFT_SHIFT, KEY_ACTION::DOWN);
+	turn_wheel(-1.f);
+	BOOST_TEST((area_offset(made, area) == glm::vec2{ 80.f, 80.f }));
+	turn_wheel(-1.f);
+	BOOST_TEST((area_offset(made, area) == glm::vec2{ 100.f, 80.f }));
+}
+
+BOOST_AUTO_TEST_CASE(ADragScrollsAnAreaBothWays_AndClicksNothing)
+{
+	using kind = scn::ui_pointer_kind;
+	entt::entity button = entt::null;
+	auto& made = hud("hud", &button);
+	const entt::entity area = add_area(made, layout_of(made), { 0, 0, 160, 90 }, { 100.f, 100.f });
+	move_under(made, button, area);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	heard_in("hud");
+
+	// 20 UI units left, 10 up.
+	move_to({ 40.f, 25.f });
+	frame();
+	BOOST_TEST(area_offset(made, area).x == 20.f, boost::test_tools::tolerance(1e-6f));
+	BOOST_TEST(area_offset(made, area).y == 10.f, boost::test_tools::tolerance(1e-6f));
+	left(KEY_ACTION::UP);
+	frame();
+	const auto heard = heard_in("hud");
+	BOOST_TEST((std::ranges::find(heard, said(button, kind::click)) == heard.end()));
+}
+
+// Each axis on its own: the inner container takes what it can, the area around it the rest.
+BOOST_AUTO_TEST_CASE(TheWheelGoesToTheInnerContainerUntilItsEnd_ThenToTheAreaAroundIt)
+{
+	auto& made = hud("hud");
+	const entt::entity outer = add_area(made, layout_of(made), { 0, 0, 160, 90 }, { 100.f, 200.f });
+	const entt::entity inner = add_list(made, outer, { 0, 0, 160, 90 }, 50.f);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, inner) == 50.f);
+	BOOST_TEST((area_offset(made, outer) == glm::vec2{ 0.f }));
+	turn_wheel(-1.f);
+	BOOST_TEST((area_offset(made, outer) == glm::vec2{ 0.f, 80.f }));
 }
 
 BOOST_AUTO_TEST_CASE(AMoveWithinTheThreshold_IsStillAClick)
