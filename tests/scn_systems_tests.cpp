@@ -723,9 +723,27 @@ BOOST_FIXTURE_TEST_CASE(Anim_AModelInsideAnotherWithoutItsMesh_LeavesTheBonesOfT
 	// What hangs under a model is that model's, with a palette or without one: a bone of the hero put there too.
 	const entt::entity hung = node(*reg, node(*reg, bone, {}), { 7, 0, 0 });
 	reg->emplace<scn::bone_component>(hung, scn::bone_component{ .index = 0 });
+	// The newest bone is walked first: made again, the hero's writes before the others, and a write of theirs would stay.
+	reg->remove<scn::bone_component>(hero.bone);
+	reg->emplace<scn::bone_component>(hero.bone, scn::bone_component{ .index = 0 });
 	frame(anchor);
 
 	BOOST_TEST(drawn_at(hero.mesh) == 1.f);
+}
+
+// A model taken out of its prefab and given another body: the tag of the mesh is not the tag of the root.
+BOOST_FIXTURE_TEST_CASE(Anim_AnUnpackedModelWithAnotherBody_KeepsItsPaletteWhereItsBonesLook, placed_models)
+{
+	const entt::entity root = node(*reg, group, { 3, 0, 0 });
+	reg->emplace<scn::skeleton_component>(root, scn::skeleton_component{ .skinning_tag = res::tag{ "res://old.desc" } });
+	const entt::entity bone = node(*reg, root, {});
+	reg->emplace<scn::bone_component>(bone, scn::bone_component{ .index = 0 });
+	const entt::entity mesh = node(*reg, root, {});
+	skin(mesh, "res://new.desc");
+	frame(anchor);
+
+	BOOST_TEST((reg->get<scn::skinning_component>(mesh).skeleton_entity == root));
+	BOOST_TEST(drawn_at(mesh) == 3.f);
 }
 
 // A variant writes the weights under the key of its parent's: one component on the node, the variant's.

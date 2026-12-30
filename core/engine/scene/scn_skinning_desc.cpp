@@ -27,7 +27,8 @@ static entt::entity find_model_root(entt::registry& reg, entt::entity mesh_entit
 		// Put there by the model's weights. A prefab_instance would not do: a variant of the model names its own file.
 		const auto* skeleton = reg.try_get<scn::skeleton_component>(current);
 		if (skeleton && skeleton->skinning_tag == model) return current;
-		if (instance == entt::null && reg.all_of<scn::prefab_instance>(current)) instance = current;
+		// Without the model's tag: the nearest instance, or skeleton, where the climb of its bones ends too.
+		if (instance == entt::null && reg.any_of<scn::prefab_instance, scn::skeleton_component>(current)) instance = current;
 		const auto* parent = reg.try_get<scn::parent_component>(current);
 		if (!parent || reg.all_of<scn::scene_anchor_component>(parent->parent)) break;
 		current = parent->parent;
