@@ -322,6 +322,7 @@ BOOST_AUTO_TEST_CASE(Remove_LeavesAChangedSandbox)
 	BOOST_REQUIRE(install("v0.4.0") == "");
 	write(in_version("projects/sandbox/.cache/logs/editor.log"));
 	write(in_version("projects/sandbox/code/build/game.dll"));
+	write(in_version("projects/sandbox/build/bin/game.dll"));
 	write(in_version("projects/sandbox/.snk/mcp.json"));
 	write(in_version("projects/sandbox/res/build/house.desc"));
 	std::ofstream(in_version("projects/sandbox/main.desc"), std::ios::app) << "more";

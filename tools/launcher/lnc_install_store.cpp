@@ -44,17 +44,15 @@ namespace {
 		return extension == ".snkproj";
 	}
 
-	// The sandbox and any project beside it, without what the editor and the build make there: .cache, build outside of the
-	// resources, and the address of the agent server, which a crash leaves behind.
+	// The sandbox and any project beside it, without what the editor and the build make there: .cache and build at the root of the
+	// project or of its code, and the address of the agent server, which a crash leaves behind.
 	bool is_project_file(const fs::path& relative)
 	{
 		if (relative.empty() || *relative.begin() != "projects") return false;
-		if (relative.filename() == "mcp.json" && relative.parent_path().filename() == ".snk") return false;
-		for (const fs::path& part : relative) {
-			if (part == "res") return true;
-			if (part == ".cache" || part == "build") return false;
-		}
-		return true;
+		const std::vector<fs::path> parts(relative.begin(), relative.end());
+		const auto at = [&parts](std::size_t i) { return i < parts.size() ? parts[i] : fs::path{}; };
+		if (at(2) == ".cache" || at(2) == "build" || (at(2) == "code" && at(3) == "build")) return false;
+		return !(at(2) == ".snk" && at(3) == "mcp.json");
 	}
 
 	// Asks the file itself: Windows updates the times in a folder's listing late.
