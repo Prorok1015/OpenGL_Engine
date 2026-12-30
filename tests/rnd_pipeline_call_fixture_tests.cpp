@@ -750,6 +750,53 @@ BOOST_AUTO_TEST_CASE(ADrawsOwnTexture_IsBoundInThePrepassAndInTheColourPass)
 	}
 }
 
+// #1788: a mirrored draw asks for the other side to be culled. The shader of a skinned one takes the matrices of the bones and
+// not that of the mesh, so theirs decide.
+BOOST_AUTO_TEST_CASE(ACullingPass_TurnsTheSideOfAMirroredDraw_AndOfAMirroredSkeleton)
+{
+	pipeline_call_fixture fx;
+	const res::tag pipeline{ res::tag::memory, "fixture_pipelines/cull.pipeline.desc" };
+	BOOST_REQUIRE(fx.storage.require<res::resource_system>().store(pipeline, to_bytes(std::string{
+		R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view","camera":"depth_target"}},"passes":[)"
+		R"({"name":"prepass","__parent":"engine://passes/depth_prepass.pass.desc"},)"
+		R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","state":{"cull":"back"}}]})" })));
+	auto& world = fx.add_world("mirrored");
+	fx.add_camera(world, 0, k_vp);
+	auto& reg = world.state();
+	reg.emplace<scn::camera_pipeline>(reg.view<scn::camera_component>().front()).pipeline = pipeline;
+	const entt::entity box = fx.add_mesh(world, "box", k_box_geom, k_box_vertices, k_box_indices,
+		fx.make_material("box", scn::pass_queue::OPAQUE, "shaders/scene.shader.desc"), { 0.f, 0.f, -6.f });
+
+	const glm::mat4 mirror = glm::scale(glm::mat4{ 1.f }, glm::vec3{ -1.f, 1.f, 1.f });
+	std::optional<glm::mat4> bone;
+	const auto editor = std::make_shared<packet_editor>();
+	editor->edit = [&bone](rnd::frame_context&, rnd::render_packet_t& packet) {
+		if (!bone) return;
+		rnd::draw_call_t& draw = packet.opaque_draws.at(0);
+		draw.skin.index = static_cast<std::uint32_t>(packet.skins.size());
+		packet.skins.push_back(res::tag{ res::tag::memory, "fixture/no.skin" });
+		draw.bone_offset = static_cast<std::uint32_t>(packet.bones.matrices.size());
+		draw.bone_count = 1;
+		packet.bones.matrices.push_back(*bone);
+	};
+	fx.storage.require<rnd::frame_assembler>().add_extractor(editor);
+
+	using side = drv::face_culling_state::mode;
+	struct culled { const char* what; bool mesh_mirrored; std::optional<glm::mat4> bone; side cull; };
+	for (const culled& each : { culled{ "a plain mesh", false, std::nullopt, side::BACK }, culled{ "a mirrored mesh", true, std::nullopt, side::FRONT },
+			culled{ "mirrored bones", false, mirror, side::FRONT }, culled{ "plain bones", true, glm::mat4{ 1.f }, side::BACK } }) {
+		BOOST_TEST_CONTEXT(each.what) {
+			reg.get<scn::world_transform>(box).world[0].x = each.mesh_mirrored ? -1.f : 1.f;
+			bone = each.bone;
+			const recorded_frame frame = fx.capture_frame();
+			const recorded_pass& pass = pass_named(frame, "opaque");
+			BOOST_REQUIRE_EQUAL(pass.draws.size(), 1u);
+			BOOST_TEST(pass.draws[0].pipeline.cull.enabled);
+			BOOST_CHECK(pass.draws[0].pipeline.cull.cull_mode == each.cull);
+		}
+	}
+}
+
 // #1656: a text material names a white texture in slot 0 and its draws bring the page of the glyph atlas: that counts as a map,
 // and the page takes its place.
 BOOST_AUTO_TEST_CASE(AMaterialWithAPlaceholderInSlot0_TakesTheTextureOfTheDraw)
