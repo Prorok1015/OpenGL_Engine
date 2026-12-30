@@ -66,11 +66,14 @@ std::optional<game::progress> game::read_progress(std::string_view text, std::ui
 class progress_system final : public ecs::system_interface
 {
 public:
-	explicit progress_system(gs::saves& saves) : m_saves(saves), m_loading(saves.load("slot1")) {}
+	explicit progress_system(gs::saves& saves) : m_saves(saves) {}
 	~progress_system() override { m_saves.drop(m_loading); m_saves.drop(m_saving); }
 
 	void run(game::progress& now, const inp::action_state& keys)
 	{
+		// Not in the constructor: see below.
+		const bool asked = !std::exchange(m_started, true) || keys.pressed("Load");
+		if (asked && !m_loading.valid()) m_loading = m_saves.load("slot1");
 		if (keys.pressed("Save") && !m_saving.valid()) save(now);
 		finish_saving();
 		finish_loading(now);
@@ -97,7 +100,10 @@ private:
 		gs::load_outcome done;
 		if (!m_saves.poll_load(m_loading, done)) return;
 		const gs::save_ticket ticket = std::exchange(m_loading, {});
-		if (done.status == gs::load_state::missing) return;
+		if (done.status == gs::load_state::missing) {
+			egLOG_INFO("game", "no save yet: a new game");
+			return;
+		}
 		std::string text(done.size, '\0');
 		text.resize(m_saves.take_loaded(ticket, text.data(), text.size()));
 		const auto saved = game::read_progress(text, done.format_version);
@@ -112,6 +118,7 @@ private:
 	gs::saves& m_saves;
 	gs::save_ticket m_loading;
 	gs::save_ticket m_saving;
+	bool m_started = false;
 };
 ```
 
@@ -121,6 +128,10 @@ private:
 layer.systems().register_system<&progress_system::run, progress_system>(
 	"game::progress", {}, std::ref(data.require<gs::saves>()));
 ```
+
+Действия `Save` и `Load` добавьте в [файл действий](input.md#действия-и-клавиши).
+
+**Не вызывайте `load` и `save` в конструкторе системы.** В редакторе Play сначала создаёт системы, а потом открывает пустую папку игрока и сбрасывает все билеты. Билет из конструктора ответа не дождётся, и в логе об этом ничего не будет. В готовой игре такой код работает, поэтому ошибку легко не заметить. Просите загрузку в первом вызове системы, как в примере.
 
 `game::progress` мир создаёт сам, когда его впервые просит система. Другие системы мира берут его так же, параметром.
 
@@ -188,7 +199,7 @@ settings.save();
 | `settings/user_settings.json` | настройки |
 | `settings/input_bindings/` | клавиши игрока |
 
-В редакторе каждый Play начинается с пустой папки игрока: сохранения прошлого запуска не видны. Загрузку после перезапуска проверяйте в [упакованной игре](package-game.md).
+В редакторе каждый Play начинается с пустой папки игрока: сохранения прошлого запуска не видны. Загрузку внутри одного Play он проверит, а загрузку после перезапуска проверяйте в [упакованной игре](package-game.md).
 
 ## Тесты кода игры
 
