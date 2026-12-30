@@ -5,6 +5,7 @@
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/level/scn_display_resize.h>
 #include <snk/scene/scn_localization.h>
+#include <snk/game/gs_first_picture.h>
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_input_replay.h>
 #include <snk/game/gs_input_routing.h>
@@ -20,8 +21,10 @@
 #include <snk/application/app_loop_service_interface.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/config/cfg_variables.h>
+#include <chrono>
 #include <memory>
 #include <optional>
+#include <thread>
 #include <utility>
 
 // What a UI unit of the game's screen displays{resize} is multiplied by. 0, or what is no scale: the scale of the window's monitor
@@ -140,7 +143,12 @@ void gs::register_platform_frame_stages(app::frame_stage_registry& registry)
 		PROFILE_SCOPE("SwapBuffers");
 		auto& windows = c.storage.require<wnd::window_system>();
 		windows.process_windows();
-		c.storage.require<rnd::driver::swapchain_interface>().present();
+		if (c.storage.has_value<gs::first_picture>() && c.storage.require<gs::first_picture>().shows() == gs::first_picture::screen::last_picture) {
+			// Nothing waits for the monitor then.
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		} else {
+			c.storage.require<rnd::driver::swapchain_interface>().present();
+		}
 		if (windows.is_stop_running()) {
 			c.storage.require<app::app_loop_service_interface>().request_stop();
 		}

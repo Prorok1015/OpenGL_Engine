@@ -750,8 +750,10 @@ jobs:
           written startup.log | grep -q "no_project" || fail "startup.log does not name the missing project"
 
           run_host env LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a "$host" --config apps/game/config/game.cfg --project tests/static_game/project \
-            --set game/exit_after_level_loaded false app/exit_after_frames 120
+            --set game/exit_after_level_loaded false app/exit_after_frames 600
           [ "$rc" -eq 0 ] || fail "a windowed run: expected exit code 0, got $rc"
+          # #2195: the window is black until the level is whole, and this one is long before the wait ends.
+          written engine.log | grep -q "the first picture of the level is ready after" || fail "the level was not shown whole"
           if grep -E '\[(info|warning|error)\]' game_out/shipping.out game_out/shipping.err; then fail "a shipping host logged to the console"; fi
           written engine.log | grep -q "static game system ran" || fail "engine.log is not in the player's folder"
           [ -z "$(written crash.log)" ] || fail "a run that did not crash left a crash.log"

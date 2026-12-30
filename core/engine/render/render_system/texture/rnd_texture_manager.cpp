@@ -860,6 +860,16 @@ bool rnd::texture_manager::has_failed(texture_id id) const
 	return found && found->failed;
 }
 
+std::vector<res::tag> rnd::texture_manager::loading() const
+{
+	ASSERT_MSG(on_owner_thread(), "texture_manager::loading: main thread only");
+	std::vector<res::tag> out;
+	for (const slot& s : m_slots) {
+		if (!s.owner && !s.failed && s.tag.is_valid() && s.last_used + 1 >= m_upload_frame) out.push_back(s.tag);
+	}
+	return out;
+}
+
 rnd::texture_binding rnd::texture_manager::binding_or_placeholder(texture_id id) const
 {
 	ASSERT_MSG(on_owner_thread(), "texture_manager::binding_or_placeholder: main thread only");

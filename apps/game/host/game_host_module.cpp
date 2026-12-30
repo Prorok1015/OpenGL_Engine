@@ -1,4 +1,5 @@
 #include "game_host_module.h"
+#include <snk/application/app_deterministic_time.h>
 #include <snk/application/app_frame_stage.h>
 #include <snk/application/app_loop_service_interface.h>
 #include <snk/common/ds/ds_task_system.hpp>
@@ -7,6 +8,7 @@
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
 #include <snk/game/gs_audio_frame_stage.h>
+#include <snk/game/gs_first_picture.h>
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_user_settings_file.h>
 #include <snk/project/prj_project.h>
@@ -14,6 +16,7 @@
 #include <snk/resource/res_system.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/scene/level/scn_start_level.h>
+#include <snk/window/wnd_null_window_system.h>
 #include <snk/window/wnd_window_system.h>
 #if SNK_HAS_ASSIMP
 #include <snk/model_import/mdl_model_adapter.h>
@@ -24,12 +27,14 @@
 #include <snk/render/text/rnd_text_services.h>
 #endif
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <memory>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -39,6 +44,11 @@ namespace {
 	CFG_VAR_DEF_STRING(cfg_game_start_level, "game/start_level", "");
 	// CI: the run ends with 0 right after the start level loaded.
 	CFG_VAR_DEF_BOOL(cfg_game_exit_after_level_loaded, "game/exit_after_level_loaded", false);
+
+	// The longest a level may keep its first picture back while it loads (gs::first_picture), 0: it is shown at once. Below 0: the
+	// project's first_picture_wait, else k_first_picture_wait.
+	CFG_VAR_DEF_FLOAT(cfg_game_first_picture_wait, "game/first_picture_wait_seconds", -1.f);
+	constexpr float k_first_picture_wait = 5.f;
 
 	constexpr std::string_view k_start_level_stage = "game_start_level";
 
@@ -64,6 +74,7 @@ namespace {
 	struct start_level_state
 	{
 		std::optional<scn::start_level_loader> loader;
+		bool built = false;
 		bool done = false;
 	};
 
@@ -71,6 +82,29 @@ namespace {
 	{
 		data.require<snk::game_host::run_outcome>().exit_code = exit_code;
 		data.require<app::app_loop_service_interface>().request_stop();
+	}
+
+	std::chrono::duration<float> first_picture_wait(const ds::app_data_storage& data)
+	{
+		if (const float set = *cfg_game_first_picture_wait; set >= 0.f) return std::chrono::duration<float>(set);
+		const auto project = data.has_value<prj::project_context>() ? data.require<prj::project_context>().first_picture_wait : std::nullopt;
+		return std::chrono::duration<float>(project.value_or(k_first_picture_wait));
+	}
+
+	// Nobody looks at a game without a window, one that ends with its level or one in deterministic time, which has to run at once.
+	bool shows_pictures(ds::app_data_storage& data)
+	{
+		const bool has_window = dynamic_cast<const wnd::null_window_system*>(&data.require<wnd::window_system>()) == nullptr;
+		const bool deterministic = data.has_value<app::deterministic_time>() && data.require<app::deterministic_time>().enabled();
+		return has_window && !deterministic && !cfg_game_exit_after_level_loaded;
+	}
+
+	void hold_pictures(ds::app_data_storage& data)
+	{
+		if (!shows_pictures(data) || !(first_picture_wait(data).count() > 0.f)) return;
+		auto& contexts = data.require<scn::context_manager>();
+		data.construct<gs::first_picture>(contexts, data.require<res::resource_system>(), data.require<ds::task_system>());
+		contexts.set_on_level_switched([&data](scn::context_set& set) { data.require<gs::first_picture>().wait_for(set, first_picture_wait(data)); });
 	}
 
 	void step_start_level(start_level_state& state, ds::app_data_storage& data)
@@ -97,8 +131,14 @@ namespace {
 			state.loader.emplace(data.require<scn::context_manager>(), data.require<res::resource_system>(),
 				data.require<ds::task_system>());
 			state.loader->begin(*level);
+			hold_pictures(data);
 		}
-		switch (state.loader->poll()) {
+		using loading = scn::start_level_loader::state;
+		const loading now = state.loader->poll();
+		if ((now == loading::settling || now == loading::loaded) && !std::exchange(state.built, true) && data.has_value<gs::first_picture>()) {
+			data.require<gs::first_picture>().wait_for(data.require<scn::context_manager>().level_set(), first_picture_wait(data));
+		}
+		switch (now) {
 		case scn::start_level_loader::state::loaded:
 			state.done = true;
 			data.require<snk::game_host::run_outcome>().started = true;
@@ -162,6 +202,7 @@ void snk::game_host::game_host_module::register_services(ds::app_data_storage& d
 	auto state = std::make_shared<start_level_state>();
 	data.require<app::frame_stage_registry>().add_stage(std::string{ k_start_level_stage }, app::builtin_stage::update,
 		app::stage_side::before, [state](app::stage_context& c) { step_start_level(*state, c.storage); });
+	gs::register_first_picture_stage(data.require<app::frame_stage_registry>());
 	gs::register_mute_in_background_stage(data.require<app::frame_stage_registry>());
 }
 
@@ -194,6 +235,11 @@ void snk::game_host::game_host_module::initialize_services(ds::app_data_storage&
 void snk::game_host::game_host_module::shutdown_services(ds::app_data_storage& data)
 {
 	data.require<app::frame_stage_registry>().remove_stage(k_start_level_stage);
+	gs::remove_first_picture_stage(data.require<app::frame_stage_registry>());
+	if (data.has_value<gs::first_picture>()) {
+		data.require<scn::context_manager>().set_on_level_switched(nullptr);
+		data.destruct<gs::first_picture>();
+	}
 #if SNK_HAS_ASSIMP
 	data.require<res::resource_system>().unregistrate_adapter(mdl::model_adapter::INFO);
 #endif

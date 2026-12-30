@@ -51,6 +51,8 @@ namespace prj
 		std::string default_pipeline;
 		// The manifest's "bloom" (none: the pipeline's own).
 		std::optional<float> bloom;
+		// The manifest's "first_picture_wait" (none: the game host's own).
+		std::optional<float> first_picture_wait;
 
 		// <root>/.cache: regenerated data, never committed.
 		std::filesystem::path cache_dir() const { return root / std::filesystem::path(k_cache_dir_name); }

@@ -1354,6 +1354,7 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             if (view) {
                 view->redraw = waits;
             }
+            context.waits = context.waits || waits;
             if (context.content) {
                 m_view_refresh->remember(w, ent, packet, !reg.view<scn::text_component>().empty(), sees_too_many_lights, context);
             }
