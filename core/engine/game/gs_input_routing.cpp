@@ -518,7 +518,7 @@ namespace
 		auto& ctx = world.state().ctx();
 		// In place: the list keeps its room from frame to frame.
 		if (auto* input = ctx.find<inp::text_input>()) input->events.assign(typed.begin(), typed.end());
-		else if (!typed.empty()) ctx.emplace<inp::text_input>().events.assign(typed.begin(), typed.end());
+		else if (!typed.empty()) world.state().ctx().emplace<inp::text_input>().events.assign(typed.begin(), typed.end());
 	}
 
 	// `escape_takes`: Escape was just pressed while a world of some set had the focus. `escape_cancels`: while one dragged an
