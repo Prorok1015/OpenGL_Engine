@@ -1,6 +1,6 @@
 // check_page.js [--load-only] <folder of the build> <page.html> <output folder> <browser>...
 // Opens the sandbox's page in each browser (chromium, firefox, webkit of Playwright), waits for its UI scene, takes a
-// picture, makes the page smaller and clicks a button; then goes through the cases of check_saves.js. Fails on an error of
+// picture, makes the page smaller and clicks a button; then goes through the cases of check_saves.js and check_sound.js. Fails on an error of
 // the engine or of WebGL, on a page that does not load its level, on a picture without the texts and the pictures of the
 // scene and on a click without an answer. The pictures and the consoles stay in the output folder.
 // --load-only, for a page of any game: its start level loads without an error of the engine.
@@ -9,6 +9,7 @@ const http = require('http');
 const path = require('path');
 const playwright = require('playwright');
 const checkSaves = require('./check_saves.js');
+const checkSound = require('./check_sound.js');
 
 const LEVEL_MS = 90000;
 const SETTLE_MS = 5000;
@@ -107,7 +108,8 @@ async function check(name, url, out, loadOnly) {
 		if (absent.length > 0) throw new Error(`the picture lacks ${absent.join(', ')}`);
 		await page.close();
 		const saves = await checkSaves(browser, url);
-		console.log(`${name} ${browser.version()}: the level loaded in ${seconds.toFixed(1)} s, ${saves} cases of saves`);
+		const sounds = await checkSound(browser, url);
+		console.log(`${name} ${browser.version()}: the level loaded in ${seconds.toFixed(1)} s, ${saves} cases of saves, ${sounds} of sound`);
 	} finally {
 		fs.writeFileSync(path.join(out, name + '.log'), lines.join('\n') + '\n');
 		await browser.close();

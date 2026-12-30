@@ -2,6 +2,7 @@
 #include <snk/audio/aud_audio_source.h>
 #include <snk/audio/aud_command_queue.h>
 #include <snk/audio/aud_device_output.h>
+#include <snk/audio/aud_queued_output.h>
 #include <snk/audio/aud_sound_device.h>
 #include <snk/application/app_deterministic_time.h>
 #include <snk/common/ds/ds_store.hpp>
@@ -23,6 +24,10 @@
 CFG_VAR_DEF_INT(cfg_audio_pcm_budget_mb, "audio/pcm_budget_mb", 64);
 CFG_VAR_DEF_INT(cfg_audio_max_streams, "audio/max_streams", 8);
 CFG_VAR_DEF_STRING(cfg_audio_backend, "audio/backend", "auto");
+#ifdef __EMSCRIPTEN__
+// How much sound is made ahead of the frame: less answers sooner, more bears longer frames.
+CFG_VAR_DEF_INT(cfg_audio_web_ahead_ms, "audio/web_ahead_ms", aud::queued_output::k_ahead_ms);
+#endif
 
 namespace
 {
@@ -100,7 +105,13 @@ void gs::choose_sound_output(ds::app_data_storage& data)
 {
 	const bool has_window = dynamic_cast<const wnd::null_window_system*>(&data.require<wnd::window_system>()) == nullptr;
 	if (!opens_sound_device(*cfg_audio_backend, has_window, data.require<app::deterministic_time>())) return;
+#ifdef __EMSCRIPTEN__
+	constexpr int k_most_ahead_ms = 1000;
+	const auto ahead = static_cast<std::uint32_t>(std::clamp<int>(cfg_audio_web_ahead_ms, 0, k_most_ahead_ms));
+	data.require<aud::audio_system>().set_output(std::make_unique<aud::queued_output>(aud::make_page_sound(), ahead));
+#else
 	data.require<aud::audio_system>().set_output(std::make_unique<aud::device_output>(aud::make_sound_device(aud::device_backend::system)));
+#endif
 }
 
 void gs::register_mute_in_background_stage(app::frame_stage_registry& registry)

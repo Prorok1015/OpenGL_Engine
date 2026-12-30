@@ -30,6 +30,8 @@ on:
       - 'core/core/resource/**'
       - 'core/core/video/drivers/impls/opengl/**'
       - 'core/core/windows/window_service/**'
+      - 'core/engine/audio/**'
+      - 'core/engine/game/gs_audio_frame_stage.cpp'
       - 'core/engine/gui/gui_system/gui_gui_service_init.cpp'
       - 'projects/sandbox/**'
       - 'tools/web/**'

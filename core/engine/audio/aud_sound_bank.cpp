@@ -1,6 +1,7 @@
 #include "aud_sound_bank.h"
 #include <snk/audio/aud_pcm_stream.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/snk_threads.h>
 #include <algorithm>
 #include <cstdint>
 #include <limits>
@@ -8,8 +9,9 @@
 
 namespace
 {
-	// `auto` keeps a sound in memory up to this, about 11 s of stereo at 48 kHz.
-	constexpr std::size_t k_longest_in_memory = std::size_t{ 2 } << 20;
+	// `auto` keeps a sound in memory up to this, about 11 s of stereo at 48 kHz. Without threads it is decoded between two frames, and
+	// a browser takes 2.4 ms for a second of Vorbis (#2281).
+	constexpr std::size_t k_longest_in_memory = std::size_t{ core::thread::available ? 2048 : 512 } << 10;
 }
 
 aud::sound_bank::sound_bank(res::resource_system& resources, ds::task_system& tasks, std::size_t budget)

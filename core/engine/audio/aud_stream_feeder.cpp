@@ -1,5 +1,6 @@
 #include <snk/audio/aud_pcm_stream.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/common/snk_threads.h>
 #include <snk/platform/plt_thread_priority.h>
 #include <algorithm>
 #include <chrono>
@@ -17,6 +18,8 @@ namespace
 {
 	constexpr std::size_t k_block_frames = 4096;
 	constexpr std::chrono::milliseconds k_round{ 20 };
+	// Of a frame, where there are no threads at all. With them feed() fills every ring: a test and a recorded run get the same.
+	constexpr std::chrono::milliseconds k_longest_feed{ 4 };
 
 	aud::pcm_stream* emptiest(const std::vector<std::shared_ptr<aud::pcm_stream>>& streams)
 	{
@@ -75,11 +78,11 @@ struct aud::stream_feeder::impl
 		return changed;
 	}
 
-	void fill_round(const std::stop_token& stop)
+	void fill_round(const std::stop_token& stop, std::chrono::steady_clock::time_point until = std::chrono::steady_clock::time_point::max())
 	{
 		while (pcm_stream* next = emptiest(round)) {
 			next->fill(k_block_frames);
-			if (stop.stop_requested() || has_changed()) break;
+			if (stop.stop_requested() || has_changed() || std::chrono::steady_clock::now() >= until) break;
 		}
 		round.clear();
 	}
@@ -139,5 +142,9 @@ void aud::stream_feeder::feed()
 		const std::lock_guard lock(m_impl->mutex);
 		m_impl->take_round();
 	}
-	m_impl->fill_round({});
+	if constexpr (core::thread::available) {
+		m_impl->fill_round({});
+	} else {
+		m_impl->fill_round({}, std::chrono::steady_clock::now() + k_longest_feed);
+	}
 }
