@@ -3,6 +3,7 @@
 #include "test_scene_env.hpp"
 #include "test_temp_dir.hpp"
 #include <snk/game/gs_saves.h>
+#include <snk/resource/res_folder_keeper.h>
 #include <snk/resource/res_mount_table.h>
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
@@ -76,6 +77,17 @@ struct saves_fixture : test_util::ram_res_env
 	test_util::temp_dir dir{ "gs_saves" };
 	res::save_service service{ tasks, *rs };
 	gs::saves api{ service };
+};
+
+// As in a browser (#2281): a written file is kept once a copy in the background ended.
+struct kept_saves_fixture : saves_fixture
+{
+	kept_saves_fixture() { service.set_keeper(keeper); }
+
+	gs::save_ticket save(const std::string& text) { return api.save("slot1", text.data(), text.size(), 1); }
+
+	int copies = 0;
+	std::shared_ptr<res::folder_keeper> keeper = std::make_shared<res::folder_keeper>([this] { ++copies; });
 };
 
 // What the module below found in its own storage.
@@ -355,6 +367,63 @@ BOOST_FIXTURE_TEST_CASE(ALoadedGameModule_TakesTheSavesFromItsOwnStorage_AndNotT
 	BOOST_TEST(view.saves->take_loaded(reading, text.data(), text.size()) == 4u);
 	BOOST_TEST(text == "five");
 	loader.unload("saving_game", root);
+}
+
+BOOST_FIXTURE_TEST_CASE(ASaveIsAnsweredOnlyWhenItIsKept, kept_saves_fixture)
+{
+	const gs::save_ticket ticket = save("text");
+	pump();
+	gs::save_outcome out;
+	BOOST_TEST(copies == 1);
+	BOOST_TEST((names_in_saves() == std::vector<std::string>{ "slot1.sav" }));
+	BOOST_TEST(!api.poll_save(ticket, out));
+	keeper->finished("");
+	BOOST_REQUIRE(api.poll_save(ticket, out));
+	BOOST_TEST(out.status == gs::save_state::ok);
+	BOOST_TEST(out.bytes > 0u);
+}
+
+BOOST_FIXTURE_TEST_CASE(ASaveThatWasNotKeptIsAnError, kept_saves_fixture)
+{
+	const gs::save_ticket ticket = save("text");
+	pump();
+	keeper->finished("no room left");
+	gs::save_outcome out;
+	BOOST_REQUIRE(api.poll_save(ticket, out));
+	BOOST_TEST(out.status == gs::save_state::io_error);
+	BOOST_TEST(std::string(out.error) == "no room left");
+}
+
+BOOST_FIXTURE_TEST_CASE(ASaveNobodyAsksAboutIsKeptToo, kept_saves_fixture)
+{
+	api.drop(save("text"));
+	pump();
+	BOOST_TEST(copies == 1);
+}
+
+BOOST_FIXTURE_TEST_CASE(ARefusedSaveIsAnsweredWithoutACopy, kept_saves_fixture)
+{
+	const gs::save_ticket ticket = api.save("Not A Name", "x", 1, 1);
+	pump();
+	gs::save_outcome out;
+	BOOST_REQUIRE(api.poll_save(ticket, out));
+	BOOST_TEST(out.status == gs::save_state::refused);
+	BOOST_TEST(copies == 0);
+}
+
+BOOST_FIXTURE_TEST_CASE(ADiscardIsKeptToo, kept_saves_fixture)
+{
+	const gs::save_ticket saved = save("text");
+	pump();
+	keeper->finished("");
+	const gs::save_ticket discarded = api.discard("slot1");
+	pump();
+	gs::save_outcome out;
+	BOOST_TEST(copies == 2);
+	BOOST_TEST(!api.poll_save(discarded, out));
+	keeper->finished("");
+	BOOST_TEST(api.poll_save(discarded, out));
+	BOOST_TEST(api.poll_save(saved, out));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

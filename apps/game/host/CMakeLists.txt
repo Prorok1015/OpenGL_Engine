@@ -3,7 +3,8 @@
 add_library(game_host STATIC game_run.cpp game_run.h game_host_module.cpp game_host_module.h
 	include/snk/game_host/game_host.h shipping_session.cpp shipping_session.h crash_handler.h)
 if(EMSCRIPTEN)
-	target_sources(game_host PRIVATE game_host_web.cpp crash_handler_web.cpp)
+	target_sources(game_host PRIVATE game_host_web.cpp player_files_web.cpp player_files_web.h crash_handler_web.cpp)
+	target_link_options(game_host INTERFACE "SHELL:--js-library \"${CMAKE_CURRENT_SOURCE_DIR}/../web/player_files.js\"")
 else()
 	target_sources(game_host PRIVATE game_host.cpp crash_handler.cpp crash_report.cpp crash_report.h)
 endif()

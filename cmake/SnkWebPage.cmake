@@ -20,6 +20,8 @@ function(snk_web_page target)
 		"SHELL:--preload-file \"${_arg_PROJECT}/res@/project/res\"")
 	set(SNK_WEB_TITLE "${_arg_TITLE}")
 	set(SNK_WEB_SCRIPT "${target}.js")
+	# Names the storage of the player's files: two games of one site need two names, and a new name loses the saves.
+	set(SNK_WEB_GAME "${target}")
 	configure_file("${_root}/apps/game/web/page.html.in" "${CMAKE_CURRENT_BINARY_DIR}/${target}.html" @ONLY)
 	# The linker packs the files, and only a new link packs them again.
 	file(GLOB_RECURSE _packed CONFIGURE_DEPENDS "${_root}/core/res/*" "${_arg_PROJECT}/res/*" "${_arg_PROJECT}/project.snkproj" "${_root}/apps/game/config/*")

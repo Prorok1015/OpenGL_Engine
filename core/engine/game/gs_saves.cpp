@@ -1,9 +1,12 @@
 #include <snk/game/gs_saves.h>
 #include <snk/common/logger/engine_log.h>
+#include <snk/resource/res_folder_keeper.h>
 #include <snk/resource/res_save_service.h>
 #include <algorithm>
 #include <cstring>
+#include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
@@ -66,6 +69,9 @@ struct gs::saves::impl {
 	struct entry {
 		kind what = kind::write;
 		ds::task_handle<res::save_result> write_handle;
+		// Only with a res::folder_keeper: the copy that holds the written files, 0 when nothing was written; no value until
+		// the write is done.
+		std::shared_ptr<std::optional<std::uint64_t>> copy;
 		ds::task_handle<res::load_result> load_handle;
 		// The answer of a finished load, held until its bytes are taken.
 		std::optional<res::load_result> loaded;
@@ -90,6 +96,21 @@ struct gs::saves::impl {
 		const std::uint64_t id = next++;
 		tickets.emplace(id, std::move(made));
 		return save_ticket{ id };
+	}
+
+	save_ticket start_write(ds::task_handle<res::save_result> handle)
+	{
+		entry made;
+		made.what = kind::write;
+		if (const auto& keeper = service.keeper()) {
+			made.copy = std::make_shared<std::optional<std::uint64_t>>();
+			// Not in poll_save: a game may drop the ticket, and its save is kept all the same.
+			handle.then_main([keeper, copy = made.copy](const ds::task_result<res::save_result>& result) {
+				*copy = result.ok() && result.value->status == res::save_status::ok ? keeper->request() : 0;
+			});
+		}
+		made.write_handle = std::move(handle);
+		return add(std::move(made));
 	}
 
 	save_ticket start_load(const char* slot, bool backup_only)
@@ -124,10 +145,8 @@ gs::saves::~saves() = default;
 gs::save_ticket gs::saves::save(const char* slot, const void* bytes, std::size_t size, std::uint32_t format_version)
 {
 	if (slot == nullptr || (bytes == nullptr && size > 0) || !m_impl->has_room()) return {};
-	impl::entry made;
-	made.what = impl::kind::write;
-	made.write_handle = m_impl->service.write_enveloped(slot, std::span<const std::byte>(static_cast<const std::byte*>(bytes), size), format_version);
-	return m_impl->add(std::move(made));
+	return m_impl->start_write(
+		m_impl->service.write_enveloped(slot, std::span<const std::byte>(static_cast<const std::byte*>(bytes), size), format_version));
 }
 
 gs::save_ticket gs::saves::load(const char* slot)
@@ -143,10 +162,7 @@ gs::save_ticket gs::saves::load_backup(const char* slot)
 gs::save_ticket gs::saves::discard(const char* slot)
 {
 	if (slot == nullptr || !m_impl->has_room()) return {};
-	impl::entry made;
-	made.what = impl::kind::write;
-	made.write_handle = m_impl->service.discard(slot);
-	return m_impl->add(std::move(made));
+	return m_impl->start_write(m_impl->service.discard(slot));
 }
 
 bool gs::saves::poll_save(save_ticket ticket, save_outcome& out)
@@ -155,6 +171,15 @@ bool gs::saves::poll_save(save_ticket ticket, save_outcome& out)
 	if (found == m_impl->tickets.end() || found->second.what != impl::kind::write) return false;
 	const auto& handle = found->second.write_handle;
 	if (!handle.done()) return false;
+	std::string not_kept;
+	if (const auto& copy = found->second.copy) {
+		if (!*copy) return false;
+		if (**copy != 0) {
+			const std::optional<std::string> answer = m_impl->service.keeper()->answer(**copy);
+			if (!answer) return false;
+			not_kept = *answer;
+		}
+	}
 	save_outcome result;
 	if (handle.status() == ds::task_status::ready) {
 		const res::save_result& made = handle.get();
@@ -163,6 +188,10 @@ bool gs::saves::poll_save(save_ticket ticket, save_outcome& out)
 		result.backup_failed = made.backup_error.empty() ? 0 : 1;
 		result.bytes = made.bytes;
 		copy_text(result.error, made.error.empty() ? std::string_view{ made.backup_error } : std::string_view{ made.error });
+		if (!not_kept.empty()) {
+			result.status = save_state::io_error;
+			copy_text(result.error, not_kept);
+		}
 	} else {
 		result.status = save_state::io_error;
 		copy_text(result.error, "the write did not finish");

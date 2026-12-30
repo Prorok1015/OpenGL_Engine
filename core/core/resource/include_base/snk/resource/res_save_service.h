@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Saves of the player (#1487, EPIC-66, ADR-12): the bytes of a slot are written under user://saves/ in a way that an
@@ -23,6 +24,7 @@
 // which may not cross the DLL boundary of a game module by value. #1489 gives a module its access and the types a form
 // that may.
 namespace res {
+	class folder_keeper;
 	class resource_system;
 
 	// Values are only added at the end.
@@ -187,6 +189,11 @@ namespace res {
 		// in the new one.
 		void flush();
 
+		// Where a written file is not kept yet (res_folder_keeper.h): gs::saves then answers "saved" only after the keeper.
+		// Set before the first save; null (a desktop): a written file is a kept one.
+		void set_keeper(std::shared_ptr<folder_keeper> keeper) { m_keeper = std::move(keeper); }
+		[[nodiscard]] const std::shared_ptr<folder_keeper>& keeper() const { return m_keeper; }
+
 		// Tests only. Called on the io thread at each stage of a write; an exception stops that write there (the disk stays
 		// as it was at that point) and the result is io_error.
 		void set_stage_hook_for_tests(std::function<void(save_stage)> hook);
@@ -220,6 +227,7 @@ namespace res {
 
 		ds::task_system& m_tasks;
 		resource_system& m_resources;
+		std::shared_ptr<folder_keeper> m_keeper;
 		// Shared with the queued bodies, which outlive a service whose tasks were cancelled: the tickets and the queued bytes.
 		std::shared_ptr<shared_state> m_state;
 		// Held from the ticket of a call to its submit, so the order of the tickets of a slot is that of the queue.

@@ -23,6 +23,8 @@ namespace snk::game_host::detail
 		bool start();
 		// One frame. False: the game is over, call finish(); a further call does nothing.
 		bool step();
+		// Of the open project, between start() and finish().
+		ds::app_data_storage& services() { return *m_storage; }
 		// Closes everything, once. The exit code of the process.
 		int finish();
 

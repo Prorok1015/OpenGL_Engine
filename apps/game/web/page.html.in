@@ -7,34 +7,87 @@
 <style>
 	body { margin: 0; overflow: hidden; background: #16181d; color: #e8eaf0; font: 16px sans-serif }
 	canvas { display: block }
-	#state { position: fixed; left: 24px; bottom: 24px }
+	#state, #note { position: fixed; left: 24px; bottom: 24px }
+	#note { bottom: auto; top: 24px; padding: 12px 16px; background: #5a3a12; border-radius: 6px }
+	button { font: inherit; margin-left: 12px }
 </style>
 </head>
 <body>
 <canvas id="canvas"></canvas>
-<div id="state">Loading…</div>
+<div id="state"></div>
+<div id="note" hidden></div>
 <script>
+const texts = {
+	en: {
+		loading: 'Loading…',
+		no_webgl: 'This browser has no WebGL2, the game cannot run.',
+		open_elsewhere: 'The game is already open in another tab.',
+		try_again: 'Try again',
+		no_saves: 'Saves will not outlive this tab: the browser gives the game no storage.',
+		not_loaded: 'The game could not be loaded.',
+		over: 'The game is over.',
+		stopped: 'The game stopped: ',
+	},
+	ru: {
+		loading: 'Загрузка…',
+		no_webgl: 'В этом браузере нет WebGL2, игра не запустится.',
+		open_elsewhere: 'Игра уже открыта в другой вкладке.',
+		try_again: 'Попробовать снова',
+		no_saves: 'Сохранения не переживут закрытие вкладки: браузер не даёт игре хранилище.',
+		not_loaded: 'Не удалось загрузить игру.',
+		over: 'Игра окончена.',
+		stopped: 'Игра остановилась: ',
+	},
+}[navigator.language.startsWith('ru') ? 'ru' : 'en'];
 const state = document.getElementById('state');
+const note = document.getElementById('note');
 const settings = [...new URLSearchParams(location.search)].flatMap(([name, value]) => ['--set', name, value]);
 const failed = text => { state.textContent = text; console.error('page: ' + text); };
-if (!document.createElement('canvas').getContext('webgl2')) {
-	failed('This browser has no WebGL2, the game cannot run.');
-} else {
-	var Module = {
-		canvas: document.getElementById('canvas'),
-		arguments: ['--config', '/engine/apps/game/config/game.cfg', '--project', '/project', ...settings],
-		setStatus: text => { state.textContent = text; },
-		onExit: code => {
-			console.log('page: exit ' + code);
-			state.textContent = code === 0 ? 'The game is over.' : 'The game stopped with the code ' + code + '.';
-		},
-		onAbort: reason => failed('The game stopped: ' + reason),
-	};
+
+function load() {
+	state.textContent = texts.loading;
 	const script = document.createElement('script');
 	script.src = '@SNK_WEB_SCRIPT@';
-	script.onerror = () => failed('The game could not be loaded.');
+	script.onerror = () => failed(texts.not_loaded);
 	document.body.append(script);
 }
+
+// Two tabs would write over each other's saves. The lock goes with the tab, also when that crashes.
+function start() {
+	if (!navigator.locks) {
+		console.warn('no Web Locks here (the page is not on https): a second tab is not noticed');
+		load();
+		return;
+	}
+	navigator.locks.request('snk-game:@SNK_WEB_GAME@', { ifAvailable: true }, lock => {
+		if (lock) {
+			load();
+			return new Promise(() => {});
+		}
+		const again = document.createElement('button');
+		again.textContent = texts.try_again;
+		again.onclick = start;
+		state.replaceChildren(texts.open_elsewhere, again);
+	});
+}
+
+var Module = {
+	canvas: document.getElementById('canvas'),
+	gameName: '@SNK_WEB_GAME@',
+	arguments: ['--config', '/engine/apps/game/config/game.cfg', '--project', '/project', ...settings],
+	setStatus: text => { state.textContent = text; },
+	onSavesUnavailable: () => {
+		note.textContent = texts.no_saves;
+		note.hidden = false;
+		note.onclick = () => { note.hidden = true; };
+	},
+	onExit: code => {
+		console.log('page: exit ' + code);
+		state.textContent = code === 0 ? texts.over : texts.stopped + code;
+	},
+	onAbort: reason => failed(texts.stopped + reason),
+};
+if (document.createElement('canvas').getContext('webgl2')) start(); else failed(texts.no_webgl);
 </script>
 </body>
 </html>
