@@ -165,9 +165,11 @@ jobs:
           python3 tools/ci/check_old_compiler_caches.py --repo .
       - name: Check what the plan asks for
         run: python3 tools/ci/check_build_plan.py
-      # #2179: release.yml runs it only on a tag, too late to learn that it is wrong.
-      - name: Check what counts as a green night for a release
-        run: python3 tools/ci/check_release_night.py --self-test
+      # #2179, #226: release.yml runs them only for a release, too late to learn that they are wrong.
+      - name: Check what lets a release be made
+        run: |
+          python3 tools/ci/check_release_night.py --self-test
+          python3 tools/ci/check_release_request.py --self-test
       - name: Check the pinned vtables of the module interfaces
         env:
           EVENT: ${{ github.event_name }}
