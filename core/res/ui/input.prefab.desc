@@ -1,0 +1,104 @@
+{
+    "__type" : "prefab_desc",
+    "__version" : 5,
+    "__id" : "cbf29ce484222325",
+    "components" : {
+        "anchor" : {
+            "__type" : "ui_anchor_desc",
+            "__version" : 1,
+            "offset_max" : [360.0, 48.0]
+        },
+        "capture" : {
+            "__type" : "ui_capture_desc",
+            "__version" : 1,
+            "focusable" : true
+        },
+        "clip" : {
+            "__type" : "ui_clip_desc",
+            "__version" : 1
+        },
+        "image" : {
+            "__type" : "ui_image_desc",
+            "__version" : 1,
+            "color" : [0.12, 0.13, 0.17, 1.0],
+            "texture" : "engine://ui/textures/frame.txm.desc",
+            "border" : [8.0, 8.0, 8.0, 8.0],
+            "uv_border" : [0.25, 0.25, 0.25, 0.25]
+        },
+        "input" : {
+            "__type" : "ui_text_input_desc",
+            "__version" : 1,
+            "value" : "",
+            "max_length" : 0
+        },
+        "style" : {
+            "__type" : "ui_style_desc",
+            "__version" : 1,
+            "hovered" : {
+                "color" : [0.17, 0.19, 0.24, 1.0]
+            },
+            "focused" : {
+                "color" : [0.19, 0.23, 0.36, 1.0]
+            }
+        }
+    },
+    "children" : [
+        {
+            "__id" : "00000000000000d1",
+            "name" : "selection",
+            "components" : {
+                "anchor" : {
+                    "__type" : "ui_anchor_desc",
+                    "__version" : 1,
+                    "max" : [0.0, 1.0],
+                    "offset_min" : [12.0, 8.0],
+                    "offset_max" : [12.0, -8.0]
+                },
+                "image" : {
+                    "__type" : "ui_image_desc",
+                    "__version" : 1,
+                    "color" : [0.3, 0.47, 0.78, 1.0]
+                }
+            }
+        },
+        {
+            "__id" : "00000000000000d2",
+            "name" : "text",
+            "components" : {
+                "anchor" : {
+                    "__type" : "ui_anchor_desc",
+                    "__version" : 1,
+                    "max" : [1.0, 1.0],
+                    "offset_min" : [12.0, 0.0],
+                    "offset_max" : [-12.0, 0.0]
+                },
+                "text" : {
+                    "__type" : "text_desc",
+                    "__version" : 1,
+                    "text" : "",
+                    "size" : 24.0,
+                    "align_v" : "middle",
+                    "wrap" : "none"
+                }
+            }
+        },
+        {
+            "__id" : "00000000000000d3",
+            "name" : "caret",
+            "components" : {
+                "anchor" : {
+                    "__type" : "ui_anchor_desc",
+                    "__version" : 1,
+                    "max" : [0.0, 1.0],
+                    "offset_min" : [12.0, 8.0],
+                    "offset_max" : [12.0, -8.0]
+                },
+                "image" : {
+                    "__type" : "ui_image_desc",
+                    "__version" : 1,
+                    "color" : [1.0, 1.0, 1.0, 1.0]
+                }
+            }
+        }
+    ]
+}

@@ -21,6 +21,7 @@
 #include <snk/scene/scn_transform_system.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_text_input.h>
 #include <snk/scene/ui/scn_ui_pointer.h>
 
 
@@ -45,6 +46,7 @@ void scn::register_engine_event_types(scn::context_manager &contexts) {
   contexts.add_event<scn::timeline_event>({}, &scn::timeline_event_json);
   contexts.add_event<scn::timeline_finished>({}, &scn::timeline_finished_json);
   contexts.add_event<scn::ui_pointer_event>({}, &scn::ui_pointer_event_json);
+  contexts.add_event<scn::ui_text_event>({}, &scn::ui_text_event_json);
   contexts.add_event<loc::strings_changed>({}, &loc::strings_changed_json);
   contexts.add_event<gs::setting_changed>({}, [](const gs::setting_changed& event) {
     return std::string{ R"({"name":")" } + event.name + R"("})";
@@ -75,6 +77,7 @@ void scn::scene_init(ds::app_data_storage &store) {
   init_ui_grid_system(sfactory);
   init_ui_layout_system(sfactory);
   init_ui_pointer_system(sfactory);
+  init_ui_text_input_system(sfactory, store);
   init_mouse_controller_system(sfactory);
   store.construct<scn::hot_reload_manager>(store.require<scn::ecs_assembler>(),
                                            resource);

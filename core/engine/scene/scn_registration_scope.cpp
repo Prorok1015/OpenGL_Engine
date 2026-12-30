@@ -41,6 +41,7 @@
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_style.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_text_input.h>
 #include <snk/audio/aud_audio_source.h>
 
 scn::registration_scope::registration_scope(desc::desc_system& desc_sys, ecs_assembler& assembler)
@@ -186,6 +187,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	scope.desc<ui_root_desc>(ui_root_desc::__type, true);
 	scope.desc<ui_anchor_desc>(ui_anchor_desc::__type, true);
 	scope.desc<ui_capture_desc>(ui_capture_desc::__type, true);
+	scope.desc<ui_text_input_desc>(ui_text_input_desc::__type, true);
 	scope.desc<ui_clip_desc>(ui_clip_desc::__type, true);
 	scope.desc<ui_image_desc>(ui_image_desc::__type, true);
 	scope.desc<ui_grid_desc>(ui_grid_desc::__type, true);
@@ -287,6 +289,7 @@ scn::registration_scope scn::register_scene_types(desc::desc_system& desc_sys, e
 	simple_spawner<ui_root_desc>(scope, ui_root_desc::__type, assemble_ui_root);
 	simple_spawner<ui_anchor_desc>(scope, ui_anchor_desc::__type, assemble_ui_anchor);
 	simple_spawner<ui_capture_desc>(scope, ui_capture_desc::__type, assemble_ui_capture);
+	simple_spawner<ui_text_input_desc>(scope, ui_text_input_desc::__type, assemble_ui_text_input);
 	simple_spawner<ui_clip_desc>(scope, ui_clip_desc::__type, assemble_ui_clip);
 	simple_spawner<ui_image_desc>(scope, ui_image_desc::__type, assemble_ui_image);
 	simple_spawner<ui_grid_desc>(scope, ui_grid_desc::__type, assemble_ui_grid);

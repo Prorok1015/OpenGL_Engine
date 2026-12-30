@@ -76,6 +76,16 @@ BOOST_AUTO_TEST_CASE(AShortcutNeedsControlWithoutAlt_AndAKeyCarriesTheModifiersH
 	BOOST_TEST(keys.text()[1].modifiers == (inp::text_modifier::control | inp::text_modifier::shift));
 }
 
+BOOST_AUTO_TEST_CASE(ControlVTakesTheClipboardAsTypedCharacters_WithoutLineBreaks)
+{
+	keys.set_clipboard_reader([] { return std::string{ "a\nb\xD0\xB6\xFF" }; });
+	press(KEYBOARD_BUTTONS::LEFT_CONTROL);
+	press(KEYBOARD_BUTTONS::V);
+
+	BOOST_REQUIRE_EQUAL(keys.text().size(), 2u);
+	BOOST_TEST(keys.text()[1].characters == "ab\xD0\xB6");
+}
+
 BOOST_AUTO_TEST_CASE(AFrameEndsWithItsText_AndAWindowWithoutFocusHoldsNoModifier)
 {
 	press(KEYBOARD_BUTTONS::LEFT_SHIFT);

@@ -1,0 +1,140 @@
+#include <snk/scene/ui/scn_ui_text_input.h>
+#include "scn_ui_text_editing.h"
+#include <snk/common/ds/ds_store.hpp>
+#include <snk/ecs/ecs_channel.hpp>
+#include <snk/scene/scn_model.h>
+#include <snk/scene/scn_text.h>
+#include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_pointer.h>
+#include <entt/entt.hpp>
+#include <format>
+#include <utility>
+
+namespace
+{
+	constexpr float k_caret_width = 2.f;
+
+	// World ctx: the field that had the focus in the last frame.
+	struct ui_text_memory
+	{
+		entt::entity focused = entt::null;
+	};
+
+	class ui_text_input_system final : public ecs::system_interface
+	{
+	public:
+		explicit ui_text_input_system(ds::app_data_storage& services) : m_services(services) {}
+
+		void update(entt::registry& reg, ecs::event_writer<scn::ui_text_event>& events)
+		{
+			const auto* focus = reg.ctx().find<scn::ui_focus>();
+			const entt::entity focused = focus && reg.valid(focus->element) && reg.all_of<scn::ui_text_input>(focus->element)
+				? focus->element : entt::entity{ entt::null };
+			auto& memory = reg.ctx().emplace<ui_text_memory>();
+			const auto say = [&events](entt::entity element, scn::ui_text_kind kind) {
+				if (events.bound()) events.emit(scn::ui_text_event{ element, kind });
+			};
+			const entt::entity before = std::exchange(memory.focused, focused);
+			const auto* typed = reg.ctx().find<inp::text_input>();
+			if (before != focused) {
+				if (before != entt::null && reg.valid(before)) {
+					// The Escape that ended the focus came in the frame the field lost it.
+					if (typed && escaped(*typed)) say(before, scn::ui_text_kind::cancelled);
+					say(before, scn::ui_text_kind::focus_lost);
+				}
+				if (focused != entt::null) {
+					// A field entered starts with the caret after its text.
+					auto& edit = reg.get_or_emplace<scn::ui_text_edit>(focused);
+					edit.cursor = edit.anchor = static_cast<std::uint32_t>(reg.get<scn::ui_text_input>(focused).value.size());
+					say(focused, scn::ui_text_kind::focus_gained);
+				}
+			}
+			for (const auto [element, input] : reg.view<const scn::ui_text_input>().each()) {
+				auto& edit = reg.get_or_emplace<scn::ui_text_edit>(element);
+				scn::ui_text_edit next = edit;
+				std::string value = input.value;
+				scn::detail::text_edit_result result;
+				if (element == focused && typed) result = scn::detail::edit_text(value, input.max_length, next, typed->events);
+				else scn::detail::fit_text(value, input.max_length, next);
+				if (next != edit) reg.replace<scn::ui_text_edit>(element, next);
+				if (value != input.value) reg.patch<scn::ui_text_input>(element, [&value](scn::ui_text_input& field) { field.value = std::move(value); });
+				if (result.changed) say(element, scn::ui_text_kind::changed);
+				if (result.submitted) say(element, scn::ui_text_kind::submitted);
+				if (result.cancelled) say(element, scn::ui_text_kind::cancelled);
+				show(reg, element, element == focused);
+			}
+		}
+
+	private:
+		static bool escaped(const inp::text_input& typed)
+		{
+			return std::ranges::any_of(typed.events, [](const inp::text_event& event) {
+				return event.what == inp::text_event::kind::key && event.key == inp::KEYBOARD_BUTTONS::ESCAPE;
+			});
+		}
+
+		float width_of(const scn::text_component& style, std::string_view text) const
+		{
+			if (text.empty()) return 0.f;
+			scn::text_measure_request request;
+			request.text = text;
+			request.font = style.font;
+			request.size = style.size;
+			request.wrap = scn::text_wrap::none;
+			return scn::measure_text(m_services, request).size.x;
+		}
+
+		// A bar of the field from `left` to `right`, in units from the text's own left edge; hidden unless `shown`.
+		static void place_bar(entt::registry& reg, entt::entity bar, float left, float right, bool shown)
+		{
+			if (bar == entt::null) return;
+			if (shown == reg.all_of<scn::hidden_component>(bar)) scn::set_visible(reg, bar, shown);
+			const auto* anchor = reg.try_get<scn::ui_anchor>(bar);
+			if (!shown || !anchor || (anchor->offset_min.x == left && anchor->offset_max.x == right)) return;
+			reg.patch<scn::ui_anchor>(bar, [left, right](scn::ui_anchor& placed) {
+				placed.offset_min.x = left;
+				placed.offset_max.x = right;
+			});
+		}
+
+		void show(entt::registry& reg, entt::entity element, bool focused) const
+		{
+			const auto& field = reg.get<scn::ui_text_input>(element);
+			const auto& edit = reg.get<scn::ui_text_edit>(element);
+			const entt::entity label = scn::find_node(reg, element, "text");
+			const auto* text = label == entt::null ? nullptr : reg.try_get<scn::text_component>(label);
+			if (!text) return;
+			if (text->text != field.value) {
+				reg.patch<scn::text_component>(label, [&field](scn::text_component& shown) { shown.text = field.value; });
+			}
+			const auto* anchor = reg.try_get<scn::ui_anchor>(label);
+			const float start = anchor ? anchor->offset_min.x : 0.f;
+			const scn::text_component& style = reg.get<scn::text_component>(label);
+			const std::string_view value = field.value;
+			const float cursor = start + width_of(style, value.substr(0, edit.cursor));
+			const float other = start + width_of(style, value.substr(0, edit.anchor));
+			place_bar(reg, scn::find_node(reg, element, "caret"), cursor, cursor + k_caret_width, focused);
+			place_bar(reg, scn::find_node(reg, element, "selection"), std::min(cursor, other), std::max(cursor, other),
+				focused && edit.cursor != edit.anchor);
+		}
+
+		ds::app_data_storage& m_services;
+	};
+}
+
+void scn::assemble_ui_text_input(entt::registry& reg, entt::entity e, const ui_text_input_desc& desc, std::string_view)
+{
+	reg.emplace_or_replace<scn::ui_text_input>(e, scn::ui_text_input{ desc.value, desc.max_length });
+}
+
+std::string scn::ui_text_event_json(const ui_text_event& event)
+{
+	constexpr std::array<std::string_view, 5> names{ "changed", "submitted", "cancelled", "focus_gained", "focus_lost" };
+	return std::format(R"({{"element":{},"kind":"{}"}})", entt::to_integral(event.element), names[static_cast<std::size_t>(event.kind)]);
+}
+
+void scn::init_ui_text_input_system(ecs::system_factory& factory, ds::app_data_storage& services)
+{
+	factory.register_system<&ui_text_input_system::update, ui_text_input_system>("scn::ui_text_input",
+		{ .phase = ecs::phase::post_update, .before = { "scn::ui_layout" } }, std::ref(services));
+}

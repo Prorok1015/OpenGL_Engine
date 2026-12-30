@@ -11,6 +11,7 @@
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/ui/scn_ui_pointer.h>
 #include <snk/scene/ui/scn_ui_state.h>
+#include <snk/scene/ui/scn_ui_text_input.h>
 #include <snk/common/mem_allocator.h>
 #include <snk/ecs/ecs_system_registry.hpp>
 #include <snk/scene/scn_camera_component.hpp>
@@ -513,6 +514,13 @@ namespace
 		return taker ? taker->context : nullptr;
 	}
 
+	// A text field takes every key: the actions of its own world are silent too. Escape still leaves it.
+	bool edits_text(const scn::world_context& world)
+	{
+		const auto* focus = world.state().ctx().find<scn::ui_focus>();
+		return focus && world.state().valid(focus->element) && world.state().all_of<scn::ui_text_input>(focus->element);
+	}
+
 	void write_text(scn::world_context& world, std::span<const inp::text_event> typed)
 	{
 		auto& ctx = world.state().ctx();
@@ -712,6 +720,11 @@ namespace
 		for (const entry& e : entries) {
 			inp::world_input* in = resolved.find(e.context->get_name());
 			hide_dropped_keys(*e.context, in, raw);
+			if (in && edits_text(*e.context)) {
+				for (std::size_t k = 0; k < raw.keyboard.size(); ++k) {
+					if (k != escape) hide_key(*in, k);
+				}
+			}
 			const bool had_it = std::ranges::find(focused, e.context) != focused.end();
 			if (in && (router.escape_is_eaten() || escape_cancels || (escape_takes && !had_it))) hide_key(*in, escape);
 		}

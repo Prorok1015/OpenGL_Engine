@@ -94,6 +94,28 @@ void inp::ecs_input_manager::edit_key(inp::KEYBOARD_BUTTONS key)
 	if (m_text.size() >= inp::k_max_text_events) return;
 	const auto modifiers = static_cast<std::uint8_t>((shift ? inp::text_modifier::shift : 0) | (control ? inp::text_modifier::control : 0));
 	m_text.push_back({ inp::text_event::kind::key, modifiers, key, {} });
+	if (control && key == KEYBOARD_BUTTONS::V) paste();
+}
+
+void inp::ecs_input_manager::paste()
+{
+	if (!m_clipboard) return;
+	const std::string pasted = m_clipboard();
+	for (std::size_t at = 0; at < pasted.size() && m_text_bytes + 4 <= inp::k_max_text_bytes;) {
+		const auto lead = static_cast<unsigned char>(pasted[at]);
+		const std::size_t length = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 : (lead >> 3) == 0x1E ? 4 : 0;
+		if (length == 0 || at + length > pasted.size()) {
+			++at;
+			continue;
+		}
+		char32_t codepoint = length == 1 ? lead : lead & (0x7F >> length);
+		std::size_t i = 1;
+		for (; i < length && (static_cast<unsigned char>(pasted[at + i]) & 0xC0) == 0x80; ++i) {
+			codepoint = (codepoint << 6) | (static_cast<unsigned char>(pasted[at + i]) & 0x3F);
+		}
+		if (i == length) type(codepoint);
+		at += i;
+	}
 }
 
 void inp::ecs_input_manager::on_focus_lost(wnd::handle)

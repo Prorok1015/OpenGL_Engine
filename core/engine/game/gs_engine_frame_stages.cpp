@@ -113,6 +113,13 @@ void gs::register_platform_frame_stages(app::frame_stage_registry& registry)
 {
 	registry.add_init_hook([](ds::app_data_storage& storage) {
 		storage.require<wnd::window_system>().init_windows_frame_time();
+		if (storage.has_value<inp::ecs_input_manager>()) {
+			auto& windows = storage.require<wnd::window_system>();
+			storage.require<inp::ecs_input_manager>().set_clipboard_reader([&windows] {
+				const auto window = windows.get_active_window();
+				return window ? window->get_clipboard_text() : std::string{};
+			});
+		}
 	});
 	registry.set_body(app::builtin_stage::input, [](app::stage_context& c) {
 		PROFILE_SCOPE("PollEvents");

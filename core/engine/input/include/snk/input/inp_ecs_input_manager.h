@@ -9,7 +9,9 @@
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
 #include <span>
 #include <vector>
 
@@ -40,6 +42,9 @@ namespace inp
 		const inp::input_state& raw() const { return m_raw; }
 		// What was typed since the end of the last frame, in the order it came.
 		std::span<const inp::text_event> text() const { return m_text; }
+		// What Ctrl+V takes, set by a host that has a window: the text then comes as typed characters (a recording and a
+		// replay never read the clipboard themselves).
+		void set_clipboard_reader(std::function<std::string()> reader) { m_clipboard = std::move(reader); }
 
 		// The router writes `inp::input_state` into every context before the update stage; the
 		// system exists because descs reference it by name and only keeps the state in the ctx.
@@ -64,6 +69,7 @@ namespace inp
 		void apply_cursor(glm::vec2 pos);
 		void type(char32_t codepoint);
 		void edit_key(inp::KEYBOARD_BUTTONS key);
+		void paste();
 		void hold_modifier(inp::KEYBOARD_BUTTONS key, bool down);
 
 		inp::input_state m_raw;
@@ -75,6 +81,7 @@ namespace inp
 		std::size_t m_text_bytes = 0;
 		// As the events came, not as m_raw takes them: a key typed with Shift has it though the state is a frame behind.
 		std::bitset<6> m_modifiers;
+		std::function<std::string()> m_clipboard;
 	};
 
 	// Registers "inp::update_input_state" (phase `input`) for the given manager instance, and "inp::update_actions"

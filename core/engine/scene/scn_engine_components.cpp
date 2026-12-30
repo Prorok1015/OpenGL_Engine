@@ -8,6 +8,7 @@
 #include <snk/scene/level/scn_embedded_world.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_text_input.h>
 #include <snk/scene/ui/scn_ui_state.h>
 #include <snk/scene/ui/scn_ui_style.h>
 #include <snk/scene/scn_text.h>
@@ -51,6 +52,8 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(ui_root, (), (size))
 	BOOST_DESCRIBE_STRUCT(ui_anchor, (), (min, max, offset_min, offset_max, pivot))
 	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard, disabled, focusable, draggable))
+	BOOST_DESCRIBE_STRUCT(ui_text_input, (), (value, max_length))
+	BOOST_DESCRIBE_STRUCT(ui_text_edit, (), (cursor, anchor))
 	BOOST_DESCRIBE_STRUCT(ui_style, (), (disabled, pressed, hovered, focused))
 	BOOST_DESCRIBE_STRUCT(hidden_component, (), ())
 	BOOST_DESCRIBE_STRUCT(ui_clip, (), ())
@@ -90,6 +93,8 @@ void scn::register_engine_components(component_catalog& catalog)
 	add_engine_component<ui_root>(catalog, "scn.ui_root");
 	add_engine_component<ui_anchor>(catalog, "scn.ui_anchor");
 	add_engine_component<ui_capture>(catalog, "scn.ui_capture");
+	add_engine_component<ui_text_input>(catalog, "scn.ui_text_input");
+	add_engine_component<ui_text_edit>(catalog, "scn.ui_text_edit");
 	add_engine_component<text_component>(catalog, "scn.text");
 	add_engine_component<text_effects>(catalog, "scn.text_effects");
 	add_engine_component<hidden_component>(catalog, "scn.hidden");

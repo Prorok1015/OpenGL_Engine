@@ -24,6 +24,7 @@
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_text_input.h>
 #include <snk/scene/ui/scn_ui_state.h>
 #include <snk/scene/ui/scn_ui_style.h>
 
@@ -49,5 +50,5 @@ namespace scn
 		ui_root, ui_anchor, ui_capture, ui_rect, text_component, camera_pipeline,
 		ui_clip, ui_clip_rect, ui_image, hidden_component, ui_grid, ui_scroll, ui_item, world_display,
 		display_input, display_fit, ui_state, ui_style, text_effects, aud::audio_source, text_key, localized_text,
-		particle_emitter, particle_runtime, point_light, spot_light>;
+		particle_emitter, particle_runtime, point_light, spot_light, ui_text_input, ui_text_edit>;
 }
