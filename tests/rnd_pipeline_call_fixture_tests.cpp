@@ -759,7 +759,7 @@ BOOST_AUTO_TEST_CASE(ACullingPass_TurnsTheSideOfAMirroredDraw_AndOfAMirroredSkel
 	BOOST_REQUIRE(fx.storage.require<res::resource_system>().store(pipeline, to_bytes(std::string{
 		R"({"__type":"pipeline_desc","__version":1,"targets":{"depth":{"format":"D32","size":"view","camera":"depth_target"}},"passes":[)"
 		R"({"name":"prepass","__parent":"engine://passes/depth_prepass.pass.desc"},)"
-		R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","state":{"cull":"back"}}]})" })));
+		R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","when":{"view":{"target_is_texture":false}},"state":{"cull":"back"}}]})" })));
 	auto& world = fx.add_world("mirrored");
 	fx.add_camera(world, 0, k_vp);
 	auto& reg = world.state();
@@ -804,8 +804,8 @@ BOOST_AUTO_TEST_CASE(ACullingSkyPass_TurnsTheSideForAMirroredCamera)
 	const res::tag pipeline{ res::tag::memory, "fixture_pipelines/cull_sky.pipeline.desc" };
 	BOOST_REQUIRE(fx.storage.require<res::resource_system>().store(pipeline, to_bytes(std::string{
 		R"({"__type":"pipeline_desc","__version":1,"targets":{},"passes":[)"
-		R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc"},)"
-		R"({"name":"sky","__parent":"engine://passes/sky_screen.pass.desc","state":{"cull":"front"}}]})" })));
+		R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","when":{"view":{"target_is_texture":false}}},)"
+		R"({"name":"sky","__parent":"engine://passes/sky_screen.pass.desc","when":{"view":{"target_is_texture":false}},"state":{"cull":"front"}}]})" })));
 	auto& world = fx.add_world("sky");
 	fx.add_camera(world, 0, k_vp);
 	fx.add_skybox(world);
@@ -834,7 +834,7 @@ BOOST_AUTO_TEST_CASE(ACullingShadowPass_TurnsTheSideOfAMirroredCaster)
 		R"("shadow":{"format":"D32F","size":"fixed","resolution":64,"sampler":{"filter":"linear","compare":true}}},"passes":[)"
 		R"({"name":"shadow_map","__parent":"engine://passes/shadow_map.pass.desc","state":{"cull":"front"}},)"
 		R"({"name":"prepass","__parent":"engine://passes/depth_prepass.pass.desc"},)"
-		R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","inputs":[{"name":"shadow"}]}]})" })));
+		R"({"name":"opaque","__parent":"engine://passes/opaque_screen.pass.desc","when":{"view":{"target_is_texture":false}},"inputs":[{"name":"shadow"}]}]})" })));
 	auto& world = fx.add_world("shadowed");
 	fx.add_camera(world, 0, k_vp);
 	auto& reg = world.state();
