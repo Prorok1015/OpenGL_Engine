@@ -1,8 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #if SNK_HAS_ASSIMP
 #include <snk/model_import/mdl_import.h>
-#include <snk/render/geom/rnd_geometry_desc.h>
-#include <snk/render/geom/rnd_geometry_files.h>
 #include <snk/model_codec/scn_glm_json_convert.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <boost/json.hpp>
@@ -163,9 +161,9 @@ std::string base64(const std::vector<std::byte>& bytes)
 	return out;
 }
 
-// One triangle twice, "Body" and "Hair", both skinned to the bones A and B with half a weight each; Hair's skin has inverse
-// bind matrices of its own.
-std::string two_binds_gltf(const std::array<glm::mat4, 2>& hair)
+// One triangle per mesh, all skinned to the bones A and B with half a weight each: "Body" with identity inverse bind
+// matrices, and one more mesh per entry of `others` with the matrices given.
+std::string bound_meshes_gltf(const std::vector<std::array<glm::mat4, 2>>& others)
 {
 	std::vector<std::byte> bytes;
 	const auto add = [&bytes](const auto& value) {
@@ -177,28 +175,46 @@ std::string two_binds_gltf(const std::array<glm::mat4, 2>& hair)
 	for (int i = 0; i < 3; ++i) add(glm::vec4{ 0.5f, 0.5f, 0.f, 0.f });
 	add(glm::mat4{ 1.f });
 	add(glm::mat4{ 1.f });
-	add(hair[0]);
-	add(hair[1]);
+	for (const auto& binds : others) {
+		add(binds[0]);
+		add(binds[1]);
+	}
+
+	const std::size_t meshes = others.size() + 1;
+	std::string nodes;
+	std::string children;
+	std::string skins;
+	std::string views;
+	std::string accessors;
+	std::string mesh_list;
+	for (std::size_t i = 0; i < meshes; ++i) {
+		const std::string name = i == 0 ? std::string{ "Body" } : std::format("Part{}", i);
+		nodes += std::format(R"({{"name":"{}","mesh":{},"skin":{}}},)", name, i, i);
+		children += std::format("{},", i + 1);
+		skins += std::format(R"({}{{"joints":[{},{}],"inverseBindMatrices":{}}})", i ? "," : "", meshes + 1, meshes + 2, 3 + i);
+		views += std::format(R"(,{{"buffer":0,"byteOffset":{},"byteLength":128}})", 96 + 128 * i);
+		accessors += std::format(R"(,{{"bufferView":{},"componentType":5126,"count":2,"type":"MAT4"}})", 3 + i);
+		mesh_list += std::format(R"({}{{"name":"{}Mesh","primitives":[{{"attributes":{{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}}}]}})",
+			i ? "," : "", name);
+	}
 	return std::format(R"({{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],)"
-		R"("nodes":[{{"name":"Root","children":[1,2,3,4]}},{{"name":"Body","mesh":0,"skin":0}},{{"name":"Hair","mesh":1,"skin":1}},)"
-		R"({{"name":"BoneA"}},{{"name":"BoneB"}}],)"
-		R"("skins":[{{"joints":[3,4],"inverseBindMatrices":3}},{{"joints":[3,4],"inverseBindMatrices":4}}],)"
+		R"("nodes":[{{"name":"Root","children":[{}{},{}]}},{}{{"name":"BoneA"}},{{"name":"BoneB"}}],"skins":[{}],)"
 		R"("buffers":[{{"byteLength":{},"uri":"data:application/octet-stream;base64,{}"}}],)"
 		R"("bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}},{{"buffer":0,"byteOffset":36,"byteLength":12}},)"
-		R"({{"buffer":0,"byteOffset":48,"byteLength":48}},{{"buffer":0,"byteOffset":96,"byteLength":128}},{{"buffer":0,"byteOffset":224,"byteLength":128}}],)"
+		R"({{"buffer":0,"byteOffset":48,"byteLength":48}}{}],)"
 		R"("accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}},)"
-		R"({{"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"}},{{"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"}},)"
-		R"({{"bufferView":3,"componentType":5126,"count":2,"type":"MAT4"}},{{"bufferView":4,"componentType":5126,"count":2,"type":"MAT4"}}],)"
-		R"("meshes":[{{"name":"BodyMesh","primitives":[{{"attributes":{{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}}}]}},)"
-		R"({{"name":"HairMesh","primitives":[{{"attributes":{{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}}}]}}]}})", bytes.size(), base64(bytes));
+		R"({{"bufferView":1,"componentType":5121,"count":3,"type":"VEC4"}},{{"bufferView":2,"componentType":5126,"count":3,"type":"VEC4"}}{}],)"
+		R"("meshes":[{}]}})", children, meshes + 1, meshes + 2, nodes, skins, bytes.size(), base64(bytes), views, accessors, mesh_list);
 }
 
 struct imported_bones
 {
 	// name -> {palette slot, x of the bind matrix's translation}
 	std::map<std::string, std::pair<int, double>> nodes;
-	// The x of every vertex, Body's three and then Hair's.
-	std::vector<float> xs;
+	// name -> the name of the node it is a child of.
+	std::map<std::string, std::string> under;
+	// The geometry file's bytes: vertices as written.
+	std::vector<std::byte> geometry;
 	mdl::import_result result;
 };
 
@@ -218,39 +234,33 @@ void collect_bones(const json::value& value, imported_bones& out)
 				json::value_to<glm::mat4>(matrix)[3].x };
 		}
 	}
+	if (const auto* children = object->if_contains("children"); name && name->is_string() && children) {
+		for (const json::value& child : children->as_array()) {
+			if (const auto* child_name = child.as_object().if_contains("name")) {
+				out.under[std::string(child_name->as_string())] = std::string(name->as_string());
+			}
+		}
+	}
 	for (const auto& [key, each] : *object) collect_bones(each, out);
 }
 
-imported_bones import_bones(const std::array<glm::mat4, 2>& hair)
+imported_bones import_bones(const std::string& name, const std::string& text)
 {
-	const std::string text = two_binds_gltf(hair);
-	memory_model files{ "bind.gltf", text };
+	memory_model files{ name, text };
 	memory_store sink;
 	mdl::import_options options;
-	options.display_name = "bind.gltf";
+	options.display_name = name;
 	options.geometry_tag = res::tag{ "memory://m/m.geom.desc" };
 	options.prefab_tag = res::tag{ "memory://m/m.prefab.desc" };
-	options.model_tag = res::tag{ "res://models/bind.gltf" };
+	options.model_tag = res::tag{ "res://models/" + name };
 	options.texture_folder = "m/textures/";
 	options.material_folder = "m/materials/";
 
 	imported_bones out;
-	out.result = mdl::import_model("bind.gltf", files, sink, options, mdl::import_settings{});
+	out.result = mdl::import_model(name, files, sink, options, mdl::import_settings{});
 	BOOST_REQUIRE_MESSAGE(out.result.error.empty(), out.result.error);
 	collect_bones(out.result.prefab, out);
-
-	const std::vector<std::byte>& desc = sink.stored.at("memory://m/m.geom.desc");
-	rnd::geometry_desc geometry;
-	const std::string refused = rnd::decode_geometry_files(options.geometry_tag,
-		json::parse(std::string_view{ reinterpret_cast<const char*>(desc.data()), desc.size() }).as_object(),
-		sink.stored.at("memory://m/m.geom.bin"), geometry);
-	BOOST_REQUIRE_MESSAGE(refused.empty(), refused);
-	const std::size_t stride = geometry.layout.get_stride();
-	for (std::size_t at = 0; at + stride <= geometry.vertices.size(); at += stride) {
-		float x = 0.f;
-		std::memcpy(&x, geometry.vertices.data() + at, sizeof(x));
-		out.xs.push_back(x);
-	}
+	out.geometry = sink.stored.at("memory://m/m.geom.bin");
 	return out;
 }
 
@@ -306,30 +316,59 @@ BOOST_AUTO_TEST_CASE(EveryMeshOfAnFbxWithItsOwnBones_NamesEveryBoneOfTheFile)
 	check_two_skins("two.fbx", k_two_skins_fbx);
 }
 
-// #2242: a bind matrix is the pair's of mesh and bone.
-BOOST_AUTO_TEST_CASE(AMeshBoundFromAnotherPlace_HasItsVerticesMovedThere_AndNoNodeMore)
+// #2242: a bind matrix is the pair's of mesh and bone. The vertices stay as the file has them: what reads them on the CPU
+// (raycasts, picking) takes them by the node's transform.
+BOOST_AUTO_TEST_CASE(MeshesThatAgreeOnTheirBindMatrices_GetNoNodeMore)
 {
-	const glm::mat4 moved = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 2.f, 0.f, 0.f });
-	const imported_bones out = import_bones({ moved, moved });
+	const glm::mat4 same{ 1.f };
+	const imported_bones out = import_bones("bind.gltf", bound_meshes_gltf({ { same, same } }));
 
 	BOOST_TEST(out.nodes.size() == 2u);
-	BOOST_TEST((out.xs == std::vector<float>{ 0.f, 1.f, 0.f, 2.f, 3.f, 2.f }), boost::test_tools::per_element());
+	BOOST_REQUIRE_EQUAL(out.result.skin_weights.size(), 6u);
+	BOOST_TEST(out.result.skin_weights[3][1] == 1u);
 }
 
-BOOST_AUTO_TEST_CASE(AMeshWhoseBonesDisagree_GetsANodeUnderTheBoneForItsMatrix)
+BOOST_AUTO_TEST_CASE(AnotherBindMatrixIsANodeUnderTheBone_OneForTheMeshesThatShareIt)
 {
+	const glm::mat4 same{ 1.f };
 	const glm::mat4 moved = glm::translate(glm::mat4{ 1.f }, glm::vec3{ 2.f, 0.f, 0.f });
-	const imported_bones out = import_bones({ glm::mat4{ 1.f }, moved });
+	const glm::mat4 further = glm::scale(glm::translate(glm::mat4{ 1.f }, glm::vec3{ 3.f, 0.f, 0.f }), glm::vec3{ -2.f, 1.f, 1.f });
+	const imported_bones plain = import_bones("bind.gltf", bound_meshes_gltf({ { same, same }, { same, same }, { same, same } }));
+	const imported_bones out = import_bones("bind.gltf", bound_meshes_gltf({ { same, moved }, { same, moved }, { same, further } }));
 
-	BOOST_REQUIRE_EQUAL(out.nodes.size(), 3u);
+	BOOST_REQUIRE_EQUAL(out.nodes.size(), 4u);
+	BOOST_TEST(out.nodes.at("BoneB").first == 1);
 	BOOST_TEST(out.nodes.at("BoneB~bind").first == 2);
 	BOOST_TEST(out.nodes.at("BoneB~bind").second == 2.0);
-	BOOST_TEST(out.nodes.at("BoneB").second == 0.0);
-	BOOST_TEST((out.xs == std::vector<float>{ 0.f, 1.f, 0.f, 0.f, 1.f, 0.f }), boost::test_tools::per_element());
-	// Hair's second bone is the new slot.
-	BOOST_REQUIRE_EQUAL(out.result.skin_weights.size(), 6u);
+	BOOST_TEST(out.nodes.at("BoneB~bind~").first == 3);
+	BOOST_TEST(out.nodes.at("BoneB~bind~").second == 3.0);
+	// The clips move the bone, and what stands under it goes along.
+	BOOST_TEST(out.under.at("BoneB~bind") == "BoneB");
+	BOOST_TEST(out.under.at("BoneB~bind~") == "BoneB");
+	BOOST_TEST((out.geometry == plain.geometry));
+	BOOST_REQUIRE_EQUAL(out.result.skin_weights.size(), 12u);
 	BOOST_TEST(out.result.skin_weights[0][1] == 1u);
 	BOOST_TEST(out.result.skin_weights[3][1] == 2u);
+	BOOST_TEST(out.result.skin_weights[6][1] == 2u);
+	BOOST_TEST(out.result.skin_weights[9][1] == 3u);
+}
+
+BOOST_AUTO_TEST_CASE(AnFbxMeshOnAMovedNode_BoundToTheSameBone_GetsANodeForItsMatrix)
+{
+	std::string text{ k_two_skins_fbx };
+	const auto replace = [&text](std::string_view from, std::string_view to) {
+		const std::size_t at = text.find(from);
+		BOOST_REQUIRE(at != std::string::npos);
+		text.replace(at, from.size(), to);
+	};
+	replace("\"Model::Hair\", \"Mesh\" {\n\t\tVersion: 232\n", "\"Model::Hair\", \"Mesh\" {\n\t\tVersion: 232\n\t\tProperties70:  {\n"
+		"\t\t\tP: \"Lcl Translation\", \"Lcl Translation\", \"\", \"A\",2,0,0\n\t\t}\n");
+	replace("C: \"OO\",301,501", "C: \"OO\",300,501");
+
+	const imported_bones out = import_bones("moved.fbx", text);
+
+	BOOST_REQUIRE_EQUAL(out.nodes.size(), 2u);
+	BOOST_TEST(out.nodes.at("BoneA~bind").second - out.nodes.at("BoneA").second == 2.0, boost::test_tools::tolerance(1e-4));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

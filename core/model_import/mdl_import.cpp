@@ -1064,8 +1064,6 @@ private:
 	// The bind matrix is the pair's of mesh and bone, the palette's is the bone's (#2242).
 	struct mesh_binding
 	{
-		// Takes the mesh's vertices into the space the bones' own bind matrices expect.
-		std::optional<glm::mat4> into_common;
 		// The palette slot of every aiBone of the mesh.
 		std::vector<int> slots;
 	};
@@ -1094,37 +1092,6 @@ private:
 		return apart <= 1e-4f * std::max(extent, 1e-6f);
 	}
 
-	static bool all_weighted(const aiMesh* mesh)
-	{
-		std::vector<bool> weighted(mesh->mNumVertices, false);
-		for (unsigned int bi = 0; bi < mesh->mNumBones; ++bi) {
-			const aiBone* bone = mesh->mBones[bi];
-			for (unsigned int wi = 0; wi < bone->mNumWeights; ++wi) {
-				if (bone->mWeights[wi].mVertexId < weighted.size() && bone->mWeights[wi].mWeight > 0.f) {
-					weighted[bone->mWeights[wi].mVertexId] = true;
-				}
-			}
-		}
-		return std::ranges::find(weighted, false) == weighted.end();
-	}
-
-	// One matrix that takes every bone's own bind matrix to the mesh's: where the mesh stands in the file (FBX). None when
-	// the bones disagree, when it cannot be undone, or when a vertex has no bone and would be moved for nothing.
-	std::optional<glm::mat4> placement_of(const aiMesh* mesh, const std::array<glm::vec3, 8>& corners) const
-	{
-		const aiBone* first = mesh->mBones[0];
-		const glm::mat4& own = m_bind.at(first->mName.C_Str());
-		if (!(std::abs(glm::determinant(own)) > 0.f)) return std::nullopt;
-		const glm::mat4 placement = glm::inverse(own) * convert_to_glm(first->mOffsetMatrix);
-		const float volume = std::abs(glm::determinant(glm::mat3(placement)));
-		if (!std::isfinite(volume) || !(volume > 1e-12f) || !all_weighted(mesh)) return std::nullopt;
-		for (unsigned int bi = 0; bi < mesh->mNumBones; ++bi) {
-			const aiBone* bone = mesh->mBones[bi];
-			if (!same_bind(convert_to_glm(bone->mOffsetMatrix), m_bind.at(bone->mName.C_Str()) * placement, corners)) return std::nullopt;
-		}
-		return placement;
-	}
-
 	// The slot of the bone with another bind matrix than its own: a slot of a node under the bone.
 	int other_slot(const std::string& bone, const glm::mat4& bind, const std::array<glm::vec3, 8>& corners)
 	{
@@ -1141,15 +1108,10 @@ private:
 		const std::array<glm::vec3, 8> corners = corners_of(mesh);
 		mesh_binding& binding = m_bindings[mesh];
 		binding.slots.reserve(mesh->mNumBones);
-		bool differs = false;
 		for (unsigned int bi = 0; bi < mesh->mNumBones; ++bi) {
 			const aiBone* bone = mesh->mBones[bi];
 			binding.slots.push_back(m_bone_index.at(bone->mName.C_Str()));
-			differs = differs || !same_bind(convert_to_glm(bone->mOffsetMatrix), m_bind.at(bone->mName.C_Str()), corners);
 		}
-		if (!differs) return;
-		binding.into_common = placement_of(mesh, corners);
-		if (binding.into_common) return;
 		for (unsigned int bi = 0; bi < mesh->mNumBones; ++bi) {
 			const aiBone* bone = mesh->mBones[bi];
 			const glm::mat4 bind = convert_to_glm(bone->mOffsetMatrix);
@@ -1189,8 +1151,6 @@ private:
 		if (layout.normal && !mesh->HasNormals()) {
 			egLOG_WARN(k_log, "model '{}': mesh '{}' has no normals: written as (0, 0, 1)", logged(m_options.display_name), logged(mesh->mName.C_Str()));
 		}
-		const auto bound = m_bindings.find(mesh);
-		const std::optional<glm::mat4> into = bound != m_bindings.end() ? bound->second.into_common : std::nullopt;
 		for (unsigned int i = 0; i < mesh->mNumVertices; i++) {
 			scn::import_layout::vertex_values vertex;
 			vertex.position = convert_to_glm(mesh->mVertices[i]);
@@ -1203,14 +1163,6 @@ private:
 			if (mesh->HasTangentsAndBitangents()) {
 				vertex.tangent = convert_to_glm(mesh->mTangents[i]);
 				vertex.bitangent = convert_to_glm(mesh->mBitangents[i]);
-			}
-			if (into) {
-				// Where the mesh ends up does not change, so neither does the order of its triangles, mirrored or not.
-				const glm::mat3 linear{ *into };
-				vertex.position = glm::vec3(*into * glm::vec4(vertex.position, 1.f));
-				if (vertex.normal) vertex.normal = glm::normalize(glm::transpose(glm::inverse(linear)) * *vertex.normal);
-				if (vertex.tangent) vertex.tangent = glm::normalize(linear * *vertex.tangent);
-				if (vertex.bitangent) vertex.bitangent = glm::normalize(linear * *vertex.bitangent);
 			}
 			const std::size_t begin = m_geometry.vertices.size();
 			scn::import_layout::append_vertex(m_geometry.vertices, layout, vertex);
