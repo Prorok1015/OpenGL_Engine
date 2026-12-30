@@ -90,7 +90,7 @@ void sandbox::input_check_system(entt::registry& world)
 	view->m_was_down = m;
 	view->modal_left = std::max(view->modal_left - dt, 0.f);
 	for (const auto [display, shown] : world.view<scn::display_input>().each()) {
-		if (shown.modal_to_world != view->modal_left > 0.f) {
+		if (shown.modal_to_world != (view->modal_left > 0.f)) {
 			world.patch<scn::display_input>(display, [view](scn::display_input& own) { own.modal_to_world = view->modal_left > 0.f; });
 		}
 	}
