@@ -113,9 +113,9 @@ void aud::queued_output::advance(mixer& voices, float seconds)
 aud::device_status aud::queued_output::status() const
 {
 	switch (m_phase) {
-	case phase::closed: return { .state = device_state::resting };
+	case phase::closed: return { .state = device_state::resting, .name = {} };
 	case phase::resting: return { .state = device_state::resting, .name = "browser" };
-	case phase::missing: return { .state = device_state::missing };
+	case phase::missing: return { .state = device_state::missing, .name = {} };
 	case phase::open: break;
 	}
 	return { .state = m_plays ? device_state::playing : device_state::opening, .name = "browser" };
