@@ -1,0 +1,110 @@
+name: Web
+
+# The browser build (#2281): the static engine as WebAssembly (preset web-release) and the sandbox's page, opened in
+# Chromium, Firefox and WebKit. Not a required check: on a PR that touches what is built only for a browser, and by hand.
+# WebKit of Playwright is not Safari: Safari itself is checked by hand.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/web.yml'
+      - 'CMakePresets.json'
+      - 'apps/game/**'
+      - 'cmake/SnkWebPage.cmake'
+      - 'cmake/ThirdParty.cmake'
+      - 'core/core/video/drivers/impls/opengl/**'
+      - 'core/core/windows/window_service/**'
+      - 'tools/web/**'
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  EMSDK_VERSION: 7.0.5
+  PLAYWRIGHT_VERSION: 1.66.1
+
+jobs:
+  page:
+    name: Browser page
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EMSDK: ${{ github.workspace }}/.emsdk
+      BUILD: ${{ github.workspace }}/build/web-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux packages
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build
+
+      - name: Emscripten SDK
+        id: emsdk
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.EMSDK }}
+          key: emsdk-${{ env.EMSDK_VERSION }}-${{ hashFiles('cmake/ThirdParty.cmake', 'core/core/windows/window_service/CMakeLists.txt') }}
+
+      - name: Install the Emscripten SDK
+        if: steps.emsdk.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$EMSDK"
+          "$EMSDK/emsdk" install "$EMSDK_VERSION"
+          "$EMSDK/emsdk" activate "$EMSDK_VERSION"
+
+      - name: Boost tarball
+        uses: ./.github/actions/boost-tarball
+
+      - name: Build
+        run: |
+          source "$EMSDK/emsdk_env.sh"
+          cmake --preset web-release
+          cmake --build "$BUILD" --target sandbox
+
+      - name: Sizes
+        run: |
+          {
+            echo '| File | Bytes | gzip |'
+            echo '|---|---|---|'
+            for file in sandbox.wasm sandbox.js sandbox.data; do
+              echo "| $file | $(stat -c%s "$BUILD/apps/game/$file") | $(gzip -9c "$BUILD/apps/game/$file" | wc -c) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the page
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-sandbox
+          path: |
+            build/web-release/apps/game/sandbox.html
+            build/web-release/apps/game/sandbox.js
+            build/web-release/apps/game/sandbox.wasm
+            build/web-release/apps/game/sandbox.data
+
+      - name: Install the browsers
+        run: |
+          mkdir -p "$RUNNER_TEMP/browsers" && cd "$RUNNER_TEMP/browsers"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "playwright@$PLAYWRIGHT_VERSION"
+          npx playwright install --with-deps chromium firefox webkit
+
+      - name: Open the page
+        env:
+          NODE_PATH: ${{ runner.temp }}/browsers/node_modules
+        run: node tools/web/check_page.js "$BUILD/apps/game" sandbox.html web_out chromium firefox webkit
+
+      - name: Upload the pictures and consoles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-pictures
+          path: web_out
+          if-no-files-found: ignore

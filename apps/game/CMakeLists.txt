@@ -13,3 +13,13 @@ add_subdirectory(host)
 add_executable(${PROJECT_NAME} main.cpp)
 snk_utf8_code_page(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PRIVATE snk::game_host PRIVATE snk::sanitizers)
+
+if(EMSCRIPTEN)
+	# The sandbox with its module as a page (#2281).
+	include(SnkWebPage)
+	set(_sandbox "${CMAKE_SOURCE_DIR}/projects/sandbox")
+	file(GLOB _sandbox_sources CONFIGURE_DEPENDS "${_sandbox}/code/src/*.cpp")
+	add_library(sandbox_objects OBJECT ${_sandbox_sources})
+	snk_add_game_host(sandbox MODULE sandbox_objects NAME sandbox_ui_scene)
+	snk_web_page(sandbox TITLE "Sandbox" PROJECT "${_sandbox}")
+endif()

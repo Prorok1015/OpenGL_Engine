@@ -31,6 +31,7 @@ Makefile
 **/Release
 **/logs
 headless_out/
+web_out/
 
 # Python bytecode (tools/*.py run or compiled locally)
 __pycache__/

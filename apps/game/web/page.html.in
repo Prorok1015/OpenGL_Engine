@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>@SNK_WEB_TITLE@</title>
+<style>
+	body { margin: 0; background: #16181d; color: #e8eaf0; font: 16px sans-serif }
+	canvas { display: block }
+	#state { position: fixed; left: 24px; bottom: 24px }
+</style>
+</head>
+<body>
+<canvas id="canvas" width="1920" height="1080"></canvas>
+<div id="state">Loading…</div>
+<script>
+const state = document.getElementById('state');
+const settings = [...new URLSearchParams(location.search)].flatMap(([name, value]) => ['--set', name, value]);
+const failed = text => { state.textContent = text; console.error('page: ' + text); };
+if (!document.createElement('canvas').getContext('webgl2')) {
+	failed('This browser has no WebGL2, the game cannot run.');
+} else {
+	var Module = {
+		canvas: document.getElementById('canvas'),
+		arguments: ['--config', '/engine/apps/game/config/game.cfg', '--project', '/project', ...settings],
+		setStatus: text => { state.textContent = text; },
+		onExit: code => {
+			console.log('page: exit ' + code);
+			state.textContent = code === 0 ? 'The game is over.' : 'The game stopped with the code ' + code + '.';
+		},
+		onAbort: reason => failed('The game stopped: ' + reason),
+	};
+	const script = document.createElement('script');
+	script.src = '@SNK_WEB_SCRIPT@';
+	script.onerror = () => failed('The game could not be loaded.');
+	document.body.append(script);
+}
+</script>
+</body>
+</html>

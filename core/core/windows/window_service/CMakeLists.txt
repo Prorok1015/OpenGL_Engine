@@ -13,7 +13,14 @@ target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/i
 
 #libs
 # GLFW_* / BUILD_SHARED_LIBS options live in cmake/ThirdParty.cmake (EPIC-41 US-41-1).
-add_subdirectory(${THIRD_PARTY_PATH}/glfw glfw)
+if(EMSCRIPTEN)
+	# Emscripten's own GLFW over the canvas.
+	add_library(glfw INTERFACE)
+	target_compile_options(glfw INTERFACE --use-port=contrib.glfw3)
+	target_link_libraries(glfw INTERFACE --use-port=contrib.glfw3)
+else()
+	add_subdirectory(${THIRD_PARTY_PATH}/glfw glfw)
+endif()
 target_compile_definitions(window PUBLIC GLFW_INCLUDE_NONE=1)
 
 target_link_libraries(${PROJECT_NAME} PUBLIC snk::core_input)

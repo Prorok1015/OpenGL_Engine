@@ -269,9 +269,14 @@ namespace {
 	// theirs in its place between mkdir and the check.
 	bool is_safe_shared_base(const fs::path& base)
 	{
+#ifdef __EMSCRIPTEN__
+		constexpr bool has_other_users = false;
+#else
+		constexpr bool has_other_users = true;
+#endif
 		struct stat info{};
 		return ::stat(base.c_str(), &info) == 0 && S_ISDIR(info.st_mode)
-			&& ((info.st_mode & 0022) == 0 || (info.st_mode & S_ISVTX) != 0) && ::access(base.c_str(), W_OK | X_OK) == 0;
+			&& (!has_other_users || (info.st_mode & 0022) == 0 || (info.st_mode & S_ISVTX) != 0) && ::access(base.c_str(), W_OK | X_OK) == 0;
 	}
 }
 #endif

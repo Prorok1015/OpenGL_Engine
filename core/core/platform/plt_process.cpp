@@ -722,9 +722,14 @@ platform::process_result platform::run_process(const fs::path& program, const st
 
 fs::path platform::current_executable()
 {
+#ifdef __EMSCRIPTEN__
+	// A page has no executable: its game's pack is /game.pak of the virtual file system.
+	return "/game";
+#else
 	std::error_code ec;
 	const fs::path path = fs::read_symlink("/proc/self/exe", ec);
 	return ec ? fs::path{} : path;
+#endif
 }
 
 platform::spawn_result platform::spawn_detached(const fs::path& program, const std::vector<std::string>& args)

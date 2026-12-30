@@ -150,6 +150,25 @@
       }
     },
     {
+      "name": "web-release",
+      "inherits": "base",
+      "displayName": "Browser (Emscripten, Release)",
+      "description": "The static engine and the game hosts as WebAssembly on one thread (#2281): no editor, assimp or tests. Needs an activated emsdk (EMSDK). Boost is told of pthread: Emscripten has its functions as stubs",
+      "toolchainFile": "$env{EMSDK}/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ENGINE_PROFILE_MODE": "NONE",
+        "SNK_ENGINE_SHARED": "OFF",
+        "SNK_WITH_ASSIMP": "OFF",
+        "SNK_WARNINGS_AS_ERRORS": "OFF",
+        "SNK_COMPILER_CACHE": "OFF",
+        "SNK_PCH": "ON",
+        "CMAKE_C_FLAGS": "-fwasm-exceptions",
+        "CMAKE_CXX_FLAGS": "-fwasm-exceptions -DBOOST_HAS_THREADS -DBOOST_HAS_PTHREADS -DBOOST_ASIO_HAS_PTHREADS",
+        "CMAKE_EXE_LINKER_FLAGS": "-fwasm-exceptions"
+      }
+    },
+    {
       "name": "ci-windows-msvc-debug",
       "inherits": "ci",
       "displayName": "CI Windows MSVC Debug",
