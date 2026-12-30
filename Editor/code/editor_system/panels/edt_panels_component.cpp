@@ -403,7 +403,7 @@ void edt::panels_component::install(std::vector<registration>& out, const std::f
 			}));
 		}
 		out.push_back(capture.add_target("game", [this] {
-			const auto& target = m_game_view->render_target();
+			const auto target = m_game_view->capture_target(agent_camera::now_seconds());
 			return target ? m_ports.rnd.get_render_targets().current(*target) : rnd::driver::texture_handle{};
 		}));
 	}

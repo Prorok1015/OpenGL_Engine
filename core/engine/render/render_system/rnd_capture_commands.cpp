@@ -154,7 +154,8 @@ cmd::registration rnd::register_capture_commands(cmd::command_registry& registry
 	desc.id = "viewport.capture";
 	desc.summary = "Capture the final render target of a viewport as a PNG (base64). Size: width and/or height scale it (the side "
 		"not given follows the view's proportions; a side over max_side is refused). Without width and height the view is returned "
-		"at its size, scaled down to fit max_side (longest side) and max_pixels when they are given, never up";
+		"at its size, scaled down to fit max_side (longest side) and max_pixels when they are given, never up. A view that is not "
+		"on screen is drawn on demand and fails with 'no render target yet' first: call again a moment later";
 	desc.category = cmd::agent_category::read;
 	desc.needs_display = true;
 	desc.args_schema = json::parse(R"json({

@@ -1,4 +1,5 @@
 #include "edt_game_view_panel.h"
+#include <chrono>
 #include "edt_ui_metrics.h"
 #include <snk/render/rnd_render_system.h>
 #include <snk/render/texture/rnd_texture_manager.h>
@@ -10,6 +11,14 @@
 #include <format>
 #include <string>
 #include <utility>
+
+namespace
+{
+	double monotonic_seconds()
+	{
+		return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+}
 
 namespace edt
 {
@@ -38,7 +47,30 @@ namespace edt
 	void game_view_panel::on_hidden()
 	{
 		m_target.reset();
+		if (m_offscreen.awake(monotonic_seconds()) && draw_offscreen()) return;
+		m_offscreen.stop();
+		m_target_offscreen = false;
 		apply_viewports_to_all({}, {});
+	}
+
+	bool game_view_panel::draw_offscreen()
+	{
+		const char* why = nullptr;
+		entt::registry* reg = pick_registry(why);
+		if (!reg) return false;
+		const entt::entity picked = m_selection.selected();
+		m_target = reg->get<scn::camera_component>(picked).color_targets[0];
+		m_target_offscreen = true;
+		apply_viewports_to_all(*m_target, game_view::offscreen_picture::k_size, picked);
+		m_offscreen.frame_drawn();
+		return true;
+	}
+
+	std::optional<res::tag> game_view_panel::capture_target(double now)
+	{
+		if (m_target && !m_target_offscreen) return m_target;
+		m_offscreen.wake(now);
+		return m_offscreen.drawn() ? m_target : std::nullopt;
 	}
 
 	entt::registry* game_view_panel::pick_registry(const char*& why)
@@ -108,6 +140,8 @@ namespace edt
 	void game_view_panel::on_render()
 	{
 		m_target.reset();
+		m_target_offscreen = false;
+		m_offscreen.stop();
 		if (const std::string banner = m_banner ? m_banner() : std::string{}; !banner.empty()) {
 			ImGui::PushStyleColor(ImGuiCol_Text, colors().warning);
 			ImGui::TextWrapped("%s", banner.c_str());
@@ -143,6 +177,8 @@ namespace edt
 
 	void game_view_panel::render_fullscreen()
 	{
+		m_target_offscreen = false;
+		m_offscreen.stop();
 		const ImGuiViewport* viewport = ImGui::GetMainViewport();
 		// The work area: a main menu bar (the debug layer's) stays over the game otherwise.
 		ImGui::SetNextWindowPos(viewport->WorkPos);

@@ -51,6 +51,9 @@ namespace edt
 		// The render target of the picked camera while the panel shows it; none when it is hidden or has none.
 		// The "game" view of viewport.capture.
 		const std::optional<res::tag>& render_target() const { return m_target; }
+		// The "game" view of viewport.capture: what the panel shows, or, with it closed or hidden, a picture drawn for the
+		// capture (nullopt until it is there: ask again).
+		std::optional<res::tag> capture_target(double now);
 
 		// Game mode (#294): instead of the panel, one undecorated window over the whole main viewport with only the
 		// letterboxed image of the picked camera, and the whole window feeds the play context with input. The panel's
@@ -68,7 +71,13 @@ namespace edt
 		void on_hidden() override;
 
 	private:
+		// Gives the picked camera its viewport and m_target without a panel; false without a world or camera.
+		bool draw_offscreen();
+
 		std::optional<res::tag> m_target;
+		game_view::offscreen_picture m_offscreen;
+		// m_target is the offscreen picture, not what the panel shows.
+		bool m_target_offscreen = false;
 		rnd::render_system& m_rnd;
 		gui::gui_system&    m_gui;
 		// Gives the game cameras that draw into `target` (in the registry of any world) `size`, switches the others off.

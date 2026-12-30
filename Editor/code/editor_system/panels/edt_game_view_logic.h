@@ -63,6 +63,28 @@ namespace edt::game_view
 	// worlds are visited with a null `only`: they composite onto the picked camera's texture by layer.
 	void apply_target_viewports(entt::registry& reg, const res::tag& target, glm::ivec2 size, entt::entity only = entt::null);
 
+	// The picture of the game while nothing shows it: drawn for a while after a capture asked for it. Times are in seconds.
+	class offscreen_picture
+	{
+	public:
+		static constexpr double k_warm_seconds = 5.0;
+		// A viewport set in one frame is drawn by the end of it: the picture is there from the next one on.
+		static constexpr int k_frames_until_drawn = 2;
+		static constexpr glm::ivec2 k_size{ 1280, 720 };
+
+		void wake(double now) { m_awake_until = now + k_warm_seconds; }
+		bool awake(double now) const { return now < m_awake_until; }
+		// Once a frame in which the camera got its viewport.
+		void frame_drawn() { if (m_frames < k_frames_until_drawn) ++m_frames; }
+		// The camera lost its viewport: an older picture left in the target is not one of the game now.
+		void stop() { m_frames = 0; }
+		bool drawn() const { return m_frames == k_frames_until_drawn; }
+
+	private:
+		double m_awake_until = -1.0;
+		int m_frames = 0;
+	};
+
 	// Largest size with the aspect of `content` that fits into `avail` (zero when either is empty).
 	glm::vec2 fit_letterbox(glm::vec2 avail, glm::vec2 content);
 }

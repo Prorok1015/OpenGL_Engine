@@ -437,6 +437,23 @@ BOOST_AUTO_TEST_CASE(NonGameCamerasKeepTheirViewport)
 	BOOST_TEST((viewport_of(reg, editor) == glm::ivec2{ 1280, 720 }));
 }
 
+BOOST_AUTO_TEST_CASE(TheOffscreenPictureIsThereFromTheSecondFrame_AndSleeps)
+{
+	edt::game_view::offscreen_picture picture;
+	BOOST_TEST(!picture.awake(0.0));
+
+	picture.wake(10.0);
+	picture.frame_drawn();
+	BOOST_TEST(!picture.drawn());
+	picture.frame_drawn();
+	BOOST_TEST(picture.drawn());
+	BOOST_TEST(picture.awake(14.9));
+	BOOST_TEST(!picture.awake(15.0));
+
+	picture.stop();
+	BOOST_TEST(!picture.drawn());
+}
+
 BOOST_AUTO_TEST_CASE(LetterboxKeepsTheAspect)
 {
 	using edt::game_view::fit_letterbox;
