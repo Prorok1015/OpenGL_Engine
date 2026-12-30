@@ -58,7 +58,8 @@ jobs:
 
   # The editor on the shared engine and the SDK with both engines (#223), built and checked by the same workflow as
   # the night: Snake-<ver>-windows-x64.zip (Release with PDBs, the MSVC runtime) and
-  # Snake-<ver>-windows-x64-debug.zip (the Debug engine, unpacked over it). The import formats are the ones CI tests.
+  # Snake-<ver>-windows-x64-debug.zip (the Debug engine, unpacked over it), and SnakeLauncher.exe (#226). The import
+  # formats are the ones CI tests.
   package:
     needs: request
     uses: ./.github/workflows/windows-package.yml
@@ -101,7 +102,7 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          files=("Snake-${VERSION}-windows-x64.zip" "Snake-${VERSION}-windows-x64-debug.zip" "Snake-${VERSION}-linux-x64.tar.gz")
+          files=("Snake-${VERSION}-windows-x64.zip" "Snake-${VERSION}-windows-x64-debug.zip" "Snake-${VERSION}-linux-x64.tar.gz" SnakeLauncher.exe)
           # release-published.yml compares the first line with the commit the tag got.
           (cd dist && { echo "# commit ${SHA}"; sha256sum "${files[@]}"; } | tee SHA256SUMS.txt)
           # GitHub takes a second draft of one version without a word. Each answer is kept first: in a pipe an early match of

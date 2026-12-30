@@ -263,7 +263,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: snake-windows-x64-${{ matrix.config }}
-          path: package_out/Snake-*.zip
+          path: |
+            package_out/Snake-*.zip
+            package_out/SnakeLauncher.exe
           compression-level: 0
           if-no-files-found: error
           overwrite: true
@@ -345,3 +347,17 @@ jobs:
           main="$(ls dist/Snake-*-windows-x64.zip)"
           debug="$(ls dist/Snake-*-windows-x64-debug.zip)"
           bash tools/ci/check_windows_package.sh "$main" "$debug" debug-targets
+
+      # #226: the launcher of the release. It takes only names of versions, so the package itself is installed for a release.
+      - name: Launcher
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          bash tools/ci/check_windows_deps.sh --deny vcruntime140.dll,msvcp140.dll dist SnakeLauncher.exe
+          bash tools/ci/check_launcher.sh dist/SnakeLauncher.exe
+          [[ -n "$VERSION" ]] || exit 0
+          package="dist/Snake-${VERSION}-windows-x64.zip"
+          dist/SnakeLauncher.exe --install-file "$(cygpath -w "$package")" --sha256 "$(sha256sum "$package" | cut -d' ' -f1)" \
+            --tag "$VERSION" --root "$(cygpath -w "$RUNNER_TEMP/versions")" | cat
