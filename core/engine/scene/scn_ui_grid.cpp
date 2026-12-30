@@ -463,8 +463,7 @@ namespace
 			if (state.problem != grid_problem::none && reg.valid(e) && reg.all_of<scn::ui_grid>(e)) wrong.emplace_back(e, state.problem);
 		}
 		std::ranges::sort(wrong);
-		auto* out = reg.ctx().find<scn::detail::ui_grid_rows>();
-		if (!out) out = &reg.ctx().emplace<scn::detail::ui_grid_rows>();
+		auto* out = &reg.ctx().get<scn::detail::ui_grid_rows>();
 		out->rows.clear();
 		for (const auto& [e, problem] : wrong) out->rows.push_back(row_of(reg, e, problem));
 		++out->generation;
@@ -472,13 +471,13 @@ namespace
 
 	void ui_grid_system(entt::registry& reg)
 	{
+		// From the first run, with grids or without: the layout takes it for "the system is listed", and a grid may be
+		// spawned after this run of the same frame (#2250).
+		if (!reg.ctx().contains<scn::detail::ui_grid_rows>()) reg.ctx().emplace<scn::detail::ui_grid_rows>();
 		auto* memory = reg.ctx().find<ui_grid_memory>();
 		const auto view = reg.view<scn::ui_grid>();
 		if (!memory && view.empty()) return;
-		if (!memory) {
-			memory = &reg.ctx().emplace<ui_grid_memory>();
-			reg.ctx().emplace<scn::detail::ui_grid_rows>();
-		}
+		if (!memory) memory = &reg.ctx().emplace<ui_grid_memory>();
 
 		std::pmr::vector<entt::entity> grids(ds::frame_allocator());
 		grids.reserve(view.size());
