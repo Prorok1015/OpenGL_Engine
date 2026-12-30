@@ -307,6 +307,24 @@ BOOST_AUTO_TEST_CASE(Parse_DefaultPipelineIsAnOptionalResTag)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(Parse_FirstPictureWaitIsAnOptionalNumberOfSeconds)
+{
+	BOOST_TEST(!prj::parse_manifest(minimal_with("start_scene", R"("res://levels/a.desc")")).first_picture_wait.has_value());
+	for (const auto& [text, seconds] : { std::pair{ "0", 0.f }, std::pair{ "2.5", 2.5f }, std::pair{ "60", 60.f } }) {
+		const auto set = prj::parse_manifest(minimal_with("first_picture_wait", text));
+		BOOST_TEST(set.warnings.empty());
+		BOOST_TEST((set.first_picture_wait == std::optional<float>(seconds)));
+	}
+	for (const char* bad : { "-1", "61", "\"5\"", "null" }) {
+		BOOST_TEST_INFO("first_picture_wait: " << bad);
+		const auto refused = prj::parse_manifest(minimal_with("first_picture_wait", bad));
+		BOOST_REQUIRE(refused.data.has_value());
+		BOOST_TEST(!refused.first_picture_wait.has_value());
+		BOOST_REQUIRE_EQUAL(refused.warnings.size(), 1u);
+		BOOST_TEST(refused.warnings[0].starts_with("$.first_picture_wait"));
+	}
+}
+
 BOOST_AUTO_TEST_CASE(Parse_BloomIsAnOptionalNumber)
 {
 	BOOST_TEST(!prj::parse_manifest(minimal_with("start_scene", R"("res://levels/a.desc")")).bloom.has_value());

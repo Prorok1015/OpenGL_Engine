@@ -104,6 +104,8 @@ namespace rnd
 		// Whether the slot's texture did not load (its desc, a picture or a face, or the loader took none of it); it is asked
 		// for again only when one of its files changes, it is removed, or clear_cache runs.
 		bool has_failed(texture_id id) const;
+		// Of the textures asked for in this frame or the one before, those that are neither there nor failed.
+		std::vector<res::tag> loading() const;
 		// RGBA8 colours of the two placeholders (render/texture_placeholder_loading and _failed in cfg).
 		void set_placeholder_colors(std::array<std::uint8_t, 4> loading, std::array<std::uint8_t, 4> failed);
 

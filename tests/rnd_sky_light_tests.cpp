@@ -1,6 +1,7 @@
 #include <boost/test/unit_test.hpp>
 #include "rnd_pipeline_call_fixture.hpp"
 #include "sky_scene.hpp"
+#include <snk/common/eng_frame_metrics.h>
 #include <snk/render/rnd_color_space.h>
 #include <snk/render/rnd_extractor_interface.h>
 #include <snk/render/rnd_frame_assembler.h>
@@ -21,6 +22,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <memory_resource>
@@ -418,6 +420,39 @@ BOOST_FIXTURE_TEST_CASE(ASkyWithoutACubemap_SaysThatItsAmbientGivesNoLight, sky_
 	BOOST_TEST(!mirror_of(1));
 }
 
+// #2181
+BOOST_FIXTURE_TEST_CASE(TwoSkiesOfAWorld_AreAProblemThatNamesThem, sky_scene_fixture)
+{
+	scn::world_context& world = add_view("sky", 1);
+	auto& reg = world.state();
+	const entt::entity red = add_sky(world, "red", test_util::sky_of({ 200, 0, 0 }), 1.f);
+	reg.emplace<scn::name_component>(red, scn::name_component{ "Red Sky" });
+	const auto rows_of_skies = [&reg] {
+		std::vector<std::string> out;
+		if (const auto* problems = reg.ctx().find<scn::view_problems>()) {
+			std::ranges::copy_if(problems->rows, std::back_inserter(out), [](const std::string& row) { return row.starts_with("world 'sky' has more than one sky"); });
+		}
+		return out;
+	};
+	settle();
+	BOOST_TEST(rows_of_skies().empty());
+
+	const entt::entity blue = add_sky(world, "blue", test_util::sky_of({ 0, 0, 200 }), 0.f);
+	reg.emplace<scn::name_component>(blue, scn::name_component{ "Blue Sky" });
+	settle();
+	// The blue one gives no light.
+	const bool blue_is_drawn = reader->by_layer.at(1).sky_ambient == 0.f;
+	const std::vector<std::string> rows = rows_of_skies();
+	BOOST_REQUIRE_EQUAL(rows.size(), 1u);
+	BOOST_TEST(rows[0] == (blue_is_drawn ? "world 'sky' has more than one sky: Blue Sky is drawn, Red Sky left out"
+		: "world 'sky' has more than one sky: Red Sky is drawn, Blue Sky left out"));
+
+	reg.remove<scn::renderable>(red);
+	settle();
+	BOOST_TEST(rows_of_skies().empty());
+	BOOST_TEST(reader->by_layer.at(1).sky_ambient == 0.f);
+}
+
 // ---- what metals mirror of a sky (#2185)
 
 BOOST_AUTO_TEST_CASE(TheMirrorOfASkyOfOneColour_HasItInEveryTexel)
@@ -554,6 +589,34 @@ BOOST_FIXTURE_TEST_CASE(EveryWorld_MirrorsItsOwnSky_MadeOnce_AndNoneWithoutARefl
 	reader->mirrors->keep(still_reflects, rnd::sky_mirrors::clock::now() + rnd::sky_mirrors::kept_for + std::chrono::seconds{ 1 });
 	BOOST_TEST(!is_alive(first));
 	BOOST_TEST(is_alive(second));
+}
+
+// #2181
+BOOST_FIXTURE_TEST_CASE(TheMirrorsOfTheSkies_AreInTheMemoryReport, sky_scene_fixture)
+{
+	const auto reflections = [this] {
+		ds::frame_metrics metrics;
+		const auto render = metrics.memory().add("render", [this](ds::memory_rows& rows) { storage.require<rnd::render_system>().report_memory(rows); });
+		metrics.watch();
+		metrics.begin_frame();
+		const ds::memory_snapshot memory = *metrics.memory().snapshot();
+		const auto row = std::ranges::find(memory.video, std::string{ "sky reflections" }, &ds::memory_row::what);
+		BOOST_REQUIRE(row != memory.video.end());
+		return *row;
+	};
+	scn::world_context& world = add_view("sky", 1);
+	const entt::entity sky = add_sky(world, "mirrored", test_util::sky_of({ 100, 100, 100 }), 0.f);
+	settle();
+	BOOST_TEST(reflections().count == 0u);
+	BOOST_TEST(reflections().bytes.value() == 0u);
+
+	set_reflection(world, sky, 1.f);
+	settle();
+	settle();
+	BOOST_REQUIRE(static_cast<bool>(mirror_of(1)));
+	BOOST_TEST(reflections().count == 1u);
+	BOOST_TEST(reflections().bytes.value() == rnd::sky_mirror::bytes());
+	BOOST_TEST(rnd::sky_mirror::bytes() == 2096640u);
 }
 
 BOOST_FIXTURE_TEST_CASE(ASkyWhosePicturesDoNotLoadAgain_SaysThatItMirrorsNothing, sky_scene_fixture)

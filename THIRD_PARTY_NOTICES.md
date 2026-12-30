@@ -332,6 +332,7 @@ Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-gree
 - Used for: importing glTF/glb, OBJ and FBX (all formats in the release builds); in snk_model_import_assimp and snk_model_decoder.
 - Licence: BSD-3-Clause.
 - Source: `lib3dparty/assimp`.
+- Changed: a glTF skin without `inverseBindMatrices` gets identity matrices instead of a crash (`cmake/SnkPatchAssimp.cmake`).
 - Text: `licenses/assimp/LICENSE` in a package.
 
 ## zlib (bundled in assimp)

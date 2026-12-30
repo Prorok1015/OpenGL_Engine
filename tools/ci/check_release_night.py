@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fails when the commit of a release has no green night (#2179). release.yml runs it on a tag, before the draft release.
+"""Fails when the commit of a release has no green night (#2179). release.yml runs it before the draft release,
+release-published.yml on the tag.
 
     check_release_night.py <full commit sha>     needs gh with GH_TOKEN (actions: read) and GH_REPO (owner/name)
     check_release_night.py --self-test
@@ -88,11 +89,11 @@ def check(ask, repo, sha):
         f'{sha} has no green night, so the release stops here.',
         *(others or ['No night was started on this commit.']),
         'What to do:',
-        '  1. If a night on the commit is red, find out why: a fix is a new commit, which needs its own night and tag.',
+        '  1. If a night on the commit is red, find out why: a fix is a new commit, which needs its own night.',
         f'  2. Otherwise start {WORKFLOW} (Actions > Nightly > Run workflow) with "force" on and "ref" empty, where "Use',
-        '     workflow from" is the tag, or the release branch while its head is this commit.',
+        '     workflow from" is the release branch while its head is this commit.',
         '     One night waits at a time: a newer one, the scheduled one too, cancels it. Start it again then.',
-        '  3. When it is green, use "Re-run failed jobs" on this run. The tag stays where it is.',
+        '  3. When it is green, use "Re-run failed jobs" on this run.',
     ])
 
 

@@ -37,6 +37,8 @@ namespace cfg {
 	// What a host logs when initialize_configs throws: the config file it was loading (loaded_config_path) and why,
 	// or, before any file, what is wrong with the command line (#731).
 	SNK_API std::string startup_error_message(const std::exception& error);
+	// The `--set name value` pairs of this process, as given. The editor passes them on when it restarts itself (#1085).
+	SNK_API std::vector<std::pair<std::string, std::string>> command_line_sets();
 	// The absolute path of the file initialize_configs loaded (--config); empty when none was. The editor passes it on
 	// when it restarts itself into another project (EPIC-42 #158).
 	SNK_API std::filesystem::path loaded_config_path();

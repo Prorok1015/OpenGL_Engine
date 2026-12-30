@@ -1529,6 +1529,38 @@ BOOST_FIXTURE_TEST_CASE(ALayerOverTheFinishedPicture_DoesNotGlow, bloom_picture_
 	check_point({ 0.2f, 0.f }, { 0, 0, 0 });
 }
 
+// #1788: a mirrored object, whose triangles go the other way round on the screen, shows the sides that any other shows.
+BOOST_FIXTURE_TEST_CASE(AMirroredObject_IsCulledFromTheSideAnyOtherIs, linear_picture_fixture, * tt::disabled())
+{
+	// Not brighter: the tone curve changes a full green.
+	const res::tag green = pin_material(unlit(0.f, 0.5f, 0.f));
+	face_the_camera(add_quad(k_bottom_left, green), 1.f, 1.f);
+	face_the_camera(add_quad(k_bottom_right, green), -1.f, 1.f);
+	add_quad(k_top_left, green);
+	glm::mat4& mirrored_away = world->state().get<scn::world_transform>(add_quad(k_top_right, green)).world;
+	mirrored_away[0] = -mirrored_away[0];
+
+	auto& reg = world->state();
+	glm::mat4& camera = reg.get<scn::world_transform>(reg.view<scn::camera_component>().front()).world;
+	struct culled { const char* cull; bool faces; bool backs; };
+	for (const culled& each : { culled{ "none", true, true }, culled{ "back", true, false }, culled{ "front", false, true },
+			culled{ "front_and_back", false, false } }) {
+		use_edited(std::format("cull_{}", each.cull), [&each](json::object& pipeline) {
+			pass_of(pipeline, "opaque").at("state").as_object()["cull"] = each.cull;
+		});
+		for (const float side : { 1.f, -1.f }) {
+			camera[0].x = side;
+			draw();
+			BOOST_TEST_CONTEXT("cull " << each.cull << (side < 0.f ? ", a mirrored camera" : "")) {
+				const color faces = each.faces ? color{ 0, 128, 0 } : color{ 0, 0, 0 };
+				const color backs = each.backs ? color{ 0, 128, 0 } : color{ 0, 0, 0 };
+				for (const glm::vec3& place : { k_bottom_left, k_bottom_right }) check_point(glm::vec2{ place }, faces);
+				for (const glm::vec3& place : { k_top_left, k_top_right }) check_point(glm::vec2{ place }, backs);
+			}
+		}
+	}
+}
+
 // #2042: the layers of one picture, each with its own pipeline: they meet as finished pictures.
 BOOST_FIXTURE_TEST_CASE(ALinearLayer_LiesOverALinearOneByItsAlpha, linear_picture_fixture, * tt::disabled()) { check_layers(true, true); }
 BOOST_FIXTURE_TEST_CASE(ALinearLayer_LiesOverADisplayOneByItsAlpha, linear_picture_fixture, * tt::disabled()) { check_layers(false, true); }
@@ -1628,10 +1660,10 @@ BOOST_FIXTURE_TEST_CASE(TheCurveAndTheExposure_AreParamsOfThePass, linear_pictur
 
 struct sky_picture_fixture : linear_picture_fixture
 {
-	entt::entity add_sky(std::string_view name, const test_util::sky_colors& colors, float ambient)
+	entt::entity add_sky(std::string_view name, const test_util::sky_colors& colors, float ambient, int channels = 4)
 	{
 		auto& rs = storage.require<res::resource_system>();
-		const res::tag sky = test_util::store_sky(rs, name, colors);
+		const res::tag sky = test_util::store_sky(rs, name, colors, channels);
 		BOOST_REQUIRE(sky.is_valid());
 		return test_util::add_sky(*world, rs, sky, ambient);
 	}
@@ -1681,6 +1713,22 @@ BOOST_FIXTURE_TEST_CASE(AWhiteSurfaceUnderASkyOfOneColour_HasThatColour, sky_pic
 	draw();
 	BOOST_TEST_CONTEXT("phong, linear") { check_point(glm::vec2{ k_bottom_left }, sky); }
 	BOOST_TEST_CONTEXT("metal/rough, linear") { check_point(glm::vec2{ k_bottom_right }, sky); }
+}
+
+// #2181: a grey picture may have one channel, which the driver alone would show as red.
+BOOST_FIXTURE_TEST_CASE(ASkyOfOneChannel_IsGrey_AsIsItsLight, sky_picture_fixture, * tt::disabled())
+{
+	face_the_camera(add_quad(k_bottom_left, white(material({ "LIGHTS_ENABLED" }))), 1.f, 1.f);
+	add_sky("grey", test_util::sky_of({ 153, 0, 0 }), 1.f, 1);
+	const color grey{ 153, 153, 153 };
+	const auto check = [&] {
+		draw();
+		BOOST_TEST_CONTEXT("the sky") { check_point({ 0.5f, 0.5f }, grey); }
+		BOOST_TEST_CONTEXT("its light") { check_point(glm::vec2{ k_bottom_left }, grey); }
+	};
+	check();
+	use_linear(*world);
+	BOOST_TEST_CONTEXT("linear") { check(); }
 }
 
 // The camera goes round with a quad before it and sees the sky beside it: what a side is lit with is compared with what is seen there.

@@ -12,8 +12,10 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <boost/json/object.hpp>
 #include <boost/json/value.hpp>
@@ -51,6 +53,11 @@ namespace edt
 	agent_level_path check_agent_folder(std::string_view text);
 	// One name (an asset's): the same rules, a single segment.
 	agent_level_path check_agent_name(std::string_view text);
+
+	// The command line of the editor restarted on another project (#158). `sets`: the --set pairs of this run (#1085),
+	// without those that hold for its project only.
+	std::vector<std::string> restart_arguments(std::string_view config_file, std::string_view manifest_file,
+		bool allow_engine_version_mismatch, bool open_migration, std::span<const std::pair<std::string, std::string>> sets);
 
 	// What the File menu needs from the rest of the editor. Plain callbacks, so the menu flow can run
 	// without a level, a resource system or ImGui.

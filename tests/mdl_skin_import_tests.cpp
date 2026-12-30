@@ -45,7 +45,7 @@ struct memory_store final : mdl::import_sink
 	std::map<std::string, std::vector<std::byte>> stored;
 };
 
-// The skins carry inverse bind matrices although glTF does not ask for them: assimp reads them unchecked (#2253).
+// The matrices of both skins are identity, what a skin without them means.
 constexpr std::string_view k_two_skins_gltf = R"GLTF({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
 "nodes":[{"name":"Root","children":[1,2,3,4]},{"name":"Body","mesh":0,"skin":0},{"name":"Hair","mesh":1,"skin":1},{"name":"BoneA"},{"name":"BoneB"}],
 "skins":[{"joints":[3],"inverseBindMatrices":3},{"joints":[4],"inverseBindMatrices":3}],
@@ -157,7 +157,7 @@ void collect_bone_counts(const json::value& value, std::vector<int>& out)
 	}
 }
 
-void check_two_skins(const std::string& name, std::string_view text)
+std::string check_two_skins(const std::string& name, std::string_view text)
 {
 	memory_model files{ name, text };
 	memory_store sink;
@@ -180,6 +180,7 @@ void check_two_skins(const std::string& name, std::string_view text)
 		BOOST_REQUIRE_EQUAL(result.skin_weights[vertex].size(), 2u);
 		BOOST_TEST(result.skin_weights[vertex][0] == (vertex < 3 ? 0u : 1u), "vertex " << vertex);
 	}
+	return json::serialize(result.prefab);
 }
 
 }
@@ -189,6 +190,19 @@ BOOST_AUTO_TEST_SUITE(MdlSkinImport)
 BOOST_AUTO_TEST_CASE(EverySkinOfAGltfWithTwoSkins_NamesEveryBoneOfTheFile)
 {
 	check_two_skins("two.gltf", k_two_skins_gltf);
+}
+
+// #2253: assimp read the matrices of a skin that has none.
+BOOST_AUTO_TEST_CASE(AGltfSkinWithoutInverseBindMatrices_IsImportedWithIdentityOnes)
+{
+	std::string without{ k_two_skins_gltf };
+	constexpr std::string_view matrices = R"(,"inverseBindMatrices":3)";
+	for (std::size_t at = without.find(matrices); at != std::string::npos; at = without.find(matrices)) {
+		without.erase(at, matrices.size());
+	}
+	BOOST_REQUIRE(without.size() < k_two_skins_gltf.size());
+
+	BOOST_TEST(check_two_skins("two.gltf", without) == check_two_skins("two.gltf", k_two_skins_gltf));
 }
 
 BOOST_AUTO_TEST_CASE(EveryMeshOfAnFbxWithItsOwnBones_NamesEveryBoneOfTheFile)

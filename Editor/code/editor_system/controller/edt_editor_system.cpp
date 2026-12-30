@@ -356,6 +356,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	m_rnd.get_texture_manager().generate(res::tag(res::tag::memory, "__red"),   {1,1}, rnd::driver::texture_header::TYPE::RGB8, {255, 0, 0});
 
 	m_res.warmup<res::text_resource>(res::tag("edt://templates/level.desc"));
+	m_res.warmup<res::text_resource>(res::tag("edt://templates/level_linear.desc"));
 	m_res.warmup<res::text_resource>(res::tag("edt://templates/world.desc"));
 
 	editor_layer = std::make_shared<edt::editor_layer>();
@@ -517,6 +518,9 @@ void edt::editor_system::init(ds::app_data_storage& data)
 		},
 		.open_field = [this](const res::tag& tag, std::string pointer) {
 			return m_asset_open && m_asset_open->open(tag, false) && m_asset_open->data_documents().reveal(tag, std::move(pointer));
+		},
+		.reveal_field = [this](std::uint64_t node_id, std::string component, std::string pointer) {
+			if (m_panels && m_panels->inspector()) m_panels->inspector()->reveal_field(node_id, std::move(component), std::move(pointer));
 		},
 		.rebuild_modules = [this] { if (m_rebuild) m_rebuild->start(); },
 		.code_dir = [&data]() -> std::optional<std::filesystem::path> {
@@ -861,6 +865,7 @@ void edt::editor_system::init(ds::app_data_storage& data)
 	{
 		edt::desc_file_deps desc_files{ m_res, desc_system };
 		desc_file_layout layout = m_asset_open->desc_layout();
+		desc_files.layer_descs = [this] { return m_services.descs(); };
 		desc_files.top_layer = std::move(layout.top_layer);
 		desc_files.layers = std::move(layout.layers);
 		desc_files.open_level_files = std::move(layout.open_level_files);
@@ -1591,6 +1596,9 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		m_problems->follow_input_actions(actions);
 	});
 	m_level_ctrl.on_worlds_replaced = [this] { m_problems->refresh_world(); };
+	m_level_ctrl.project_pipeline = [&data] {
+		return data.has_value<prj::project_context>() ? data.require<prj::project_context>().default_pipeline : std::string{};
+	};
 	m_problems->install();
 	// Popups and dialog_service modals are seen by ImGui; the agent's question is an ordinary window.
 	m_panels->game_view()->set_input_blocked([this] {

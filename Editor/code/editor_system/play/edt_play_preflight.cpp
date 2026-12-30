@@ -47,6 +47,19 @@ namespace {
 		return out;
 	}
 
+	// The registrations without what makes a system: a constructor is code of the game, and the check comes before Play has
+	// its own user:// (#2262).
+	ecs::system_registry without_instances(const ecs::system_registry& systems)
+	{
+		ecs::system_registry out;
+		out.phases() = systems.phases();
+		for (const std::string& name : systems.names()) {
+			const ecs::system_entry* entry = systems.find(name);
+			out.add(name, entry->desc, entry->run, {}, entry->access);
+		}
+		return out;
+	}
+
 	bool same(const edt::problem& a, const edt::problem& b)
 	{
 		return a.severity == b.severity && a.file == b.file && a.code == b.code && a.message == b.message && a.notes == b.notes;
@@ -304,6 +317,7 @@ std::vector<edt::preflight_problem> edt::run_play_preflight(const scene_document
 	walker walk{ scene, services, out, std::string(scene.level_tag.relative()), scene.level_tag.string(), {}, {} };
 	// Of every world first: a world shows the texture that a camera of another one draws.
 	for (std::size_t index = 0; index < count; ++index) walk.collect_camera_targets(scene.world_descs[index].get_root());
+	const ecs::system_registry systems = services.systems ? without_instances(*services.systems) : ecs::system_registry{};
 	for (std::size_t index = 0; index < count; ++index) {
 		walk.world = scene.world_names[index];
 		const std::vector<std::uint64_t> world_path;
@@ -313,7 +327,7 @@ std::vector<edt::preflight_problem> edt::run_play_preflight(const scene_document
 			// The log lines of a plan are the world's own when it is built; this one is only looked at.
 			ecs::plan_options options;
 			options.validate_access = false;
-			const ecs::system_plan plan = ecs::build_system_plan(*services.systems, listed, options);
+			const ecs::system_plan plan = ecs::build_system_plan(systems, listed, options);
 			for (const ecs::plan_diagnostic& diagnostic : plan.diagnostics) {
 				walk.add(diagnostic.is_error() ? problem_severity::error : problem_severity::warning, plan_kind_name(diagnostic.kind),
 					diagnostic.message, world_path, std::format("/worlds/{}/systems", index));

@@ -44,7 +44,7 @@ void aud::music_places::play(const res::tag& sound, float fade_seconds)
 	if (where.current.voice != 0 && !where.stop_fade && where.sound == sound) return;
 	// After a stop() of this frame or of a pause: the old one goes on until the new one is there, without a hole.
 	if (where.sound != sound) where.stop_fade.reset();
-	where.next = next_track{ .sound = &m_bank.get(sound), .fade_seconds = fade_of(fade_seconds) };
+	where.next = next_track{ .sound = m_bank.get(sound), .fade_seconds = fade_of(fade_seconds) };
 }
 
 void aud::music_places::stop(float fade_seconds)
@@ -104,10 +104,11 @@ void aud::music_places::start_next(place& where, mixer& voices)
 		const voice_options options{ .group = category::music, .volume = settings.volume * (1.f - settings.volume_jitter * random()),
 			.pitch = settings.pitch * (1.f + settings.pitch_jitter * (2.f * random() - 1.f)), .loop = settings.loop,
 			.fade_in_seconds = next.fade_seconds };
-		track started{ .stream = next.stream, .file = next.file };
+		track started{ .stream = next.stream, .file = next.file, .sound = next.sound };
 		started.voice = next.stream ? voices.start_stream(next.stream, options) : voices.start(next.pcm, options);
 		if (started.voice != 0) {
 			++m_started;
+			std::erase(next.sound->preloaded_by, where.set);
 			leave(where, voices, next.fade_seconds);
 			where.sound = next.sound->tag;
 			where.current = std::move(started);

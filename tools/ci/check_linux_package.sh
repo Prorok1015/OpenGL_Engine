@@ -106,6 +106,7 @@ ls -l "$package"
 [[ ! -e "$project/build/package/.snk-package-staging" ]] || fail "the staging folder was left"
 expected="$(printf '%s\n' "$name" "$name.pak" THIRD_PARTY_NOTICES.md | LC_ALL=C sort)"
 [[ "$(find "$package" -mindepth 1 -printf '%P\n' | LC_ALL=C sort)" == "$expected" ]] || fail "the package holds other files than: $expected"
+python3 "$repo/tools/ci/check_third_party_notices.py" --installed "$prefix" --game "$package" || fail "a player does not get every licence text"
 "$repo/tools/ci/check_game_deps.sh" "$package/$name"
 libraries="$(ldd "$package/$name")"
 if grep -q "not found" <<< "$libraries"; then echo "$libraries"; fail "the game needs a library that is not there"; fi

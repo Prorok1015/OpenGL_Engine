@@ -87,7 +87,7 @@ for f in bin/editor.exe bin/editor.pdb bin/snk_model_decoder.exe bin/snk_model_d
 	lib/cmake/snake_sdk/snake_sdk_staticTargets-debug.cmake lib/cmake/snake_sdk/SnkGameHost.cmake \
 	include/snk/game_host/game_host.h config/editor.cfg data/templates res_core \
 	res_core/fonts/NotoSans-Regular.ttf res_core/fonts/OFL.txt \
-	projects/sandbox/project.snkproj README.txt THIRD_PARTY_NOTICES.md include/snk; do
+	projects/sandbox/project.snkproj README.txt docs/desc-types.md THIRD_PARTY_NOTICES.md include/snk; do
 	if [[ ! -e "${root}/${f}" ]]; then echo "::error::the package has no ${f}"; status=1; fi
 done
 # #1390: the licence texts of the third-party table (cmake/third_party_notices.txt) are under licenses/<id>/.
@@ -324,6 +324,7 @@ mkdir -p "${work}/clean"
 cp -r "${game_project}/build/package/Empty Project" "$packaged"
 ls -l "$packaged"
 test -f "${packaged}/Empty Project.pak"
+"$python" tools/ci/check_third_party_notices.py --installed "${root}" --game "$packaged"
 if [[ -e "${game_project}/build/package/.snk-package-staging" ]]; then echo "::error::the staging folder was left"; exit 1; fi
 version="$(powershell -NoProfile -Command "(Get-Item '$(cygpath -w "${packaged}/Empty Project.exe")').VersionInfo.FileVersion" | tr -d '\r')"
 if [[ "$version" != "1.2.3.0" ]]; then echo "::error::the packaged exe says version '${version}', not 1.2.3.0"; exit 1; fi

@@ -91,22 +91,47 @@ for (const auto [card, item] : reg.view<const scn::ui_item>().each()) {
 Список карт — файл `res/data/deck.desc` со своим типом:
 
 ```cpp
-struct card_info { std::string name; int power = 0; int color = 0; };
-BOOST_DESCRIBE_STRUCT(card_info, (), (name, power, color))
+#include <snk/desc/desc_describe.h>
+#include <snk/desc/desc_hints.hpp>
+#include <snk/desc/desc_schema_desc.h>
+#include <snk/desc/desc_system.h>
+#include <boost/describe.hpp>
 
-class deck_desc final : public desc::schema_desc<deck_desc>
-{
-public:
-	static constexpr std::string_view __type = "cards.deck";
-	using base_type = desc::desc_base;
-	std::vector<cards::card_info> cards;
-	BOOST_DESCRIBE_CLASS(deck_desc, (), (cards), (), ())
-};
+#include <string>
+#include <vector>
 
-layer.descs().register_desc<deck_desc>("cards.deck");
+namespace cards {
+	struct card_info { std::string name; int power = 0; int color = 0; };
+	BOOST_DESCRIBE_STRUCT(card_info, (), (name, power, color))
+
+	class deck_desc;
+}
+
+// Вне своего пространства имён и до определения deck_desc.
+template<>
+inline constexpr auto desc::field_attrs<cards::deck_desc> = desc::attrs(desc::f("cards").ref("cards.card"));
+
+namespace cards {
+	class deck_desc final : public desc::schema_desc<deck_desc>
+	{
+	public:
+		static constexpr std::string_view __type = "cards.deck";
+		using base_type = desc::desc_base;
+		std::vector<card_info> cards;
+		BOOST_DESCRIBE_CLASS(deck_desc, (), (cards), (), ())
+	};
+
+	// Из register_content модуля: register_deck(layer.descs()).
+	void register_deck(desc::desc_system& descs)
+	{
+		descs.register_schema(desc::schema_generator<card_info>::make("cards.card", 1, desc::schema_kind::structure));
+		descs.register_document<deck_desc>("cards.deck");
+	}
+}
 ```
 
-`register_document` для типа с массивом структур сейчас не проходит (#2251), поэтому в инспекторе такой файл не правится.
+`register_document` вместо `register_desc` открывает файл в инспекторе. Поле с вашей структурой (или массивом структур)
+должно назвать её схему: `ref` в `field_attrs` и `register_schema` под тем же именем до регистрации документа.
 
 Привязки «из коробки» нет: система сама пишет значения в компоненты и только тогда, когда они изменились.
 
