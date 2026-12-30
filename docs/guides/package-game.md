@@ -48,6 +48,49 @@ editor --headless --project <папка проекта> --trust-project --packag
 | 5 | не собрался код | ошибки компилятора в логе |
 | 6 | пакет собран, но игра не запустилась | хвост лога игры в сообщении |
 
+## Старый проект без `shipping`
+
+Игру собирает пресет `shipping` из `code/CMakePresets.json`. В проектах из шаблонов 0.3.0 и новее он есть. Если его нет, упаковка откажет до сборки. Добавьте три вещи, как в новом проекте этого редактора.
+
+В `code/CMakePresets.json`, в `configurePresets` (`inherits` — ваш общий пресет с генератором и `binaryDir`):
+
+```json
+{
+    "name": "shipping",
+    "displayName": "Shipping",
+    "inherits": "base",
+    "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "SNK_SHIPPING": "ON" }
+}
+```
+
+Туда же, в `buildPresets`:
+
+```json
+{ "name": "shipping", "configurePreset": "shipping" }
+```
+
+`binaryDir` этого пресета должен быть `${sourceDir}/../build/shipping`: там редактор ищет готовую игру.
+
+В `code/CMakeLists.txt`, после `find_package(snake_sdk ...)` и до первого `add_library`:
+
+```cmake
+option(SNK_SHIPPING "Build a game executable with the module and the static engine compiled in" OFF)
+if(SNK_SHIPPING)
+	if(NOT snake_sdk_HAS_STATIC)
+		message(FATAL_ERROR "The SDK has no static engine: a shipping build compiles the engine into the game executable.")
+	endif()
+	add_library(game_objects OBJECT src/game_module.cpp)
+	if(MSVC)
+		target_compile_options(game_objects PRIVATE /utf-8)
+	endif()
+	snk_add_game_host(game MODULE game_objects NAME game SHIPPING)
+	set_target_properties(game PROPERTIES OUTPUT_NAME "game")
+	return()
+endif()
+```
+
+`game` здесь — имя модуля из `project.snkproj`, `src/game_module.cpp` — файлы игры (перечислите все).
+
 ## Настройки в `project.snkproj`
 
 ```json
