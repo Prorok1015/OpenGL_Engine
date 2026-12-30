@@ -24,6 +24,8 @@ namespace edt
 	//  - the project's policy, <project>/.snk/agent_policy.json, committed, written only by a person through the settings
 	//    window (no command can write it, and .snk is mounted under no protocol);
 	//  - the person's own settings, edt://settings/agent_policy.json, which can only tighten the project's.
+	// One command is the other way round (#2252, needs_persons_word): play.input is denied unless the person's own layer says
+	// "allow" for it or the editor was started with --agent-play-input; the project's layer can only tighten it.
 
 	// The mode of a category when nothing says otherwise (the owner's decisions of 2026-10-29 and 2026-11-03): one table, easy to
 	// change. `code_edit` asks: with live mode on, a change to a source file is built and loaded into the editor, so an agent that
@@ -75,6 +77,12 @@ namespace edt
 	inline bool is_nested_asset_save(const cmd::command_desc& command)
 	{
 		return command.id == "editor.save_to_asset" || command.id == "editor.save_as_new";
+	}
+
+	// play.input (#2252): an agent's input runs the game's code, so only the person opens it.
+	inline bool needs_persons_word(const cmd::command_desc& command)
+	{
+		return command.id == "play.input";
 	}
 
 	// A layer's `allow` for a call judged by `category` is held to `ask` (project_migrate, see default_mode; asset.rename and
@@ -176,7 +184,7 @@ namespace edt
 	// whatever category its call has.
 	effective_policy effective_mode_of_call(const cmd::command_desc& command, cmd::agent_category category, const policy_layer& project,
 		const policy_layer& personal, const std::string& project_error = {}, const std::string& personal_error = {},
-		bool live_mode_on = false);
+		bool live_mode_on = false, bool play_input_flag = false);
 
 	// The --agent-policy file (#452): a person's answers to `ask` given in advance for a headless run. It is not
 	// a policy layer: on top of `decided` (effective_mode_of_call of the two layers) it may turn an `ask` into `allow` (its
@@ -252,6 +260,8 @@ namespace edt
 		// One call judged by `category` (cmd::category_of_call).
 		effective_policy effective(const cmd::command_desc& command, cmd::agent_category category);
 
+		// --agent-play-input: the person's word for play.input, for this run.
+		void set_play_input_flag(bool on) { m_play_input_flag = on; }
 		// Whether the live mode is on: `live` commands are denied while it is not (and while nothing says it is).
 		void set_live_mode(std::function<bool()> is_on) { m_live_on = std::move(is_on); }
 		// The --agent-policy file (apply_preanswers), read once, now; empty: none. A change while the editor runs is ignored
@@ -348,6 +358,7 @@ namespace edt
 		std::filesystem::path m_preanswers_project_root;
 		bool m_warned_preanswers_change = false;
 		bool m_headless = false;
+		bool m_play_input_flag = false;
 		std::function<bool()> m_live_on;
 		std::function<bool(std::string_view)> m_known;
 		std::function<void()> m_on_changed;

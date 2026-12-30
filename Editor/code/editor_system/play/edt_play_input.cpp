@@ -1,6 +1,5 @@
 #include "edt_play_input.h"
 #include "edt_input_target.h"
-#include "edt_agent_policy.h"
 #include <snk/input/inp_input_router.h>
 #include <snk/input/inp_input_stack.h>
 #include <boost/json/object.hpp>
@@ -96,19 +95,6 @@ namespace
 	};
 }
 
-std::optional<std::string> edt::play_input_permission(bool trusted, bool flag, const policy_layer* personal)
-{
-	if (!trusted) return std::string{ "the project is not trusted: the game's code would act on the input" };
-	if (flag) return std::nullopt;
-	if (personal) {
-		if (const auto it = personal->commands.find("play.input"); it != personal->commands.end() && it->second == cmd::policy_mode::allow) {
-			return std::nullopt;
-		}
-	}
-	return std::string{ "the person has not allowed it: \"commands\": {\"play.input\": \"allow\"} in their own agent policy, "
-		"or the editor started with --agent-play-input" };
-}
-
 std::string edt::parse_play_input(const json::array& steps, glm::vec2 size, std::vector<play_input_frame>& out)
 {
 	out.clear();
@@ -122,6 +108,7 @@ std::string edt::parse_play_input(const json::array& steps, glm::vec2 size, std:
 			return std::format("step {}: {}", i, why);
 		}
 	}
+	if (out.size() > k_max_play_input_frames) return std::format("the steps take more than {} frames", k_max_play_input_frames);
 	std::chrono::milliseconds waits{ 0 };
 	for (const play_input_frame& frame : out) waits += frame.hold;
 	if (waits >= k_max_play_input_time) return std::format("the waits reach {} seconds", k_max_play_input_time.count());
@@ -138,39 +125,41 @@ edt::play_input::~play_input()
 	stop("the editor is closing");
 }
 
-std::shared_ptr<edt::play_input::outcome> edt::play_input::start(std::vector<play_input_frame> frames, glm::vec2 frame_size, std::string session)
+bool edt::play_input::shown() const
 {
-	m_frames = std::move(frames);
-	m_frame_size = frame_size;
-	m_session = std::move(session);
+	return m_running || (m_ended && m_ports.now() - *m_ended < k_shown_after);
+}
+
+void edt::play_input::start(call what)
+{
+	m_call = std::move(what);
+	m_running = true;
 	m_next = 0;
 	m_started = m_ports.now();
-	m_outcome = std::make_shared<outcome>();
 	// What the person did before the call is not an interruption of it.
 	m_ports.person_acted();
-	return m_outcome;
 }
 
 bool edt::play_input::tick()
 {
-	if (!m_outcome) return false;
+	if (!m_running) return false;
 	const std::optional<std::string> context = m_ports.target();
 	if (!context) {
 		stop("Play stopped or paused");
-	} else if (m_outcome->cancelled.load(std::memory_order_acquire)) {
+	} else if (m_call.wanted && !m_call.wanted()) {
 		stop("cancelled");
 	} else if (m_ports.person_acted()) {
-		stop("the person at the editor took over");
+		take_over("the person at the editor took over");
 	} else if (m_ports.now() - m_started > k_max_play_input_time) {
 		stop("the time of one call ran out");
 	} else if (const std::optional<glm::ivec2> picture = m_ports.picture()) {
-		if (m_next > 0 && m_ports.now() - m_shown < m_frames[m_next - 1].hold) return true;
-		if (m_next == m_frames.size()) {
+		if (m_next > 0 && m_ports.now() - m_shown < m_call.frames[m_next - 1].hold) return true;
+		if (m_next == m_call.frames.size()) {
 			stop({});
 			return false;
 		}
-		const play_input_frame& frame = m_frames[m_next];
-		const glm::vec2 at = frame.at * glm::vec2(*picture) / m_frame_size;
+		const play_input_frame& frame = m_call.frames[m_next];
+		const glm::vec2 at = frame.at * glm::vec2(*picture) / m_call.frame_size;
 		inp::substituted_input input{ .set = std::string{ k_play_set }, .owner = this };
 		input.state.mouse = frame.mouse;
 		input.state.keyboard = frame.keyboard;
@@ -183,16 +172,22 @@ bool edt::play_input::tick()
 		m_shown = m_ports.now();
 		++m_next;
 	}
-	return running();
+	return m_running;
 }
 
-void edt::play_input::stop(std::string why)
+void edt::play_input::stop(const std::string& why)
 {
-	if (!m_outcome) return;
+	if (!m_running) return;
+	m_running = false;
+	m_ended = m_ports.now();
 	m_ports.router.clear_drive(this);
-	m_outcome->stopped_by = std::move(why);
-	m_outcome->frames_played = m_next;
-	m_outcome->finished.store(true, std::memory_order_release);
-	m_outcome.reset();
-	m_frames.clear();
+	const call ended = std::exchange(m_call, {});
+	if (ended.ended) ended.ended(why, m_next);
+}
+
+void edt::play_input::take_over(const std::string& why)
+{
+	if (!m_running) return;
+	m_taken_over = true;
+	stop(why);
 }

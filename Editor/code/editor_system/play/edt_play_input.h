@@ -2,11 +2,9 @@
 #include <snk/input/inp_events.hpp>
 #include <boost/json/array.hpp>
 #include <glm/glm.hpp>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <functional>
-#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -15,12 +13,6 @@ namespace inp { class input_router; }
 
 namespace edt
 {
-	struct policy_layer;
-
-	// Why an agent may not send input to the game; nullopt: it may. Only the person allows it: the launch flag or their own
-	// policy layer, never the project's, and only for a project that is trusted.
-	std::optional<std::string> play_input_permission(bool trusted, bool flag, const policy_layer* personal);
-
 	// What the game gets for one frame at least, `hold` long. The position is a pixel of the game's frame.
 	struct play_input_frame
 	{
@@ -32,6 +24,8 @@ namespace edt
 
 	inline constexpr std::size_t k_max_play_input_steps = 64;
 	inline constexpr std::chrono::seconds k_max_play_input_time{ 10 };
+	// A frame on the screen takes about 16 ms, so more do not fit into the time of one call.
+	inline constexpr std::size_t k_max_play_input_frames = 500;
 
 	// The frames of the steps of play.input; empty text when they are fine. `size` is the frame the coordinates are in.
 	std::string parse_play_input(const boost::json::array& steps, glm::vec2 size, std::vector<play_input_frame>& out);
@@ -41,6 +35,8 @@ namespace edt
 	{
 	public:
 		using clock = std::chrono::steady_clock;
+		// How long the editor keeps saying an agent played, so a short call is seen.
+		static constexpr std::chrono::seconds k_shown_after{ 2 };
 
 		struct ports
 		{
@@ -49,19 +45,21 @@ namespace edt
 			std::function<std::optional<std::string>()> target;
 			// Keeps the game's picture drawn and gives its size; nullopt until it is there.
 			std::function<std::optional<glm::ivec2>()> picture;
-			// The person clicked or typed into the game since the last call: they have the say.
+			// The person used the game or the Scene view since the last call: they have the say.
 			std::function<bool()> person_acted;
 			std::function<clock::time_point()> now = [] { return clock::now(); };
 		};
 
-		// Read on the job's thread once `finished`.
-		struct outcome
+		struct call
 		{
-			std::atomic<bool> finished = false;
-			// Set by the job when it is cancelled: the input is let go.
-			std::atomic<bool> cancelled = false;
-			std::string stopped_by;
-			std::size_t frames_played = 0;
+			std::vector<play_input_frame> frames;
+			// The frame the positions of `frames` are pixels of.
+			glm::vec2 frame_size{ 1.f };
+			std::string session;
+			// False once whoever waits for the input gave it up. Empty: it never does.
+			std::function<bool()> wanted;
+			// Once, when the input is let go. `stopped_by` empty: every frame was played.
+			std::function<void(const std::string& stopped_by, std::size_t frames_played)> ended;
 		};
 
 		explicit play_input(ports from);
@@ -69,23 +67,30 @@ namespace edt
 		play_input(const play_input&) = delete;
 		play_input& operator=(const play_input&) = delete;
 
-		bool running() const { return m_outcome != nullptr; }
-		const std::string& session() const { return m_session; }
-		std::shared_ptr<outcome> start(std::vector<play_input_frame> frames, glm::vec2 frame_size, std::string session);
+		bool running() const { return m_running; }
+		const std::string& session() const { return m_call.session; }
+		// Running, or ended less than k_shown_after ago.
+		bool shown() const;
+		// The person took the game from an agent: nothing starts until allow_again().
+		bool taken_over() const { return m_taken_over; }
+		void allow_again() { m_taken_over = false; }
+		void start(call what);
 		// Once a frame; false once nothing runs.
 		bool tick();
 		// Lets go of the input; `why` is what the agent is told. Nothing while nothing runs.
-		void stop(std::string why);
+		void stop(const std::string& why);
+		// As stop(), for what the person did: taken_over() from now on.
+		void take_over(const std::string& why);
 
 	private:
 		ports m_ports;
-		std::shared_ptr<outcome> m_outcome;
-		std::vector<play_input_frame> m_frames;
-		glm::vec2 m_frame_size{ 1.f };
+		call m_call;
+		bool m_running = false;
+		bool m_taken_over = false;
 		glm::vec2 m_at{ 0.f };
-		std::string m_session;
 		std::size_t m_next = 0;
 		clock::time_point m_started{};
 		clock::time_point m_shown{};
+		std::optional<clock::time_point> m_ended;
 	};
 }

@@ -106,7 +106,6 @@
 #include "edt_live_mode_component.h"
 #include "edt_live_consent.h"
 #include "edt_project_trust_service.h"
-#include "edt_play_input.h"
 #include "edt_agent_policy.h"
 #include "edt_settings.h"
 #include "edt_play_breaks_panel.h"
@@ -204,8 +203,6 @@ CFG_VAR_EXT_BOOL(cfg_edt_headless);
 CFG_VAR_DEF_STRING(cfg_replay_file, "editor/replay_file", "");
 // --trust-project (#921), also read by main.cpp: known here before live mode at open is decided.
 CFG_VAR_DEF_BOOL(cfg_edt_trust_project, "project/trust", false);
-	// --agent-play-input (#2252): an agent may send input to the game in Play, for this run and this project.
-	CFG_VAR_DEF_BOOL(cfg_edt_agent_play_input, "editor/agent_play_input", false);
 
 namespace {
 	// The scope of the source "desc" for an outside change of the level file that does not load as a level (#1188).
@@ -1548,10 +1545,11 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			open_level_of_recording(level, std::move(bytes), std::move(done));
 		},
 		.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr,
-		.input_refusal = [this] {
+		.input_refusal = [this]() -> std::optional<std::string> {
+			// Whether the person allows it is the policy's to say (edt_agent_policy.h); trust is not a matter of policy.
 			const auto trust = m_trust.lock();
-			return play_input_permission(trust && trust->trusted(), static_cast<bool>(cfg_edt_agent_play_input),
-				agent_access_object() ? &agent_access_object()->policy().personal() : nullptr);
+			if (trust && trust->trusted()) return std::nullopt;
+			return std::string{ "the project is not trusted: the game's code would act on the input" };
 		} });
 	m_play_component->install(m_registrations);
 	m_audio->install(m_registrations);

@@ -72,16 +72,23 @@ namespace edt::game_view
 		static constexpr int k_frames_until_drawn = 2;
 		static constexpr glm::ivec2 k_size{ 1280, 720 };
 
-		void wake(double now) { m_awake_until = now + k_warm_seconds; }
+		void wake(double now)
+		{
+			if (!awake(now)) m_asked_at = now;
+			m_awake_until = now + k_warm_seconds;
+		}
 		bool awake(double now) const { return now < m_awake_until; }
 		// Once a frame in which the camera got its viewport.
 		void frame_drawn() { if (m_frames < k_frames_until_drawn) ++m_frames; }
 		// The camera lost its viewport: an older picture left in the target is not one of the game now.
 		void stop() { m_frames = 0; }
 		bool drawn() const { return m_frames == k_frames_until_drawn; }
+		// Worth waiting for: asked a short while ago. A window that draws nothing does not keep a caller waiting for good.
+		bool coming(double now) const { return awake(now) && now - m_asked_at < k_warm_seconds; }
 
 	private:
 		double m_awake_until = -1.0;
+		double m_asked_at = 0.0;
 		int m_frames = 0;
 	};
 

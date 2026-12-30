@@ -553,7 +553,8 @@ BOOST_AUTO_TEST_CASE(TheRestartedEditorGetsNoSetOptionOfTheOldProject)
 	for (const char* name : { "project/file", "project/trust", "project/allow_engine_version_mismatch", "project/required",
 			"editor/project_dir", "editor/startup_level", "editor/game_level", "game/start_level", "editor/replay_file",
 			"editor/open_migration", "editor/start_mode", "editor/exit_after_level_loaded", "game/exit_after_level_loaded",
-			"app/exit_after_frames", "app/freeze_after_frames", "capture/on_settled", "package/command", "migration/command" }) {
+			"app/exit_after_frames", "app/freeze_after_frames", "capture/on_settled", "package/command", "migration/command",
+			"editor/agent_play_input" }) {
 		const std::vector<std::pair<std::string, std::string>> sets{ { name, "x" } };
 		BOOST_TEST(edt::restart_arguments("", "p", false, false, sets).size() == 2u, name);
 	}

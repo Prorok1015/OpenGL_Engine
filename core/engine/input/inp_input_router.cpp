@@ -135,6 +135,7 @@ void inp::input_router::set_last_layers(std::string_view set, std::vector<layer_
 
 void inp::input_router::forget_set(std::string_view set)
 {
+	if (driven(set)) m_drive.reset();
 	std::erase_if(m_bindings, [set](const binding& b) { return b.target.set == set; });
 	if (const auto it = m_holds.find(set); it != m_holds.end()) {
 		m_holds.erase(it);

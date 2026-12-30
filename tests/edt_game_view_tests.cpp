@@ -454,6 +454,17 @@ BOOST_AUTO_TEST_CASE(TheOffscreenPictureIsThereFromTheSecondFrame_AndSleeps)
 	BOOST_TEST(!picture.drawn());
 }
 
+BOOST_AUTO_TEST_CASE(APictureThatNeverComesIsNotWaitedForForGood)
+{
+	edt::game_view::offscreen_picture picture;
+	picture.wake(0.0);
+	BOOST_TEST(picture.coming(1.0));
+	for (double now = 1.0; now < 30.0; now += 1.0) picture.wake(now);
+
+	BOOST_TEST(picture.awake(30.0));
+	BOOST_TEST(!picture.coming(30.0));
+}
+
 BOOST_AUTO_TEST_CASE(LetterboxKeepsTheAspect)
 {
 	using edt::game_view::fit_letterbox;

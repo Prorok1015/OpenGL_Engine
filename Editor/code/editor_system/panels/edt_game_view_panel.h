@@ -30,6 +30,8 @@ namespace edt
 		void set_notice(std::function<std::string()> notice) { m_notice = std::move(notice); }
 		// Shown above the picture while not empty ("Paused by the game: ...").
 		void set_banner(std::function<std::string()> banner) { m_banner = std::move(banner); }
+		// Shown over the picture while not empty, in the panel and in game mode ("An agent is playing the game").
+		void set_note(std::function<std::string()> note) { m_note = std::move(note); }
 		// The "no sound" button beside the camera (#1976). Unset: none.
 		struct sound_button
 		{
@@ -60,7 +62,7 @@ namespace edt
 		// Whether the person clicked or typed into the game's picture since the last call (#2252: it ends an agent's input).
 		bool take_person_acted() { return std::exchange(m_person_acted, false); }
 		// After capture_target gave nothing: whether a picture is on the way (false without a world or camera to draw).
-		bool capture_coming(double now) const { return m_offscreen.awake(now) && !m_offscreen_impossible; }
+		bool capture_coming(double now) const { return m_offscreen.coming(now) && !m_offscreen_impossible; }
 
 		// Game mode (#294): instead of the panel, one undecorated window over the whole main viewport with only the
 		// letterboxed image of the picked camera, and the whole window feeds the play context with input. The panel's
@@ -99,12 +101,14 @@ namespace edt
 		// cursor; true when the image was drawn.
 		bool draw_picked_camera(entt::registry& reg, glm::vec2 avail);
 		void draw_sound_button();
+		void draw_note();
 
 		std::function<entt::registry*()> m_get_registry;
 		std::function<std::string()> m_get_world_name;
 		std::function<std::string()> m_notice;
 		std::string m_notice_text;
 		std::function<std::string()> m_banner;
+		std::function<std::string()> m_note;
 		sound_button m_sound;
 		std::function<void(const registry_visitor&)> m_for_each_registry;
 		game_view::selection m_selection;

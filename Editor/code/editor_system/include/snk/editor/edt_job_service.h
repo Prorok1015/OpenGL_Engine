@@ -119,6 +119,11 @@ namespace edt
 			return id;
 		}
 
+		// A job no task runs: the main thread ends it with finish_external(). cancel() ends it at once.
+		job_id start_external(std::string label);
+		// Nothing for a job that has ended (cancelled).
+		void finish_external(job_id id, boost::json::value result);
+
 		// Cooperative: sets the stop token seen by `work`. A job that has not started never runs.
 		// Its result is discarded either way. False if the job is unknown or already delivered, or its veto refuses.
 		bool cancel(job_id id);

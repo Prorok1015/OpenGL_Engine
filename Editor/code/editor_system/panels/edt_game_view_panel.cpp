@@ -122,10 +122,21 @@ namespace edt
 		ImTextureID tex_id = m_gui.get_backend_interface()->to_imgui(texture);
 		// UV (0,1)->(1,0) flips Y for OpenGL convention
 		ImGui::Image(tex_id, { fit.x, fit.y }, ImVec2(0, 1), ImVec2(1, 0));
-		if ((ImGui::IsItemHovered() && gui::clicked_mouse_button()) || (ImGui::IsWindowFocused() && gui::pressed_key())) {
+		// The bars around the picture too, and the wheel.
+		if ((ImGui::IsWindowHovered() && (gui::clicked_mouse_button() || ImGui::GetIO().MouseWheel != 0.f))
+			|| (ImGui::IsWindowFocused() && gui::pressed_key())) {
 			m_person_acted = true;
 		}
 		return true;
+	}
+
+	void game_view_panel::draw_note()
+	{
+		const std::string note = m_note ? m_note() : std::string{};
+		if (note.empty()) return;
+		ImGui::PushStyleColor(ImGuiCol_Text, colors().agent);
+		ImGui::TextUnformatted(note.c_str());
+		ImGui::PopStyleColor();
 	}
 
 	void game_view_panel::draw_sound_button()
@@ -154,8 +165,10 @@ namespace edt
 			ImGui::TextWrapped("%s", banner.c_str());
 			ImGui::PopStyleColor();
 		}
+		draw_note();
 		const char* why = nullptr;
 		entt::registry* reg = pick_registry(why);
+		m_offscreen_impossible = reg == nullptr;
 		if (!reg) {
 			ImGui::TextDisabled("%s", why);
 			return;
@@ -208,7 +221,9 @@ namespace edt
 		if (shown) {
 			m_target.reset();
 			const char* why = nullptr;
-			if (entt::registry* reg = pick_registry(why)) {
+			entt::registry* reg = pick_registry(why);
+			m_offscreen_impossible = reg == nullptr;
+			if (reg) {
 				const ImVec2 avail = ImGui::GetContentRegionAvail();
 				if (draw_picked_camera(*reg, { avail.x, avail.y })) {
 					const ImVec2 min = ImGui::GetItemRectMin();
@@ -218,14 +233,20 @@ namespace edt
 			} else {
 				ImGui::TextDisabled("%s", why);
 			}
-			if (const std::string banner = m_banner ? m_banner() : std::string{}; !banner.empty()) {
-				const ImVec2 pad{ edt::em(8.f), edt::em(4.f) };
-				const ImVec2 at{ viewport->WorkPos.x + pad.x, viewport->WorkPos.y + pad.y };
-				const ImVec2 size = ImGui::CalcTextSize(banner.c_str());
+			const ImVec2 pad{ edt::em(8.f), edt::em(4.f) };
+			float top = viewport->WorkPos.y + pad.y;
+			const auto overlay = [&](const std::string& text, const ImVec4& color) {
+				if (text.empty()) return;
+				const ImVec2 at{ viewport->WorkPos.x + pad.x, top };
+				const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+				const ImVec2 end{ at.x + size.x + pad.x * 2.f, at.y + size.y + pad.y * 2.f };
 				ImDrawList* draw = ImGui::GetWindowDrawList();
-				draw->AddRectFilled(at, ImVec2(at.x + size.x + pad.x * 2.f, at.y + size.y + pad.y * 2.f), ImGui::GetColorU32(colors().backdrop));
-				draw->AddText(ImVec2(at.x + pad.x, at.y + pad.y), ImGui::GetColorU32(colors().warning), banner.c_str());
-			}
+				draw->AddRectFilled(at, end, ImGui::GetColorU32(colors().backdrop));
+				draw->AddText(ImVec2(at.x + pad.x, at.y + pad.y), ImGui::GetColorU32(color), text.c_str());
+				top = end.y + pad.y;
+			};
+			overlay(m_banner ? m_banner() : std::string{}, colors().warning);
+			overlay(m_note ? m_note() : std::string{}, colors().agent);
 			m_input_rect = glm::vec4{ viewport->WorkPos.x, viewport->WorkPos.y, viewport->WorkSize.x, viewport->WorkSize.y };
 		} else {
 			on_hidden();

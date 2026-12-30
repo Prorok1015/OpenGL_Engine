@@ -522,7 +522,7 @@ namespace edt
 	}
 
 	effective_policy effective_mode_of_call(const cmd::command_desc& command, cmd::agent_category category, const policy_layer& project,
-		const policy_layer& personal, const std::string& project_error, const std::string& personal_error, bool live_mode_on)
+		const policy_layer& personal, const std::string& project_error, const std::string& personal_error, bool live_mode_on, bool play_input_flag)
 	{
 		using cmd::agent_category;
 		if (command.category == agent_category::unset || category == agent_category::unset) {
@@ -542,8 +542,15 @@ namespace edt
 			return { cmd::policy_mode::deny, policy_source::personal, "your agent policy cannot be used: " + personal_error };
 		}
 
-		const std::optional<cmd::policy_mode> from_project = project.resolve(command, category);
-		const cmd::policy_mode base = from_project.value_or(default_mode(command, category));
+		std::optional<cmd::policy_mode> from_project = project.resolve(command, category);
+		cmd::policy_mode by_default = default_mode(command, category);
+		if (needs_persons_word(command)) {
+			const auto own = personal.commands.find(command.id);
+			const bool allowed = play_input_flag || (own != personal.commands.end() && own->second == cmd::policy_mode::allow);
+			by_default = allowed ? cmd::policy_mode::allow : cmd::policy_mode::deny;
+			if (from_project) from_project = cmd::strictest(*from_project, by_default);
+		}
+		const cmd::policy_mode base = from_project.value_or(by_default);
 		const policy_source base_source = from_project ? policy_source::project : policy_source::default_table;
 
 		const std::optional<cmd::policy_mode> from_personal = personal.resolve(command, category);
@@ -1198,10 +1205,11 @@ namespace edt
 	{
 		const bool live_on = m_live_on && m_live_on();
 		effective_policy decided = effective_mode_of_call(command, category, m_project.layer, m_personal.layer, m_project.error,
-			m_personal.error, live_on);
+			m_personal.error, live_on, m_play_input_flag);
 		// Also when nothing is pending: an entry the file has and the approved copy does not (see silently_recordable) must not
 		// lift what a command registered since carries, e.g. a risk floor after a module reload that left the registry's size.
-		const effective_policy held = effective_mode_of_call(command, category, m_approved, m_personal.layer, {}, m_personal.error, live_on);
+		const effective_policy held = effective_mode_of_call(command, category, m_approved, m_personal.layer, {}, m_personal.error, live_on,
+			m_play_input_flag);
 		if (held.mode > decided.mode) {
 			decided = { held.mode, policy_source::approval_pending,
 				"the project's agent_policy.json has something that waits for a person's approval; until then the approved version applies: " + held.reason };

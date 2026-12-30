@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <vector>
 #include <string>
+#include <utility>
 
 namespace rnd { class render_system; }
 namespace gui { class gui_system; }
@@ -50,6 +51,8 @@ namespace edt
 		void forget_runtime_entities() { m_rotate.reset(); }
 
 		// The viewport feeds the context `target` names (the active world of the level) while hovered.
+		// Whether the person used the Scene view since the last call while an agent drove the game (#2252).
+		bool take_person_acted() { return std::exchange(m_person_acted, false); }
 		void set_input_router(inp::input_router* router, input_target_getter target) {
 			m_router = router;
 			m_input_target = std::move(target);
@@ -127,6 +130,7 @@ namespace edt
 		std::function<bool()> m_edits_locked;
 		level_disk_banner* m_disk_banner = nullptr;
 		inp::input_router* m_router = nullptr;
+		bool m_person_acted = false;
 		input_target_getter m_input_target;
 		viewport_selection m_selection;
 		glm::vec2 m_image_pos = {};      // screen pos of the scene image (after toolbar)

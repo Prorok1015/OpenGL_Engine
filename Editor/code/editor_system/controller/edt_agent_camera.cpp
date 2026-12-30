@@ -89,6 +89,7 @@ void edt::agent_camera::tick(entt::registry* shown_reg, std::span<entt::registry
 			other->get<scn::camera_component>(cam).m_viewport.size = glm::ivec2{ 0 };
 		}
 	}
+	m_no_world = shown_reg == nullptr;
 	if (!shown_reg) return;
 	// What is known of the camera is of the registry it was in: another registry has none of it (the pose is applied again, nothing
 	// rendered yet, the viewport is not what it was).

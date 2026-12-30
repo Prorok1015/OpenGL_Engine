@@ -2,12 +2,11 @@
 #include "edt_play_input.h"
 #include <snk/command/cmd_types.h>
 #include <snk/editor/edt_action_registry.h>
+#include <snk/editor/edt_editor_events.h>
 #include <snk/editor/edt_job_service.h>
 #include <boost/json/object.hpp>
 #include <boost/json/parse.hpp>
-#include <chrono>
 #include <cstdint>
-#include <thread>
 #include <utility>
 
 namespace json = boost::json;
@@ -21,6 +20,8 @@ edt::registration edt::register_play_input_command(action_registry& actions, pla
 		"--agent-play-input. Returns a job that ends when the steps are played: capture the game again to see what they did";
 	command.category = cmd::agent_category::play;
 	command.mutates = true;
+	command.needs_display = true;
+	command.long_running = true;
 	command.args_schema = json::parse(R"json({
 		"type": "object",
 		"properties": {
@@ -47,30 +48,34 @@ edt::registration edt::register_play_input_command(action_registry& actions, pla
 		"additionalProperties": false
 	})json");
 	command.result_schema = json::parse(R"({"type":"object","properties":{"job":{"type":"integer"}},"required":["job"],"additionalProperties":false})");
-	command.invoke = [&input = deps.input, &jobs = deps.jobs, refusal = std::move(deps.refusal), follow = std::move(deps.follow),
-			lifetime = std::make_shared<ds::lifetime>()](const cmd::call& call) {
+	command.invoke = [&input = deps.input, &jobs = deps.jobs, events = deps.events, refusal = std::move(deps.refusal),
+			follow = std::move(deps.follow)](const cmd::call& call) {
 		if (call.from.kind != cmd::origin_kind::ui && call.from.kind != cmd::origin_kind::test) {
+			if (input.taken_over()) {
+				return cmd::result::failure(cmd::codes::denied, "the person took over: play.input is refused until they start Play again");
+			}
 			if (const std::optional<std::string> why = refusal()) return cmd::result::failure(cmd::codes::denied, *why);
 		}
-		if (input.running()) return cmd::result::failure(cmd::codes::busy, "another play.input is running");
+		// Not `busy`: the agent's gate would try that again by itself, past whatever the person does meanwhile.
+		if (input.running()) return cmd::result::failure(cmd::codes::failed, "another play.input is running");
 		const json::object& args = call.args.as_object();
 		const glm::vec2 size{ args.at("width").to_number<float>(), args.at("height").to_number<float>() };
 		std::vector<play_input_frame> frames;
 		if (const std::string why = parse_play_input(args.at("steps").as_array(), size, frames); !why.empty()) {
 			return cmd::result::failure(cmd::codes::invalid_args, why);
 		}
-		std::shared_ptr<play_input::outcome> outcome = input.start(std::move(frames), size, call.from.session);
+		const std::size_t steps = args.at("steps").as_array().size();
+		const job_service::job_id job = jobs.start_external("Agent plays the game");
+		input.start({ .frames = std::move(frames), .frame_size = size, .session = call.from.session,
+			.wanted = [&jobs, job] { return jobs.is_running(job); },
+			.ended = [&jobs, job](const std::string& stopped_by, std::size_t played) {
+				jobs.finish_external(job, json::object{ { "completed", stopped_by.empty() }, { "stopped_by", stopped_by },
+					{ "frames_played", played } });
+			} });
 		follow();
-		const job_service::job_id job = jobs.start_with_result(ds::lane::compute, ds::task_desc{ "Agent plays the game", "agent", true },
-			*lifetime, [outcome](ds::task_context& context) -> json::value {
-				while (!outcome->finished.load(std::memory_order_acquire)) {
-					if (context.stop.stop_requested()) outcome->cancelled.store(true, std::memory_order_release);
-					context.throw_if_stopped();
-					std::this_thread::sleep_for(std::chrono::milliseconds(10));
-				}
-				return json::object{ { "completed", outcome->stopped_by.empty() }, { "stopped_by", outcome->stopped_by },
-					{ "frames_played", outcome->frames_played } };
-			});
+		if (events && call.from.kind == cmd::origin_kind::agent) {
+			events->agent_action.emit(edt::agent_action_info{ "play.input", "the game in Play", steps, call.from.session });
+		}
 		return cmd::result::success(json::object{ { "job", job } });
 	};
 	return actions.add(std::move(command), std::nullopt);

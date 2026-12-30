@@ -2,12 +2,14 @@
 #include "edt_play_input.h"
 #include "edt_play_input_commands.h"
 #include "edt_agent_policy.h"
+#include <snk/command/cmd_types.h>
 #include <snk/editor/edt_action_registry.h>
 #include <snk/editor/edt_job_service.h>
 #include <snk/input/inp_input_router.h>
 #include <snk/input/inp_input_stack.h>
 #include <boost/json/parse.hpp>
 #include <chrono>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
@@ -30,14 +32,27 @@ struct input_fixture
 		return out;
 	}
 
-	std::shared_ptr<edt::play_input::outcome> start(std::string_view steps)
+	struct result
 	{
-		return input.start(frames_of(steps), { 100.f, 50.f }, "agent");
+		bool finished = false;
+		std::string stopped_by;
+	};
+
+	std::shared_ptr<result> start(std::string_view steps)
+	{
+		auto out = std::make_shared<result>();
+		input.start({ .frames = frames_of(steps), .frame_size = { 100.f, 50.f }, .session = "agent", .wanted = [this] { return wanted; },
+			.ended = [out](const std::string& stopped_by, std::size_t) {
+				out->finished = true;
+				out->stopped_by = stopped_by;
+			} });
+		return out;
 	}
 
 	inp::input_router router{ std::make_shared<inp::ecs_input_manager>() };
 	std::optional<std::string> world = "main";
 	bool person = false;
+	bool wanted = true;
 	std::chrono::steady_clock::time_point now{};
 	edt::play_input input{ { .router = router,
 		.target = [this] { return world; },
@@ -45,6 +60,21 @@ struct input_fixture
 		.person_acted = [this] { return std::exchange(person, false); },
 		.now = [this] { return now; } } };
 };
+
+cmd::command_desc play_input_command()
+{
+	cmd::command_desc out;
+	out.id = "play.input";
+	out.category = cmd::agent_category::play;
+	out.mutates = true;
+	return out;
+}
+
+cmd::policy_mode mode_of(const edt::policy_layer& project, const edt::policy_layer& personal, bool flag)
+{
+	const cmd::command_desc command = play_input_command();
+	return edt::effective_mode_of_call(command, command.category, project, personal, {}, {}, false, flag).mode;
+}
 
 }
 
@@ -94,73 +124,94 @@ BOOST_AUTO_TEST_CASE(TheFramesDriveThePlaySetAlone_InPixelsOfItsPicture)
 	BOOST_TEST(router.raw_state("play").mouse[k_left]);
 	BOOST_TEST(!input.tick());
 	BOOST_TEST(!router.driven("play"));
-	BOOST_TEST(outcome->finished.load());
+	BOOST_TEST(outcome->finished);
 	BOOST_TEST(outcome->stopped_by.empty());
+	BOOST_TEST(input.shown());
+	now += edt::play_input::k_shown_after;
+	BOOST_TEST(!input.shown());
 }
 
-BOOST_AUTO_TEST_CASE(ThePersonOrTheEndOfPlayLetsGoAtOnce)
+BOOST_AUTO_TEST_CASE(ThePersonTheEndOfPlayOrACancelLetsGoAtOnce_AndAfterThePersonNothingStarts)
 {
-	for (const bool by_person : { true, false }) {
+	for (const int by : { 0, 1, 2 }) {
 		world = "main";
+		wanted = true;
+		input.allow_again();
 		const auto outcome = start(R"([{"type":"down","x":1,"y":1},{"type":"wait","ms":1000}])");
 		input.tick();
-		if (by_person) person = true;
-		else world.reset();
+		if (by == 0) person = true;
+		if (by == 1) world.reset();
+		if (by == 2) wanted = false;
 
 		BOOST_TEST(!input.tick());
 		BOOST_TEST(!router.driven("play"));
 		BOOST_TEST(!outcome->stopped_by.empty());
+		BOOST_TEST(input.taken_over() == (by == 0));
 	}
 }
 
-BOOST_AUTO_TEST_CASE(OnlyThePersonAllowsIt_AndOnlyForATrustedProject)
+BOOST_AUTO_TEST_CASE(TheProjectAndACategoryOpenNothing_ThePersonsWordDoes_AndTheirDenyWins)
 {
-	edt::policy_layer asks;
-	asks.commands["play.input"] = cmd::policy_mode::ask;
-	edt::policy_layer allows;
-	allows.commands["play.input"] = cmd::policy_mode::allow;
+	edt::policy_layer none;
+	edt::policy_layer project_allows;
+	project_allows.commands["play.input"] = cmd::policy_mode::allow;
+	project_allows.categories[cmd::agent_category::play] = cmd::policy_mode::allow;
+	edt::policy_layer person_allows;
+	person_allows.commands["play.input"] = cmd::policy_mode::allow;
+	edt::policy_layer person_denies;
+	person_denies.commands["play.input"] = cmd::policy_mode::deny;
+	edt::policy_layer person_category;
+	person_category.categories[cmd::agent_category::play] = cmd::policy_mode::allow;
 
-	BOOST_TEST(edt::play_input_permission(true, false, nullptr).has_value());
-	BOOST_TEST(edt::play_input_permission(true, false, &asks).has_value());
-	BOOST_TEST(edt::play_input_permission(false, true, &allows).has_value());
-	BOOST_TEST(!edt::play_input_permission(true, true, nullptr).has_value());
-	BOOST_TEST(!edt::play_input_permission(true, false, &allows).has_value());
+	BOOST_CHECK(mode_of(none, none, false) == cmd::policy_mode::deny);
+	BOOST_CHECK(mode_of(project_allows, none, false) == cmd::policy_mode::deny);
+	BOOST_CHECK(mode_of(none, person_category, false) == cmd::policy_mode::deny);
+	BOOST_CHECK(mode_of(none, person_allows, false) == cmd::policy_mode::allow);
+	BOOST_CHECK(mode_of(none, none, true) == cmd::policy_mode::allow);
+	BOOST_CHECK(mode_of(none, person_denies, true) == cmd::policy_mode::deny);
+	BOOST_CHECK(mode_of(person_denies, person_allows, true) == cmd::policy_mode::deny);
 }
 
-BOOST_AUTO_TEST_CASE(TheCommandRefusesAnAgentWithoutPermission_AndItsJobEndsWithTheSteps)
+BOOST_AUTO_TEST_CASE(TheCommand_RefusesWithoutTrustOrPlay_ASecondCall_AndAfterThePerson_AndACancelLetsGo)
 {
 	ds::task_system_config config;
 	config.mode = ds::policy::manual;
 	ds::task_system tasks(config);
 	edt::job_service jobs(tasks);
 	edt::action_registry actions;
-	std::optional<std::string> refusal = "not allowed";
+	std::optional<std::string> refusal = "the project is not trusted";
 	int followed = 0;
 	const edt::registration command = edt::register_play_input_command(actions,
 		{ .input = input, .jobs = jobs, .refusal = [&] { return refusal; }, .follow = [&] { ++followed; } });
-	const auto call = [&](std::string_view steps) {
-		return actions.invoke("play.input", { { "width", 100 }, { "height", 50 }, { "steps", boost::json::parse(steps) } },
-			cmd::origin::agent("s1"));
+	const auto call = [&](std::string_view session) {
+		return actions.invoke("play.input", { { "width", 100 }, { "height", 50 },
+			{ "steps", boost::json::parse(R"([{"type":"down","x":1,"y":1},{"type":"wait","ms":1000}])") } },
+			cmd::origin::agent(std::string(session)));
 	};
 
-	BOOST_TEST(call(R"([{"type":"move","x":1,"y":1}])").code == std::string(cmd::codes::denied));
+	BOOST_TEST(call("s1").code == std::string(cmd::codes::denied));
 	BOOST_TEST(!input.running());
 	refusal.reset();
-	BOOST_TEST(call(R"([{"type":"move","x":1000,"y":1}])").code == std::string(cmd::codes::invalid_args));
-	const edt::action_result started = call(R"([{"type":"move","x":1,"y":1}])");
-	BOOST_REQUIRE_MESSAGE(started.ok, started.error);
-	BOOST_TEST(followed == 1);
-	BOOST_TEST(call(R"([{"type":"move","x":1,"y":1}])").code == std::string(cmd::codes::busy));
-	while (input.tick()) {}
-	while (tasks.run_one(ds::lane::compute)) {}
-	tasks.drain_main();
 
-	const auto done = jobs.info(started.value.as_object().at("job").to_number<std::uint64_t>());
+	const edt::action_result first = call("s1");
+	BOOST_REQUIRE_MESSAGE(first.ok, first.error);
+	input.tick();
+	BOOST_TEST(call("s2").code == std::string(cmd::codes::failed));
+	const auto job = first.value.as_object().at("job").to_number<std::uint64_t>();
+	BOOST_TEST(jobs.cancel(job));
+	BOOST_TEST(!input.tick());
+	BOOST_TEST(!router.driven("play"));
+
+	const edt::action_result second = call("s2");
+	BOOST_REQUIRE_MESSAGE(second.ok, second.error);
+	person = true;
+	input.tick();
+	BOOST_TEST(call("s1").code == std::string(cmd::codes::denied));
+	const auto done = jobs.info(second.value.as_object().at("job").to_number<std::uint64_t>());
 	BOOST_REQUIRE(done.has_value());
 	BOOST_TEST((done->status == edt::job_status::done));
-	BOOST_REQUIRE(done->result.has_value());
-	BOOST_TEST(done->result->as_object().at("completed").as_bool());
-	jobs.cancel_all_and_wait();
+	BOOST_TEST(!done->result->as_object().at("completed").as_bool());
+	BOOST_TEST(followed == 2);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

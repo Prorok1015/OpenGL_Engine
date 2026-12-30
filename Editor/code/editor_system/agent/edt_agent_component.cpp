@@ -40,6 +40,8 @@ namespace
 	// --agent-policy <file> (#452): a person's answers to the agent policy's `ask`, given in advance for a headless run
 	// (agent_policy::set_preanswers_file). Relative to the working directory.
 	CFG_VAR_DEF_PATH(cfg_agent_policy_file, "editor/agent_policy_file", "");
+	// --agent-play-input (#2252): an agent may send input to the game in Play, for this run and this project.
+	CFG_VAR_DEF_BOOL(cfg_agent_play_input, "editor/agent_play_input", false);
 }
 
 edt::agent_component::agent_component(ports from)
@@ -109,6 +111,7 @@ void edt::agent_component::build()
 	m_ports.vcs.follow_agent_policy(project_policy, [this] { return m_access != nullptr ? m_access->policy().effective_vcs() : vcs_policy{}; });
 	m_access->policy().set_on_changed([this] { notify_tools_changed(); });
 	m_access->policy().set_live_mode(m_ports.live_enabled);
+	m_access->policy().set_play_input_flag(static_cast<bool>(cfg_agent_play_input));
 	m_access->set_questions_routed(true);
 	// A person is here to approve a looser project policy only with a window; headless never loosens (#483).
 	m_access->policy().set_approval_allowed(!headless);

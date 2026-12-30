@@ -7,6 +7,7 @@
 namespace edt
 {
 	class action_registry;
+	struct editor_events;
 	class job_service;
 	class play_input;
 
@@ -14,6 +15,8 @@ namespace edt
 	{
 		play_input& input;
 		job_service& jobs;
+		// Told of an agent's input; null: nobody.
+		editor_events* events = nullptr;
 		// Why this caller may not send input to the game (no permission of the person, a project nobody trusts); nullopt: it may.
 		std::function<std::optional<std::string>()> refusal;
 		// Runs play_input::tick every frame while it returns true.

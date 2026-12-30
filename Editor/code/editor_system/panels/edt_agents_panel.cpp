@@ -298,7 +298,7 @@ void edt::agents_panel::draw_policy()
 	int scope_index = m_scope == policy_scope::project ? 0 : 1;
 	ImGui::RadioButton("Project (agent_policy.json, committed)", &scope_index, 0);
 	ImGui::SameLine();
-	ImGui::RadioButton("Mine (only tightens)", &scope_index, 1);
+	ImGui::RadioButton("Mine (tightens; allows play.input)", &scope_index, 1);
 	m_scope = scope_index == 0 ? policy_scope::project : policy_scope::personal;
 
 	if (const std::string& error = m_model.error_of(m_scope); !error.empty()) {

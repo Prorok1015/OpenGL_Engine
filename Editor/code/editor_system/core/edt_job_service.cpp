@@ -72,8 +72,30 @@ bool edt::job_service::cancel(job_id id)
 		}
 	}
 	m_cancelled.insert(id);
+	if (!found->second.handle.valid()) {
+		m_cancelled.erase(id);
+		retire(id, job_status::cancelled, {});
+		return true;
+	}
 	found->second.handle.cancel();
 	return true;
+}
+
+edt::job_service::job_id edt::job_service::start_external(std::string label)
+{
+	ASSERT_MSG(m_tasks.on_main(), "job_service::start_external: main thread only");
+	// Far above the ids of tasks, which count up from one.
+	static job_id next = job_id{ 1 } << 62;
+	const job_id id = next++;
+	m_jobs.emplace(id, record{ {}, label, 0.f, {}, nullptr });
+	if (m_events) m_events->job_started.emit(id, label);
+	return id;
+}
+
+void edt::job_service::finish_external(job_id id, boost::json::value result)
+{
+	if (const auto found = m_jobs.find(id); found == m_jobs.end() || found->second.handle.valid()) return;
+	retire(id, job_status::done, {}, std::move(result));
 }
 
 bool edt::job_service::is_running(job_id id) const
