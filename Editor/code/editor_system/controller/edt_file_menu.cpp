@@ -232,6 +232,21 @@ edt::agent_level_path edt::check_agent_name(std::string_view text)
 	return { std::string(text), {} };
 }
 
+std::vector<std::string> edt::restart_arguments(std::string_view config_file, std::string_view manifest_file,
+	bool allow_engine_version_mismatch, bool open_migration, std::span<const std::pair<std::string, std::string>> sets)
+{
+	std::vector<std::string> args;
+	if (!config_file.empty()) args.insert(args.end(), { "--config", std::string(config_file) });
+	args.insert(args.end(), { "--project", std::string(manifest_file) });
+	if (allow_engine_version_mismatch) args.emplace_back("--allow-engine-version-mismatch");
+	if (open_migration) args.emplace_back("--open-migration");
+	for (const auto& [name, value] : sets) {
+		if (name == "project/file" || name == "project/trust") continue;
+		args.insert(args.end(), { "--set", name, value });
+	}
+	return args;
+}
+
 edt::agent_level_path edt::check_agent_level_path(std::string_view text)
 {
 	constexpr std::string_view scheme = "res://";

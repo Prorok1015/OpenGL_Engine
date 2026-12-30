@@ -548,4 +548,14 @@ BOOST_AUTO_TEST_CASE(SaveAll_TheUnsavedList_IsGroupedByKindWithItsReasons_AndIsT
 	BOOST_TEST(edt::unsaved_groups_text(groups, "Unsaved:") == "Unsaved:\nLevel\n  level\nData\n  b\n  a");
 }
 
+BOOST_AUTO_TEST_CASE(TheRestartedEditorGetsTheSetOptionsOfThisOne)
+{
+	const std::vector<std::pair<std::string, std::string>> sets{ { "import/decoder_sandbox", "required" },
+		{ "project/file", "old" }, { "project/trust", "true" }, { "logger/file", "" } };
+	const std::vector<std::string> expected{ "--config", "editor.cfg", "--project", "new/project.snkproj", "--open-migration",
+		"--set", "import/decoder_sandbox", "required", "--set", "logger/file", "" };
+	BOOST_TEST(edt::restart_arguments("editor.cfg", "new/project.snkproj", false, true, sets) == expected,
+		boost::test_tools::per_element());
+}
+
 BOOST_AUTO_TEST_SUITE_END()
