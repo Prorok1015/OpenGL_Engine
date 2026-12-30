@@ -1,5 +1,5 @@
-# A person can change the tag or its target in a draft: checks after publishing that the tag is on a commit with a green
-# night and of that version (#226).
+# A person can change the tag or its target in a draft: checks after publishing that the tag is on the commit the archives
+# are built from, and that the night on it is green (#226).
 name: Release published
 
 on:
@@ -23,7 +23,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
-          version="${TAG#v}"
-          sdk="$(sed -n 's/^set(SNK_SDK_VERSION \([0-9.]*\)).*/\1/p' cmake/SnkInstall.cmake)"
-          if [ "${version%-rc.*}" != "${sdk}" ]; then echo "::error::${TAG} is on a commit of ${sdk}"; exit 1; fi
+          gh release download "$TAG" --pattern SHA256SUMS.txt --dir "$RUNNER_TEMP"
+          python3 tools/ci/check_release_published.py "$TAG" "$RUNNER_TEMP/SHA256SUMS.txt"
           python3 tools/ci/check_release_night.py "$(git rev-parse HEAD)"

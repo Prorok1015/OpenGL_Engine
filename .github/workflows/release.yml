@@ -95,11 +95,15 @@ jobs:
         run: |
           set -euo pipefail
           package="Snake-${VERSION}-windows-x64"
-          (cd dist && sha256sum "${package}.zip" "${package}-debug.zip" | tee SHA256SUMS.txt)
-          # GitHub takes a second draft of one version without a word.
-          if gh api --paginate "repos/${GH_REPO}/releases" --jq '.[].tag_name' | grep -qxF -- "${VERSION}"; then
-            echo "::error::a release or a draft ${VERSION} exists"; exit 1
-          fi
+          # release-published.yml compares the first line with the commit the tag got.
+          (cd dist && { echo "# commit ${SHA}"; sha256sum "${package}.zip" "${package}-debug.zip"; } | tee SHA256SUMS.txt)
+          # GitHub takes a second draft of one version without a word. Each answer is kept first: in a pipe an early match of
+          # grep -q breaks gh, and pipefail would read that, or no answer, as "none".
+          releases="$(gh api --paginate "repos/${GH_REPO}/releases" --jq '.[].tag_name')"
+          if grep -qxF -- "${VERSION}" <<<"${releases}"; then echo "::error::a release or a draft ${VERSION} exists"; exit 1; fi
+          # Again, hours after the request was checked: publishing a draft would take a tag that exists as it is.
+          tags="$(gh api --paginate "repos/${GH_REPO}/git/matching-refs/tags/${VERSION}" --jq '.[].ref')"
+          if grep -qxF -- "refs/tags/${VERSION}" <<<"${tags}"; then echo "::error::the tag ${VERSION} exists"; exit 1; fi
           title="Snake Engine ${VERSION#v}"
           pre=()
           if [[ "${VERSION}" == *-rc.* ]]; then pre=(--prerelease); fi
