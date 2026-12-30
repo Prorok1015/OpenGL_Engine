@@ -11,6 +11,7 @@
 #include <snk/config/cfg_variables.h>
 #include <snk/input/inp_input_system.h>
 #include <snk/game/gs_audio_settings.h>
+#include <snk/game/gs_first_picture.h>
 #include <snk/game/gs_game_settings_registry.h>
 #include <snk/scene/level/scn_context_manager.h>
 #include <snk/window/wnd_null_window_system.h>
@@ -33,7 +34,7 @@ namespace
 	}
 }
 
-void gs::audio_frame::run(scn::context_manager& contexts, aud::audio_system* audio, float seconds)
+void gs::audio_frame::run(scn::context_manager& contexts, aud::audio_system* audio, float seconds, const first_picture* picture)
 {
 	if (!audio) {
 		contexts.for_each_set([&](scn::context_set& set) { set.sounds().take(m_dropped); });
@@ -51,7 +52,7 @@ void gs::audio_frame::run(scn::context_manager& contexts, aud::audio_system* aud
 		m_worlds.clear();
 		set.for_each([&](const scn::world_context& world) { m_worlds.push_back(state_of(world)); });
 		audio->update_set({ .set = set.serial(), .queue = &set.sounds(), .running = set.active() && set.mode() == ecs::run_mode::play,
-			.time_stands = set.time_scale() == 0.f, .worlds = m_worlds });
+			.time_stands = set.time_scale() == 0.f, .worlds = m_worlds, .music_goes_on = picture && picture->keeps_music(set) });
 		set.for_each([&](const scn::world_context& world) {
 			const aud::world_sound_state state = state_of(world);
 			for (const auto [entity, source] : world.state().view<const aud::audio_source>().each()) {
@@ -83,7 +84,8 @@ void gs::register_audio_frame_stage(app::frame_stage_registry& registry)
 				settings.update(c.storage.require<gs::game_settings_registry>());
 				audio->set_volumes(settings.volumes());
 			}
-			frame->run(c.storage.require<scn::context_manager>(), audio, c.dt.count());
+			const auto* picture = c.storage.has_value<gs::first_picture>() ? &c.storage.require<gs::first_picture>() : nullptr;
+			frame->run(c.storage.require<scn::context_manager>(), audio, c.dt.count(), picture);
 			if (has_settings && frame->begins_to_play() && c.storage.require<gs::audio_settings>().volumes().master == 0.f) {
 				egLOG_INFO("audio", "the sound is off: game/audio/master is 0");
 			}
