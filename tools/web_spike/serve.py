@@ -1,4 +1,4 @@
-"""serve.py <build folder> [port]: the page and the build with the headers that SharedArrayBuffer needs."""
+"""serve.py <build folder> [port] [plain]: the page and the build with the headers that SharedArrayBuffer needs, or without."""
 import functools
 import http.server
 import pathlib
@@ -14,8 +14,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return str(PAGE / name if name == "index.html" else BUILD / name)
 
     def end_headers(self):
-        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
-        self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+        if "plain" not in sys.argv:
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         super().end_headers()
 
     def log_message(self, *_):

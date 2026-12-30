@@ -39,6 +39,18 @@ namespace {
 
 }
 
+namespace {
+	// Without threads the work of the io thread is done where it is asked for.
+	template <class Work>
+	void post_io(boost::asio::io_context& io, Work&& work)
+	{
+		boost::asio::post(io, std::forward<Work>(work));
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+		io.poll();
+#endif
+	}
+}
+
 res::vfs_resolver::vfs_resolver(const std::string_view prt)
 	: core::res::res_resolver_interface(prt), watcher(io)
 {
@@ -113,6 +125,7 @@ res::vfs_resolver::vfs_resolver(const std::string_view prt, const std::vector<fs
 		egLOG("resource/resolver", "watching files under {}", entries_stack.top().string());
 	}
 	work_guard = std::make_unique<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>>(boost::asio::make_work_guard(io));
+#if !defined(__EMSCRIPTEN__) || defined(__EMSCRIPTEN_PTHREADS__)
 	io_thread = std::thread([this]() {
 		egLOG("resource/resolver", "io thread started");
 
@@ -130,6 +143,7 @@ res::vfs_resolver::vfs_resolver(const std::string_view prt, const std::vector<fs
 		egLOG("resource/resolver", "io thread stopped");
 	});
 	core::thread::set_name(io_thread, "vfs resolver");
+#endif
 }
 
 res::vfs_resolver::~vfs_resolver()
@@ -139,7 +153,7 @@ res::vfs_resolver::~vfs_resolver()
 	// queue is empty.
 	m_closing = true;
 	work_guard.reset();
-	boost::asio::post(io, [this] { watcher.stop(); });
+	post_io(io, [this] { watcher.stop(); });
 	if (io_thread.joinable()) {
 		io_thread.join();
 	}
@@ -226,7 +240,7 @@ core::res::res_resolver_interface::async_raw_data res::vfs_resolver::resolve(con
 		return data_sp;
 	}
 
-	boost::asio::post(io.get_executor(), std::bind(&vfs_resolver::read_from_disk, this, data_sp, std::move(found->first),
+	post_io(io, std::bind(&vfs_resolver::read_from_disk, this, data_sp, std::move(found->first),
 		std::move(found->second)));
 	return data_sp;
 }
@@ -352,7 +366,7 @@ bool res::vfs_resolver::queue_store(const::res::tag& tag, const std::vector<std:
 	}
 
 	++m_writes_in_flight;
-	boost::asio::post(io, [this, tag, target = *target_path, tmp_tag, tmp = *tmp_path, data_ptr, replace, done = std::move(done)] {
+	post_io(io, [this, tag, target = *target_path, tmp_tag, tmp = *tmp_path, data_ptr, replace, done = std::move(done)] {
 		// The promise is fulfilled exactly once, whatever happens: a broken one would throw out of store_sync.
 		bool written = false;
 		try {
@@ -405,7 +419,7 @@ bool res::vfs_resolver::erase(const::res::tag& tag)
 	// On the io thread, behind any write_pending already queued for the tag. The mark holds the generation of the
 	// erase that set it: a later store() clears it and a later erase() replaces it, and then this task leaves the file
 	// to whoever did that. The mark goes only after the file is gone, so resolve() and exists() never see the old file.
-	boost::asio::post(io, [this, tag, generation, path = *target_path]() {
+	post_io(io, [this, tag, generation, path = *target_path]() {
 		const auto still_current = [&]() {
 			std::shared_lock lock(m_pending_mutex);
 			const auto it = m_erased.find(tag);
@@ -496,7 +510,7 @@ res::file_operation res::vfs_resolver::remove(const::res::tag& tag)
 
 	auto done = std::make_shared<std::promise<std::string>>();
 	auto result = done->get_future();
-	boost::asio::post(io, [this, tag, path = *target, done] {
+	post_io(io, [this, tag, path = *target, done] {
 		std::string error;
 		try {
 			error = remove_on_io(tag, path);
@@ -582,7 +596,7 @@ res::file_operation res::vfs_resolver::rename(const::res::tag& from, const::res:
 
 	auto done = std::make_shared<std::promise<std::string>>();
 	auto result = done->get_future();
-	boost::asio::post(io, [this, from, to, source = *source, target = *target, case_only, done] {
+	post_io(io, [this, from, to, source = *source, target = *target, case_only, done] {
 		std::string error;
 		try {
 			error = rename_on_io(from, source, to, target, case_only);
@@ -951,7 +965,7 @@ res::file_operation res::vfs_resolver::remove_if_same(const tag& tag, const std:
 	}
 	auto done = std::make_shared<std::promise<std::string>>();
 	auto result = done->get_future();
-	boost::asio::post(io, [this, tag, path = *path, &bytes, done] {
+	post_io(io, [this, tag, path = *path, &bytes, done] {
 		std::string error;
 		try {
 			error = remove_if_same_on_io(tag, path, bytes);
@@ -1008,7 +1022,7 @@ res::file_operation res::vfs_resolver::commit_staged_as(const tag& staged, const
 
 	auto done = std::make_shared<std::promise<std::string>>();
 	auto result = done->get_future();
-	boost::asio::post(io, [this, staged, path = *source, &bytes, done] {
+	post_io(io, [this, staged, path = *source, &bytes, done] {
 		std::string error;
 		try {
 			error = remove_if_same_on_io(staged, path, bytes);

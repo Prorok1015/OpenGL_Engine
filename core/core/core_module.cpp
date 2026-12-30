@@ -259,7 +259,11 @@ namespace {
 void core::core_module::register_services(ds::app_data_storage& data)
 {
 	// Before resource_system (and so destroyed after it): resource work will run on its lanes.
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+	auto& task_system = data.construct<ds::task_system>(ds::task_system_config{ .mode = ds::policy::manual });
+#else
 	auto& task_system = data.construct<ds::task_system>();
+#endif
 	auto& metrics = data.construct<ds::frame_metrics>();
 	// One command registry per process: the engine registers into it here, the editor and the game add theirs.
 	// Created on the main thread, which is the only one that may invoke commands.
@@ -279,7 +283,12 @@ void core::core_module::register_services(ds::app_data_storage& data)
 	auto& stages = data.construct<app::frame_stage_registry>();
 	app::register_core_frame_stages(stages);
 	stages.add_stage("tasks", app::builtin_stage::input, app::stage_side::after, [](app::stage_context& ctx) {
-		ctx.storage.require<ds::task_system>().drain_main();
+		auto& tasks = ctx.storage.require<ds::task_system>();
+		if (tasks.mode() == ds::policy::manual) {
+			const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(8);
+			while (std::chrono::steady_clock::now() < until && (tasks.run_one(ds::lane::compute) || tasks.run_one(ds::lane::io))) {}
+		}
+		tasks.drain_main();
 	});
 	const app::deterministic_time time{ std::max(0.f, static_cast<float>(cfg_fixed_frame_dt)), std::max(0, static_cast<int>(cfg_freeze_after_frames)) };
 	// Kept in storage so the GUI layer can feed ImGui the same dt.

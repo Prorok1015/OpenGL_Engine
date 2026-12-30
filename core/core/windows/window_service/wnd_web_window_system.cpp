@@ -17,9 +17,12 @@ namespace {
 			attributes.majorVersion = 2;
 			attributes.alpha = false;
 			attributes.antialias = false;
+#ifdef __EMSCRIPTEN_PTHREADS__
+			// main() is in a worker that never returns to its event loop: the page's thread draws and shows the frame.
 			attributes.explicitSwapControl = true;
 			attributes.renderViaOffscreenBackBuffer = true;
 			attributes.proxyContextToMainThread = EMSCRIPTEN_WEBGL_CONTEXT_PROXY_ALWAYS;
+#endif
 			m_context = emscripten_webgl_create_context(k_canvas, &attributes);
 			ASSERT_MSG(m_context > 0, "no WebGL2 context: {}", static_cast<int>(m_context));
 			make_current();
@@ -28,7 +31,12 @@ namespace {
 		~canvas_surface() override { emscripten_webgl_destroy_context(m_context); }
 
 		void make_current() override { emscripten_webgl_make_context_current(m_context); }
-		void swap_buffers() override { emscripten_webgl_commit_frame(); }
+		void swap_buffers() override
+		{
+#ifdef __EMSCRIPTEN_PTHREADS__
+			emscripten_webgl_commit_frame();
+#endif
+		}
 		void set_swap_interval(int) override {}
 		void* get_proc_address(const char* name) const override { return emscripten_webgl_get_proc_address(name); }
 
