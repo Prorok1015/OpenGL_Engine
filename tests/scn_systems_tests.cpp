@@ -11,6 +11,8 @@
 #include <snk/scene/level/scn_node_index.h>
 #include <snk/scene/scn_animation_collection_desc.h>
 #include <snk/scene/scn_animation_job.h>
+#include <snk/scene/scn_skinning_desc.h>
+#include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_timeline_player.h>
 #include <snk/scene/scn_camera_controller_system.h>
@@ -604,6 +606,130 @@ struct anim_fixture : systems_fixture
 	entt::entity root = entt::null;
 	entt::entity bone = entt::null;
 };
+
+// #2241: each model has a skeleton of its own, wherever the node it stands on is.
+struct placed_models : systems_fixture
+{
+	struct model
+	{
+		entt::entity root, bone, mesh;
+	};
+
+	placed_models()
+	{
+		reg = &make_world({ "scn::depth_system", "scn::transform_system", "scn::animation_system_matrix" }).state();
+		anchor = node(*reg, entt::null, {});
+		reg->emplace<scn::scene_anchor_component>(anchor);
+		group = node(*reg, anchor, {});
+	}
+
+	model place(entt::entity parent, const char* instance_of, const char* skinning, float x)
+	{
+		model placed;
+		placed.root = node(*reg, parent, { x, 0, 0 });
+		reg->emplace<scn::prefab_instance>(placed.root, scn::prefab_instance{ res::tag{ instance_of }, {}, res::tag{} });
+		placed.bone = node(*reg, placed.root, {});
+		reg->emplace<scn::bone_component>(placed.bone, scn::bone_component{ .index = 0 });
+		placed.mesh = node(*reg, placed.root, {});
+		skin(placed.mesh, skinning);
+		return placed;
+	}
+
+	void skin(entt::entity mesh, const char* skinning)
+	{
+		scn::skinning_desc desc;
+		desc.skinning_tag = res::tag{ skinning };
+		desc.bone_count = 1;
+		scn::assemble_skinning(*reg, mesh, desc, "mesh");
+	}
+
+	void frame(entt::entity from)
+	{
+		emit_hierarchy(*reg, from);
+		emit_transform(*reg, from);
+		step(0.016f);
+	}
+
+	// Where the matrices the mesh is drawn with put its bone.
+	float drawn_at(entt::entity mesh) const
+	{
+		const auto skeleton = reg->get<scn::skinning_component>(mesh).skeleton_entity;
+		return reg->get<scn::bone_matrices_component>(skeleton).matrices[0][3].x;
+	}
+
+	entt::registry* reg = nullptr;
+	entt::entity anchor = entt::null;
+	entt::entity group = entt::null;
+};
+
+BOOST_FIXTURE_TEST_CASE(Anim_TwoModelsUnderOneNode_PoseEachBySelf, placed_models)
+{
+	const model first = place(group, "res://hero.desc", "res://hero.desc", 1.f);
+	const model second = place(group, "res://hero.desc", "res://hero.desc", 2.f);
+	frame(anchor);
+
+	BOOST_TEST(drawn_at(first.mesh) == 1.f);
+	BOOST_TEST(drawn_at(second.mesh) == 2.f);
+}
+
+BOOST_FIXTURE_TEST_CASE(Anim_AModelInsideAnother_LeavesItsBones, placed_models)
+{
+	const model hero = place(group, "res://hero.desc", "res://hero.desc", 1.f);
+	const model pet = place(hero.bone, "res://pet.desc", "res://pet.desc", 4.f);
+	frame(anchor);
+
+	BOOST_TEST(drawn_at(hero.mesh) == 1.f);
+	BOOST_TEST(drawn_at(pet.mesh) == 5.f);
+}
+
+BOOST_FIXTURE_TEST_CASE(Anim_AModelHungElsewhereInPlay_KeepsItsSkeleton, placed_models)
+{
+	const model first = place(group, "res://hero.desc", "res://hero.desc", 1.f);
+	const model second = place(group, "res://hero.desc", "res://hero.desc", 2.f);
+	frame(anchor);
+	const entt::entity cart = node(*reg, anchor, { 10, 0, 0 });
+	std::erase(reg->get<scn::children_component>(group).children, first.root);
+	reg->get<scn::parent_component>(first.root).parent = cart;
+	reg->emplace<scn::children_component>(cart, std::vector{ first.root });
+	frame(anchor);
+
+	BOOST_TEST(drawn_at(first.mesh) == 11.f);
+	BOOST_TEST(drawn_at(second.mesh) == 2.f);
+}
+
+BOOST_FIXTURE_TEST_CASE(Anim_ModelsOfAWorldWithoutAnAnchor_PoseEachBySelf, placed_models)
+{
+	reg->remove<scn::scene_anchor_component>(anchor);
+	const model first = place(anchor, "res://hero.desc", "res://hero.desc", 1.f);
+	const model second = place(anchor, "res://hero.desc", "res://hero.desc", 2.f);
+	frame(anchor);
+
+	BOOST_TEST(drawn_at(first.mesh) == 1.f);
+	BOOST_TEST(drawn_at(second.mesh) == 2.f);
+}
+
+// A prefab around the model is what an instance names there, not the model the weights number.
+BOOST_FIXTURE_TEST_CASE(Anim_AModelInAPrefabOfItsOwn_PosesEachBySelf, placed_models)
+{
+	const model first = place(group, "res://enemy.desc", "res://hero.desc", 1.f);
+	const model second = place(group, "res://enemy.desc", "res://hero.desc", 2.f);
+	frame(anchor);
+
+	BOOST_TEST(drawn_at(first.mesh) == 1.f);
+	BOOST_TEST(drawn_at(second.mesh) == 2.f);
+}
+
+BOOST_FIXTURE_TEST_CASE(Anim_AMeshThatIsAPrefabInsideItsModel_UsesTheSkeletonOfTheModel, placed_models)
+{
+	const model hero = place(group, "res://hero.desc", "res://hero.desc", 1.f);
+	const entt::entity cloak = node(*reg, hero.root, {});
+	reg->emplace<scn::prefab_instance>(cloak, scn::prefab_instance{ res::tag{ "res://cloak.desc" }, {}, res::tag{} });
+	skin(cloak, "res://hero.desc");
+	frame(anchor);
+
+	BOOST_TEST((reg->get<scn::skinning_component>(cloak).skeleton_entity == hero.root));
+	BOOST_TEST(drawn_at(cloak) == 1.f);
+}
 
 BOOST_FIXTURE_TEST_CASE(Anim_AClipMovesTheLocalAndTheWorldTransformOfItsBone, anim_fixture)
 {

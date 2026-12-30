@@ -1,5 +1,7 @@
 #include <snk/scene/scn_skinning_desc.h>
 #include <snk/scene/scn_model.h>
+#include <snk/scene/scn_animation_collection_desc.h>
+#include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/model_codec/res_tag.h>
 
 void scn::skinning_desc::deserialize(desc::desc_system& desc_system, const json::object& data)
@@ -17,21 +19,28 @@ void scn::skinning_desc::serialize(json::object& data) const
 		data["skinning_tag"] = json::value_from(skinning_tag);
 }
 
-static entt::entity find_skeleton_root(entt::registry& reg, entt::entity mesh_entity)
+// Not the topmost node: models standing under one node would write their bones into one palette (#2241).
+static entt::entity find_model_root(entt::registry& reg, entt::entity mesh_entity, const res::tag& model)
 {
-	// Walk up the parent hierarchy to find the prefab root.
-	// Stop before scene_anchor_component (world root).
+	entt::entity marked = entt::null;
 	entt::entity current = mesh_entity;
-	while (auto* pc = reg.try_get<scn::parent_component>(current)) {
-		if (reg.all_of<scn::scene_anchor_component>(pc->parent)) break;
-		current = pc->parent;
+	while (true) {
+		const auto* instance = reg.try_get<scn::prefab_instance>(current);
+		// Looked for all the way up: a mesh may be a prefab of its own inside the model it is skinned to.
+		if (instance && instance->source_prefab == model) return current;
+		if (marked == entt::null && (instance || reg.all_of<scn::animation_collection_component>(current))) {
+			marked = current;
+		}
+		const auto* parent = reg.try_get<scn::parent_component>(current);
+		if (!parent || reg.all_of<scn::scene_anchor_component>(parent->parent)) break;
+		current = parent->parent;
 	}
-	return current;
+	return marked != entt::null ? marked : current;
 }
 
 void scn::assemble_skinning(entt::registry& reg, entt::entity e, const skinning_desc& desc, std::string_view name)
 {
-	entt::entity skeleton_root = find_skeleton_root(reg, e);
+	const entt::entity skeleton_root = find_model_root(reg, e, desc.skinning_tag);
 
 	// Ensure skeleton_component exists on root
 	if (!reg.all_of<scn::skeleton_component>(skeleton_root)) {
