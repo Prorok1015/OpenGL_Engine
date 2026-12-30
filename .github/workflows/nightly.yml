@@ -738,10 +738,19 @@ jobs:
       ref: ${{ needs.plan.outputs.sha }}
       run-tests: true
 
+  # The Linux release package (#2247), as release.yml builds it: GCC 13, where sdk-package has the GCC 15 of CI.
+  linux-package:
+    name: Linux package
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    uses: ./.github/workflows/linux-package.yml
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+
   # Runs only when every job above passed: its name records the SHA this night checked (see plan).
   checked:
     name: Checked ${{ needs.plan.outputs.ref }}@${{ needs.plan.outputs.sha }}
-    needs: [plan, tsan, release-tests, no-assimp-sdk, extract-bench, sdk-package, windows-package]
+    needs: [plan, tsan, release-tests, no-assimp-sdk, extract-bench, sdk-package, windows-package, linux-package]
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
@@ -751,7 +760,7 @@ jobs:
   # one that is open; a green night closes it. A plan that did not succeed is a red night: nothing was checked.
   report:
     name: Report (nightly)
-    needs: [plan, tsan, release-tests, no-assimp-sdk, extract-bench, sdk-package, windows-package, checked]
+    needs: [plan, tsan, release-tests, no-assimp-sdk, extract-bench, sdk-package, windows-package, linux-package, checked]
     if: always() && (needs.plan.result != 'success' || needs.plan.outputs.run != 'false')
     runs-on: ubuntu-latest
     permissions:
