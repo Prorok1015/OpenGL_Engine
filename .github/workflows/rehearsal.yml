@@ -47,7 +47,13 @@ jobs:
             mkdir -p C:/Users/runneradmin/Snake
             mv C:/unpack/${v%%:*}/Snake/* "C:/Users/runneradmin/Snake/${v##*:}"
           done
+          MSYS_NO_PATHCONV=1 icacls 'C:\Users\runneradmin\Snake' /inheritance:r /grant:r 'runneradmin:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' /Q
+          MSYS_NO_PATHCONV=1 icacls 'C:\Users\runneradmin\Snake\*' /reset /T /Q | tail -1
+          MSYS_NO_PATHCONV=1 icacls 'C:\Users\runneradmin\Snake\v0.4.0\bin\snk_model_decoder.exe'
           ls C:/Users/runneradmin/Snake C:/Users/runneradmin/Snake/*
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
       - name: Rehearse
         run: python tmp_rehearsal/rehearse.py C:/Users/runneradmin/Snake/v0.3.0 C:/Users/runneradmin/Snake/v0.4.0 D:/rehearsal rehearsal_out
       - uses: actions/upload-artifact@v4
