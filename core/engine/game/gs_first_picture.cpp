@@ -14,7 +14,9 @@
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/scn_scene_layer.h>
 #include <algorithm>
+#include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 namespace
@@ -23,6 +25,11 @@ namespace
 
 	// What a frame loads may ask for more in the next: a material for its textures, a pipeline for its shaders.
 	constexpr int k_whole_frames = 2;
+
+	// A game that makes a world in every step is shown without waiting for the last of them.
+	constexpr int k_most_steps = 4;
+
+	constexpr std::chrono::microseconds k_rest{ 16'667 };
 
 	std::string names_of(const std::vector<res::tag>& textures)
 	{
@@ -67,10 +74,36 @@ void gs::first_picture::wait_for(scn::context_set& set, std::chrono::duration<fl
 	}
 	m_whole_frames = 0;
 	m_screen = m_shown_before ? screen::last_picture : screen::black;
-	if (std::ranges::find(m_waiting, set.serial(), &waiting_set::serial) == m_waiting.end()) {
-		m_waiting.push_back({ .serial = set.serial(), .mode = set.mode() });
-	}
+	auto waiting = std::ranges::find(m_waiting, set.serial(), &waiting_set::serial);
+	if (waiting == m_waiting.end()) waiting = m_waiting.insert(m_waiting.end(), waiting_set{ .serial = set.serial(), .mode = set.mode() });
+	waiting->worlds = set.size();
+	waiting->steps = 1;
 	set.step(1);
+}
+
+bool gs::first_picture::step_new_worlds()
+{
+	bool stepped = false;
+	m_contexts.for_each_set([&](scn::context_set& set) {
+		const auto waiting = std::ranges::find(m_waiting, set.serial(), &waiting_set::serial);
+		if (waiting == m_waiting.end() || set.size() <= waiting->worlds || waiting->steps >= k_most_steps) return;
+		waiting->worlds = set.size();
+		++waiting->steps;
+		set.step(1);
+		stepped = true;
+	});
+	return stepped;
+}
+
+bool gs::first_picture::keeps_music(const scn::context_set& set) const
+{
+	return m_shown_before && std::ranges::find(m_waiting, set.serial(), &waiting_set::serial) != m_waiting.end();
+}
+
+void gs::first_picture::rest()
+{
+	std::this_thread::sleep_until(m_rested + k_rest);
+	m_rested = std::chrono::steady_clock::now();
 }
 
 std::size_t gs::first_picture::pending_loads() const
@@ -82,10 +115,18 @@ std::size_t gs::first_picture::pending_loads() const
 
 void gs::first_picture::frame_drawn(const rnd::frame_context& frame)
 {
+	// A minimized window has no picture: nothing is drawn in it, so nothing is asked for.
+	const bool drawn = frame.backbuffer_size.x > 0 && frame.backbuffer_size.y > 0;
+	if (drawn && std::exchange(m_window, frame.backbuffer_size) != frame.backbuffer_size && m_screen == screen::last_picture) {
+		// The last picture is of another size, and nobody draws it again.
+		m_screen = screen::black;
+	}
 	if (m_waiting.empty()) return;
+	const bool stepped = step_new_worlds();
 	const std::size_t loads = pending_loads();
 	const std::vector<res::tag> textures = frame.textures ? frame.textures->loading() : std::vector<res::tag>{};
-	m_whole_frames = loads == 0 && textures.empty() && !frame.waits ? m_whole_frames + 1 : 0;
+	const bool whole = drawn && !stepped && loads == 0 && textures.empty() && !frame.waits;
+	m_whole_frames = whole ? m_whole_frames + 1 : 0;
 	const std::chrono::duration<float> waited = m_now() - m_since;
 	if (m_whole_frames >= k_whole_frames) {
 		egLOG_INFO("game", "the first picture of the level is ready after {:.2f} s", waited.count());

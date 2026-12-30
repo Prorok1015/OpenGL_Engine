@@ -84,29 +84,6 @@ namespace {
 		data.require<app::app_loop_service_interface>().request_stop();
 	}
 
-	std::chrono::duration<float> first_picture_wait(const ds::app_data_storage& data)
-	{
-		if (const float set = *cfg_game_first_picture_wait; set >= 0.f) return std::chrono::duration<float>(set);
-		const auto project = data.has_value<prj::project_context>() ? data.require<prj::project_context>().first_picture_wait : std::nullopt;
-		return std::chrono::duration<float>(project.value_or(k_first_picture_wait));
-	}
-
-	// Nobody looks at a game without a window, one that ends with its level or one in deterministic time, which has to run at once.
-	bool shows_pictures(ds::app_data_storage& data)
-	{
-		const bool has_window = dynamic_cast<const wnd::null_window_system*>(&data.require<wnd::window_system>()) == nullptr;
-		const bool deterministic = data.has_value<app::deterministic_time>() && data.require<app::deterministic_time>().enabled();
-		return has_window && !deterministic && !cfg_game_exit_after_level_loaded;
-	}
-
-	void hold_pictures(ds::app_data_storage& data)
-	{
-		if (!shows_pictures(data) || !(first_picture_wait(data).count() > 0.f)) return;
-		auto& contexts = data.require<scn::context_manager>();
-		data.construct<gs::first_picture>(contexts, data.require<res::resource_system>(), data.require<ds::task_system>());
-		contexts.set_on_level_switched([&data](scn::context_set& set) { data.require<gs::first_picture>().wait_for(set, first_picture_wait(data)); });
-	}
-
 	void step_start_level(start_level_state& state, ds::app_data_storage& data)
 	{
 		if (state.done) {
@@ -131,12 +108,12 @@ namespace {
 			state.loader.emplace(data.require<scn::context_manager>(), data.require<res::resource_system>(),
 				data.require<ds::task_system>());
 			state.loader->begin(*level);
-			hold_pictures(data);
+			if (snk::game_host::shows_pictures(data) && snk::game_host::first_picture_wait(data).count() > 0.f) snk::game_host::hold_pictures(data);
 		}
 		using loading = scn::start_level_loader::state;
 		const loading now = state.loader->poll();
 		if ((now == loading::settling || now == loading::loaded) && !std::exchange(state.built, true) && data.has_value<gs::first_picture>()) {
-			data.require<gs::first_picture>().wait_for(data.require<scn::context_manager>().level_set(), first_picture_wait(data));
+			data.require<gs::first_picture>().wait_for(data.require<scn::context_manager>().level_set(), snk::game_host::first_picture_wait(data));
 		}
 		switch (now) {
 		case scn::start_level_loader::state::loaded:
@@ -176,6 +153,27 @@ namespace {
 		pack += res::k_pack_extension;
 		return pack;
 	}
+}
+
+std::chrono::duration<float> snk::game_host::first_picture_wait(const ds::app_data_storage& data)
+{
+	if (const float set = *cfg_game_first_picture_wait; set >= 0.f) return std::chrono::duration<float>(set);
+	const auto project = data.has_value<prj::project_context>() ? data.require<prj::project_context>().first_picture_wait : std::nullopt;
+	return std::chrono::duration<float>(project.value_or(k_first_picture_wait));
+}
+
+bool snk::game_host::shows_pictures(ds::app_data_storage& data)
+{
+	const bool has_window = dynamic_cast<const wnd::null_window_system*>(&data.require<wnd::window_system>()) == nullptr;
+	const bool deterministic = data.has_value<app::deterministic_time>() && data.require<app::deterministic_time>().enabled();
+	return has_window && !deterministic && !cfg_game_exit_after_level_loaded;
+}
+
+void snk::game_host::hold_pictures(ds::app_data_storage& data)
+{
+	auto& contexts = data.require<scn::context_manager>();
+	data.construct<gs::first_picture>(contexts, data.require<res::resource_system>(), data.require<ds::task_system>());
+	contexts.set_on_level_switched([&data](scn::context_set& set) { data.require<gs::first_picture>().wait_for(set, first_picture_wait(data)); });
 }
 
 std::filesystem::path snk::game_host::pack_beside(const std::filesystem::path& executable)

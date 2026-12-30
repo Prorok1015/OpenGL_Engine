@@ -52,6 +52,7 @@ namespace
 		std::uint64_t epoch = 0;
 		bool running = true;
 		bool time_stands = false;
+		bool music_goes_on = false;
 		bool seen = false;
 		// This frame is its first after a restore.
 		bool restored = false;
@@ -677,9 +678,10 @@ void aud::audio_system::update_set(const set_sound_state& state)
 	set->restored = state.queue->take_restored();
 	set->running = state.running;
 	set->time_stands = state.time_stands;
+	set->music_goes_on = state.music_goes_on;
 	set->seen = true;
 	self.current_set = state.set;
-	self.music.update_set(state.set, state.queue->music_ticket(), state.running);
+	self.music.update_set(state.set, state.queue->music_ticket(), state.running || state.music_goes_on);
 	set->uses_sound = set->uses_sound || std::ranges::any_of(self.commands, [](const sound_command& command) {
 		return command.what != sound_command::kind::stop && command.what != sound_command::kind::stop_music;
 	});
@@ -764,7 +766,7 @@ void aud::audio_system::end_frame(float seconds)
 	self.music.end_frame(*self.output_mixer);
 	self.feeder.feed();
 	self.preview.start_loaded(*self.output_mixer);
-	const bool game_may_sound = self.focused && std::ranges::any_of(self.sets, [](const set_record& set) { return set.running && set.uses_sound; });
+	const bool game_may_sound = self.focused && std::ranges::any_of(self.sets, [](const set_record& set) { return (set.running || set.music_goes_on) && set.uses_sound; });
 	self.output->expect_sound(game_may_sound || self.preview.is_loading());
 	self.output->advance(*self.output_mixer, seconds);
 	if (self.output_mixer->voice_count() > 0) {

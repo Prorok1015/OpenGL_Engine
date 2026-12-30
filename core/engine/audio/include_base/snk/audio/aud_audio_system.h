@@ -86,6 +86,8 @@ namespace aud
 		// The time scale is 0: sfx and voice stand.
 		bool time_stands = false;
 		std::span<const world_sound_state> worlds;
+		// The music plays although the set does not run.
+		bool music_goes_on = false;
 	};
 
 	// What the player chose, 0 to 1 each.

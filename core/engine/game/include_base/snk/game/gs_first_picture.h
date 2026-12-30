@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/common/snk_api.h>
+#include <glm/vec2.hpp>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -19,7 +20,7 @@ namespace gs
 	// A game shows a level when its picture is whole, not object by object as they load (#2195). Until then the frames are made and
 	// drawn, as drawing is what asks for materials, textures and programs, and the window shows black, or the last picture of the
 	// level before. The worlds run one step, so what they make in their first frame loads too, and stand in Pause: their time and
-	// sound begin with the picture. In the storage of a game that waits; without it every frame is shown. Main thread.
+	// sound begin with the picture; only the music of the level before goes on. In the storage of a game that waits; without it every frame is shown. Main thread.
 	class SNK_API first_picture
 	{
 	public:
@@ -42,6 +43,10 @@ namespace gs
 		// After the frame was drawn, before it is presented.
 		void frame_drawn(const rnd::frame_context& frame);
 		screen shows() const { return m_screen; }
+		// Whether the music of `set` goes on although the set stands: a game that is on already waits for its next level.
+		bool keeps_music(const scn::context_set& set) const;
+		// In place of a present: no more frames than a monitor shows.
+		void rest();
 
 	private:
 		struct waiting_set
@@ -49,9 +54,14 @@ namespace gs
 			// scn::context_set::serial.
 			std::uint64_t serial = 0;
 			ecs::run_mode mode{};
+			// Worlds that ran a step: one made after it, of a monitor or a screen display, needs a step of its own.
+			std::size_t worlds = 0;
+			int steps = 0;
 		};
 
 		std::size_t pending_loads() const;
+		// Whether a set got more worlds, which now run a step.
+		bool step_new_worlds();
 		void show();
 
 		scn::context_manager& m_contexts;
@@ -65,6 +75,9 @@ namespace gs
 		std::chrono::steady_clock::time_point m_since{};
 		std::chrono::duration<float> m_patience{ 0.f };
 		int m_whole_frames = 0;
+		// Of the last frame with a window to draw in.
+		glm::ivec2 m_window{ 0 };
+		std::chrono::steady_clock::time_point m_rested{};
 	};
 
 	// The stage "first_picture", before `present`: tells the first_picture of the storage of the frame and draws its black.

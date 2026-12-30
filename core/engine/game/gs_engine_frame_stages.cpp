@@ -21,10 +21,8 @@
 #include <snk/application/app_loop_service_interface.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/config/cfg_variables.h>
-#include <chrono>
 #include <memory>
 #include <optional>
-#include <thread>
 #include <utility>
 
 // What a UI unit of the game's screen displays{resize} is multiplied by. 0, or what is no scale: the scale of the window's monitor
@@ -144,8 +142,7 @@ void gs::register_platform_frame_stages(app::frame_stage_registry& registry)
 		auto& windows = c.storage.require<wnd::window_system>();
 		windows.process_windows();
 		if (c.storage.has_value<gs::first_picture>() && c.storage.require<gs::first_picture>().shows() == gs::first_picture::screen::last_picture) {
-			// Nothing waits for the monitor then.
-			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			c.storage.require<gs::first_picture>().rest();
 		} else {
 			c.storage.require<rnd::driver::swapchain_interface>().present();
 		}

@@ -7,10 +7,12 @@
 #include <snk/render/rnd_frame_context.h>
 #include <snk/render/texture/rnd_texture_manager.h>
 #include <snk/scene/level/scn_context_set.h>
+#include <snk/window/wnd_null_window_system.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -136,6 +138,90 @@ BOOST_AUTO_TEST_CASE(ALevelWithABrokenMaterial_IsShown)
 	add_mesh(*contexts().find("level", "world"), "broken", res::tag::make("shapes/box.geom.desc"), 24, 36, resources.require<scn::material_desc>(broken));
 	picture->wait_for(level(), 5s);
 	run(15);
+	BOOST_TEST((picture->shows() == screen::picture));
+}
+
+BOOST_AUTO_TEST_CASE(AWorldMadeWhileTheLevelWaits_RunsAStepToo)
+{
+	slow->waits = true;
+	picture->wait_for(level(), 5s);
+	run(3);
+	BOOST_TEST(level().frames_run() == 1u);
+	contexts().create_context("level", "monitor", scn::context_kind::runtime);
+	run(3);
+	BOOST_TEST(level().frames_run() == 2u);
+	BOOST_TEST((level().mode() == ecs::run_mode::pause));
+
+	for (int i = 0; i < 10; ++i) {
+		contexts().create_context("level", "more" + std::to_string(i), scn::context_kind::runtime);
+		run(2);
+	}
+	BOOST_TEST(level().frames_run() == 4u);
+}
+
+BOOST_AUTO_TEST_CASE(AMinimizedWindow_HasNoWholePicture)
+{
+	auto& window = dynamic_cast<wnd::null_window&>(*storage.require<wnd::window_system>().get_active_window());
+	window.set_backbuffer_size({ 0, 0 });
+	picture->wait_for(level(), 5s);
+	run(15);
+	BOOST_TEST((picture->shows() == screen::black));
+	window.set_backbuffer_size({ 640, 480 });
+	run(10);
+	BOOST_TEST((picture->shows() == screen::picture));
+}
+
+BOOST_AUTO_TEST_CASE(AWindowOfAnotherSize_DoesNotKeepTheLastPicture)
+{
+	picture->wait_for(level(), 5s);
+	run(10);
+	slow->waits = true;
+	picture->wait_for(level(), 5s);
+	run(2);
+	BOOST_TEST((picture->shows() == screen::last_picture));
+	dynamic_cast<wnd::null_window&>(*storage.require<wnd::window_system>().get_active_window()).set_backbuffer_size({ 640, 480 });
+	run(2);
+	BOOST_TEST((picture->shows() == screen::black));
+}
+
+BOOST_AUTO_TEST_CASE(ALoadOnItsWay_KeepsThePictureBack)
+{
+	auto& resources = storage.require<res::resource_system>();
+	const res::tag file{ "memory://first_picture/slow.desc" };
+	BOOST_REQUIRE(test_util::store_text(resources, file, R"({"__type":"material_desc","__version":3})"));
+	for (int i = 0; i < 20; ++i) test_util::pump(tasks);
+	rnd::frame_context frame;
+	frame.backbuffer_size = { 64, 64 };
+	picture->wait_for(level(), 5s);
+	const auto asked = resources.require<scn::material_desc>(file);
+	for (int i = 0; i < 5; ++i) picture->frame_drawn(frame);
+	BOOST_TEST((picture->shows() == screen::black));
+	for (int i = 0; i < 20; ++i) test_util::pump(tasks);
+	for (int i = 0; i < 2; ++i) picture->frame_drawn(frame);
+	BOOST_TEST((picture->shows() == screen::picture));
+}
+
+BOOST_AUTO_TEST_CASE(ATextureOnItsWay_KeepsThePictureBack)
+{
+	auto& textures = storage.require<rnd::render_system>().get_texture_manager();
+	auto& resources = storage.require<res::resource_system>();
+	BOOST_REQUIRE(test_util::store_sky(resources, "late", test_util::sky_of({ 1, 2, 3 })).is_valid());
+	const res::tag cubemap{ "memory://sky/late.desc" };
+	const rnd::texture_id id = textures.require(cubemap);
+	// Its pictures are read, but nobody has made the texture of them yet.
+	for (int i = 0; i < 20; ++i) test_util::pump(tasks);
+	rnd::frame_context frame;
+	frame.backbuffer_size = { 64, 64 };
+	frame.textures = &textures;
+	picture->wait_for(level(), 5s);
+	for (int i = 0; i < 5; ++i) picture->frame_drawn(frame);
+	BOOST_TEST((picture->shows() == screen::black));
+	for (int i = 0; i < 20 && !textures.is_ready(id); ++i) {
+		textures.require(cubemap);
+		test_util::pump(tasks);
+	}
+	BOOST_REQUIRE(textures.is_ready(id));
+	for (int i = 0; i < 2; ++i) picture->frame_drawn(frame);
 	BOOST_TEST((picture->shows() == screen::picture));
 }
 
