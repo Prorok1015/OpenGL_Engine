@@ -167,6 +167,13 @@ BOOST_AUTO_TEST_CASE(ASkeletonNamingFewerBonesThanItsNodesNumber_GrowsToThem_And
 	BOOST_REQUIRE(problems);
 	BOOST_REQUIRE_EQUAL(problems->rows.size(), 1u);
 	BOOST_TEST(problems->rows[0].starts_with("2 bone(s)"), problems->rows[0]);
+
+	// A palette longer than the growth limit still takes its bones.
+	reg.get<scn::bone_matrices_component>(root).matrices.resize(5000, glm::mat4{ 1.f });
+	bone(4500);
+	step(0.016f);
+	BOOST_TEST(reg.get<scn::bone_matrices_component>(root).matrices[4500][3].x == 4500.f);
+	BOOST_TEST(reg.ctx().get<scn::bone_place_problems>().rows[0].starts_with("2 bone(s)"));
 }
 
 // ---------------------------------------------------------------- depth + transform systems
@@ -660,11 +667,14 @@ BOOST_FIXTURE_TEST_CASE(Anim_BonesWalkedFromTheRootDown_FillTheirSkeleton, anim_
 	}
 }
 
-BOOST_FIXTURE_TEST_CASE(Anim_BoneWithOutOfRangeIndexIsIgnored, anim_fixture)
+// #2237
+BOOST_FIXTURE_TEST_CASE(Anim_APaletteGrowsToTheNumberOfItsBone, anim_fixture)
 {
 	reg->get<scn::bone_component>(bone).index = 7;
-	BOOST_CHECK_NO_THROW(step(0.5f));
-	BOOST_TEST(reg->get<scn::bone_matrices_component>(root).matrices.size() == 2u);
+	run_for(0.5f);
+	const auto& m = reg->get<scn::bone_matrices_component>(root).matrices;
+	BOOST_REQUIRE(m.size() == 8u);
+	BOOST_TEST((glm::vec3(m[7][3]) == glm::vec3{ 5, 0, 1 }));
 }
 
 // Each model finds the bones below itself, wherever it stands: a model inside another node plays too (#1474).

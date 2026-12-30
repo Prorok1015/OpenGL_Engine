@@ -1,6 +1,7 @@
 #include <snk/scene/scn_animation_job.h>
 #include <snk/scene/scn_model.h>
 #include <snk/common/mem_allocator.h>
+#include <snk/common/text_escape.h>
 #include "level/scn_bone_problem_rows.h"
 #include <algorithm>
 #include <format>
@@ -73,15 +74,29 @@ namespace
 // Far past any character; a number from a broken file must not size a palette.
 constexpr int k_max_palette_bones = 4096;
 
-void report_unplaced(entt::registry& reg, std::size_t unplaced)
+std::string node_name(const entt::registry& reg, entt::entity node)
+{
+    const auto* name = reg.try_get<scn::name_component>(node);
+    return name && !name->name.empty() ? text_escape::escaped_text(name->name, 128) : std::string{ "?" };
+}
+
+struct unplaced_bones
+{
+    std::size_t count = 0;
+    entt::entity first = entt::null;
+    entt::entity skeleton = entt::null;
+};
+
+void report_unplaced(entt::registry& reg, const unplaced_bones& unplaced)
 {
     auto* problems = reg.ctx().find<scn::bone_place_problems>();
-    if (!problems && unplaced == 0) return;
+    if (!problems && unplaced.count == 0) return;
     if (!problems) problems = &reg.ctx().emplace<scn::bone_place_problems>();
     problems->rows.clear();
-    if (unplaced == 0) return;
-    problems->rows.push_back(std::format("{} bone(s) have no matrix, their vertices stay in the bind pose: a bone's number is from 0 to {}",
-        unplaced, k_max_palette_bones - 1));
+    if (unplaced.count == 0) return;
+    problems->rows.push_back(std::format("{} bone(s) have no matrix, their vertices stay in the bind pose: a bone's number is from 0 to {}. "
+        "The first is '{}' of the model '{}'", unplaced.count, k_max_palette_bones - 1, node_name(reg, unplaced.first),
+        node_name(reg, unplaced.skeleton)));
 }
 }
 
@@ -91,13 +106,18 @@ void update_bone_offsets_system(
 )
 {
     skeleton_roots roots(reg);
-    std::size_t unplaced = 0;
+    unplaced_bones unplaced;
     for (auto&& [ent, bone, transform] : bones_view.each()) {
         const entt::entity skeleton_root = roots.of(ent);
         auto* matrices_comp = reg.try_get<scn::bone_matrices_component>(skeleton_root);
         if (!matrices_comp) continue;
-        if (bone.index < 0 || bone.index >= k_max_palette_bones) {
-            ++unplaced;
+        // The limit is on growth alone: a palette already that long has a place for the bone.
+        const bool placed = bone.index >= 0 && static_cast<std::size_t>(bone.index) < matrices_comp->matrices.size();
+        if (!placed && (bone.index < 0 || bone.index >= k_max_palette_bones)) {
+            if (unplaced.count++ == 0) {
+                unplaced.first = ent;
+                unplaced.skeleton = skeleton_root;
+            }
             continue;
         }
         // A prefab imported before #2237 names fewer bones than its weights number: the palette grows to the bone.
