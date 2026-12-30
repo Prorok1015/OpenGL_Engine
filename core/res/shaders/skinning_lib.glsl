@@ -39,8 +39,9 @@ mat4 culcSkinMatrix(uint ID, mat4 defaultMatrix)
     {
         uint index = data[indicesStart + colStart + k];
         uint weight = data[indicesStart + colStart + colLength + k];
+        // A count of 0 names no number: the object was filled by a module built before the field (#2237).
         mat4 bone = defaultMatrix;
-        if (index < boneCount) {
+        if (boneCount == 0u || index < boneCount) {
             bone = bones[boneOffset + index];
         }
         skinMatrix += bone * uintBitsToFloat(weight);

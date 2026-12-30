@@ -1147,7 +1147,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
                         auto skel_ent = skin->skeleton_entity;
                         if (skel_ent != entt::null &&
                             reg.valid(skel_ent) &&
-                            reg.all_of<scn::bone_matrices_component>(skel_ent)) {
+                            reg.all_of<scn::bone_matrices_component>(skel_ent) &&
+                            // Without a matrix the mesh is drawn without its skeleton: a count of 0 would check nothing.
+                            !reg.get<scn::bone_matrices_component>(skel_ent).matrices.empty()) {
 
                             auto& matrices = reg.get<scn::bone_matrices_component>(skel_ent);
 

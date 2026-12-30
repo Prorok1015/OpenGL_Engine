@@ -558,7 +558,7 @@ BOOST_AUTO_TEST_CASE(SkinningNeverReadsPastTheBufferItIsGiven)
 	BOOST_TEST(skinning.find("ID >= numColumns") != std::string::npos);
 	BOOST_TEST(skinning.find("indicesStart + colEnd > size") != std::string::npos);
 	// #2237: a matrix past the skeleton's own is another object's, or none.
-	const auto limit = skinning.find("index < boneCount");
+	const auto limit = skinning.find("boneCount == 0u || index < boneCount");
 	const auto matrix_read = skinning.find("bones[boneOffset + index]");
 	BOOST_REQUIRE(limit != std::string::npos);
 	BOOST_REQUIRE(matrix_read != std::string::npos);

@@ -72,7 +72,8 @@ namespace rnd
 		glm::mat4 world{ 1.0f };
 		std::uint32_t bone_offset = 0;
 		std::uint32_t param_mask = 0;
-		// Matrices of the object's skeleton from bone_offset: a weight past them reads none (#2237).
+		// Matrices of the object's skeleton from bone_offset: a weight past them reads none. 0 names no number, and nothing
+		// is checked: what a module built before the field leaves (#2237).
 		std::uint32_t bone_count = 0;
 		std::uint32_t pad0 = 0;
 		glm::vec4 params[object_param_vectors]{};
