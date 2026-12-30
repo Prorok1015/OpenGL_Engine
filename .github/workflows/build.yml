@@ -759,6 +759,21 @@ jobs:
           written engine.log | grep -q "static game system ran" || fail "engine.log is not in the player's folder"
           [ -z "$(written crash.log)" ] || fail "a run that did not crash left a crash.log"
 
+          # #2195: the window is black until the level is whole. The log is flushed every second; the run ends with the line.
+          rm -rf game_out/home && mkdir -p game_out/home
+          env -u XDG_STATE_HOME -u XDG_DATA_HOME HOME="$PWD/game_out/home" LIBGL_ALWAYS_SOFTWARE=1 setsid timeout 90 \
+            xvfb-run -a "$host" --config apps/game/config/game.cfg --project tests/static_game/project \
+            --set game/exit_after_level_loaded false game/first_picture_wait_seconds 60 >game_out/shipping.out 2>game_out/shipping.err &
+          run=$!
+          shown() { written engine.log | grep "the first picture of the level is ready after" >/dev/null; }
+          for ((i = 0; i < 80; ++i)); do
+            if shown || ! kill -0 "$run" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          kill -- "-$run" 2>/dev/null || true
+          wait "$run" || true
+          shown || fail "the level was not shown whole"
+
       # #1870: a compiled-in module that is refused ends the host with 6 (k_exit_missing_module) even when the manifest
       # calls it optional; an optional module the game was built without is a warning.
       - name: Static game module refused and absent

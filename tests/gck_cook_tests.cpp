@@ -253,7 +253,7 @@ BOOST_AUTO_TEST_CASE(WhatTheStartSceneReachesGoesInTheRestIsListed)
 // #2045: what the project says of its picture, a packed game reads too.
 BOOST_AUTO_TEST_CASE(TheBloomOfTheProject_ReachesThePackedGame)
 {
-	manifest(R"(, "bloom": 0.25)");
+	manifest(R"(, "bloom": 0.25, "first_picture_wait": 2)");
 	check_ok(cook());
 
 	const auto pack = res::pack_file::open(output).file;
@@ -261,6 +261,7 @@ BOOST_AUTO_TEST_CASE(TheBloomOfTheProject_ReachesThePackedGame)
 	const prj::open_result game = prj::open_packed_project(pack->manifest().project, output);
 	BOOST_REQUIRE_MESSAGE(game.context, game.error);
 	BOOST_TEST((game.context->bloom == std::optional<float>(0.25f)));
+	BOOST_TEST((game.context->first_picture_wait == std::optional<float>(2.f)));
 }
 
 BOOST_AUTO_TEST_CASE(TheStringTablesGoInByTheirManifest_AndWhatIsWrongWithThemIsAWarning)
