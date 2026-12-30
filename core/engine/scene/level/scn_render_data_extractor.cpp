@@ -38,6 +38,7 @@
 #include <memory_resource>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <snk/common/eng_transform_3d.hpp>
 #include <snk/render/rnd_gpu_blocks.h>
 #include <snk/render/rnd_light_data.hpp>
@@ -496,6 +497,8 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         // Unit vectors: a camera under a scaled node does not change how large a particle is.
         const glm::vec3 right = glm::normalize(glm::vec3{ view[0][0], view[1][0], view[2][0] });
         const glm::vec3 up = glm::normalize(glm::vec3{ view[0][1], view[1][1], view[2][1] });
+        // The quads face any camera, but one that mirrors sees their corners go the other way round.
+        const bool mirrored = glm::determinant(glm::mat3{ view }) < 0.f;
         const ds::frustum seen = ds::frustum_from(packet.camera.projection_matrix * view);
         std::pmr::vector<rnd::stream_quad> quads(ds::frame_allocator());
         const auto draw_one = [&](entt::entity entity, const scn::particle_emitter& emitter,
@@ -512,6 +515,9 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
             if (ds::test_frustum(seen, scn::particles::bounds_of(params, living, place)) == ds::frustum_test::outside) return;
             quads.clear();
             scn::particles::build_quads(params, living, place, right, up, quads);
+            if (mirrored) {
+                for (rnd::stream_quad& quad : quads) std::swap(quad[1], quad[3]);
+            }
             const rnd::stream_range range = stream.append_quads(quads);
 
             rnd::draw_call_t draw;
