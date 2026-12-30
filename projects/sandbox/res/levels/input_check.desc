@@ -35,6 +35,125 @@
                             "__version" : 2
                         }
                     }
+                },
+                {
+                    "__id" : "3400000000000003",
+                    "name" : "hud_display",
+                    "components" : {
+                        "display" : {
+                            "__type" : "world_display_desc",
+                            "__version" : 1,
+                            "world" : "hud",
+                            "output" : "screen"
+                        },
+                        "fit" : {
+                            "__type" : "display_fit_desc",
+                            "__version" : 1,
+                            "mode" : "resize"
+                        },
+                        "input" : {
+                            "__type" : "display_input_desc",
+                            "__version" : 1
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "__type" : "world_desc",
+            "__version" : 6,
+            "name" : "hud",
+            "systems" : [
+                "inp::update_input_state",
+                "scn::ui_pointer",
+                "scn::ui_text_input",
+                "scn::ui_layout",
+                "scn::depth_system",
+                "scn::transform_system",
+                "scn::update_camera_matrix_system"
+            ],
+            "__id" : "3410000000000000",
+            "components" : {
+                "anchor" : {
+                    "__type" : "anchor_desc",
+                    "__version" : 1
+                }
+            },
+            "children" : [
+                {
+                    "__id" : "3410000000000001",
+                    "name" : "camera",
+                    "components" : {
+                        "camera" : {
+                            "__type" : "camera_desc",
+                            "__version" : 2,
+                            "color_targets" : ["memory://__input_check_hud"],
+                            "projection" : "ortho",
+                            "layer" : 1
+                        },
+                        "pipeline" : {
+                            "__type" : "camera_pipeline_desc",
+                            "__version" : 1,
+                            "pipeline" : "engine://pipelines/ui.pipeline.desc",
+                            "rect" : {
+                                "left" : 0.0,
+                                "right" : 1920.0,
+                                "top" : 0.0,
+                                "bottom" : 1080.0
+                            }
+                        }
+                    }
+                },
+                {
+                    "__id" : "3410000000000002",
+                    "name" : "layout",
+                    "components" : {
+                        "root" : {
+                            "__type" : "ui_root_desc",
+                            "__version" : 1,
+                            "size" : [1920.0, 1080.0]
+                        }
+                    },
+                    "children" : [
+                        {
+                            "__id" : "3410000000000003",
+                            "name" : "button",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "min" : [0.0, 1.0],
+                                    "max" : [0.0, 1.0],
+                                    "offset_min" : [24.0, -80.0],
+                                    "offset_max" : [264.0, -24.0]
+                                },
+                                "ref" : "engine://ui/button.prefab.desc"
+                            },
+                            "overrides" : [
+                                {
+                                    "target" : ["00000000000000b1"],
+                                    "component" : "text",
+                                    "path" : "/text",
+                                    "value" : "Кнопка HUD"
+                                }
+                            ]
+                        },
+                        {
+                            "__id" : "3410000000000004",
+                            "name" : "field",
+                            "components" : {
+                                "anchor" : {
+                                    "__type" : "ui_anchor_desc",
+                                    "__version" : 1,
+                                    "min" : [0.0, 1.0],
+                                    "max" : [0.0, 1.0],
+                                    "offset_min" : [288.0, -76.0],
+                                    "offset_max" : [648.0, -28.0]
+                                },
+                                "ref" : "engine://ui/input.prefab.desc"
+                            }
+                        }
+                    ]
                 }
             ]
         }

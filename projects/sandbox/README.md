@@ -33,6 +33,21 @@ and a label with its cell. The level holds a camera and nothing else; `code/src/
 module, open the level and press Play. Pause keeps the last picture; `Debug draw` in the toolbar of the viewport switches it off in
 every view.
 
+## The input check level (`res/levels/input_check.desc`)
+
+For a person with a gamepad and a mouse: what the pad says, and a view the captured mouse and the right stick turn, the left
+stick walks. Build the module, open the level and press Play.
+
+1. Plug a gamepad in after the start; pull it out with a button held and a stick off its middle: everything returns to zero.
+2. Triggers read 0 at rest and 1 pressed; down is positive on a stick.
+3. Move the mouse: the view turns without stopping at the edge of the window, without a jerk when the cursor is taken.
+4. Escape lets the cursor go and opens the menu; Escape again closes it and takes the cursor back.
+5. With the cursor free, the HUD button and the text field are pressed as usual and do not take it; typing in the field keeps it
+   free. A click elsewhere takes it, and the shot counter does not grow by that click.
+6. M shows a modal window for 3 seconds: the cursor is free meanwhile.
+7. Pause, Stop and Alt+Tab let the cursor go; Alt+Tab with a stick held gives the game nothing.
+8. In the editor try a docked Game view and the full window (F11); then a packaged game.
+
 ## The sound level (`res/levels/sound_check.desc`)
 
 A tune (`sounds/tune.ogg`, music, decoded while it plays) and a blip every second (`sounds/blip.wav`, an effect, from memory). It
