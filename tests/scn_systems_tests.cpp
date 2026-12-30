@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include "scn_bone_problem_rows.h"
 #include "test_scene_env.hpp"
 #include <snk/scene/level/scn_context_set.h>
 #include <snk/scene/scn_camera_pipeline.h>
@@ -130,6 +131,42 @@ BOOST_AUTO_TEST_CASE(AMovedNode_AsksTheCamerasOfItsWorldForARedraw)
 	step(0.1f);
 	BOOST_TEST(reg.get<scn::world_transform>(node).world[3].x == 2.f);
 	BOOST_TEST(reg.get<scn::camera_pipeline>(camera).redraw);
+}
+
+// #2237: a prefab imported before names the bones of one mesh, while its weights number the bones of the file.
+BOOST_AUTO_TEST_CASE(ASkeletonNamingFewerBonesThanItsNodesNumber_GrowsToThem_AndAnUnplacedBoneIsNamed)
+{
+	auto& reg = make_world({ "scn::animation_system_matrix" }).state();
+	const entt::entity root = reg.create();
+	reg.emplace<scn::skeleton_component>(root, scn::skeleton_component{ .bone_count = 1 });
+	reg.emplace<scn::bone_matrices_component>(root).matrices.assign(1, glm::mat4{ 1.f });
+	const auto bone = [&](int index) {
+		const entt::entity entity = reg.create();
+		reg.emplace<scn::bone_component>(entity, scn::bone_component{ .index = index });
+		reg.emplace<scn::parent_component>(entity, root);
+		reg.emplace<scn::world_transform>(entity, scn::world_transform{ glm::translate(glm::mat4{ 1.f }, glm::vec3(index, 0, 0)) });
+		return entity;
+	};
+	bone(0);
+	bone(2);
+
+	step(0.016f);
+
+	const auto& matrices = reg.get<scn::bone_matrices_component>(root).matrices;
+	BOOST_REQUIRE_EQUAL(matrices.size(), 3u);
+	BOOST_TEST(matrices[2][3].x == 2.f);
+	BOOST_TEST(reg.get<scn::skeleton_component>(root).bone_count == 3);
+	BOOST_TEST(!reg.ctx().find<scn::bone_place_problems>());
+
+	bone(-1);
+	bone(1'000'000);
+	step(0.016f);
+
+	BOOST_TEST(reg.get<scn::bone_matrices_component>(root).matrices.size() == 3u);
+	const auto* problems = reg.ctx().find<scn::bone_place_problems>();
+	BOOST_REQUIRE(problems);
+	BOOST_REQUIRE_EQUAL(problems->rows.size(), 1u);
+	BOOST_TEST(problems->rows[0].starts_with("2 bone(s)"), problems->rows[0]);
 }
 
 // ---------------------------------------------------------------- depth + transform systems

@@ -93,6 +93,7 @@ SNK_UBO(3, 0) uniform ObjectData
     mat4 world;
     uint boneOffset;
     uint paramMask;
+    uint boneCount;
     vec4 objParams[7];
     vec4 objUvRect;
     vec4 objTint;

@@ -39,7 +39,11 @@ mat4 culcSkinMatrix(uint ID, mat4 defaultMatrix)
     {
         uint index = data[indicesStart + colStart + k];
         uint weight = data[indicesStart + colStart + colLength + k];
-        skinMatrix += bones[boneOffset + index] * uintBitsToFloat(weight);
+        mat4 bone = defaultMatrix;
+        if (index < boneCount) {
+            bone = bones[boneOffset + index];
+        }
+        skinMatrix += bone * uintBitsToFloat(weight);
     }
 
     if (colLength > 0) {
