@@ -56,7 +56,7 @@ namespace edt
 	// reference res::tag or the rule of #697 refuses, a file that is not there; a __parent that did not load: errors; in
 	// any other field only a reference the level may make to a file that is not there, a warning) and its components (a type not registered or
 	// whose fields its schema refuses are errors, a type without a spawner a warning). Reads only: nothing is loaded or
-	// written (a file is only looked for). Errors stop Play until a person confirms; warnings only show.
+	// written (a file is only looked for), no system is made. Errors stop Play until a person confirms; warnings only show.
 	[[nodiscard]] std::vector<preflight_problem> run_play_preflight(const scene_document& scene, const play_preflight_services& services);
 
 	[[nodiscard]] bool has_errors(const std::vector<preflight_problem>& problems);
