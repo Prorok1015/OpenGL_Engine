@@ -30,14 +30,14 @@ namespace
 		entt::registry& load_kit()
 		{
 			std::string nodes;
-			for (const std::string_view name : { "panel", "button", "image", "label", "list", "grid", "dialog" }) {
+			for (const std::string_view name : { "panel", "button", "image", "label", "list", "grid", "dialog", "input" }) {
 				nodes += std::format(R"({}{{"name":"{}","components":{{"ref":"engine://ui/{}.prefab.desc"}}}})",
 					nodes.empty() ? "" : ",", name, name);
 			}
 			const res::tag tag{ res::tag::memory, "ui_kit/level.desc" };
 			BOOST_REQUIRE(storage.require<res::resource_system>().store(tag, test_util::to_bytes(std::format(
 				R"({{"__type":"level_desc","__version":2,"name":"kit","worlds":[{{"__type":"world_desc","__version":5,"name":"ui",)"
-				R"("systems":["scn::ui_grid","scn::ui_layout"],"children":[)"
+				R"("systems":["scn::ui_grid","scn::ui_text_input","scn::ui_layout"],"children":[)"
 				R"({{"name":"cam","components":{{"camera":{{"__type":"camera_desc","__version":2}}}}}},)"
 				R"({{"name":"layout","components":{{"root":{{"__type":"ui_root_desc","size":[1920,1080]}}}},"children":[{}]}}]}}]}})",
 				nodes))));

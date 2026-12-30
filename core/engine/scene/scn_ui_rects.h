@@ -57,6 +57,9 @@ namespace scn::detail
 	};
 	ui_view ui_view_of(const entt::registry& reg, entt::entity camera, glm::vec2 root_size);
 
+	// World ctx: there once "scn::ui_text_input" ran in the world.
+	struct ui_text_ran {};
+
 	// World ctx: the grids' rows, published by the layout with its own. There once "scn::ui_grid" ran in the world.
 	struct ui_grid_rows
 	{

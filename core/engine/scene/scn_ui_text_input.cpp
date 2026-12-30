@@ -1,6 +1,8 @@
 #include <snk/scene/ui/scn_ui_text_input.h>
+#include "scn_ui_rects.h"
 #include "scn_ui_text_editing.h"
 #include <snk/common/ds/ds_store.hpp>
+#include <snk/common/mem_allocator.h>
 #include <snk/ecs/ecs_channel.hpp>
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
@@ -8,6 +10,8 @@
 #include <snk/scene/ui/scn_ui_pointer.h>
 #include <entt/entt.hpp>
 #include <format>
+#include <memory_resource>
+#include <string>
 #include <utility>
 
 namespace
@@ -27,9 +31,8 @@ namespace
 
 		void update(entt::registry& reg, ecs::event_writer<scn::ui_text_event>& events)
 		{
-			const auto* focus = reg.ctx().find<scn::ui_focus>();
-			const entt::entity focused = focus && reg.valid(focus->element) && reg.all_of<scn::ui_text_input>(focus->element)
-				? focus->element : entt::entity{ entt::null };
+			reg.ctx().emplace<scn::detail::ui_text_ran>();
+			const entt::entity focused = scn::ui_edits_text(reg) ? reg.ctx().get<scn::ui_focus>().element : entt::entity{ entt::null };
 			auto& memory = reg.ctx().emplace<ui_text_memory>();
 			const auto say = [&events](entt::entity element, scn::ui_text_kind kind) {
 				if (events.bound()) events.emit(scn::ui_text_event{ element, kind });
@@ -50,6 +53,8 @@ namespace
 				}
 			}
 			for (const auto [element, input] : reg.view<const scn::ui_text_input>().each()) {
+				// Nothing types into it and it shows its value: no copy of the value and no measuring every frame.
+				if (element != focused && element != before && shows_value(reg, element, input.value)) continue;
 				auto& edit = reg.get_or_emplace<scn::ui_text_edit>(element);
 				scn::ui_text_edit next = edit;
 				std::string value = input.value;
@@ -73,9 +78,24 @@ namespace
 			});
 		}
 
+		static bool shows_value(const entt::registry& reg, entt::entity element, std::string_view value)
+		{
+			const entt::entity label = scn::find_node(reg, element, "text");
+			const auto* text = label == entt::null ? nullptr : reg.try_get<scn::text_component>(label);
+			return text && text->text == value && reg.all_of<scn::ui_text_edit>(element);
+		}
+
+		// The measured size ends at the last visible glyph, so the spaces before the caret are measured with a mark after them.
 		float width_of(const scn::text_component& style, std::string_view text) const
 		{
 			if (text.empty()) return 0.f;
+			std::pmr::string marked(text, ds::frame_allocator());
+			marked += '|';
+			return std::max(measured(style, marked) - measured(style, "|"), 0.f);
+		}
+
+		float measured(const scn::text_component& style, std::string_view text) const
+		{
 			scn::text_measure_request request;
 			request.text = text;
 			request.font = style.font;
@@ -122,6 +142,12 @@ namespace
 	};
 }
 
+bool scn::ui_edits_text(const entt::registry& reg)
+{
+	const auto* focus = reg.ctx().find<ui_focus>();
+	return focus && reg.valid(focus->element) && reg.all_of<ui_text_input>(focus->element);
+}
+
 void scn::assemble_ui_text_input(entt::registry& reg, entt::entity e, const ui_text_input_desc& desc, std::string_view)
 {
 	reg.emplace_or_replace<scn::ui_text_input>(e, scn::ui_text_input{ desc.value, desc.max_length });
@@ -136,5 +162,5 @@ std::string scn::ui_text_event_json(const ui_text_event& event)
 void scn::init_ui_text_input_system(ecs::system_factory& factory, ds::app_data_storage& services)
 {
 	factory.register_system<&ui_text_input_system::update, ui_text_input_system>("scn::ui_text_input",
-		{ .phase = ecs::phase::post_update, .before = { "scn::ui_layout" } }, std::ref(services));
+		{ .phase = ecs::phase::post_update, .after = { "scn::ui_grid" }, .before = { "scn::ui_layout" } }, std::ref(services));
 }

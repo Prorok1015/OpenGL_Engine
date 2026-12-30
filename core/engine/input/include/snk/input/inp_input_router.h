@@ -147,6 +147,9 @@ namespace inp
 		input_feed feed_of(std::string_view set) const;
 		// What was typed for `set` this frame: the substituted text when it has a substitute.
 		std::span<const inp::text_event> text_of(std::string_view set) const;
+		// The host (the editor) says when its own UI takes what is typed: no world gets text then.
+		void set_host_typing(std::function<bool()> typing) { m_host_typing = std::move(typing); }
+		bool host_types() const { return m_host_typing && m_host_typing(); }
 		// Until the next call or clear_substitute() of its owner; one set at a time.
 		void substitute(substituted_input input) { m_substitute = std::move(input); }
 		void clear_substitute(const void* owner) { if (m_substitute && m_substitute->owner == owner) m_substitute.reset(); }
@@ -257,5 +260,6 @@ namespace inp
 		bool m_escape_was_down = false;
 		bool m_escape_eaten = false;
 		std::optional<substituted_input> m_substitute;
+		std::function<bool()> m_host_typing;
 	};
 }

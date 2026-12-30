@@ -25,6 +25,7 @@
 #include <snk/scene/ui/scn_ui_grid.h>
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_pointer.h>
+#include <snk/scene/ui/scn_ui_text_input.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <snk/scene/ui/scn_ui_state.h>
 #include <chrono>
@@ -1034,6 +1035,75 @@ BOOST_AUTO_TEST_CASE(ADragPastTheThresholdScrollsTheList_AndClicksNothing)
 	left(KEY_ACTION::UP);
 	frame();
 	BOOST_TEST(heard_in("hud").empty());
+}
+
+// The key that closes a text field is not the game's, however the field goes.
+BOOST_AUTO_TEST_CASE(AKeyHeldWhenATextFieldCloses_ReachesNoWorldUntilItIsLetGo)
+{
+	for (const bool hidden : { false, true }) {
+		entt::entity button = entt::null;
+		auto& made = hud(hidden ? "hidden" : "erased", &button);
+		auto& reg = made.state();
+		reg.emplace<scn::ui_text_input>(button);
+		reg.ctx().emplace<scn::ui_focus>(button);
+		const entt::entity shown = show(hidden ? "hidden" : "erased");
+		const char* name = hidden ? "hidden" : "erased";
+		move_to({ 80.f, 45.f });
+		frame();
+
+		key(KEYBOARD_BUTTONS::ENTER, KEY_ACTION::DOWN);
+		frame();
+		BOOST_TEST(!holds_key(name, KEYBOARD_BUTTONS::ENTER));
+		if (hidden) scn::set_visible(reg, button, false);
+		else reg.ctx().erase<scn::ui_focus>();
+		frame();
+		frame();
+		BOOST_TEST(!holds_key(name, KEYBOARD_BUTTONS::ENTER));
+		key(KEYBOARD_BUTTONS::ENTER, KEY_ACTION::UP);
+		frame();
+		key(KEYBOARD_BUTTONS::ENTER, KEY_ACTION::DOWN);
+		frame();
+		BOOST_TEST(holds_key(name, KEYBOARD_BUTTONS::ENTER));
+		key(KEYBOARD_BUTTONS::ENTER, KEY_ACTION::UP);
+		frame();
+		mgr.find("level", "room")->state().destroy(shown);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(EscapeThatLeavesATextField_IsNotSeenByItsWorld_AndAModalWorldOverItTakesNoTextToIt)
+{
+	entt::entity button = entt::null;
+	auto& low = hud("low", &button);
+	low.state().emplace<scn::ui_text_input>(button);
+	low.state().ctx().emplace<scn::ui_focus>(button);
+	show("low");
+	move_to({ 80.f, 45.f });
+	frame();
+	const auto type = [this] {
+		inp::input_event e;
+		e.construct_payload<core::inp::char_event>(core::inp::char_event{ U'a' });
+		source->on_handle_event(nullptr, e);
+		frame();
+	};
+	const auto heard = [&low] {
+		const auto* input = low.state().ctx().find<inp::text_input>();
+		return input && !input->events.empty();
+	};
+	type();
+	BOOST_TEST(heard());
+
+	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(!holds_key("low", KEYBOARD_BUTTONS::ESCAPE));
+	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::UP);
+	frame();
+
+	low.state().ctx().emplace<scn::ui_focus>(button);
+	hud("top");
+	show("top", 1, true, true);
+	frame();
+	type();
+	BOOST_TEST(!heard());
 }
 
 BOOST_AUTO_TEST_CASE(AMoveWithinTheThreshold_IsStillAClick)

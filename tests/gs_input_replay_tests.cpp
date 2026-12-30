@@ -20,6 +20,8 @@
 #include <snk/scene/scn_component_catalog.h>
 #include <snk/scene/scn_component_schema.h>
 #include <snk/scene/scn_time.h>
+#include <snk/scene/ui/scn_ui_pointer.h>
+#include <snk/scene/ui/scn_ui_text_input.h>
 #include <boost/describe.hpp>
 #include <boost/json/parse.hpp>
 #include <algorithm>
@@ -804,6 +806,9 @@ BOOST_AUTO_TEST_CASE(TypedTextIsRecordedForAWorldThatTakesTheKeyboard_AndReplaye
 	const auto take_keyboard = [](host& game) -> entt::registry& {
 		auto& reg = game.mgr.get_set("level").get("table").state();
 		reg.ctx().insert_or_assign(inp::input_capture{ {}, true });
+		const entt::entity field = reg.create();
+		reg.emplace<scn::ui_text_input>(field);
+		reg.ctx().emplace<scn::ui_focus>(field);
 		return reg;
 	};
 	const auto play = [](host& game, std::string& text) {

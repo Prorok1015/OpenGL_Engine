@@ -83,9 +83,14 @@ namespace scn
 		BOOST_DESCRIBE_CLASS(ui_text_input_desc, (), (value, max_length), (), ())
 	};
 
+	// Whether a text field of the world has the focus: what is typed is its, and the game gets no keys.
+	SNK_API bool ui_edits_text(const entt::registry& reg);
+
 	SNK_API void assemble_ui_text_input(entt::registry& reg, entt::entity e, const ui_text_input_desc& desc, std::string_view name);
 	SNK_API std::string ui_text_event_json(const ui_text_event& event);
 
-	// Registers "scn::ui_text_input" (post_update, before "scn::ui_layout"). `services` measures the text for the caret.
+	// Registers "scn::ui_text_input" (post_update, after "scn::ui_grid", before "scn::ui_layout"). `services` measures the
+	// text for the caret. A field in a grid element stays on the element: when the element takes another item, the game
+	// writes that item's value.
 	SNK_API void init_ui_text_input_system(ecs::system_factory& factory, ds::app_data_storage& services);
 }

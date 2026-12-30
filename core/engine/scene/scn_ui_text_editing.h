@@ -60,9 +60,34 @@ namespace scn::detail
 		return at;
 	}
 
+	// Takes out what a field cannot hold: control characters, line breaks among them, and bytes that are no UTF-8.
+	inline void clean_text(std::string& value)
+	{
+		std::size_t kept = 0;
+		for (std::size_t at = 0; at < value.size();) {
+			const auto lead = static_cast<unsigned char>(value[at]);
+			const std::size_t length = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 : (lead >> 3) == 0x1E ? 4 : 0;
+			char32_t codepoint = length == 1 ? lead : lead & (0x7F >> length);
+			std::size_t read = 1;
+			for (; read < length && at + read < value.size() && is_continuation(value[at + read]); ++read) {
+				codepoint = (codepoint << 6) | (static_cast<unsigned char>(value[at + read]) & 0x3F);
+			}
+			constexpr char32_t smallest[] = { 0, 0, 0x80, 0x800, 0x10000 };
+			const bool valid = length != 0 && read == length && codepoint >= smallest[length] && codepoint <= 0x10FFFF
+				&& (codepoint < 0xD800 || codepoint > 0xDFFF);
+			const bool control = codepoint < 0x20 || (codepoint >= 0x7F && codepoint <= 0x9F);
+			if (valid && !control) {
+				for (std::size_t i = 0; i < length; ++i) value[kept++] = value[at + i];
+			}
+			at += valid ? length : 1;
+		}
+		value.resize(kept);
+	}
+
 	// Cuts `value` to `max_length` characters and brings the offsets to boundaries of what is left.
 	inline void fit_text(std::string& value, std::uint32_t max_length, ui_text_edit& edit)
 	{
+		clean_text(value);
 		if (max_length != 0) {
 			std::size_t end = 0;
 			for (std::uint32_t i = 0; i < max_length && end < value.size(); ++i) end = next_character(value, end);
