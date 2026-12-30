@@ -34,6 +34,8 @@ ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "syntax_check_targets.json")
 ROOT_TOKEN = "@ROOT@"
 STATIC_ONLY = "apps/game/"
+# Includes a header of Emscripten: only the workflow Web compiles it.
+BROWSER_ONLY = ("apps/game/host/game_host_web.cpp",)
 WARNINGS = ["-Wall", "-Wextra", "-Wpedantic", "-Wno-unused-parameter", "-Werror"]
 SYNTAX_MODE = ["-fsyntax-only"]
 TSAN_MODE = ["-O1", "-fsanitize=thread", "-g", "-c", "-o", os.devnull]
@@ -208,6 +210,9 @@ def main():
 	for path in files:
 		rel = os.path.relpath(os.path.realpath(path), ROOT)
 		if not os.path.isfile(os.path.join(ROOT, rel)):
+			continue
+		if rel in BROWSER_ONLY:
+			print(f"syntax_check: skipped {rel} (built for a browser only)")
 			continue
 		is_header = rel.endswith(HEADER_SUFFIXES)
 		if is_header and args.tsan:
