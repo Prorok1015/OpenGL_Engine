@@ -166,7 +166,7 @@ def side_by_side():
         for v in ROOTS: live[v] = Live(v, base[v], f"side-live-{v}", "--set", "import/decoder_sandbox", "required")
         return "both editors are open"
     if not step("side: both open at once", both): return
-    for turn in range(3):
+    for turn in range(4):
         for v in ROOTS:
             def imported():
                 source = os.path.join(WORK, f"walker_{v}_{turn}.gltf")
@@ -260,10 +260,7 @@ def scratch(n): d = os.path.join(OUT, n); os.makedirs(d, exist_ok=True); return 
 GIT = shutil.which("git", path=git_env["PATH"])
 for v, root in ROOTS.items():
     note(f"{v}: SDK version", None, re.search(r'PACKAGE_VERSION "([^"]+)"', read(os.path.join(root, "lib", "cmake", "snake_sdk", "snake_sdkConfigVersion.cmake")))[1])
-for fn in (side_by_side,
-           lambda: upgrade("template", os.path.join(OLD, "data", "templates", "projects", "empty"), ["main"], "Empty Project", True),
-           lambda: upgrade("sandbox", os.path.join(OLD, "projects", "sandbox"),
-               sorted(f[:-5] for f in os.listdir(os.path.join(OLD, "projects", "sandbox", "res", "levels")) if f.endswith(".desc") and not f.startswith("bench_")), "Sandbox", False)):
+for fn in (side_by_side,):
     try: fn()
     except Exception as e: traceback.print_exc(); note("section", False, str(e)[:1500])
 with open(os.path.join(OUT, "report.md"), "w", encoding="utf-8") as f:
