@@ -45,6 +45,7 @@ namespace
 		bool no_camera = false;
 		bool bad_size = false;
 		std::vector<entt::entity> transformed;
+		entt::entity unplaced_area = entt::null;
 		std::uint64_t grid_rows = 0;
 		bool grid_without_system = false;
 		bool text_without_system = false;
@@ -122,7 +123,7 @@ namespace
 			scn::ui_rect content = rect;
 			if (const auto* area = reg.try_get<scn::ui_scroll_area>(parent)) {
 				const scn::ui_scroll_area kept = kept_in(*area, rect);
-				if (kept != *area) out.scrolled.emplace_back(parent, kept);
+				if (kept.offset != area->offset || kept.max != area->max) out.scrolled.emplace_back(parent, kept);
 				content = { rect.min - kept.offset, rect.max - kept.offset };
 			}
 			if (const auto* kids = reg.try_get<scn::children_component>(parent)) {
@@ -200,7 +201,7 @@ namespace
 	}
 
 	void update_problems(entt::registry& reg, ui_layout_memory& memory, const world_order& order, bool no_camera, bool bad_size,
-		std::span<const entt::entity> transformed)
+		std::span<const entt::entity> transformed, entt::entity unplaced_area)
 	{
 		const auto* grids = reg.ctx().find<scn::detail::ui_grid_rows>();
 		const std::uint64_t grid_rows = grids ? grids->generation : 0;
@@ -213,7 +214,7 @@ namespace
 		const std::size_t extra = order.roots.empty() ? 0 : order.roots.size() - 1;
 		const bool same = memory.problems_known && memory.no_camera == no_camera && memory.bad_size == bad_size
 			&& std::ranges::equal(memory.extra_roots, std::span{ order.roots }.subspan(order.roots.empty() ? 0 : 1))
-			&& std::ranges::equal(memory.transformed, transformed) && memory.grid_rows == grid_rows
+			&& std::ranges::equal(memory.transformed, transformed) && memory.unplaced_area == unplaced_area && memory.grid_rows == grid_rows
 			&& memory.grid_without_system == grid_without_system && memory.text_without_system == text_without_system;
 		if (same) return;
 		memory.problems_known = true;
@@ -221,12 +222,13 @@ namespace
 		memory.bad_size = bad_size;
 		memory.extra_roots.assign(order.roots.begin() + (order.roots.empty() ? 0 : 1), order.roots.end());
 		memory.transformed.assign(transformed.begin(), transformed.end());
+		memory.unplaced_area = unplaced_area;
 		memory.grid_rows = grid_rows;
 		memory.grid_without_system = grid_without_system;
 		memory.text_without_system = text_without_system;
 
 		std::vector<std::string> rows;
-		rows.reserve(extra + 5 + (grids ? grids->rows.size() : 0));
+		rows.reserve(extra + 6 + (grids ? grids->rows.size() : 0));
 		for (const entt::entity root : memory.extra_roots) {
 			rows.push_back(std::format("a second ui_root '{}': only one ui_root per world is laid out", ui_node_name(reg, root)));
 		}
@@ -239,6 +241,9 @@ namespace
 				ui_node_name(reg, transformed.front()));
 			if (transformed.size() > 1) row += std::format(" (and {} more)", transformed.size() - 1);
 			rows.push_back(std::move(row));
+		}
+		if (unplaced_area != entt::null) {
+			rows.push_back(std::format("ui_scroll_area '{}' has no ui_anchor: the pointer does not scroll it", ui_node_name(reg, unplaced_area)));
 		}
 		if (text_without_system) rows.push_back("the world has a ui_text_input but not the system 'scn::ui_text_input': its fields take no text");
 		if (grid_without_system) rows.push_back("the world has a ui_grid but not the system 'scn::ui_grid': its grids stay empty");
@@ -321,7 +326,14 @@ namespace
 
 		laid_tree tree;
 		if (laid_out) tree = lay_out(reg, base->root, base->size);
-		for (const auto& [area, kept] : tree.scrolled) reg.replace<scn::ui_scroll_area>(area, kept);
+		// The offset and the max alone: an observer of an earlier area may have written the rest, or removed this one.
+		for (const auto& [area, kept] : tree.scrolled) {
+			if (!reg.valid(area) || !reg.all_of<scn::ui_scroll_area>(area)) continue;
+			reg.patch<scn::ui_scroll_area>(area, [&kept](scn::ui_scroll_area& now) {
+				now.offset = kept.offset;
+				now.max = kept.max;
+			});
+		}
 		const std::pmr::vector<laid_element>& laid = tree.elements;
 
 		std::pmr::vector<std::pair<entt::entity, scn::ui_rect>> rects(ds::frame_allocator());
@@ -333,7 +345,11 @@ namespace
 			const auto* own = reg.any_of<scn::ui_image, scn::text_component>(element.entity) ? reg.try_get<scn::local_transform>(element.entity) : nullptr;
 			if (own && has_own_transform(own->local)) transformed.push_back(element.entity);
 		}
-		update_problems(reg, *memory, order, has_root && !has_camera, has_root && !root_valid, transformed);
+		entt::entity unplaced_area = entt::null;
+		for (const entt::entity area : reg.view<scn::ui_scroll_area>()) {
+			if (!reg.all_of<scn::ui_anchor>(area)) unplaced_area = area;
+		}
+		update_problems(reg, *memory, order, has_root && !has_camera, has_root && !root_valid, transformed, unplaced_area);
 
 		bool changed = root_valid != memory->root_valid || (root_valid && root_size != memory->root_size)
 			|| viewport_size != memory->viewport_size || rects.size() != memory->rects || tree.clips.size() != memory->clips;
@@ -443,13 +459,15 @@ bool scn::ui_scroll_area_to(entt::registry& reg, entt::entity area, glm::vec2 po
 	ui_scroll_area next = *now;
 	next.offset = point - (rect->max - rect->min) * 0.5f;
 	next = kept_in(next, *rect);
-	if (next != *now) reg.replace<ui_scroll_area>(area, next);
+	if (next.offset != now->offset || next.max != now->max) reg.replace<ui_scroll_area>(area, next);
 	return true;
 }
 
 void scn::assemble_ui_scroll_area(entt::registry& reg, entt::entity e, const ui_scroll_area_desc& desc, std::string_view)
 {
-	reg.emplace_or_replace<ui_scroll_area>(e, ui_scroll_area{ .content = desc.content });
+	// A reload of the desc leaves the player where they scrolled to.
+	const auto* before = reg.try_get<ui_scroll_area>(e);
+	reg.emplace_or_replace<ui_scroll_area>(e, ui_scroll_area{ .content = desc.content, .offset = before ? before->offset : glm::vec2{ 0.f } });
 }
 
 glm::mat4 scn::ui_element_matrix(const ui_rect& rect)

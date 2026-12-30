@@ -12,6 +12,7 @@
 #include <cstdint>
 
 #include <unordered_map>
+#include <utility>
 
 namespace sandbox
 {
@@ -53,6 +54,8 @@ namespace sandbox
 	struct skill_tree_state
 	{
 		std::uint64_t layout = 0;
+		// Of each line: the skills it joins, looked up by name once.
+		std::unordered_map<entt::entity, std::pair<entt::entity, entt::entity>> ends;
 	};
 
 	// Register under k_skill_tree_system (post_update), after "scn::ui_layout": it reads the rects of the frame.

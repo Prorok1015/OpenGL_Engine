@@ -131,7 +131,9 @@ namespace scn
 
 	// A node whose children scroll in two directions (#2261): the layout places them `offset` up and left of where the
 	// anchors put them. Put a ui_clip on the same node to cut them to it. The wheel (with Shift: sideways) and a drag of the
-	// pointer move `offset`; of nested containers the inner one first, until it is at its end.
+	// pointer move `offset`; of nested containers the inner one first, until it is at its end. The anchors of the children
+	// count from the node's rect, not from `content`. Not for a node with a ui_grid, which scrolls its own elements; a grid
+	// as tall as the content inside an area makes every element at once.
 	struct ui_scroll_area
 	{
 		// The size of what scrolls, in UI units from the node's top left corner: the prefab's or the game's to write.

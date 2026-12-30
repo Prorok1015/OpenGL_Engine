@@ -9,6 +9,7 @@
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_line.h>
 #include <entt/entt.hpp>
+#include <glm/geometric.hpp>
 
 #include <algorithm>
 #include <array>
@@ -275,17 +276,34 @@ void sandbox::skill_tree_system(entt::registry& reg, const ecs::event_reader<scn
 	if (!layout || layout->generation == state->layout) return;
 	state->layout = layout->generation;
 
+	// The skills of the tree by name, gathered only when a line does not know its ends yet: a search by name for every
+	// line would cost the square of the tree.
+	std::unordered_map<std::string_view, entt::entity> skills;
 	for (const auto [link, line, rect, named, parent] :
 			reg.view<scn::ui_line, const scn::ui_rect, const scn::name_component, const scn::parent_component>().each()) {
 		const std::string_view name = named.name;
 		const std::size_t split = name.find('>');
 		if (split == std::string_view::npos) continue;
-		const entt::entity from = scn::find_node(reg, parent.parent, name.substr(0, split));
-		const entt::entity to = scn::find_node(reg, parent.parent, name.substr(split + 1));
-		if (from == entt::null || to == entt::null || !reg.all_of<scn::ui_rect>(from) || !reg.all_of<scn::ui_rect>(to)) continue;
+		auto& [from, to] = state->ends.try_emplace(link, entt::entity{ entt::null }, entt::entity{ entt::null }).first->second;
+		if (!reg.valid(from) || !reg.valid(to)) {
+			if (skills.empty()) {
+				for (const auto [skill, skill_name, under] : reg.view<const scn::name_component, const scn::parent_component>().each()) {
+					if (under.parent == parent.parent) skills.emplace(skill_name.name, skill);
+				}
+			}
+			const auto found = [&skills](std::string_view wanted) {
+				const auto it = skills.find(wanted);
+				return it != skills.end() ? it->second : entt::entity{ entt::null };
+			};
+			from = found(name.substr(0, split));
+			to = found(name.substr(split + 1));
+		}
+		if (!reg.valid(from) || !reg.valid(to) || !reg.all_of<scn::ui_rect>(from) || !reg.all_of<scn::ui_rect>(to)) continue;
 		const std::array<glm::vec2, 2> ends{ middle_of(reg.get<scn::ui_rect>(from)) - rect.min,
 			middle_of(reg.get<scn::ui_rect>(to)) - rect.min };
-		if (std::ranges::equal(line.points, ends)) continue;
+		// A scroll moves every rect alike, and the differences come out a rounding apart.
+		const auto same = [](glm::vec2 a, glm::vec2 b) { return glm::distance(a, b) < 0.01f; };
+		if (std::ranges::equal(line.points, ends, same)) continue;
 		reg.patch<scn::ui_line>(link, [&ends](scn::ui_line& joined) { joined.points.assign(ends.begin(), ends.end()); });
 	}
 }

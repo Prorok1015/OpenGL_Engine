@@ -126,7 +126,8 @@ void join(entt::registry& reg, entt::entity link, entt::entity from, entt::entit
 		return (rect.min + rect.max) * 0.5f - corner;
 	};
 	const std::vector<glm::vec2> ends{ middle(from), middle(to) };
-	if (reg.get<scn::ui_line>(link).points != ends) {
+	const auto same = [](glm::vec2 a, glm::vec2 b) { return glm::distance(a, b) < 0.01f; };
+	if (!std::ranges::equal(reg.get<scn::ui_line>(link).points, ends, same)) {
 		reg.patch<scn::ui_line>(link, [&](scn::ui_line& line) { line.points = ends; });
 	}
 }
@@ -134,6 +135,14 @@ void join(entt::registry& reg, entt::entity link, entt::entity from, entt::entit
 // в системе: const auto* layout = reg.ctx().find<scn::ui_layout_state>();
 // пока layout->generation равно запомненному в link_state, join не нужен
 ```
+
+Что иметь в виду:
+
+- якоря детей считаются от видимого прямоугольника области, а не от `content`;
+- «раскладка изменилась» — это и каждый кадр прокрутки, поэтому связываемые элементы ищите один раз и храните: поиск по
+  имени на каждую связь в каждом кадре остановит большое дерево;
+- сетка `ui_grid` в полный рост внутри области создаёт все элементы сразу;
+- в Edit связей, которые пишет код, не видно.
 
 Заголовки: `snk/scene/ui/scn_ui_line.h`, `snk/scene/ui/scn_ui_layout.h`. Система регистрируется с
 `.after = { "scn::ui_layout" }` и стоит в `systems` мира после неё.

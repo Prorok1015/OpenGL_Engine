@@ -12,6 +12,7 @@
 #include <snk/scene/scn_model.h>
 #include <snk/scene/scn_text.h>
 #include <snk/scene/ui/scn_ui_layout.h>
+#include <snk/scene/ui/scn_ui_line.h>
 #include <snk/scene/ui/scn_ui_style.h>
 #include <boost/json.hpp>
 #include <entt/entt.hpp>
@@ -205,6 +206,35 @@ BOOST_AUTO_TEST_CASE(AScrollAreaShiftsItsChildrenByTheOffsetItKeepsWithinTheCont
 	BOOST_TEST(scn::ui_scroll_area_to(reg(), area, { 300.f, 0.f }));
 	BOOST_TEST((reg().get<scn::ui_scroll_area>(area).offset == glm::vec2{ 100.f, 0.f }));
 	BOOST_TEST(!scn::ui_scroll_area_to(reg(), node("dot"), { 0.f, 0.f }));
+}
+
+BOOST_AUTO_TEST_CASE(AChangedColourOfALineAsksTheCameraToRedraw)
+{
+	load_level(level_with(std::format("{},{}", k_camera, area_tree())));
+	viewport().size = { 1000, 1000 };
+	auto& world = reg();
+	world.emplace<scn::camera_pipeline>(node("cam")).refresh = scn::camera_refresh::on_request;
+	world.emplace<scn::ui_line>(node("dot"), scn::ui_line{ .points = { { 0.f, 0.f }, { 10.f, 10.f } } });
+	frames(2);
+	world.get<scn::camera_pipeline>(node("cam")).redraw = false;
+
+	world.patch<scn::ui_line>(node("dot"), [](scn::ui_line& line) { line.color = { 1.f, 0.f, 0.f, 1.f }; });
+	BOOST_TEST(world.get<scn::camera_pipeline>(node("cam")).redraw);
+}
+
+BOOST_AUTO_TEST_CASE(AContentThatIsNoNumberIsNotWrittenEveryFrame)
+{
+	load_level(level_with(area_tree()));
+	frames(2);
+	const entt::entity area = node("area");
+	reg().patch<scn::ui_scroll_area>(area, [](scn::ui_scroll_area& scroll) { scroll.content = { std::nanf(""), 800.f }; });
+	frames(2);
+	BOOST_TEST((reg().get<scn::ui_scroll_area>(area).max == glm::vec2{ 0.f, 400.f }));
+	int written = 0;
+	struct counter { static void on(int& out, entt::registry&, entt::entity) { ++out; } };
+	reg().on_update<scn::ui_scroll_area>().connect<&counter::on>(written);
+	frames(3);
+	BOOST_TEST(written == 0);
 }
 
 BOOST_AUTO_TEST_CASE(scale_and_root_size)

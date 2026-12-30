@@ -1054,7 +1054,8 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
 
         const std::size_t images = reg.view<scn::ui_image>().size();
         const ui_material_ids ui_materials = images != 0 ? ui_materials_of_frame() : ui_material_ids{};
-        const std::size_t lines = reg.view<scn::ui_line>().size();
+        std::size_t lines = 0;
+        for (const auto [entity, line] : reg.view<const scn::ui_line>().each()) lines += line.points.size() > 1 ? line.points.size() - 1 : 0;
         const rnd::material_instance_id line_material = lines != 0 ? line_material_of_frame() : rnd::material_instance_id{};
         const auto* orphans = reg.ctx().find<scn::particle_orphans>();
         const std::size_t emitters = reg.view<scn::particle_runtime>().size() + (orphans ? orphans->list.size() : 0);
@@ -1151,9 +1152,9 @@ void scn::render_data_extractor::extract(rnd::frame_context& context) {
             auto mesh_count = meshes_view.size_hint();
             const std::size_t text_draws = texts ? texts->draws() : 0;
             packet.opaque_draws.reserve(mesh_count + text_draws);
-            packet.transparent_draws.reserve(mesh_count + images + text_draws + emitters);
+            packet.transparent_draws.reserve(mesh_count + images + lines + text_draws + emitters);
             packet.additive_draws.reserve(emitters);
-            packet.per_draw.reserve(images + text_draws + shown_textures.size() + emitters);
+            packet.per_draw.reserve(images + lines + text_draws + shown_textures.size() + emitters);
             // Every skeleton is copied at most once per packet, so the palettes together bound the copy.
             std::size_t bone_estimate = 0;
             std::size_t skeleton_estimate = 0;

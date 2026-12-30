@@ -186,12 +186,23 @@ namespace
 		return entt::null;
 	}
 
+	// Whether a container from `from` up, short of `stop`, has somewhere to scroll along `axis`.
+	bool scrolls_below(const entt::registry& reg, entt::entity from, entt::entity stop, int axis)
+	{
+		for (std::size_t depth = 0; from != entt::null && from != stop && reg.valid(from) && depth < k_max_depth; ++depth) {
+			if (const auto range = scroll_of(reg, from); range && !is_disabled(reg, from) && range->max[axis] > 0.f) return true;
+			const auto* parent = reg.try_get<scn::parent_component>(from);
+			from = parent ? parent->parent : entt::entity{ entt::null };
+		}
+		return false;
+	}
+
 	void scroll_to_offset(entt::registry& reg, entt::entity container, glm::vec2 offset)
 	{
 		if (const auto* area = reg.try_get<scn::ui_scroll_area>(container)) {
 			scn::ui_scroll_area next = *area;
 			next.offset = glm::clamp(offset, glm::vec2{ 0.f }, glm::max(next.max, glm::vec2{ 0.f }));
-			if (next != *area) reg.replace<scn::ui_scroll_area>(container, next);
+			if (next.offset != area->offset) reg.replace<scn::ui_scroll_area>(container, next);
 			return;
 		}
 		const scn::ui_scroll& now = reg.get<scn::ui_scroll>(container);
@@ -273,7 +284,8 @@ namespace
 		if (input && under != entt::null && input->scroll != glm::vec2{ 0.f }) {
 			// A turn of the wheel away from the user moves the content down, towards its start.
 			glm::vec2 by = -input->scroll * std::max(*cfg_ui_wheel_step, 0.f);
-			if (cursor->shift && by.x == 0.f) by = { by.y, 0.f };
+			// Over a plain list, with nothing that goes sideways, Shift changes nothing.
+			if (cursor->shift && by.x == 0.f && scrolls_below(reg, under, entt::null, 0)) by = { by.y, 0.f };
 			for (int axis = 0; axis < 2; ++axis) {
 				const entt::entity container = scroller_of(reg, under, axis, by[axis]);
 				if (container == entt::null) continue;
@@ -343,16 +355,24 @@ namespace
 					memory->pressed = entt::null;
 				}
 			}
-			if (memory->scrolling != entt::null && reg.valid(memory->scrolling) && scroll_of(reg, memory->scrolling)
-				&& !is_disabled(reg, memory->scrolling)) {
-				scroll_to_offset(reg, memory->scrolling, memory->scroll_from + by);
+			if (memory->scrolling != entt::null && (!reg.valid(memory->scrolling) || !scroll_of(reg, memory->scrolling)
+				|| is_disabled(reg, memory->scrolling) || reg.all_of<scn::hidden_component>(memory->scrolling))) {
+				// Gone from under the pointer: the drag is over.
+				memory->scrolling = entt::null;
+				memory->press_node = entt::null;
 			}
+			if (memory->scrolling != entt::null) scroll_to_offset(reg, memory->scrolling, memory->scroll_from + by);
 		}
 		if (down && !memory->down) {
 			memory->scrolling = entt::null;
 			memory->press_node = cursor->may_press ? under : entt::entity{ entt::null };
 			memory->press_at = at;
 			memory->drag_source = cursor->may_press ? draggable_of(reg, hovered) : entt::entity{ entt::null };
+			// The nearer wins: a container between the pointer and the draggable around it scrolls, and nothing is dragged.
+			if (memory->drag_source != entt::null && (scrolls_below(reg, memory->press_node, memory->drag_source, 0)
+					|| scrolls_below(reg, memory->press_node, memory->drag_source, 1))) {
+				memory->drag_source = entt::null;
+			}
 			memory->source_item = item_of(reg, memory->drag_source);
 			// Only a button that went down over what takes it: not one that was held when the cursor came.
 			if (cursor->may_press) {

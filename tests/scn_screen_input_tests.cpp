@@ -1090,6 +1090,37 @@ BOOST_AUTO_TEST_CASE(ADragScrollsAnAreaBothWays_AndClicksNothing)
 	BOOST_TEST((std::ranges::find(heard, said(button, kind::click)) == heard.end()));
 }
 
+BOOST_AUTO_TEST_CASE(ShiftOverAPlainList_StillScrollsIt)
+{
+	auto& made = hud("hud");
+	const entt::entity list = add_list(made, layout_of(made), { 0, 0, 160, 90 }, 100.f);
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	key(KEYBOARD_BUTTONS::LEFT_SHIFT, KEY_ACTION::DOWN);
+	turn_wheel(-1.f);
+	BOOST_TEST(offset_of(made, list) == 80.f);
+}
+
+BOOST_AUTO_TEST_CASE(AnAreaHiddenWhileItIsDragged_IsNotScrolledAnyMore)
+{
+	auto& made = hud("hud");
+	const entt::entity area = add_area(made, layout_of(made), { 0, 0, 160, 90 }, { 100.f, 100.f });
+	show("hud");
+	move_to({ 80.f, 45.f });
+	frame();
+	left(KEY_ACTION::DOWN);
+	frame();
+	move_to({ 80.f, 5.f });
+	frame();
+	const glm::vec2 scrolled = area_offset(made, area);
+	BOOST_TEST(scrolled.y > 0.f);
+	scn::set_visible(made.state(), area, false);
+	move_to({ 80.f, -55.f });
+	frame();
+	BOOST_TEST((area_offset(made, area) == scrolled));
+}
+
 // Each axis on its own: the inner container takes what it can, the area around it the rest.
 BOOST_AUTO_TEST_CASE(TheWheelGoesToTheInnerContainerUntilItsEnd_ThenToTheAreaAroundIt)
 {
@@ -1860,6 +1891,30 @@ BOOST_AUTO_TEST_CASE(TheWheelAndADragScrollAListOnAMonitor_AlsoBesideTheMesh)
 	move_to(on_button() + glm::vec2{ 0.f, -100.f });
 	frame();
 	BOOST_TEST(offset_of(made, list) == 50.f, boost::test_tools::tolerance(0.01f));
+	left(KEY_ACTION::UP);
+	frame();
+}
+
+BOOST_AUTO_TEST_CASE(AnAreaInADraggablePanel_IsScrolledByADrag_AndTheWheelAndDragReachItOnAMonitor)
+{
+	entt::entity panel = entt::null;
+	auto& made = hud("hud", &panel);
+	made.state().get<scn::ui_capture>(panel).draggable = true;
+	made.state().replace<scn::ui_rect>(panel, scn::ui_rect{ { 0.f, 0.f }, { 160.f, 90.f } });
+	made.state().ctx().get<inp::input_capture>().regions.push_back({ 0, 0, 160, 90 });
+	const entt::entity area = add_area(made, panel, { 0, 0, 160, 90 }, { 100.f, 100.f });
+	monitor("hud");
+	move_to(on_button());
+	frame();
+	turn_wheel(-1.f);
+	BOOST_TEST((area_offset(made, area) == glm::vec2{ 0.f, 80.f }));
+	turn_wheel(1.f);
+	left(KEY_ACTION::DOWN);
+	frame();
+	move_to(on_button() + glm::vec2{ 0.f, -40.f });
+	frame();
+	BOOST_TEST(area_offset(made, area).y > 0.f);
+	BOOST_TEST(!made.state().ctx().contains<scn::ui_drag>());
 	left(KEY_ACTION::UP);
 	frame();
 }
