@@ -60,6 +60,10 @@ class Live:
     def __init__(self, v, project, label, *more):
         self.log = os.path.join(OUT, f"{label}.log"); self.ids = iter(range(1, 10**6))
         answers = os.path.join(WORK, "answers.json")
+        # An agent sees Build Game only when a person's own policy lets it ask.
+        policy = os.path.join(SETTINGS, "Editor", "settings", "agent_policy.json"); os.makedirs(os.path.dirname(policy), exist_ok=True)
+        if not os.path.isfile(policy):
+            with open(policy, "w") as f: json.dump({"version": 1, "commands": {"build.game_module": "ask"}}, f)
         with open(answers, "w") as f: json.dump({"commands": {"build.game_module": "allow", "file.import_model": "allow"}}, f)
         self.s = EditorSession([exe(v), "--headless", "--mcp-stdio", "--project", project, "--trust-project", "--agent-policy", answers, *more], self.log, 180, 2400)
         self.s.request(next(self.ids), "initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {}, "clientInfo": {"name": "rehearsal", "version": "1"}})
@@ -156,8 +160,8 @@ def side_by_side():
             def imported():
                 source = os.path.join(WORK, f"walker_{v}_{turn}.gltf")
                 with open(source, "w") as f: f.write(gltf + " " * (turn * 2 + (v == "0.4.0")))
-                j = live[v].job(live[v].tool("file_import_model", {"path": source, "name": f"walker{turn}", "folder": "tests"}), 300)
-                need(j.get("status") == "done" and os.path.isfile(os.path.join(base[v], "res", "tests", f"walker{turn}.prefab.desc")), json.dumps(j)[:900])
+                j = live[v].job(live[v].tool("file_import_model", {"path": source, "name": f"walker{turn}", "folder": f"tests/{turn}"}), 300)
+                need(j.get("status") == "done" and os.path.isfile(os.path.join(base[v], "res", "tests", str(turn), f"walker{turn}.prefab.desc")), json.dumps(j)[:900])
                 return f"copies now {copies()}"
             step(f"side: import {turn + 1} in {v} while both are open", imported)
     for v in live:

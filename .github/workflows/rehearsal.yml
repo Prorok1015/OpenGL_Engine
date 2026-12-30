@@ -37,18 +37,19 @@ jobs:
           github-token: ${{ github.token }}
           path: dist/new
           merge-multiple: true
-      # The folders a person gets from the two releases.
+      # The folders a person gets from the two releases, in their own profile: no container may read there, so each editor
+      # copies its decoder.
       - name: Unpack side by side
         run: |
           ls -l dist/old dist/new
           for v in old:v0.3.0 new:v0.4.0; do
             7z x -y "-oC:/unpack/${v%%:*}" "$(ls dist/${v%%:*}/Snake-*-windows-x64.zip)" > /dev/null
-            mkdir -p C:/Snake
-            mv C:/unpack/${v%%:*}/Snake/* "C:/Snake/${v##*:}"
+            mkdir -p C:/Users/runneradmin/Snake
+            mv C:/unpack/${v%%:*}/Snake/* "C:/Users/runneradmin/Snake/${v##*:}"
           done
-          ls C:/Snake C:/Snake/*
+          ls C:/Users/runneradmin/Snake C:/Users/runneradmin/Snake/*
       - name: Rehearse
-        run: python tmp_rehearsal/rehearse.py C:/Snake/v0.3.0 C:/Snake/v0.4.0 D:/rehearsal rehearsal_out
+        run: python tmp_rehearsal/rehearse.py C:/Users/runneradmin/Snake/v0.3.0 C:/Users/runneradmin/Snake/v0.4.0 D:/rehearsal rehearsal_out
       - uses: actions/upload-artifact@v4
         if: always()
         with:
