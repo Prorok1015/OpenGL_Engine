@@ -38,6 +38,8 @@ namespace inp
 	struct cursor_request
 	{
 		bool capture = false;
+		// Written by the engine: whether the cursor is held now.
+		bool held = false;
 		std::array<std::uint64_t, 2> reserved{};
 	};
 

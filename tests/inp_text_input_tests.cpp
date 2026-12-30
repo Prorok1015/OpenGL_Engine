@@ -114,7 +114,7 @@ BOOST_AUTO_TEST_CASE(TheGamepadIsAState_GoneWithTheFocusOfTheWindow_AndRestingNe
 	pad.buttons[static_cast<std::size_t>(core::inp::GAMEPAD_BUTTONS::A)] = true;
 	pad.axes = { 0.1f, -0.9f, -0.2f, 0.f, 0.3f, 1.f };
 	core::inp::apply_dead_zone(pad, 0.25f);
-	BOOST_TEST((pad.axes == std::array{ 0.f, -0.9f, 0.f, 0.f, 0.3f, 1.f }));
+	BOOST_TEST((pad.axes == std::array<float, core::inp::gamepad_axis_capacity>{ 0.f, -0.9f, 0.f, 0.f, 0.3f, 1.f }));
 
 	keys.set_gamepad(pad);
 	keys.reset_frame_deltas();

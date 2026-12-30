@@ -1866,6 +1866,23 @@ BOOST_AUTO_TEST_CASE(AFocusedWorldSeenOnAMonitorOnly_KeepsTheKeyboardWhenTheCurs
 }
 
 // The monitor shows the hud's 160 x 90 over 180 x 180 window pixels around (320, 180).
+BOOST_AUTO_TEST_CASE(ACapturedCursorPastTheViewIsStillLetGoByAModalWorld)
+{
+	auto& made = *mgr.find("level", "room");
+	hud("menu");
+	made.state().ctx().insert_or_assign(inp::cursor_request{ true });
+	move_to({ 500.f, 300.f });
+	frame();
+	frame();
+	BOOST_TEST(router.cursor_held());
+	move_to({ 5000.f, 45.f });
+	frame();
+	show("menu", 0, true, true);
+	frame();
+	frame();
+	BOOST_TEST(!router.cursor_held());
+}
+
 // #2248: the game asks, the routing decides, a person can always take the cursor back.
 BOOST_AUTO_TEST_CASE(TheCursorAGameAsksFor_IsLetGoByEscapeAndPause_AndTakenAgainByAClickNoUiTakes)
 {

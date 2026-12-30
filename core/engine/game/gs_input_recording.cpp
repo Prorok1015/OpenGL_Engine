@@ -520,11 +520,11 @@ namespace
 	{
 		if (!pad.connected) return nullptr;
 		json::array buttons;
-		for (std::size_t i = 0; i < pad.buttons.size(); ++i) {
+		for (std::size_t i = 0; i < core::inp::gamepad_button_count; ++i) {
 			if (pad.buttons[i]) buttons.push_back(i);
 		}
 		json::array axes;
-		for (const float axis : pad.axes) axes.push_back(static_cast<double>(axis));
+		for (std::size_t i = 0; i < core::inp::gamepad_axis_count; ++i) axes.push_back(static_cast<double>(pad.axes[i]));
 		return json::object{ { "buttons", std::move(buttons) }, { "axes", std::move(axes) } };
 	}
 
@@ -535,15 +535,15 @@ namespace
 		const json::object* object = value.if_object();
 		const json::value* buttons = object ? object->if_contains("buttons") : nullptr;
 		const json::value* axes = object ? object->if_contains("axes") : nullptr;
-		if (!buttons || !buttons->is_array() || !axes || !axes->is_array() || axes->get_array().size() != out.axes.size()) return false;
+		if (!buttons || !buttons->is_array() || !axes || !axes->is_array() || axes->get_array().size() != core::inp::gamepad_axis_count) return false;
 		out.connected = true;
 		for (const json::value& button : buttons->get_array()) {
 			boost::system::error_code failed;
 			const std::uint64_t index = button.to_number<std::uint64_t>(failed);
-			if (failed || index >= out.buttons.size()) return false;
+			if (failed || index >= core::inp::gamepad_button_count) return false;
 			out.buttons[static_cast<std::size_t>(index)] = true;
 		}
-		for (std::size_t i = 0; i < out.axes.size(); ++i) {
+		for (std::size_t i = 0; i < core::inp::gamepad_axis_count; ++i) {
 			boost::system::error_code failed;
 			const double axis = axes->get_array()[i].to_number<double>(failed);
 			if (failed || !(axis >= -1.0 && axis <= 1.0)) return false;

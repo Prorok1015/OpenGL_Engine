@@ -790,10 +790,11 @@ namespace
 			const bool types = e.context == typing && reached && reached->keyboard_focus
 				&& (!router.host_types() || router.replaying(set_name))
 				&& !bound.frozen && e.context->get_name() != lost;
-			const auto* request = e.context->state().ctx().find<inp::cursor_request>();
-			// Not for a world the keys do not reach, under a modal one or behind a text field, nor while the set stands still.
+			auto* request = e.context->state().ctx().find<inp::cursor_request>();
+			if (request) request->held = request->capture && router.cursor_held(set_name);
+			// Not for a world the keys do not reach, under a modal one or editing a text field, nor while the set stands still.
 			cursor_asked = cursor_asked || (request && request->capture && plays && set.active() && e.routed.focused
-				&& reached && std::ranges::any_of(reached->keys, std::identity{}) && !router.replaying(set_name));
+				&& reached && std::ranges::any_of(reached->keys, std::identity{}) && !edits_text(*e.context) && !router.replaying(set_name));
 			// Not while the host's own UI takes what is typed: it may be driven by the same device.
 			if (router.host_types() && !router.replaying(set_name)) e.context->state().ctx().get<inp::input_state>().gamepad = {};
 			if (auto* input = e.context->state().ctx().find<inp::text_input>(); input && !input->copied.empty()) {
@@ -863,6 +864,7 @@ void gs::route_input(inp::input_router& router, scn::context_manager& contexts, 
 	const bool escape_cancels = escape_pressed && drag_somewhere;
 	const bool escape_takes = escape_pressed && !drag_somewhere && focus_somewhere;
 	router.update_cursor();
+	router.set_window_size(displays.window_size);
 	bool cursor_asked = false;
 	bool cursor_over_ui = false;
 	contexts.for_each_set([&](scn::context_set& set) {

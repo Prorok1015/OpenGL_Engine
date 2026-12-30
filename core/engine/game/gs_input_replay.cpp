@@ -336,7 +336,10 @@ void gs::input_recorder::begin_frame(tape_frame& frame)
 	// The capture of this frame, and the click that took the cursor again is no world's: recorded so.
 	m_router.update_cursor();
 	m_frame.cursor_held = m_router.cursor_held();
-	if (m_router.swallows_click()) m_frame.input.mouse[static_cast<std::size_t>(core::inp::MOUSE_BUTTONS::LEFT)] = false;
+	if (m_router.swallows_click()) {
+		m_frame.input.mouse.fill(false);
+		m_frame.input.scroll = glm::vec2{ 0.f };
+	}
 	m_frame.cursor_jumped = m_frame.input.mouse_prev != cursor_before;
 	step_cursor(m_frame, cursor_before);
 	fill_keyboard(*set, m_frame);

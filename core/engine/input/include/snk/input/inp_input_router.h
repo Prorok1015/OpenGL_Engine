@@ -136,6 +136,8 @@ namespace inp
 		// rect (no size, so the normalized mouse delta stays zero). Without the editor this is the
 		// set "level". The editor resets it: there ownership follows the panels.
 		void set_default_target(std::optional<input_target> target) { m_default = std::move(target); }
+		// The window of the default target: its mouse_dir is in halves of it, as a bound view's is in halves of the view.
+		void set_window_size(glm::ivec2 size) { m_window_size = size; }
 		const std::optional<input_target>& default_target() const { return m_default; }
 
 		routed_input route(std::string_view set, std::string_view context) const;
@@ -283,6 +285,7 @@ namespace inp
 		bool m_escape_eaten = false;
 		std::optional<substituted_input> m_substitute;
 		std::function<bool()> m_host_typing;
+		glm::ivec2 m_window_size{ 0 };
 		std::function<void(bool)> m_cursor_listener;
 		bool m_cursor_held = false;
 		// Escape or the focus let the cursor go: a click in the game takes it again.
