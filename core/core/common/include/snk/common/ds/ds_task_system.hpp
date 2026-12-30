@@ -518,7 +518,7 @@ namespace ds {
 		// `manual` policy only: runs the oldest queued task of the lane on the calling thread.
 		bool run_one(lane which);
 
-		// `manual` policy only: runs queued tasks of both lanes on the calling thread until none is left or `budget` is spent,
+		// `manual` policy only: runs queued tasks of both lanes in turn on the calling thread until none is left or `budget` is spent,
 		// at least one. For a frame loop without threads (#2281). Returns the number of tasks run.
 		std::size_t run_queued(std::chrono::nanoseconds budget);
 

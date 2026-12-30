@@ -1055,4 +1055,47 @@ BOOST_FIXTURE_TEST_CASE(CallingThread_WhatWaitsForTheWriteDoesNotHang, threadles
 	BOOST_TEST(!fs::exists(root / "new.txt"));
 }
 
+// A callback of a write reads and writes while that write is still on the stack.
+BOOST_FIXTURE_TEST_CASE(CallingThread_AChangeCallbackMayReadAndWrite, mounts_fixture)
+{
+	const fs::path root = dir.path() / "reported";
+	res::watch_options watch;
+	watch.report_changes = true;
+	res::vfs_resolver resolver("memory", { root }, res::mount_access::read_write, res::write_policy::allow_all(), watch,
+		true, true, res::file_work::calling_thread);
+	const res::tag first{ "memory://first.txt" };
+	const res::tag second{ "memory://second.txt" };
+	std::vector<std::string> reported;
+	std::string read_back;
+	resolver.set_changes_callback([&](std::vector<res::file_change> batch) {
+		for (const res::file_change& change : batch) {
+			reported.emplace_back(change.tag.view());
+			if (change.tag == first && change.kind == res::change_kind::created) {
+				const auto block = resolver.resolve(first);
+				read_back = block->is_ready() ? to_string(block->data) : "not read";
+				BOOST_TEST(resolver.store_sync(second, to_bytes("2")));
+				BOOST_TEST(resolver.store(first, to_bytes("1 again")));
+			}
+		}
+	});
+
+	BOOST_TEST(resolver.store_sync(first, to_bytes("1")));
+
+	const std::vector<std::string> expected{ "memory://first.txt", "memory://second.txt", "memory://first.txt" };
+	BOOST_TEST(reported == expected, boost::test_tools::per_element());
+	BOOST_TEST(read_back == "1");
+	BOOST_TEST(read_text(root / "first.txt") == "1 again");
+	BOOST_TEST(read_text(root / "second.txt") == "2");
+	BOOST_TEST(load(resolver, "memory://first.txt") == "1 again");
+}
+
+// registrate_resolver allocates the resolver in the module that calls it, and the layout key does not list the type: with
+// another size a module built before the change gives the engine too little memory (#2281).
+#if defined(__GLIBCXX__) && defined(__x86_64__)
+BOOST_AUTO_TEST_CASE(TheSizeOfTheResolverIsTheOneModulesWereBuiltWith)
+{
+	BOOST_TEST(sizeof(res::vfs_resolver) == 1376u);
+}
+#endif
+
 BOOST_AUTO_TEST_SUITE_END()

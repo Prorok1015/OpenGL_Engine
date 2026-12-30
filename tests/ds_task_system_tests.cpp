@@ -99,6 +99,21 @@ BOOST_AUTO_TEST_CASE(RunQueuedRunsBothLanesAndWhatTheyQueue)
 	BOOST_TEST(tasks.run_queued(std::chrono::hours(1)) == 0u);
 }
 
+// One task a frame at a full load: loads and saves still get their turn.
+BOOST_AUTO_TEST_CASE(RunQueuedTakesTheLanesInTurnAcrossCalls)
+{
+	ds::task_system tasks(manual_config());
+	std::string trace;
+	for (int i = 0; i < 3; ++i) {
+		tasks.run(lane::compute, { "c" }, [&](ds::task_context&) { trace += 'c'; });
+	}
+	for (int i = 0; i < 2; ++i) {
+		tasks.run(lane::io, { "i" }, [&](ds::task_context&) { trace += 'i'; });
+	}
+	while (tasks.run_queued(std::chrono::nanoseconds(0)) > 0) {}
+	BOOST_TEST(trace == "cicic");
+}
+
 BOOST_AUTO_TEST_CASE(RunQueuedStopsWhenTheBudgetIsSpent)
 {
 	ds::task_system_config config = manual_config();

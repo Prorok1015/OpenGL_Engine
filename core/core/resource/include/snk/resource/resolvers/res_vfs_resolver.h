@@ -163,6 +163,8 @@ namespace res
 		mount_access m_access = mount_access::read_write;
 		write_policy m_write_policy = write_policy::allow_all();
 		bool m_file_operations = false;
+		// In the padding: registrate_resolver allocates the resolver in the caller's module, which may be older.
+		file_work m_file_work = file_work::own_threads;
 		// Set first in the destructor: a watcher poll still queued must not signal a resource_system being destroyed.
 		std::atomic<bool> m_closing{ false };
 		// The top root, where stores write (#414): opened on the io thread at the first write, used only there.
@@ -175,7 +177,6 @@ namespace res
 		// than res::max_external_file_bytes (0: that one). Set while no read is queued.
 		std::function<void(detail::read_stage)> m_read_hook;
 		std::uint64_t m_read_limit = 0;
-		file_work m_file_work = file_work::own_threads;
 		friend struct detail::write_hook_access;
 		friend struct detail::read_hook_access;
 	};

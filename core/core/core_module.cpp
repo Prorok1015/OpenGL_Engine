@@ -289,7 +289,7 @@ void core::core_module::register_services(ds::app_data_storage& data)
 		auto& tasks = ctx.storage.require<ds::task_system>();
 		if (tasks.mode() == ds::policy::manual) {
 			tasks.run_queued(std::chrono::duration_cast<std::chrono::nanoseconds>(
-				std::chrono::duration<float, std::milli>(cfg_tasks_inline_budget_ms)));
+				std::chrono::duration<float, std::milli>(std::max(0.f, static_cast<float>(cfg_tasks_inline_budget_ms)))));
 		}
 		tasks.drain_main();
 	});
