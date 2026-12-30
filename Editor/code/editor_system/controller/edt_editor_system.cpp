@@ -106,6 +106,7 @@
 #include "edt_live_mode_component.h"
 #include "edt_live_consent.h"
 #include "edt_project_trust_service.h"
+#include "edt_play_input.h"
 #include "edt_agent_policy.h"
 #include "edt_settings.h"
 #include "edt_play_breaks_panel.h"
@@ -1547,16 +1548,10 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 			open_level_of_recording(level, std::move(bytes), std::move(done));
 		},
 		.log_filter = data.has_value<cmd::log_read_filter>() ? &data.require<cmd::log_read_filter>() : nullptr,
-		.input_refusal = [this]() -> std::optional<std::string> {
+		.input_refusal = [this] {
 			const auto trust = m_trust.lock();
-			if (!trust || !trust->trusted()) return std::string{ "the project is not trusted: the game's code would act on the input" };
-			if (static_cast<bool>(cfg_edt_agent_play_input)) return std::nullopt;
-			if (agent_access_object()) {
-				const auto& own = agent_access_object()->policy().personal().commands;
-				if (const auto it = own.find("play.input"); it != own.end() && it->second == cmd::policy_mode::allow) return std::nullopt;
-			}
-			return std::string{ "the person has not allowed it: \"commands\": {\"play.input\": \"allow\"} in their own agent policy, "
-				"or the editor started with --agent-play-input" };
+			return play_input_permission(trust && trust->trusted(), static_cast<bool>(cfg_edt_agent_play_input),
+				agent_access_object() ? &agent_access_object()->policy().personal() : nullptr);
 		} });
 	m_play_component->install(m_registrations);
 	m_audio->install(m_registrations);

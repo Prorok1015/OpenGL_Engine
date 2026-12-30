@@ -1,5 +1,6 @@
 #include "edt_play_input.h"
 #include "edt_input_target.h"
+#include "edt_agent_policy.h"
 #include <snk/input/inp_input_router.h>
 #include <snk/input/inp_input_stack.h>
 #include <boost/json/object.hpp>
@@ -93,6 +94,19 @@ namespace
 			return {};
 		}
 	};
+}
+
+std::optional<std::string> edt::play_input_permission(bool trusted, bool flag, const policy_layer* personal)
+{
+	if (!trusted) return std::string{ "the project is not trusted: the game's code would act on the input" };
+	if (flag) return std::nullopt;
+	if (personal) {
+		if (const auto it = personal->commands.find("play.input"); it != personal->commands.end() && it->second == cmd::policy_mode::allow) {
+			return std::nullopt;
+		}
+	}
+	return std::string{ "the person has not allowed it: \"commands\": {\"play.input\": \"allow\"} in their own agent policy, "
+		"or the editor started with --agent-play-input" };
 }
 
 std::string edt::parse_play_input(const json::array& steps, glm::vec2 size, std::vector<play_input_frame>& out)

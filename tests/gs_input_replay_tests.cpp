@@ -304,6 +304,35 @@ BOOST_TEST_DONT_PRINT_LOG_VALUE(gs::replay_status)
 
 BOOST_AUTO_TEST_SUITE(InputReplayTests)
 
+// #2252: what an agent drives a set with is what the recording holds, not the devices.
+BOOST_AUTO_TEST_CASE(ADrivenSetIsRecorded_AndReplaysWithoutTheDriver)
+{
+	std::string text;
+	float walked = 0.f;
+	{
+		host game;
+		const auto tape = recorder_of(game, text);
+		inp::substituted_input input{ .set = "level", .owner = &game };
+		input.state.keyboard[idx(KB::D)] = true;
+		input.feed = { .from = inp::input_feed::source::binding, .context = "table", .rect = k_view, .game_view = true };
+		for (int i = 0; i < 10; ++i) {
+			game.router.drive(input);
+			game.frame(0.02f, tape.get());
+			game.pump();
+		}
+		game.router.clear_drive(&game);
+		tape->finish("stopped");
+		walked = game.walker_of("table").x;
+	}
+	BOOST_REQUIRE(walked > 0.f);
+
+	host again;
+	const gs::replay_report report = replay(again, read(text));
+
+	BOOST_TEST(report.status == gs::replay_status::matched);
+	BOOST_TEST(again.walker_of("table").x == walked);
+}
+
 BOOST_AUTO_TEST_CASE(TheStringsAreShownInTheRecordedFrame_HoweverLongTheyLoad)
 {
 	std::string text;

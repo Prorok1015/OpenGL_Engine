@@ -1,5 +1,9 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_play_input.h"
+#include "edt_play_input_commands.h"
+#include "edt_agent_policy.h"
+#include <snk/editor/edt_action_registry.h>
+#include <snk/editor/edt_job_service.h>
 #include <snk/input/inp_input_router.h>
 #include <snk/input/inp_input_stack.h>
 #include <boost/json/parse.hpp>
@@ -107,6 +111,56 @@ BOOST_AUTO_TEST_CASE(ThePersonOrTheEndOfPlayLetsGoAtOnce)
 		BOOST_TEST(!router.driven("play"));
 		BOOST_TEST(!outcome->stopped_by.empty());
 	}
+}
+
+BOOST_AUTO_TEST_CASE(OnlyThePersonAllowsIt_AndOnlyForATrustedProject)
+{
+	edt::policy_layer asks;
+	asks.commands["play.input"] = cmd::policy_mode::ask;
+	edt::policy_layer allows;
+	allows.commands["play.input"] = cmd::policy_mode::allow;
+
+	BOOST_TEST(edt::play_input_permission(true, false, nullptr).has_value());
+	BOOST_TEST(edt::play_input_permission(true, false, &asks).has_value());
+	BOOST_TEST(edt::play_input_permission(false, true, &allows).has_value());
+	BOOST_TEST(!edt::play_input_permission(true, true, nullptr).has_value());
+	BOOST_TEST(!edt::play_input_permission(true, false, &allows).has_value());
+}
+
+BOOST_AUTO_TEST_CASE(TheCommandRefusesAnAgentWithoutPermission_AndItsJobEndsWithTheSteps)
+{
+	ds::task_system_config config;
+	config.mode = ds::policy::manual;
+	ds::task_system tasks(config);
+	edt::job_service jobs(tasks);
+	edt::action_registry actions;
+	std::optional<std::string> refusal = "not allowed";
+	int followed = 0;
+	const edt::registration command = edt::register_play_input_command(actions,
+		{ .input = input, .jobs = jobs, .refusal = [&] { return refusal; }, .follow = [&] { ++followed; } });
+	const auto call = [&](std::string_view steps) {
+		return actions.invoke("play.input", { { "width", 100 }, { "height", 50 }, { "steps", boost::json::parse(steps) } },
+			cmd::origin::agent("s1"));
+	};
+
+	BOOST_TEST(call(R"([{"type":"move","x":1,"y":1}])").code == std::string(cmd::codes::denied));
+	BOOST_TEST(!input.running());
+	refusal.reset();
+	BOOST_TEST(call(R"([{"type":"move","x":1000,"y":1}])").code == std::string(cmd::codes::invalid_args));
+	const edt::action_result started = call(R"([{"type":"move","x":1,"y":1}])");
+	BOOST_REQUIRE_MESSAGE(started.ok, started.error);
+	BOOST_TEST(followed == 1);
+	BOOST_TEST(call(R"([{"type":"move","x":1,"y":1}])").code == std::string(cmd::codes::busy));
+	while (input.tick()) {}
+	while (tasks.run_one(ds::lane::compute)) {}
+	tasks.drain_main();
+
+	const auto done = jobs.info(started.value.as_object().at("job").to_number<std::uint64_t>());
+	BOOST_REQUIRE(done.has_value());
+	BOOST_TEST((done->status == edt::job_status::done));
+	BOOST_REQUIRE(done->result.has_value());
+	BOOST_TEST(done->result->as_object().at("completed").as_bool());
+	jobs.cancel_all_and_wait();
 }
 
 BOOST_AUTO_TEST_SUITE_END()

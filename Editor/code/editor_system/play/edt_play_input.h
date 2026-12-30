@@ -15,6 +15,12 @@ namespace inp { class input_router; }
 
 namespace edt
 {
+	struct policy_layer;
+
+	// Why an agent may not send input to the game; nullopt: it may. Only the person allows it: the launch flag or their own
+	// policy layer, never the project's, and only for a project that is trusted.
+	std::optional<std::string> play_input_permission(bool trusted, bool flag, const policy_layer* personal);
+
 	// What the game gets for one frame at least, `hold` long. The position is a pixel of the game's frame.
 	struct play_input_frame
 	{
