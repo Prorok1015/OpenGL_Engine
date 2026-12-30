@@ -282,6 +282,61 @@ namespace
 		return out;
 	}
 
+	// Characters are a string, a key is [key, modifiers].
+	json::array json_of(const std::vector<inp::text_event>& typed)
+	{
+		json::array out;
+		for (const inp::text_event& event : typed) {
+			if (event.what == inp::text_event::kind::characters) {
+				out.emplace_back(json::string_view(event.characters));
+			} else {
+				out.push_back(json::array{ static_cast<std::uint64_t>(event.key), event.modifiers });
+			}
+		}
+		return out;
+	}
+
+	bool is_typed_text(std::string_view text)
+	{
+		for (std::size_t i = 0; i < text.size(); ++i) {
+			const auto byte = static_cast<unsigned char>(text[i]);
+			// C0, DEL and the two-byte C1.
+			if (byte < 0x20 || byte == 0x7F) return false;
+			if (byte == 0xC2 && i + 1 < text.size() && static_cast<unsigned char>(text[i + 1]) <= 0x9F) return false;
+		}
+		return !text.empty();
+	}
+
+	std::vector<inp::text_event> typed_of(const fields& from, std::string_view name)
+	{
+		std::vector<inp::text_event> out;
+		const json::array* list = from.list(name);
+		if (!list) return out;
+		if (list->size() > inp::k_max_text_events) return from.fail<std::vector<inp::text_event>>(name);
+		std::size_t bytes = 0;
+		for (const json::value& value : *list) {
+			inp::text_event event;
+			if (const json::string* characters = value.if_string()) {
+				event.characters = std::string{ text_of(*characters) };
+				bytes += event.characters.size();
+				if (!is_typed_text(event.characters) || bytes > inp::k_max_text_bytes) return from.fail<std::vector<inp::text_event>>(name);
+			} else {
+				const json::array* key = value.if_array();
+				if (!key || key->size() != 2) return from.fail<std::vector<inp::text_event>>(name);
+				boost::system::error_code error;
+				const auto code = (*key)[0].to_number<std::uint64_t>(error);
+				if (error || code >= static_cast<std::uint64_t>(inp::KEYBOARD_BUTTONS::COUNT)) return from.fail<std::vector<inp::text_event>>(name);
+				const auto modifiers = (*key)[1].to_number<std::uint64_t>(error);
+				if (error || modifiers > (inp::text_modifier::shift | inp::text_modifier::control)) return from.fail<std::vector<inp::text_event>>(name);
+				event.what = inp::text_event::kind::key;
+				event.key = static_cast<inp::KEYBOARD_BUTTONS>(code);
+				event.modifiers = static_cast<std::uint8_t>(modifiers);
+			}
+			out.push_back(std::move(event));
+		}
+		return out;
+	}
+
 	json::array json_of(const inp::action_map& actions)
 	{
 		json::array out;
@@ -478,6 +533,7 @@ namespace
 		frame.run.reset();
 		if (const json::object* run = from.object("run")) frame.run = run_of(*run, bad);
 		frame.views = views_of(from, "views", bad);
+		frame.text = typed_of(from, "text");
 		return bad;
 	}
 
@@ -514,6 +570,7 @@ namespace
 		frame.injected.clear();
 		frame.run.reset();
 		frame.views.clear();
+		frame.text.clear();
 	}
 }
 
@@ -647,6 +704,7 @@ std::string gs::recording_writer::add(const recorded_frame& frame)
 		return fail("the views of the cameras are larger than a recording can say");
 	}
 	if (!frame.views.empty()) line["views"] = json_of(frame.views);
+	if (!frame.text.empty()) line["text"] = json_of(frame.text);
 	const std::uint64_t index = m_frames++;
 	if (line.empty()) {
 		return put({ { "dt", static_cast<double>(frame.dt) } });

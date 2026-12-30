@@ -689,7 +689,7 @@ BOOST_AUTO_TEST_CASE(ARecordingOfVersion1_HoldsNoStrings)
 		for (int i = 0; i < 10; ++i) first.frame(0.01f, tape.get());
 		tape->finish("done");
 	}
-	const std::string_view version = "\"version\":2";
+	const std::string_view version = "\"version\":3";
 	BOOST_REQUIRE(text.find(version) != std::string::npos);
 	text.replace(text.find(version), version.size(), "\"version\":1");
 
@@ -796,6 +796,53 @@ BOOST_AUTO_TEST_CASE(ATapShorterThanAFrame_IsInTheRecording_AndReplaysTheSame)
 	BOOST_TEST((report.status == gs::replay_status::matched), report.message);
 	BOOST_TEST(second.walker_of("table").clicks == recorded.clicks);
 	BOOST_TEST(second.walker_of("table").jumps == recorded.jumps);
+}
+
+// #2249: what is typed for a world that takes the keyboard is part of the run; nothing else typed is.
+BOOST_AUTO_TEST_CASE(TypedTextIsRecordedForAWorldThatTakesTheKeyboard_AndReplayed)
+{
+	const auto take_keyboard = [](host& game) -> entt::registry& {
+		auto& reg = game.mgr.get_set("level").get("table").state();
+		reg.ctx().insert_or_assign(inp::input_capture{ {}, true });
+		return reg;
+	};
+	const auto play = [](host& game, std::string& text) {
+		auto tape = recorder_of(game, text);
+		for (int i = 0; i < 6; ++i) {
+			if (i == 2) {
+				game.send(core::inp::char_event{ U'h' });
+				game.send(core::inp::char_event{ U'\u0436' });
+				game.send(core::inp::key_repeat_event{ KB::BACKSPACE });
+			}
+			game.frame(0.01f, tape.get());
+			game.pump();
+		}
+		tape->finish("done");
+	};
+
+	std::string text;
+	host first;
+	take_keyboard(first);
+	play(first, text);
+	BOOST_TEST(text.find("\"text\":[\"h\xD0\xB6\",[") != std::string::npos, text);
+
+	std::string without;
+	host deaf;
+	play(deaf, without);
+	BOOST_TEST(without.find("\"text\"") == std::string::npos, without);
+
+	host second;
+	entt::registry& reg = take_keyboard(second);
+	gs::input_replayer tape(second.mgr, second.router, read(text), { .set = "level", .unfinished = second.loads() });
+	std::vector<inp::text_event> heard;
+	for (int i = 0; i < 100 && tape.report().status == gs::replay_status::running; ++i) {
+		second.frame(0.25f, &tape);
+		second.pump();
+		if (const auto* input = reg.ctx().find<inp::text_input>()) heard.insert(heard.end(), input->events.begin(), input->events.end());
+	}
+	BOOST_REQUIRE_EQUAL(heard.size(), 2u);
+	BOOST_TEST(heard[0].characters == "h\xD0\xB6");
+	BOOST_TEST((heard[1].what == inp::text_event::kind::key && heard[1].key == KB::BACKSPACE));
 }
 
 BOOST_AUTO_TEST_CASE(LiveInputDuringAReplay_DoesNotReachTheGame)
@@ -1405,7 +1452,7 @@ BOOST_AUTO_TEST_CASE(WhatIsNoRecording_IsRefusedWithTheLine)
 	BOOST_TEST(refusal("") == "it has no header");
 	BOOST_TEST(refusal(header) == "it has no frames");
 	BOOST_TEST(refusal("{\"format\":\"other\"}\n") == "it is no input recording");
-	BOOST_TEST(refusal("{\"format\":\"snk.input_recording\",\"version\":3}\n").find("newer engine") != std::string::npos);
+	BOOST_TEST(refusal("{\"format\":\"snk.input_recording\",\"version\":4}\n").find("newer engine") != std::string::npos);
 	for (const char* line : { "[]", "{", "{}", R"({"f":1,"dt":0.1})", R"({"f":0,"dt":-1})", R"({"f":0,"dt":"x"})", R"({"dt":[0.1]})", R"({"dt":-2})",
 			 R"({"f":0,"dt":0.1,"keys":[100000]})", R"({"f":0,"dt":0.1,"buttons":[-100000]})", R"({"f":0,"dt":0.1,"at":[1]})",
 			 R"({"f":0,"dt":0.1,"feed":{"from":"elsewhere"}})", R"({"f":0,"dt":0.1,"run":{"mode":"fly"}})", R"({"f":0,"dt":0.1,"run":{"mode":"play","time_scale":-1}})",
@@ -1413,7 +1460,9 @@ BOOST_AUTO_TEST_CASE(WhatIsNoRecording_IsRefusedWithTheLine)
 			 R"({"f":0,"dt":0.1,"feed":{"from":"binding","rect":[0,0,2147483647,1]}})", R"({"f":0,"dt":0.1,"feed":{"from":"binding","rect":[5,0,1,1]}})",
 			 R"({"f":0,"dt":0.1,"views":[1]})", R"({"f":0,"dt":0.1,"views":[{"rect":[0,0,100000,1]}]})", R"({"f":0,"dt":0.1,"views":[{"rect":[0,0,16384,16384]}]})",
 			 R"({"f":0,"dt":0.1,"views":[{"rect":[0,0,8192,8192]},{"rect":[0,0,8192,8192]},{"rect":[0,0,1,1]}]})", R"({"mark":3,"text":"a"})",
-			 R"({"check":0,"worlds":{}})" }) {
+			 R"({"check":0,"worlds":{}})",
+			 R"({"f":0,"dt":0.1,"text":["a\u0007"]})", R"({"f":0,"dt":0.1,"text":[""]})", R"({"f":0,"dt":0.1,"text":[[9999,0]]})",
+			 R"({"f":0,"dt":0.1,"text":[[1,8]]})", R"({"f":0,"dt":0.1,"text":[5]})", R"({"f":0,"dt":0.1,"text":"a"})" }) {
 		BOOST_TEST_CONTEXT(line) {
 			BOOST_TEST(refusal(header + line + "\n").starts_with("line 2: "));
 		}

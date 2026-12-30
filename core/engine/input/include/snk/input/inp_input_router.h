@@ -68,6 +68,7 @@ namespace inp
 		bool held = false;
 		// Who put it in: clear_substitute() takes out only its own.
 		const void* owner = nullptr;
+		std::vector<inp::text_event> text{};
 	};
 
 	// Decides which context sees the raw input. Panels (or the default target) bind a screen rect to
@@ -144,6 +145,8 @@ namespace inp
 		const inp::input_state& shared_raw_state() const;
 
 		input_feed feed_of(std::string_view set) const;
+		// What was typed for `set` this frame: the substituted text when it has a substitute.
+		std::span<const inp::text_event> text_of(std::string_view set) const;
 		// Until the next call or clear_substitute() of its owner; one set at a time.
 		void substitute(substituted_input input) { m_substitute = std::move(input); }
 		void clear_substitute(const void* owner) { if (m_substitute && m_substitute->owner == owner) m_substitute.reset(); }

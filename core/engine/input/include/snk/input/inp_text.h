@@ -1,8 +1,10 @@
 #pragma once
 #include <snk/input/inp_events.hpp>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace inp
 {
@@ -24,8 +26,20 @@ namespace inp
 		KEYBOARD_BUTTONS key{};
 		// Of characters: UTF-8 without control characters.
 		std::string characters{};
+		// Room for later kinds (IME, #2257): the type is in the module layout key.
+		std::array<std::uint64_t, 2> reserved{};
 
 		bool operator==(const text_event&) const = default;
+	};
+
+	// World ctx of a world that takes the keyboard: what was typed for it this frame. Written by gs::route_input, empty in the
+	// frames nothing was typed; a world that never took text has none.
+	struct text_input
+	{
+		std::vector<text_event> events{};
+		// Text an input method is still composing (#2257): empty until it is written.
+		std::string composition{};
+		std::array<std::uint64_t, 2> reserved{};
 	};
 
 	// What one frame holds at most: more than a person types, and a bound for what a recording takes.
