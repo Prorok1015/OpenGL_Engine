@@ -115,6 +115,16 @@ BOOST_AUTO_TEST_CASE(StartupErrorMessage_NamesTheConfigBeingLoadedElseTheCommand
 	}
 }
 
+BOOST_AUTO_TEST_CASE(Cli_SetPairsAreKeptAsGiven)
+{
+	const restore_variables restore;
+	BOOST_REQUIRE_EQUAL(run_cli({ "--set", "test/a", "one", "--set", "test/b", "[x, y]" }), 1);
+	const std::vector<std::pair<std::string, std::string>> expected{ { "test/a", "one" }, { "test/b", "[x, y]" } };
+	BOOST_TEST((cfg::command_line_sets() == expected));
+	BOOST_REQUIRE_EQUAL(run_cli({}), 1);
+	BOOST_TEST(cfg::command_line_sets().empty());
+}
+
 BOOST_AUTO_TEST_CASE(Cli_AllowEngineVersionMismatchSetsItsVariable)
 {
 	// Stands in for core_module's variable of the same name for the length of the test.
