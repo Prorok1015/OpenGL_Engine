@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <span>
 #include <vector>
 
@@ -45,6 +46,8 @@ namespace inp
 		// What Ctrl+V takes, set by a host that has a window: the text then comes as typed characters (a recording and a
 		// replay never read the clipboard themselves).
 		void set_clipboard_reader(std::function<std::string()> reader) { m_clipboard = std::move(reader); }
+		void set_clipboard_writer(std::function<void(std::string_view)> writer) { m_copy = std::move(writer); }
+		void copy(std::string_view text) const { if (m_copy) m_copy(text); }
 
 		// The router writes `inp::input_state` into every context before the update stage; the
 		// system exists because descs reference it by name and only keeps the state in the ctx.
@@ -82,6 +85,7 @@ namespace inp
 		// As the events came, not as m_raw takes them: a key typed with Shift has it though the state is a frame behind.
 		std::bitset<6> m_modifiers;
 		std::function<std::string()> m_clipboard;
+		std::function<void(std::string_view)> m_copy;
 	};
 
 	// Registers "inp::update_input_state" (phase `input`) for the given manager instance, and "inp::update_actions"

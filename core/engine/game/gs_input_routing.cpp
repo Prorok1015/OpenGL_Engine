@@ -517,8 +517,19 @@ namespace
 	// A text field takes every key: the actions of its own world are silent too. Escape still leaves it.
 	bool edits_text(const scn::world_context& world)
 	{
-		const auto* focus = world.state().ctx().find<scn::ui_focus>();
-		return focus && world.state().valid(focus->element) && world.state().all_of<scn::ui_text_input>(focus->element);
+		return scn::ui_edits_text(world.state());
+	}
+
+	// What is held while a field is edited stays hidden until it is let go: the press that closes the field is not the game's.
+	void drop_held_keys(scn::world_context& world, const inp::input_state& raw)
+	{
+		auto& ctx = world.state().ctx();
+		for (std::size_t k = 0; k < raw.keyboard.size(); ++k) {
+			if (!raw.keyboard[k] || k == static_cast<std::size_t>(core::inp::KEYBOARD_BUTTONS::ESCAPE)) continue;
+			auto* dropped = ctx.find<scn::dropped_keys>();
+			if (!dropped) dropped = &world.state().ctx().emplace<scn::dropped_keys>();
+			dropped->keys.set(k);
+		}
 	}
 
 	void write_text(scn::world_context& world, std::span<const inp::text_event> typed)
@@ -710,7 +721,10 @@ namespace
 		if (escape_takes) {
 			for (const entry& e : entries) {
 				if (!has_focus(*e.context)) continue;
+				// Escape that leaves a text field is the field's alone: no pause menu of the same world opens on it.
+				const bool field = edits_text(*e.context);
 				drop_focus(*e.context, raw);
+				if (field) continue;
 				if (auto* dropped = e.context->state().ctx().find<scn::dropped_keys>()) dropped->keys.reset(escape);
 			}
 		}
@@ -721,6 +735,7 @@ namespace
 			inp::world_input* in = resolved.find(e.context->get_name());
 			hide_dropped_keys(*e.context, in, raw);
 			if (in && edits_text(*e.context)) {
+				drop_held_keys(*e.context, raw);
 				for (std::size_t k = 0; k < raw.keyboard.size(); ++k) {
 					if (k != escape) hide_key(*in, k);
 				}
@@ -743,7 +758,14 @@ namespace
 				injection = injection_for(router, e, read, set_name, injected);
 			}
 			write(e, resolved.find(e.context->get_name()), bound, read, std::move(injection));
-			const bool types = e.context == typing && !bound.frozen && e.context->get_name() != lost;
+			// Not to a world under a modal one, and not while the host's own UI takes the typing.
+			const auto* reached = resolved.find(e.context->get_name());
+			const bool types = e.context == typing && reached && reached->keyboard_focus && !router.host_types()
+				&& !bound.frozen && e.context->get_name() != lost;
+			if (auto* input = e.context->state().ctx().find<inp::text_input>(); input && !input->copied.empty()) {
+				router.copy(set_name, input->copied);
+				input->copied.clear();
+			}
 			write_text(*e.context, types ? router.text_of(set_name) : std::span<const inp::text_event>{});
 			auto& ctx = e.context->state().ctx();
 			const auto world = shown_of(e.context);

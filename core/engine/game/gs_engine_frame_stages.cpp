@@ -20,6 +20,9 @@
 #include <snk/application/app_loop_service_interface.h>
 #include <snk/common/eng_profiler.h>
 #include <snk/config/cfg_variables.h>
+#include <snk/scene/level/scn_context_manager.h>
+#include <snk/scene/level/scn_world_context.h>
+#include <snk/scene/ui/scn_ui_text_input.h>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -115,9 +118,19 @@ void gs::register_platform_frame_stages(app::frame_stage_registry& registry)
 		storage.require<wnd::window_system>().init_windows_frame_time();
 		if (storage.has_value<inp::ecs_input_manager>()) {
 			auto& windows = storage.require<wnd::window_system>();
-			storage.require<inp::ecs_input_manager>().set_clipboard_reader([&windows] {
+			storage.require<inp::ecs_input_manager>().set_clipboard_reader([&windows, &storage] {
+				// The clipboard is read only for a text field.
+				bool editing = false;
+				if (storage.has_value<scn::context_manager>()) {
+					storage.require<scn::context_manager>().for_each(
+						[&editing](const scn::world_context& world) { editing = editing || scn::ui_edits_text(world.state()); });
+				}
+				if (!editing) return std::string{};
 				const auto window = windows.get_active_window();
 				return window ? window->get_clipboard_text() : std::string{};
+			});
+			storage.require<inp::ecs_input_manager>().set_clipboard_writer([&windows](std::string_view text) {
+				if (const auto window = windows.get_active_window()) window->set_clipboard_text(text);
 			});
 		}
 	});

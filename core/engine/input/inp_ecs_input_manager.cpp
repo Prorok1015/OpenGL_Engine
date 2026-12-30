@@ -3,6 +3,7 @@
 #include <snk/core_input/inp_keyboard_event.hpp>
 #include <snk/input/inp_events.hpp>
 #include <snk/ecs/ecs_system.h>
+#include <snk/common/logger/engine_log.h>
 #include <algorithm>
 #include <array>
 
@@ -101,7 +102,8 @@ void inp::ecs_input_manager::paste()
 {
 	if (!m_clipboard) return;
 	const std::string pasted = m_clipboard();
-	for (std::size_t at = 0; at < pasted.size() && m_text_bytes + 4 <= inp::k_max_text_bytes;) {
+	std::size_t at = 0;
+	while (at < pasted.size() && m_text_bytes + 4 <= inp::k_max_text_bytes) {
 		const auto lead = static_cast<unsigned char>(pasted[at]);
 		const std::size_t length = lead < 0x80 ? 1 : (lead >> 5) == 0x6 ? 2 : (lead >> 4) == 0xE ? 3 : (lead >> 3) == 0x1E ? 4 : 0;
 		if (length == 0 || at + length > pasted.size()) {
@@ -116,6 +118,7 @@ void inp::ecs_input_manager::paste()
 		if (i == length) type(codepoint);
 		at += i;
 	}
+	if (at < pasted.size()) egLOG_WARN("input", "paste cut to {} bytes a frame", inp::k_max_text_bytes);
 }
 
 void inp::ecs_input_manager::on_focus_lost(wnd::handle)

@@ -28,6 +28,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <utility>
 #include <algorithm>
 #include <format>
 #include <span>
@@ -480,8 +481,36 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         }
     }
 
-    // A margin around a segment for its edge to fade in, in UI units.
-    constexpr float k_line_margin = 1.f;
+    // A margin around a segment for its edge to fade in: in pixels, however small the camera shows a UI unit.
+    constexpr float k_line_margin_px = 1.5f;
+    constexpr float k_max_line_margin = 64.f;
+
+    float line_margin(const glm::mat4& view_projection, const glm::ivec4& viewport, glm::vec2 at)
+    {
+        const glm::vec4 here = view_projection * glm::vec4{ at.x, -at.y, 0.f, 1.f };
+        const glm::vec4 beside = view_projection * glm::vec4{ at.x + 1.f, -at.y, 0.f, 1.f };
+        const glm::vec2 half_viewport{ viewport.z * 0.5f, viewport.w * 0.5f };
+        const float pixels = glm::length((glm::vec2{ beside } / beside.w - glm::vec2{ here } / here.w) * half_viewport);
+        return pixels > 0.f && std::isfinite(pixels) ? std::min(k_line_margin_px / pixels, k_max_line_margin) : 1.f;
+    }
+
+    // The unit direction from `from` to `to`; zero for points that make none.
+    glm::vec2 direction_of(glm::vec2 from, glm::vec2 to)
+    {
+        const float length = glm::length(to - from);
+        return length > 0.f && std::isfinite(length) ? (to - from) / length : glm::vec2{ 0.f };
+    }
+
+    // The normal of the cut at a joint of two directions, in the space of the segment that goes `along` (x forward, y up);
+    // zero without a neighbour and where the line turns back on itself.
+    glm::vec2 joint_cut(glm::vec2 neighbour, glm::vec2 along)
+    {
+        const glm::vec2 sum = neighbour + along;
+        if (neighbour == glm::vec2{ 0.f } || !(glm::length(sum) > 0.1f)) return glm::vec2{ 0.f };
+        const glm::vec2 normal = glm::normalize(glm::vec2{ sum.x, -sum.y });
+        const glm::vec2 forward{ along.x, -along.y };
+        return { glm::dot(normal, forward), glm::dot(normal, glm::vec2{ -forward.y, forward.x }) };
+    }
 
     // Every segment of every ui_line as a transparent draw of a quad turned along it, cut like an image. Segments outside
     // the clip are left out. Before the packet's sort.
@@ -493,7 +522,7 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
         const auto variant = instances.get(material).base;
         for (const auto [entity, line] : reg.view<const scn::ui_line>(entt::exclude<scn::hidden_component>).each()) {
             const auto* rect = reg.try_get<scn::ui_rect>(entity);
-            if (!rect || line.points.size() < 2 || !(line.width > 0.f)) continue;
+            if (!rect || line.points.size() < 2 || !(line.width > 0.f) || !std::isfinite(line.width)) continue;
             const auto* own_layers = reg.try_get<scn::spatial_layers>(entity);
             const auto layers = rnd::visible_layers((own_layers ? *own_layers : scn::spatial_layers{}).mask.raw(), packet.camera.cull_mask);
             if (!layers) continue;
@@ -502,17 +531,26 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
             const auto* clip = reg.try_get<scn::ui_clip_rect>(entity);
             const float half = line.width * 0.5f;
             const std::uint32_t order = places ? places->order(entity, rnd::hierarchy_place::image) : 0;
+            glm::vec2 before{ 0.f };
             for (std::size_t i = 1; i < line.points.size(); ++i) {
                 const glm::vec2 a = rect->min + line.points[i - 1];
                 const glm::vec2 b = rect->min + line.points[i];
+                const glm::vec2 direction = direction_of(a, b);
+                if (direction == glm::vec2{ 0.f }) continue;
+                const glm::vec2 previous = std::exchange(before, direction);
                 if (clip && (glm::any(glm::lessThan(glm::max(a, b) + half, clip->min))
                         || glm::any(glm::greaterThan(glm::min(a, b) - half, clip->max)))) {
                     continue;
                 }
+                glm::vec2 next{ 0.f };
+                for (std::size_t k = i + 1; k < line.points.size() && next == glm::vec2{ 0.f }; ++k) {
+                    next = direction_of(rect->min + line.points[k - 1], rect->min + line.points[k]);
+                }
                 const glm::vec2 along = b - a;
                 const float length = glm::length(along);
-                if (!(length > 0.f) || !std::isfinite(length)) continue;
-                const glm::vec2 size{ length + line.width + 2.f * k_line_margin, line.width + 2.f * k_line_margin };
+                const float margin = line_margin(view_projection, packet.camera.viewport, a);
+                const float reach = half + margin;
+                const glm::vec2 size{ length + 2.f * reach, 2.f * reach };
 
                 rnd::draw_call_t draw;
                 draw.geometry = mesh;
@@ -522,14 +560,17 @@ CFG_VAR_DEF_INT(cfg_max_shadow_maps, "render/max_shadow_maps", 4);
                 // The element's space has y up, the layout y down.
                 glm::mat4 transform = scn::ui_element_matrix(scn::ui_rect{ a, a });
                 transform = glm::rotate(transform, std::atan2(-along.y, along.x), glm::vec3{ 0.f, 0.f, 1.f });
-                transform = glm::translate(transform, glm::vec3{ -half - k_line_margin, half + k_line_margin, 0.f });
+                transform = glm::translate(transform, glm::vec3{ -reach, reach, 0.f });
                 draw.transform = glm::scale(transform, glm::vec3{ size, 1.f });
                 const float view_depth = -(packet.camera.view_matrix * draw.transform[3]).z;
                 draw.sort_key = rnd::make_sort_key(rnd::draw_pass::transparent, draw.variant.value, draw.material.index, view_depth);
                 if (places) draw.hierarchy_order = order;
                 draw.layers = *layers;
                 draw.per_draw.index = static_cast<uint32_t>(packet.per_draw.size());
-                own->slice = glm::vec4{ k_line_margin / size.x, k_line_margin / size.y, 0.f, 0.f };
+                // What ui_line.vert reads: the quad, and the cuts that give each pixel of a joint to one segment.
+                own->slice = glm::vec4{ size, reach, margin };
+                own->slice_uv = glm::vec4{ length, 0.f, 0.f, 0.f };
+                own->uv_rect = glm::vec4{ joint_cut(previous, direction), joint_cut(next, direction) };
                 packet.per_draw.push_back(*own);
                 packet.transparent_draws.push_back(draw);
             }

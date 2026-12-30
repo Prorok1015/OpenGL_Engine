@@ -801,6 +801,7 @@ std::string gs::recording::read_line(const json::object& line, text_line where, 
 	}
 	if (line.contains("f")) {
 		if (from.whole("f", 0) != m_frames) return "a frame out of its order";
+		if (m_version < 3 && line.contains("text")) return "a line that is none of a recording's";
 		if (line.contains("actions") && ++m_action_maps > k_recording_max_action_maps) return "the actions change too often";
 		if (std::string problem = apply_frame(line, frame); !problem.empty()) return problem;
 		++m_frames;

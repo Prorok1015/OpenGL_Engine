@@ -1,6 +1,7 @@
 #include <snk/scene/ui/scn_ui_layout.h>
 #include <snk/scene/ui/scn_ui_state.h>
 #include <snk/scene/ui/scn_ui_grid.h>
+#include <snk/scene/ui/scn_ui_text_input.h>
 #include "level/scn_prefab_spawning.h"
 #include "scn_ui_rects.h"
 #include <snk/common/engine_assert.h>
@@ -46,6 +47,7 @@ namespace
 		std::vector<entt::entity> transformed;
 		std::uint64_t grid_rows = 0;
 		bool grid_without_system = false;
+		bool text_without_system = false;
 	};
 
 	using world_order = scn::detail::ui_world_order;
@@ -206,11 +208,13 @@ namespace
 		const bool playing = run && (run->mode == ecs::run_mode::play || run->mode == ecs::run_mode::step);
 		// Pause runs no grid system: what was so when the world last played still holds.
 		const bool grid_without_system = playing ? !grids && !reg.view<scn::ui_grid>().empty() : memory.grid_without_system;
+		const bool text_without_system = playing ? !reg.ctx().contains<scn::detail::ui_text_ran>() && !reg.view<scn::ui_text_input>().empty()
+			: memory.text_without_system;
 		const std::size_t extra = order.roots.empty() ? 0 : order.roots.size() - 1;
 		const bool same = memory.problems_known && memory.no_camera == no_camera && memory.bad_size == bad_size
 			&& std::ranges::equal(memory.extra_roots, std::span{ order.roots }.subspan(order.roots.empty() ? 0 : 1))
 			&& std::ranges::equal(memory.transformed, transformed) && memory.grid_rows == grid_rows
-			&& memory.grid_without_system == grid_without_system;
+			&& memory.grid_without_system == grid_without_system && memory.text_without_system == text_without_system;
 		if (same) return;
 		memory.problems_known = true;
 		memory.no_camera = no_camera;
@@ -219,9 +223,10 @@ namespace
 		memory.transformed.assign(transformed.begin(), transformed.end());
 		memory.grid_rows = grid_rows;
 		memory.grid_without_system = grid_without_system;
+		memory.text_without_system = text_without_system;
 
 		std::vector<std::string> rows;
-		rows.reserve(extra + 4 + (grids ? grids->rows.size() : 0));
+		rows.reserve(extra + 5 + (grids ? grids->rows.size() : 0));
 		for (const entt::entity root : memory.extra_roots) {
 			rows.push_back(std::format("a second ui_root '{}': only one ui_root per world is laid out", ui_node_name(reg, root)));
 		}
@@ -235,6 +240,7 @@ namespace
 			if (transformed.size() > 1) row += std::format(" (and {} more)", transformed.size() - 1);
 			rows.push_back(std::move(row));
 		}
+		if (text_without_system) rows.push_back("the world has a ui_text_input but not the system 'scn::ui_text_input': its fields take no text");
 		if (grid_without_system) rows.push_back("the world has a ui_grid but not the system 'scn::ui_grid': its grids stay empty");
 		if (grids) rows.insert(rows.end(), grids->rows.begin(), grids->rows.end());
 		publish_problems(reg, std::move(rows));

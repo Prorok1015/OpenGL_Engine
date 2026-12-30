@@ -54,7 +54,7 @@ namespace scn
 	BOOST_DESCRIBE_STRUCT(ui_anchor, (), (min, max, offset_min, offset_max, pivot))
 	BOOST_DESCRIBE_STRUCT(ui_capture, (), (keyboard, disabled, focusable, draggable))
 	BOOST_DESCRIBE_STRUCT(ui_text_input, (), (value, max_length))
-	BOOST_DESCRIBE_STRUCT(ui_text_edit, (), (cursor, anchor))
+	BOOST_DESCRIBE_STRUCT(ui_text_edit, (), (cursor, anchor, scroll))
 	BOOST_DESCRIBE_STRUCT(ui_line, (), (points, width, color))
 	BOOST_DESCRIBE_STRUCT(ui_style, (), (disabled, pressed, hovered, focused))
 	BOOST_DESCRIBE_STRUCT(hidden_component, (), ())

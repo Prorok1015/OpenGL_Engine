@@ -3,6 +3,7 @@
 #include "field_debug.h"
 #include "ui_sandbox_generator.hpp"
 #include "ui_sandbox_scene.hpp"
+#include <snk/scene/ui/scn_ui_line.h>
 #include "text_golden.hpp"
 #include <snk/config/cfg_variables.h>
 #include <snk/desc/desc_system.h>
@@ -238,6 +239,41 @@ BOOST_FIXTURE_TEST_CASE(UiGenerator_ReviewFrames, generator_picture_fixture, * t
 	click(hud_node("refuse"));
 	click(hud_node("create"));
 	keep_for_review("07_generator_refused");
+}
+
+// #2261: the skill tree with its lines and scroll, for a person to look at; and a translucent corner, blended once.
+BOOST_AUTO_TEST_CASE(UiSkills_ReviewFrames, * tt::disabled())
+{
+	level_path = "levels/ui_skills.desc";
+	hud_target = res::tag{ res::tag::memory, "__ui_skills_hud" };
+	show({ 1920, 1080 }, 1.f);
+	keep_for_review("10_ui_skills");
+
+	auto& reg = state_of("hud");
+	const entt::entity tree = hud_node("tree");
+	const entt::entity corner = reg.create();
+	reg.emplace<scn::parent_component>(corner, tree);
+	reg.get<scn::children_component>(tree).children.push_back(corner);
+	reg.emplace<scn::ui_anchor>(corner, scn::ui_anchor{ .max = { 1.f, 1.f } });
+	reg.emplace<scn::ui_line>(corner, scn::ui_line{ .points = { { 1180.f, 760.f }, { 1340.f, 760.f }, { 1340.f, 860.f } },
+		.width = 40.f, .color = { 1.f, 1.f, 1.f, 0.5f } });
+	frames(k_settle_frames);
+	const golden::picture shown = picture("11_ui_skills_translucent_corner");
+	golden::write_png(std::filesystem::path("ui_scene_review") / "11_ui_skills_translucent_corner.png", shown);
+	const glm::vec2 origin = rect_of(corner).min;
+	const auto red = [&shown, origin](float x, float y) {
+		const std::size_t at = (static_cast<std::size_t>(origin.y + y) * shown.size.x + static_cast<std::size_t>(origin.x + x)) * 4;
+		return static_cast<int>(static_cast<std::uint8_t>(shown.rgba[at]));
+	};
+	const int straight = red(1260.f, 760.f);
+	for (const auto& [x, y] : { std::pair{ 1340.f, 760.f }, std::pair{ 1330.f, 770.f }, std::pair{ 1350.f, 750.f } }) {
+		BOOST_TEST(std::abs(red(x, y) - straight) <= 2);
+	}
+
+	move_to({ 960.f, 540.f });
+	frames(2);
+	send(core::inp::scroll_move_event{ glm::vec2{ -3.f, -3.f } });
+	keep_for_review("12_ui_skills_scrolled");
 }
 
 // #566: the level without a HUD, in motion and in Pause with the debug draw off, which leaves nothing on the screen.

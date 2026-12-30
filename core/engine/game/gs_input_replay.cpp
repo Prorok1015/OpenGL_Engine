@@ -18,6 +18,7 @@
 #include <snk/scene/scn_schema_components.h>
 #include <snk/scene/scn_time.h>
 #include <snk/scene/ui/scn_ui_pointer.h>
+#include <snk/scene/ui/scn_ui_text_input.h>
 #include <boost/json/serialize.hpp>
 #include <algorithm>
 #include <format>
@@ -193,13 +194,12 @@ namespace
 		return out;
 	}
 
+	// Only what a text field takes: what else is typed, a clipboard pasted over a button too, is nobody's business in a
+	// file that is sent around.
 	bool takes_text(const scn::context_set& set)
 	{
-		bool out = has_focus(set);
-		set.for_each([&out](const scn::world_context& world) {
-			const auto* capture = world.state().ctx().find<inp::input_capture>();
-			out = out || (capture && capture->keyboard);
-		});
+		bool out = false;
+		set.for_each([&out](const scn::world_context& world) { out = out || scn::ui_edits_text(world.state()); });
 		return out;
 	}
 

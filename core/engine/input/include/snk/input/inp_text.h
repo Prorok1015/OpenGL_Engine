@@ -39,6 +39,8 @@ namespace inp
 		std::vector<text_event> events{};
 		// Text an input method is still composing (#2257): empty until it is written.
 		std::string composition{};
+		// What a text field copied or cut: gs::route_input takes it to the host's clipboard in the next frame.
+		std::string copied{};
 		std::array<std::uint64_t, 2> reserved{};
 	};
 

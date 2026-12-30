@@ -86,6 +86,19 @@ for (const auto [card, item] : reg.view<const scn::ui_item>().each()) {
 }
 ```
 
+## Поле ввода
+
+Нужна версия 0.5. Заготовка `engine://ui/input.prefab.desc` (`ui_text_input_desc`: `value`, `max_length`), система
+`scn::ui_text_input` в `systems` мира после `scn::ui_grid` и до `scn::ui_layout`. Щелчок даёт полю фокус; пока он есть,
+набранное идёт в `value`, а клавиши не доходят до действий игры. Щелчок ставит курсор, протяжка выделяет (для неё
+у `ui_capture_desc` поля стоит `draggable`), Ctrl+C, Ctrl+X и Ctrl+V копируют, вырезают и вставляют; строка длиннее поля
+сдвигается вслед за курсором (нужен `ui_clip_desc` на поле). События `scn::ui_text_event`: `changed`, `submitted`
+(Enter), `cancelled` (Escape), `focus_gained`, `focus_lost`.
+
+Ограничения: одна строка; составные знаки (буква с отдельным ударением, эмодзи из нескольких частей) курсор проходит по
+частям. Запись ввода (input recording) сохраняет набранное в полях, в том числе вставленное из буфера обмена: не
+отдавайте запись, в которой вводили пароль.
+
 ## Прокрутка в две стороны и линии
 
 Нужна версия 0.5. Пример целиком: `projects/sandbox/res/levels/ui_skills.desc` и `skill_tree_system` в
