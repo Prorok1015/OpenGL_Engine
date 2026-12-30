@@ -136,7 +136,7 @@ namespace
 		if (!append(notices)) return std::format("'{}' cannot be read", edt::utf8_of(notices));
 		out << "\n# Texts of the licences\n";
 		for (const fs::path& text : licence_files(licenses)) {
-			out << std::format("\n## licenses/{}\n\n```text\n", edt::utf8_of(text.lexically_relative(licenses)));
+			out << std::format("\n## licenses/{}\n\n```text\n", fs_paths::generic_utf8_of(text.lexically_relative(licenses)));
 			if (!append(text)) return std::format("'{}' cannot be read", edt::utf8_of(text));
 			out << "```\n";
 		}
