@@ -204,9 +204,9 @@ BOOST_AUTO_TEST_CASE(node_get_into_an_instance_whose_prefab_did_not_load_names_t
 	BOOST_TEST(refused.error.find("broken.prefab.desc") != std::string::npos, refused.error);
 }
 
-BOOST_AUTO_TEST_CASE(AllFiveCommandsAreRegisteredReadOnlyAndOfferedToAgents)
+BOOST_AUTO_TEST_CASE(AllCommandsAreRegisteredReadOnlyAndOfferedToAgents)
 {
-	for (const char* id : { "scene.query", "node.get", "component.schema", "asset.query", "selection.get" }) {
+	for (const char* id : { "scene.query", "node.get", "desc.types", "component.schema", "asset.query", "selection.get" }) {
 		BOOST_TEST_CONTEXT(id) {
 			const cmd::command_desc* command = commands.find(id);
 			BOOST_REQUIRE(command != nullptr);
@@ -673,6 +673,69 @@ BOOST_AUTO_TEST_CASE(ComponentSchema_OfADocumentTypeSaysSoAndItsJsonSchemaIsMark
 	BOOST_TEST(at(result, "/is_document").as_bool());
 	BOOST_TEST(!at(result, "/is_component").as_bool());
 	BOOST_TEST(at(result, "/schema/x-document").as_bool());
+}
+
+BOOST_AUTO_TEST_CASE(DescTypes_NameWhatComponentSchemaDescribes)
+{
+	const auto result = call("desc.types");
+	BOOST_REQUIRE_MESSAGE(result.ok, result.error);
+
+	bool camera = false;
+	bool schemaless = false;
+	std::string before;
+	for (const json::value& item : at(result, "/items").as_array()) {
+		const std::string type(item.at("type").as_string());
+		BOOST_TEST_CONTEXT(type) {
+			BOOST_TEST(before < type);
+			BOOST_TEST((item.at("from").as_string() == "engine"));
+			json::object args;
+			args["type"] = json::string(type);
+			BOOST_TEST(call("component.schema", json::serialize(args)).ok == item.at("has_schema").as_bool());
+		}
+		before = type;
+		if (type == "camera_desc") camera = item.at("is_component").as_bool() && item.at("kind").as_string() == "component";
+		if (type == "stat_desc") schemaless = !item.at("has_schema").as_bool();
+	}
+	BOOST_TEST(camera);
+	BOOST_TEST(schemaless);
+}
+
+BOOST_AUTO_TEST_CASE(DescTypes_AreFilteredByNameAndUse)
+{
+	descs->register_schema(desc::parse_type_schema(json::parse(R"({
+		"name": "test.game_config", "kind": "desc", "is_document": true,
+		"fields": [ { "name": "speed", "kind": "f32", "default": 1.0 } ]
+	})").as_object()));
+
+	const auto documents = call("desc.types", R"({"only":"document","name_glob":"TEST.*"})");
+	BOOST_REQUIRE_MESSAGE(documents.ok, documents.error);
+	BOOST_REQUIRE(at(documents, "/items").as_array().size() == 1u);
+	BOOST_TEST(at(documents, "/items/0/type").as_string() == "test.game_config");
+
+	BOOST_TEST(at(call("desc.types", R"({"only":"component","name_glob":"test.*"})"), "/items").as_array().empty());
+	BOOST_TEST(call("desc.types", R"({"only":"anything"})").code == cmd::codes::invalid_args);
+}
+
+BOOST_AUTO_TEST_CASE(DescTypes_OfTheProjectsLayerAreTheModules)
+{
+	desc::desc_system layer(*rs, descs.get());
+	layer.register_schema(desc::parse_type_schema(json::parse(R"({
+		"name": "test.game_config", "kind": "desc", "is_document": true,
+		"fields": [ { "name": "speed", "kind": "f32", "default": 1.0 } ]
+	})").as_object()));
+	services.base_descs = &layer;
+
+	const auto result = call("desc.types");
+	services.base_descs = descs.get();
+
+	BOOST_REQUIRE_MESSAGE(result.ok, result.error);
+	std::size_t modules = 0;
+	for (const json::value& item : at(result, "/items").as_array()) {
+		const bool from_module = item.at("from").as_string() == "module";
+		BOOST_TEST(from_module == (item.at("type").as_string() == "test.game_config"));
+		modules += from_module ? 1 : 0;
+	}
+	BOOST_TEST(modules == 1u);
 }
 
 BOOST_AUTO_TEST_CASE(ComponentSchema_UnknownAndSchemalessTypesAreNotFound)

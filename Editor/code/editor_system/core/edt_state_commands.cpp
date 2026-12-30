@@ -590,6 +590,45 @@ namespace {
 		return cmd::result::success(std::move(out));
 	}
 
+	// ---- desc.types --------------------------------------------------------------------------------------------
+
+	cmd::result desc_types(const edt::state_command_sources& sources, const cmd::call& request)
+	{
+		const json::object& args = request.args.as_object();
+		std::string glob;
+		std::string only;
+		if (const json::value* v = args.if_contains("name_glob")) glob = text_of(v->as_string());
+		if (const json::value* v = args.if_contains("only")) only = text_of(v->as_string());
+		if (!glob.empty()) {
+			if (const std::string why = check_glob(glob); !why.empty()) return cmd::result::failure(cmd::codes::invalid_args, why);
+		}
+
+		const desc::desc_system& descs = *sources.services.descs();
+		json::array items;
+		for (const std::string& name : descs.type_names()) {
+			if (!glob.empty() && !glob_match(glob, name)) continue;
+			const desc::type_schema* schema = descs.find_schema(name);
+			// Migration steps alone name a type that is gone.
+			if (!schema && !descs.is_registered(name)) continue;
+			const bool is_component = schema && schema->is_component;
+			const bool is_document = schema && schema->is_document;
+			if ((only == "component" && !is_component) || (only == "document" && !is_document)) continue;
+
+			json::object item;
+			item["type"] = json::string(name);
+			item["kind"] = json::string(schema ? desc::to_string(schema->kind) : std::string_view{ "unknown" });
+			item["is_component"] = is_component;
+			item["is_document"] = is_document;
+			item["has_schema"] = schema != nullptr;
+			const desc::desc_system* engine = descs.parent();
+			item["from"] = !engine || engine->is_registered(name) || engine->find_schema(name) ? "engine" : "module";
+			items.push_back(std::move(item));
+		}
+		json::object out;
+		out["items"] = std::move(items);
+		return cmd::result::success(std::move(out));
+	}
+
 	// ---- component.schema --------------------------------------------------------------------------------------
 
 	cmd::result component_schema(const edt::state_command_sources& sources, const cmd::call& request)
@@ -601,7 +640,7 @@ namespace {
 			if (descs.is_registered(type)) {
 				return cmd::result::failure(cmd::codes::not_found, std::format("'{}' has no schema yet (it is not on the generic desc schema)", type));
 			}
-			return cmd::result::failure(cmd::codes::not_found, std::format("no desc type '{}'; the __type of a component in node.get names one", type));
+			return cmd::result::failure(cmd::codes::not_found, std::format("no desc type '{}'; desc.types lists them", type));
 		}
 		json::object out;
 		out["type"] = json::string(schema->name);
@@ -1019,9 +1058,45 @@ std::vector<edt::registration> edt::register_state_commands(cmd::command_registr
 	get.invoke = [sources](const cmd::call& request) { return node_get(sources, request); };
 	keep(out, commands.add(std::move(get)));
 
+	cmd::command_desc types;
+	types.id = "desc.types";
+	types.summary = "The desc types of the engine and of the project's modules: components of nodes, data documents and the rest. component.schema gives the fields of one";
+	types.category = cmd::agent_category::read;
+	types.args_schema = parse_schema(R"({
+		"type": "object",
+		"properties": {
+			"name_glob": { "type": "string", "minLength": 1, "description": "case-insensitive, with * and ?; without them a substring" },
+			"only": { "enum": ["component", "document"] }
+		},
+		"additionalProperties": false
+	})", "desc.types args");
+	types.result_schema = parse_schema(R"({
+		"type": "object",
+		"properties": {
+			"items": {
+				"type": "array",
+				"items": {
+					"type": "object",
+					"properties": {
+						"type": { "type": "string" },
+						"kind": { "type": "string" },
+						"is_component": { "type": "boolean" },
+						"is_document": { "type": "boolean" },
+						"has_schema": { "type": "boolean", "description": "false: component.schema cannot describe it" },
+						"from": { "enum": ["engine", "module"] }
+					},
+					"required": ["type", "kind", "is_component", "is_document", "has_schema", "from"]
+				}
+			}
+		},
+		"required": ["items"]
+	})", "desc.types result");
+	types.invoke = [sources](const cmd::call& request) { return desc_types(sources, request); };
+	keep(out, commands.add(std::move(types)));
+
 	cmd::command_desc schema;
 	schema.id = "component.schema";
-	schema.summary = "JSON Schema of a component type (its __type), generated from the desc schema: field keys, types, ranges, defaults";
+	schema.summary = "JSON Schema of a desc type (the __type of a component or a document; desc.types lists them): field keys, types, ranges, defaults";
 	schema.category = cmd::agent_category::read;
 	schema.args_schema = parse_schema(R"({
 		"type": "object",

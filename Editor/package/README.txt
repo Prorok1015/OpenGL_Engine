@@ -19,6 +19,9 @@ itself. find_package(snake_sdk) gives snk::engine (snk_engine.dll, the editor an
 snk::engine_static (one executable, Shipping). The Debug engine is a separate archive
 (Snake-<version>-windows-x64-debug.zip): unpack it over this folder.
 
+docs\desc-types.md lists what a level, a prefab or a data document may hold: every component and document type
+of the engine with its fields.
+
 Compiler: Visual Studio 2022 17.14 or newer (MSVC toolset 14.44, _MSC_VER 1944, or newer). The
 engine is built with MSVC 14.44; a game module must be built with the same MSVC or a newer one and
 with the DLL runtime (/MD). find_package(snake_sdk) refuses an older MSVC or a static runtime, and

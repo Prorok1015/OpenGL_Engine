@@ -1769,6 +1769,15 @@ jobs:
           grep -q "agent server: MCP over stdin/stdout" "$err"
           if grep -E '\[(error|critical)\]' "$err"; then echo "::error::errors in the headless MCP log"; exit 1; fi
 
+      # #2247: the page of the desc types that goes into the package, written by the editor's own answers.
+      - name: Reference of the desc types
+        run: |
+          python3 tools/write_desc_reference.py --self-test
+          mkdir -p headless_out/desc_reference
+          env -u DISPLAY -u WAYLAND_DISPLAY timeout 200 python3 tools/write_desc_reference.py --editor "$EDITOR_BIN" \
+            --output headless_out/desc_reference/desc-types.md --stderr headless_out/desc_reference/stderr.log \
+            -- --config Editor/config/editor.cfg --project projects/sandbox
+
       # Project migration over MCP (#761, EPIC-58 S8): a copy of tests/data/projects/migration_v1 is planned (code 1),
       # migrated in place by an agent the --agent-policy answers allow, and the job's report and its journal are checked.
       - name: Headless MCP project migration
