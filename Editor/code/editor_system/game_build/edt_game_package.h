@@ -39,8 +39,12 @@ namespace edt
 		std::vector<std::filesystem::path> content_roots;
 		std::filesystem::path engine_resources;
 		std::filesystem::path sdk_dir;
-		// Copied beside the executable: the C++ runtime (Windows) and the third-party notices.
+		// Copied beside the executable: the C++ runtime (Windows).
 		std::vector<std::filesystem::path> beside_exe;
+		// The editor's THIRD_PARTY_NOTICES.md and the folder of the texts it refers to, <licenses>/<id>/<file>: one file beside
+		// the executable, so that a player has every text (#2296).
+		std::filesystem::path notices;
+		std::filesystem::path licenses;
 		// "package.icon" and "package.version" of the manifest.
 		std::optional<std::filesystem::path> icon;
 		std::string version;

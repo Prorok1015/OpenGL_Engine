@@ -324,6 +324,7 @@ mkdir -p "${work}/clean"
 cp -r "${game_project}/build/package/Empty Project" "$packaged"
 ls -l "$packaged"
 test -f "${packaged}/Empty Project.pak"
+"$python" tools/ci/check_third_party_notices.py --installed "${root}" --game "$packaged"
 if [[ -e "${game_project}/build/package/.snk-package-staging" ]]; then echo "::error::the staging folder was left"; exit 1; fi
 version="$(powershell -NoProfile -Command "(Get-Item '$(cygpath -w "${packaged}/Empty Project.exe")').VersionInfo.FileVersion" | tr -d '\r')"
 if [[ "$version" != "1.2.3.0" ]]; then echo "::error::the packaged exe says version '${version}', not 1.2.3.0"; exit 1; fi
