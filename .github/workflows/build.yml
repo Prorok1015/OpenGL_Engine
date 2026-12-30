@@ -251,6 +251,13 @@ jobs:
           python3 tools/ci/check_command_schemas.py --self-test
           python3 tools/ci/check_command_schemas.py --repo .
 
+      # #2300: Help of the installed editor. A window without its section, a dead link or a picture that is gone fails here.
+      - name: Check the user guide
+        run: |
+          python3 tools/docs/build_help.py --self-test
+          python3 tools/docs/build_help.py --check
+          python3 tools/docs/build_help.py --out "${RUNNER_TEMP}/help"
+
       # #2023: a tag's path through the code page of a Windows machine is garbled, or the call throws.
       - name: Check no tag's path goes through the code page
         run: |

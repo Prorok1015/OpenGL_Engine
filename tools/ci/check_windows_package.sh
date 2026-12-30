@@ -87,7 +87,8 @@ for f in bin/editor.exe bin/editor.pdb bin/snk_model_decoder.exe bin/snk_model_d
 	lib/cmake/snake_sdk/snake_sdk_staticTargets-debug.cmake lib/cmake/snake_sdk/SnkGameHost.cmake \
 	include/snk/game_host/game_host.h config/editor.cfg data/templates res_core \
 	res_core/fonts/NotoSans-Regular.ttf res_core/fonts/OFL.txt \
-	projects/sandbox/project.snkproj README.txt THIRD_PARTY_NOTICES.md include/snk; do
+	projects/sandbox/project.snkproj README.txt THIRD_PARTY_NOTICES.md include/snk \
+	data/help/index.html data/help/editor/README.html data/help/window/viewport.html; do
 	if [[ ! -e "${root}/${f}" ]]; then echo "::error::the package has no ${f}"; status=1; fi
 done
 # #1390: the licence texts of the third-party table (cmake/third_party_notices.txt) are under licenses/<id>/.

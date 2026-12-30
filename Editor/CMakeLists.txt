@@ -61,6 +61,20 @@ endforeach()
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/package/editor.cfg" "${_edt_cfg}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/package/editor.cfg" DESTINATION config COMPONENT editor)
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/data/" DESTINATION data COMPONENT editor)
+# Help > Documentation (#2300): the user guide as HTML. Without Python the editor is installed without it, and the check of
+# the package fails.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+	install(CODE "
+		set(_help \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/data/help\")
+		execute_process(COMMAND \"${Python3_EXECUTABLE}\" \"${CMAKE_SOURCE_DIR}/tools/docs/build_help.py\" --out \"\${_help}\"
+			RESULT_VARIABLE _failed)
+		if(_failed)
+			message(FATAL_ERROR \"the user guide was not built: \${_failed}\")
+		endif()" COMPONENT editor)
+else()
+	message(STATUS "No Python 3: the installed editor has no user guide (Help > Documentation)")
+endif()
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/core/res/" DESTINATION res_core COMPONENT editor)
 install(DIRECTORY "${CMAKE_SOURCE_DIR}/projects/sandbox/" DESTINATION projects/sandbox COMPONENT editor
 	PATTERN ".cache" EXCLUDE

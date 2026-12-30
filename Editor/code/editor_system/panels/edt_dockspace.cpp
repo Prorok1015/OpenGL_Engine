@@ -3,6 +3,19 @@
 #include <imgui_internal.h>
 #include <algorithm>
 
+namespace
+{
+	bool tab_or_title_hovered(const ImGuiWindow& window)
+	{
+		const ImGuiWindow* under_mouse = ImGui::GetCurrentContext()->HoveredWindow;
+		if (!under_mouse) return false;
+		if (window.DockIsActive) {
+			return under_mouse->RootWindowDockTree == window.RootWindowDockTree && (window.DockTabItemStatusFlags & ImGuiItemStatusFlags_HoveredRect);
+		}
+		return under_mouse == &window && window.TitleBarRect().Contains(ImGui::GetMousePos());
+	}
+}
+
 namespace edt
 {
 	void dockspace::render(panel_registry& panels, action_registry& actions)
@@ -50,6 +63,26 @@ namespace edt
 		ImGui::End();
 
 		panels.render_all();
+		draw_tab_menu(panels);
+	}
+
+	void dockspace::draw_tab_menu(const panel_registry& panels)
+	{
+		if (!m_open_help) return;
+		constexpr const char* k_menu = "##panel_tab_menu";
+		if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+			for (const panel_info& panel : panels.panels()) {
+				const ImGuiWindow* window = panel.open ? ImGui::FindWindowByName(panel.title.c_str()) : nullptr;
+				if (!window || !window->Active || !tab_or_title_hovered(*window)) continue;
+				m_menu_panel = panel.id;
+				ImGui::OpenPopup(k_menu);
+				break;
+			}
+		}
+		if (ImGui::BeginPopup(k_menu)) {
+			if (ImGui::MenuItem("Help")) m_open_help(m_menu_panel);
+			ImGui::EndPopup();
+		}
 	}
 
 	void dockspace::keep_alive()

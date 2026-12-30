@@ -37,6 +37,8 @@ fail() { echo "::error::$*"; exit 1; }
 sdk_cmake="$prefix/lib/cmake/snake_sdk"
 [[ -f "$sdk_cmake/snake_sdk_sharedTargets-release.cmake" && ! -e "$sdk_cmake/snake_sdk_sharedTargets-debug.cmake" ]] \
 	|| fail "the shared engine in $prefix is not a Release one"
+# Help > Documentation (#2300); without Python the install leaves it out.
+[[ -f "$prefix/data/help/index.html" && -f "$prefix/data/help/window/viewport.html" ]] || fail "the editor in $prefix has no user guide (data/help)"
 mkdir -p "$work" "$out"
 
 xvfb_pid=""

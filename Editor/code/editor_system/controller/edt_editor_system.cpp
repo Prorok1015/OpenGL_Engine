@@ -78,6 +78,7 @@
 #include "edt_input_target.h"
 #include "edt_edit_menu.h"
 #include "edt_file_menu_component.h"
+#include "edt_help_pages.h"
 #include "edt_template_ids.h"
 #include "edt_scene_commands.h"
 #include "edt_shape_menu_model.h"
@@ -296,6 +297,7 @@ edt::editor_system::~editor_system()
 	if (editor_layer) {
 		editor_layer->set_menu_bar_status(nullptr);
 		editor_layer->set_tabs_bar(nullptr);
+		editor_layer->set_panel_help(nullptr);
 	}
 	// The context (and its document_manager) outlives this system, which owns the scene document: let go of it first.
 	// Gone already (storage torn down without editor_term): its destructor stopped the jobs and let go of the document.
@@ -1466,6 +1468,25 @@ void edt::editor_system::tick_desc_binary_cache()
 		[cache = m_desc_binary_cache](ds::task_context&) { cache->flush(); });
 }
 
+void edt::editor_system::create_help()
+{
+	m_help = std::make_unique<help_pages>(help_pages::ports{
+		.file_of = [this](std::string_view page) -> std::optional<std::filesystem::path> {
+			const auto found = m_res.disk_file_of(res::tag{ std::format("edt://help/{}", page) });
+			return found ? std::optional{ found->file } : std::nullopt;
+		},
+		.open = [](const std::filesystem::path& file) { return platform::open_in_shell(file); },
+		.report = [this](const std::string& why) { m_context->dialogs().message(message_level::warning, why); } });
+	m_registrations.push_back(m_context->actions().add({ .id = "help.documentation", .label = "Documentation", .menu_path = "Help",
+		.disabled_tooltip = "The installed editor carries the user guide; this one runs from a build. It is docs/editor and docs/guides of the repository",
+		.execute = no_args([this] { m_help->open_contents(); }),
+		.expose_as_tool = false,
+		.enabled = [this] { return m_help->available(); },
+		// It starts a program on the person's computer.
+		.category = cmd::agent_category::not_for_agents }));
+	if (m_help->available()) editor_layer->set_panel_help([this](const std::string& panel) { m_help->open_window(panel); });
+}
+
 void edt::editor_system::stop_live_build()
 {
 	// Not cancel(): that drops the person's request waiting for the live build and gives live mode no outcome.
@@ -1598,6 +1619,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		return m_context->dialogs().pending() > 0 || (agent_access_object() && !agent_access_object()->confirmations().pending().empty());
 	});
 
+	create_help();
 	editor_layer->set_ui_probe(m_panels->probe());
 	editor_layer->set_tabs_bar([this] { m_file_menu->draw_document_tabs(); });
 	editor_layer->set_menu_bar_status([this] {
