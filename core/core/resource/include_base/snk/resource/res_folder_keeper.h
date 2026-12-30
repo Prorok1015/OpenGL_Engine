@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/common/snk_api.h>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -20,6 +21,9 @@ namespace res {
 		std::uint64_t request();
 		// The running copy ended: empty, or why the storage has the state of before.
 		void finished(std::string error);
+		// Once a frame: a copy that failed is made again 1, 5 and then every 30 seconds later, until one succeeds. Not every
+		// written file has somebody who waits for its answer and could ask again.
+		void retry(std::chrono::steady_clock::time_point now);
 
 		// Nothing while the copy is not done; then empty when it is kept, or why it is not. A copy that failed is waited
 		// for no longer once a later one succeeded: that one holds its files too.
@@ -35,5 +39,8 @@ namespace res {
 		bool m_running = false;
 		bool m_again = false;
 		std::string m_error;
+		// The failed copies since the last kept one, and when to try again: set by the first retry() after a failure.
+		std::uint32_t m_failures = 0;
+		std::optional<std::chrono::steady_clock::time_point> m_next_try;
 	};
 }

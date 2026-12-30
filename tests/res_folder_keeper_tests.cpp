@@ -1,5 +1,6 @@
 #include <boost/test/unit_test.hpp>
 #include <snk/resource/res_folder_keeper.h>
+#include <chrono>
 #include <optional>
 #include <string>
 
@@ -66,6 +67,40 @@ BOOST_AUTO_TEST_CASE(AFailureWithAnotherCopyWaitingIsNotTheAnswerYet)
 	BOOST_TEST(pending(first));
 	keeper.finished("");
 	BOOST_TEST(kept(first));
+}
+
+BOOST_AUTO_TEST_CASE(AFailedCopyIsMadeAgainLaterAndLater)
+{
+	using namespace std::chrono_literals;
+	std::chrono::steady_clock::time_point now{};
+	const auto after = [&](std::chrono::seconds time) {
+		now += time;
+		keeper.retry(now);
+	};
+	const auto save = keeper.request();
+	int expected = 1;
+	for (const std::chrono::seconds wait : { 1s, 5s, 30s, 30s }) {
+		keeper.finished("no room left");
+		after(0s);
+		after(wait - 1s);
+		BOOST_TEST(copies == expected);
+		after(1s);
+		BOOST_TEST(copies == ++expected);
+	}
+	keeper.finished("");
+	BOOST_TEST(kept(save));
+	after(100s);
+	after(100s);
+	BOOST_TEST(copies == expected);
+}
+
+BOOST_AUTO_TEST_CASE(ANewSaveDoesNotWaitForTheRetry)
+{
+	keeper.request();
+	keeper.finished("no room left");
+	keeper.retry({});
+	keeper.request();
+	BOOST_TEST(copies == 2);
 }
 
 BOOST_AUTO_TEST_CASE(ACopyThatEndsAtOnce)

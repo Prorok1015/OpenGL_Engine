@@ -6,6 +6,8 @@
 #include <snk/resource/res_folder_keeper.h>
 #include <snk/resource/res_save_service.h>
 #include <snk/resource/res_system.h>
+#include <chrono>
+#include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -32,7 +34,12 @@ namespace
 
 	void on_kept(const char* error)
 	{
-		if (*error != '\0') egLOG_WARN("save", "{}", error);
+		// It is tried again and again: told once.
+		static std::string told;
+		if (told != error) {
+			told = error;
+			if (!told.empty()) egLOG_WARN("save", "{}", told);
+		}
 		const std::shared_ptr<res::folder_keeper> keeper = s_keeper.lock();
 		if (keeper) keeper->finished(error);
 		if (s_closed && (!keeper || !keeper->busy())) std::exchange(s_closed, nullptr)();
@@ -60,7 +67,9 @@ snk::game_host::detail::player_files::player_files(ds::app_data_storage& service
 
 void snk::game_host::detail::player_files::frame()
 {
-	if (!m_keeper || ++m_frames < k_frames_between_looks) return;
+	if (!m_keeper) return;
+	m_keeper->retry(std::chrono::steady_clock::now());
+	if (++m_frames < k_frames_between_looks) return;
 	m_frames = 0;
 	if (const std::uint64_t stamp = settings_stamp(); stamp != m_kept_stamp) {
 		m_kept_stamp = stamp;
