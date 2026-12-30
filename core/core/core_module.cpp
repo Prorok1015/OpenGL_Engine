@@ -207,7 +207,7 @@ void core::open_packed_game(ds::app_data_storage& data, const std::filesystem::p
 		throw prj::engine_version_error(std::format("resource pack '{}' holds a project of engine {}, this is engine {}: package the "
 			"game again", fs_paths::utf8_of(file), prj::to_string(project.context->data.engine), engine));
 	}
-	egLOG_INFO("project", "opened project '{}' from the pack {}", project.context->data.name, fs_paths::utf8_of(file));
+	egLOG_INFO("project", "opened project {} from the pack {}", project.context->named(), fs_paths::utf8_of(file));
 	data.construct<::res::mounted_pack>(::res::mounted_pack{ std::move(opened.file) });
 	data.construct<prj::project_context>(std::move(*project.context));
 }
@@ -251,7 +251,7 @@ namespace {
 		if (action == prj::version_action::open_with_notice) {
 			egLOG_INFO("project", "{}", engine_line);
 		}
-		egLOG_INFO("project", "opened project '{}' ({})", project.data.name, fs_paths::utf8_of(project.manifest_file));
+		egLOG_INFO("project", "opened project {} ({})", project.named(), fs_paths::utf8_of(project.manifest_file));
 		data.construct<prj::project_context>(std::move(project));
 	}
 }

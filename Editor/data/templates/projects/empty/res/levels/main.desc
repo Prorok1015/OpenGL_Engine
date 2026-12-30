@@ -175,13 +175,13 @@
                             "__type" : "mesh_node_desc",
                             "__version" : 1,
                             "geometry" : {
-                                "guid" : "308b132c-38cf-43fe-8567-fd4883969bf4",
-                                "path" : "res://shapes/sphere.geom.desc"
+                                "guid" : "d1a21e1f-afd6-483d-a2ce-101dbf3e72c3",
+                                "path" : "res://shapes/sphere_smooth.geom.desc"
                             },
                             "vx_begin" : 0,
-                            "vx_end" : 323,
+                            "vx_end" : 1223,
                             "ind_begin" : 0,
-                            "ind_end" : 1584,
+                            "ind_end" : 6624,
                             "material" : {
                                 "guid" : "54f37b6f-8ef1-4ca0-9a33-d49d34bde68e",
                                 "path" : "res://materials/metal_ball.mat.desc"

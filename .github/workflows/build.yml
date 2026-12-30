@@ -747,7 +747,7 @@ jobs:
               *) thread="main" ;;
             esac
             written crash.log | grep -q "^thread: '$thread" || fail "$kind: crash.log does not name the thread '$thread'"
-            written crash.log | grep -qE "^game: 'StaticGame', engine [0-9]+\.[0-9]+\.[0-9]+$" || fail "$kind: crash.log does not name the game and the engine"
+            written crash.log | grep -qE "^game: 'StaticGame' 1\.2\.3, engine [0-9]+\.[0-9]+\.[0-9]+$" || fail "$kind: crash.log does not name the game, its version and the engine"
             id=$(readelf -n "$host" | sed -n 's/.*Build ID: //p' | tr a-f A-F)
             [ -n "$id" ] || fail "the host has no build id"
             written crash.log | grep -qF "  test_static_game_host build id $id" || fail "$kind: crash.log does not hold the build id $id"

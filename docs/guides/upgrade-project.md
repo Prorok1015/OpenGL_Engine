@@ -49,7 +49,7 @@
 Сначала соберите игровой модуль под новый SDK, из папки `code` проекта. На Windows — в `x64 Native Tools Command Prompt for VS 2022`:
 
 ```bat
-set SNAKE_SDK_DIR=C:\Snake\v0.4.0\lib\cmake\snake_sdk
+set SNAKE_SDK_DIR=C:\Snake\v0.4.1\lib\cmake\snake_sdk
 cmake --preset debuggame --fresh
 cmake --build --preset debuggame
 ```

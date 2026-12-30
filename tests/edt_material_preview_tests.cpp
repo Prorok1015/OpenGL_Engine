@@ -161,7 +161,7 @@ BOOST_AUTO_TEST_CASE(TheShapeChoice_SwapsTheGeometry)
 	edt::preview_stage& shown = open(k_plain_material);
 	BOOST_REQUIRE(shown.has_world());
 	BOOST_TEST((content->shape() == edt::preview_shape::sphere));
-	BOOST_TEST(geometry_shown() == "res://shapes/sphere.geom.desc");
+	BOOST_TEST(geometry_shown() == "res://shapes/sphere_smooth.geom.desc");
 
 	choose(edt::preview_shape::cube);
 	BOOST_TEST(geometry_shown() == "res://shapes/box.geom.desc");

@@ -189,3 +189,30 @@ edt::manifest_patch_result edt::set_manifest_number(std::string_view text, std::
 {
 	return set_member(text, key, value ? std::optional(std::format("{}", *value)) : std::nullopt);
 }
+
+edt::manifest_patch_result edt::set_manifest_string_in(std::string_view text, std::string_view object, std::string_view key,
+	std::optional<std::string_view> value)
+{
+	const std::string_view body = text.starts_with(k_bom) ? text.substr(k_bom.size()) : text;
+	boost::system::error_code failed;
+	const json::value parsed = json::parse(json::string_view(body.data(), body.size()), failed);
+	if (failed || !parsed.is_object()) return { {}, "the manifest is not a JSON object" };
+
+	std::string_view held;
+	if (const json::value* found = parsed.get_object().if_contains(json::string_view(object.data(), object.size()))) {
+		if (!found->is_object()) return { {}, std::format("\"{}\" of the manifest is not an object", object) };
+		for (const member& of : layout_of(text).members) {
+			if (of.key == object) held = text.substr(of.value_begin, of.value_end - of.value_begin);
+		}
+	} else if (!value) {
+		return { std::string(text), {} };
+	} else {
+		return set_member(text, object, json::serialize(json::object{
+			{ json::string_view(key.data(), key.size()), json::string_view(value->data(), value->size()) } }));
+	}
+
+	manifest_patch_result inner = set_manifest_string(held, key, value);
+	if (!inner.error.empty()) return inner;
+	const bool emptied = json::parse(inner.text).get_object().empty();
+	return set_member(text, object, emptied ? std::nullopt : std::optional(inner.text));
+}

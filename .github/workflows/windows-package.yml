@@ -249,7 +249,7 @@ jobs:
             [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] || fail "the host did not crash (exit $rc)"
             grep -qF "crash: $reason" game_out/crash_report.txt || fail "crash.log does not say '$reason'"
             grep -q "^thread: '$thread" game_out/crash_report.txt || fail "crash.log does not name the thread '$thread'"
-            grep -qE "^game: 'StaticGame', engine [0-9]+\.[0-9]+\.[0-9]+$" game_out/crash_report.txt || fail "crash.log does not name the game and the engine"
+            grep -qE "^game: 'StaticGame' 1\.2\.3, engine [0-9]+\.[0-9]+\.[0-9]+$" game_out/crash_report.txt || fail "crash.log does not name the game, its version and the engine"
             grep -qF "  test_static_game_host.exe pdb $id" game_out/crash_report.txt || fail "crash.log does not hold the PDB id $id"
             case "$kind" in throw*)
               sed -n 's/^  test_static_game_host.exe+\(0x[0-9A-F]*\)$/\1/p' game_out/crash_report.txt \

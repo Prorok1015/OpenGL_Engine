@@ -97,7 +97,7 @@ endif()
 ```
 
 - `platforms`: где игру можно упаковать. Пустой список или нет поля — везде.
-- `package.icon`: файл `.ico` от корня проекта, `package.version`: `a.b.c` или `a.b.c.d`. Оба видны в свойствах файла в Windows.
+- `package.icon`: файл `.ico` от корня проекта, `package.version`: `a.b.c` или `a.b.c.d`. Оба видны в свойствах файла в Windows. Версию игра пишет ещё в `engine.log` и `crash.log`, а задать её можно в окне View > Project Settings.
 - `package.include`: ресурсы, которые надо взять, даже если на них никто не ссылается.
 
 ## Первый кадр

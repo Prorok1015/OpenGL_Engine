@@ -331,7 +331,7 @@ edt::package_ports edt::make_package_ports(const package_request& request, const
 	};
 #ifdef _WIN32
 	out.stamp = [](const fs::path& exe, const package_request& of) {
-		const exe_version version = parse_exe_version(of.version.empty() ? "0.0.0" : of.version).value_or(exe_version{});
+		const exe_version version = prj::parse_game_version(of.version.empty() ? "0.0.0" : of.version).value_or(exe_version{});
 		return stamp_executable(exe, of.icon, version, exe.stem().u16string());
 	};
 #endif
