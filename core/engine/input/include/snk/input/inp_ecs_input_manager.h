@@ -47,6 +47,10 @@ namespace inp
 		// replay never read the clipboard themselves).
 		// The state of the device now, set by a host that polls one, after its dead zone.
 		void set_gamepad(const inp::gamepad_state& state) { m_raw.gamepad = state; }
+		// Whether a window lost the focus since the end of the last frame.
+		bool focus_lost() const { return m_focus_lost; }
+		// The cursor jumped by itself (it was captured or let go): where it is next is no step.
+		void forget_cursor() { m_cursor_seen = false; m_raw.mouse_dir = glm::vec2{}; }
 		void set_clipboard_reader(std::function<std::string()> reader) { m_clipboard = std::move(reader); }
 		void set_clipboard_writer(std::function<void(std::string_view)> writer) { m_copy = std::move(writer); }
 		void copy(std::string_view text) const { if (m_copy) m_copy(text); }
@@ -79,6 +83,7 @@ namespace inp
 
 		inp::input_state m_raw;
 		bool m_cursor_seen = false;
+		bool m_focus_lost = false;
 		std::vector<pending_event> m_pending;
 		std::bitset<(std::underlying_type_t<inp::KEYBOARD_BUTTONS>)inp::KEYBOARD_BUTTONS::COUNT> m_keys_changed;
 		std::bitset<(std::underlying_type_t<inp::MOUSE_BUTTONS>)inp::MOUSE_BUTTONS::COUNT> m_buttons_changed;

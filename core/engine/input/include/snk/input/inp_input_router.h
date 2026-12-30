@@ -151,6 +151,12 @@ namespace inp
 		void set_host_typing(std::function<bool()> typing) { m_host_typing = std::move(typing); }
 		// To the host's clipboard; a replayed set writes none.
 		void copy(std::string_view set, std::string_view text);
+		// Once a frame, from the routing: whether a playing world asks for the cursor (cursor_request), and whether the game
+		// may take it now.
+		void hold_cursor(bool asked, bool allowed);
+		bool cursor_held() const { return m_cursor_held; }
+		// Told when the cursor is taken or let go: a host keeps its own UI off a captured mouse.
+		void set_cursor_listener(std::function<void(bool)> listener) { m_cursor_listener = std::move(listener); }
 		bool host_types() const { return m_host_typing && m_host_typing(); }
 		// Until the next call or clear_substitute() of its owner; one set at a time.
 		void substitute(substituted_input input) { m_substitute = std::move(input); }
@@ -263,5 +269,12 @@ namespace inp
 		bool m_escape_eaten = false;
 		std::optional<substituted_input> m_substitute;
 		std::function<bool()> m_host_typing;
+		std::function<void(bool)> m_cursor_listener;
+		bool m_cursor_held = false;
+		// Escape or the focus let the cursor go: a click in the game takes it again.
+		bool m_cursor_let_go = false;
+		bool m_left_was_down = false;
+		// The binding under the cursor; a captured one has no place on the screen and stays with the game view.
+		const binding* binding_under(glm::vec2 cursor) const;
 	};
 }

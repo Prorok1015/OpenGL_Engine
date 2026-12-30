@@ -96,6 +96,31 @@ void inp::input_router::copy(std::string_view set, std::string_view text)
 	if (!substitute_of(set)) m_source->copy(text);
 }
 
+const inp::input_router::binding* inp::input_router::binding_under(glm::vec2 cursor) const
+{
+	for (auto it = m_bindings.rbegin(); it != m_bindings.rend(); ++it) {
+		if (m_cursor_held ? it->game_view : contains(it->rect, cursor)) return &*it;
+	}
+	return nullptr;
+}
+
+void inp::input_router::hold_cursor(bool asked, bool allowed)
+{
+	const inp::input_state& raw = m_source->raw();
+	const bool left = raw.mouse[static_cast<std::size_t>(core::inp::MOUSE_BUTTONS::LEFT)];
+	const binding* under = binding_under(raw.mouse_pos);
+	// Over the game: its view, or the window where no panel binds.
+	const bool over_game = under ? under->game_view : m_default.has_value();
+	if (!asked) m_cursor_let_go = false;
+	else if (raw.keyboard[static_cast<std::size_t>(core::inp::KEYBOARD_BUTTONS::ESCAPE)] || m_source->focus_lost()) m_cursor_let_go = true;
+	else if (left && !m_left_was_down && over_game) m_cursor_let_go = false;
+	m_left_was_down = left;
+	const bool held = asked && allowed && !m_cursor_let_go && (m_cursor_held || over_game);
+	if (held == m_cursor_held) return;
+	m_cursor_held = held;
+	if (m_cursor_listener) m_cursor_listener(held);
+}
+
 std::span<const inp::text_event> inp::input_router::text_of(std::string_view set) const
 {
 	if (const substituted_input* substitute = substitute_of(set)) return substitute->text;
@@ -106,10 +131,9 @@ inp::input_feed inp::input_router::feed_of(std::string_view set) const
 {
 	if (const substituted_input* substitute = substitute_of(set)) return substitute->feed;
 	const glm::vec2 cursor = m_source->raw().mouse_pos;
-	for (auto it = m_bindings.rbegin(); it != m_bindings.rend(); ++it) {
-		if (!contains(it->rect, cursor)) continue;
-		if (it->target.set != set) return {};
-		return { input_feed::source::binding, it->target.context, it->rect, it->game_view };
+	if (const binding* under = binding_under(cursor)) {
+		if (under->target.set != set) return {};
+		return { input_feed::source::binding, under->target.context, under->rect, under->game_view };
 	}
 	if (!m_default || m_default->set != set) return {};
 	return { .from = input_feed::source::window, .context = m_default->context };
@@ -273,12 +297,9 @@ inp::routed_input inp::input_router::route(std::string_view set, std::string_vie
 
 	const input_target* winner = nullptr;
 	const glm::ivec4* rect = nullptr;
-	for (auto it = m_bindings.rbegin(); it != m_bindings.rend(); ++it) {
-		if (contains(it->rect, raw.mouse_pos)) {
-			winner = &it->target;
-			rect = &it->rect;
-			break;
-		}
+	if (const binding* under = binding_under(raw.mouse_pos)) {
+		winner = &under->target;
+		rect = &under->rect;
 	}
 	if (!winner && m_default) {
 		winner = &*m_default;

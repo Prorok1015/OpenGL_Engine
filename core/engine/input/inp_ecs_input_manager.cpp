@@ -124,6 +124,7 @@ void inp::ecs_input_manager::paste()
 void inp::ecs_input_manager::on_focus_lost(wnd::handle)
 {
 	m_modifiers.reset();
+	m_focus_lost = true;
 	// The cursor ends where its last event put it, whatever still waited before it.
 	for (auto event = m_pending.rbegin(); event != m_pending.rend(); ++event) {
 		if (event->what == pending_event::kind::cursor) {
@@ -168,6 +169,7 @@ bool inp::ecs_input_manager::on_handle_event(wnd::handle win, const inp::input_e
 
 void inp::ecs_input_manager::reset_frame_deltas()
 {
+	m_focus_lost = false;
 	m_raw.scroll = glm::vec2{};
 	m_raw.mouse_prev = m_raw.mouse_pos;
 	m_raw.mouse_dir = glm::vec2{};

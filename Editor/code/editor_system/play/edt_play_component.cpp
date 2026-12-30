@@ -173,7 +173,15 @@ gs::recording_header edt::play_component::describe_run()
 void edt::play_component::create_replay()
 {
 	const auto person_types = [] { return ImGui::GetCurrentContext() && ImGui::GetIO().WantTextInput; };
-	if (m_ports.input_router) m_ports.input_router->set_host_typing(person_types);
+	if (m_ports.input_router) {
+		m_ports.input_router->set_host_typing(person_types);
+		// A captured mouse moves over nothing of the editor.
+		m_ports.input_router->set_cursor_listener([](bool held) {
+			if (!ImGui::GetCurrentContext()) return;
+			ImGuiConfigFlags& flags = ImGui::GetIO().ConfigFlags;
+			flags = held ? flags | ImGuiConfigFlags_NoMouse : flags & ~ImGuiConfigFlags_NoMouse;
+		});
+	}
 	if (!m_ports.set_tape || !m_ports.input_router || !m_ports.project) return;
 	play_replay::ports to{ .play = [this] { return m_play.get(); }, .contexts = [this] { return m_ports.services.ctx_manager.lock(); },
 		.router = *m_ports.input_router, .set_tape = m_ports.set_tape, .unfinished = m_ports.unfinished,

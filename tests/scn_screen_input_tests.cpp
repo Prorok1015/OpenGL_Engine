@@ -1866,6 +1866,54 @@ BOOST_AUTO_TEST_CASE(AFocusedWorldSeenOnAMonitorOnly_KeepsTheKeyboardWhenTheCurs
 }
 
 // The monitor shows the hud's 160 x 90 over 180 x 180 window pixels around (320, 180).
+// #2248: the game asks, the routing decides, a person can always take the cursor back.
+BOOST_AUTO_TEST_CASE(TheCursorAGameAsksFor_IsLetGoByEscapeAndPause_AndTakenAgainByAClick)
+{
+	auto& made = *mgr.find("level", "room");
+	hud("hud");
+	show("hud");
+	made.state().ctx().insert_or_assign(inp::cursor_request{ true });
+	move_to({ 80.f, 45.f });
+	frame();
+	BOOST_TEST(router.cursor_held());
+	// Captured, the cursor runs past the view and the game still hears the mouse.
+	move_to({ 5000.f, 45.f });
+	left(KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(router.cursor_held());
+	BOOST_TEST(clicks("room"));
+	left(KEY_ACTION::UP);
+	move_to({ 80.f, 45.f });
+	frame();
+
+	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(!router.cursor_held());
+	key(KEYBOARD_BUTTONS::ESCAPE, KEY_ACTION::UP);
+	frame();
+	BOOST_TEST(!router.cursor_held());
+	left(KEY_ACTION::DOWN);
+	frame();
+	BOOST_TEST(router.cursor_held());
+	left(KEY_ACTION::UP);
+	frame();
+
+	mgr.find_set("level")->set_mode(ecs::run_mode::pause);
+	frame();
+	BOOST_TEST(!router.cursor_held());
+	mgr.find_set("level")->set_mode(ecs::run_mode::play);
+	frame();
+	BOOST_TEST(router.cursor_held());
+	source->on_focus_lost(nullptr);
+	frame();
+	BOOST_TEST(!router.cursor_held());
+	made.state().ctx().insert_or_assign(inp::cursor_request{ false });
+	frame();
+	made.state().ctx().insert_or_assign(inp::cursor_request{ true });
+	frame();
+	BOOST_TEST(router.cursor_held());
+}
+
 BOOST_AUTO_TEST_CASE(TheWheelAndADragScrollAListOnAMonitor_AlsoBesideTheMesh)
 {
 	entt::entity button = entt::null;

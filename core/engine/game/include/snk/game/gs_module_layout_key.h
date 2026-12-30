@@ -202,7 +202,7 @@ namespace gs
 			ecs::rng, ecs::entity_changer,
 			ecs::entity_spawner, inp::action_state, inp::fixed_action_state, inp::action_map_ref, inp::action_trace,
 			inp::action_trace::edge, inp::action_input, inp::action_reach, inp::action_injection, inp::injected_edge,
-			inp::input_capture, inp::text_input, inp::text_event, inp::gamepad_state, scn::node_index, ecs::event<int>,
+			inp::input_capture, inp::text_input, inp::text_event, inp::gamepad_state, inp::cursor_request, scn::node_index, ecs::event<int>,
 			// Passed by value to and from the exports of scn::spatial_world and the raycast functions; a module builds a shape for
 			// overlap_shape (#1328).
 			scn::ray, scn::ray_filter, scn::ray_hit, scn::ray_request, scn::ray_result, scn::ray_batch, scn::shape, scn::point_hit, scn::shape_hit, scn::shapecast_result,

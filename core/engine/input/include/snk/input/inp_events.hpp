@@ -32,6 +32,15 @@ namespace inp
 		std::array<std::uint64_t, 4> reserved{};
 	};
 
+	// World ctx written by the game: hide the cursor and keep it in the window, so the mouse turns a view (#2248). Kept while
+	// the set plays and the game is under the cursor; Pause, Stop and the loss of the window's focus let it go, and so does
+	// Escape, after which a click in the game takes it again.
+	struct cursor_request
+	{
+		bool capture = false;
+		std::array<std::uint64_t, 2> reserved{};
+	};
+
 	// Per-world flag: set by viewport panels to gate camera input.
 	// Default active=true so worlds without an explicit panel still work.
 	struct input_focus { bool active = true; };

@@ -545,7 +545,7 @@ namespace
 	// `escape_takes`: Escape was just pressed while a world of some set had the focus. `escape_cancels`: while one dragged an
 	// element; that press ends the drag alone and no world sees it.
 	void route_set(inp::input_router& router, scn::context_set& set, const std::shared_ptr<const inp::action_map>& actions,
-		const gs::display_routing& routing, bool escape_takes, bool escape_cancels)
+		const gs::display_routing& routing, bool escape_takes, bool escape_cancels, bool& cursor_asked)
 	{
 		const inp::input_state& raw = router.raw_state(set.name());
 		const glm::vec2 cursor = raw.mouse_pos;
@@ -587,6 +587,10 @@ namespace
 			scn::collect_input_displays(set, frame->view, routing.target_size, displays);
 			shown = shown_worlds(router, set_name, displays, *frame, raw);
 			const bool covered = cover_lower_displays(shown, entries);
+			// A captured cursor is over no UI.
+			if (router.cursor_held()) {
+				for (shown_world& world : shown) world.inside = world.held = false;
+			}
 			if (std::ranges::any_of(displays, &scn::input_display::surface)) {
 				const glm::vec2 point = frame->to_viewports(cursor);
 				const auto* hold = router.held_display(set_name);
@@ -714,7 +718,9 @@ namespace
 		// An owner that is gone (destroyed, or no longer fed by the target) leaves the held
 		// button with nobody until it is released: it must not fall through to the others.
 		const inp::drag_hold drag{ hold.active, hold.captured, hold.owner.set == set_name ? hold.owner.context : std::string{}, hold.layer };
-		inp::stack_resolution resolved = inp::resolve(stack, fed, cursor, engaged, drag, live_actions.get(), cursors);
+		// A captured cursor lies in no region of a UI.
+		const glm::vec2 pointed_at = router.cursor_held() ? glm::vec2{ -1e9f } : cursor;
+		inp::stack_resolution resolved = inp::resolve(stack, fed, pointed_at, engaged, drag, live_actions.get(), cursors);
 		// The memory of fronts of every layer follows the physical state; the actions learn what is armed (INPUT_STACK.md 5).
 		inp::arm_actions(stack, resolved, raw, live_actions.get());
 
@@ -764,6 +770,8 @@ namespace
 			const auto* reached = resolved.find(e.context->get_name());
 			const bool types = e.context == typing && reached && reached->keyboard_focus && !router.host_types()
 				&& !bound.frozen && e.context->get_name() != lost;
+			const auto* request = e.context->state().ctx().find<inp::cursor_request>();
+			cursor_asked = cursor_asked || (request && request->capture && plays && e.routed.focused && !router.substitute_of(set_name));
 			// Not while the host's own UI takes what is typed: it may be driven by the same device.
 			if (router.host_types()) e.context->state().ctx().get<inp::input_state>().gamepad = {};
 			if (auto* input = e.context->state().ctx().find<inp::text_input>(); input && !input->copied.empty()) {
@@ -832,12 +840,14 @@ void gs::route_input(inp::input_router& router, scn::context_manager& contexts, 
 	const bool escape_pressed = escape_down && !router.escape_was_down();
 	const bool escape_cancels = escape_pressed && drag_somewhere;
 	const bool escape_takes = escape_pressed && !drag_somewhere && focus_somewhere;
+	bool cursor_asked = false;
 	contexts.for_each_set([&](scn::context_set& set) {
 		sets.emplace_back(set.name());
 		if (const auto* substitute = router.substitute_of(set.name()); substitute && substitute->held) return;
-		route_set(router, set, actions, displays, escape_takes, escape_cancels);
+		route_set(router, set, actions, displays, escape_takes, escape_cancels, cursor_asked);
 	});
 	router.set_escape(escape_down, router.escape_is_eaten() || escape_takes || escape_cancels);
+	router.hold_cursor(cursor_asked, !router.host_types());
 	for (const auto& dropped : router.drop_commands_except(sets)) {
 		if (router.warn_once(dropped.set, "#command-set")) {
 			egLOG_WARN("input", "input stack commands for set '{}', which is not there: {} command(s) dropped", dropped.set, dropped.edges);

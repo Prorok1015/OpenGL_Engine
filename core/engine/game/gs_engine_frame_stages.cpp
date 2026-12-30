@@ -51,7 +51,7 @@ namespace
 
 void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 {
-	registry.set_body(app::builtin_stage::update, [](app::stage_context& c) {
+	registry.set_body(app::builtin_stage::update, [captured = false](app::stage_context& c) mutable {
 		auto& contexts = c.storage.require<scn::context_manager>();
 		float ui_scale = 1.f;
 		{
@@ -94,6 +94,13 @@ void gs::register_scene_frame_stages(app::frame_stage_registry& registry)
 				};
 			}
 			gs::route_input(router, contexts, actions, displays);
+			if (router.cursor_held() != captured && c.storage.has_value<wnd::window_system>()) {
+				if (const auto window = c.storage.require<wnd::window_system>().get_active_window()) {
+					captured = router.cursor_held();
+					window->set_cursor_mode(captured ? wnd::CURSOR_MODE::DISABLE : wnd::CURSOR_MODE::NORMAL);
+					if (auto input = c.storage.require_shared<inp::ecs_input_manager>()) input->forget_cursor();
+				}
+			}
 			router.clear_bindings();
 		} else {
 			contexts.set_system_ui_scale(ui_scale);
