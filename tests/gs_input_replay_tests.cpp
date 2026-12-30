@@ -838,6 +838,8 @@ BOOST_AUTO_TEST_CASE(TypedTextIsRecordedForAWorldThatTakesTheKeyboard_AndReplaye
 
 	host second;
 	entt::registry& reg = take_keyboard(second);
+	// A person who types into a panel of the editor while the recording plays.
+	second.router.set_host_typing([] { return true; });
 	gs::input_replayer tape(second.mgr, second.router, read(text), { .set = "level", .unfinished = second.loads() });
 	std::vector<inp::text_event> heard;
 	for (int i = 0; i < 100 && tape.report().status == gs::replay_status::running; ++i) {

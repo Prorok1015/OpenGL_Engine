@@ -760,7 +760,9 @@ namespace
 			write(e, resolved.find(e.context->get_name()), bound, read, std::move(injection));
 			// Not to a world under a modal one, and not while the host's own UI takes the typing.
 			const auto* reached = resolved.find(e.context->get_name());
-			const bool types = e.context == typing && reached && reached->keyboard_focus && !router.host_types()
+			// A replayed set hears what was recorded, whatever the person at the host types meanwhile.
+			const bool types = e.context == typing && reached && reached->keyboard_focus
+				&& (!router.host_types() || router.substitute_of(set_name))
 				&& !bound.frozen && e.context->get_name() != lost;
 			if (auto* input = e.context->state().ctx().find<inp::text_input>(); input && !input->copied.empty()) {
 				router.copy(set_name, input->copied);
