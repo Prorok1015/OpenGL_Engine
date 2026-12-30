@@ -602,6 +602,18 @@ jobs:
           bash tools/ci/check_decoder_deps.sh build/ci-linux-clang-debug/snk_model_decoder
           bash tools/ci/check_decoder_deps.sh build/ci-linux-clang-debug/tools/model_decoder/snk_model_decoder_selftest
 
+      # #2103: a game reads compressed packs and writes none, so of zstd it links the decompression only.
+      - name: Check the static game holds no zstd compressor
+        if: matrix.preset == 'ci-linux-clang-debug'
+        shell: bash
+        run: |
+          symbols="$(nm -S -t d --defined-only build/ci-linux-clang-debug/apps/game/game)"
+          if ! grep -qE ' ZSTD_decompress$' <<<"$symbols"; then echo "::error::the game has no ZSTD_decompress: is the check looking at the right file?"; exit 1; fi
+          if grep -E ' (ZSTD_compress2|ZSTD_createCCtx|ZSTD_compressBound)$' <<<"$symbols"; then
+            echo "::error::the game links the zstd compressor (listed above)"; exit 1
+          fi
+          awk 'NF == 4 && $4 ~ /^(ZSTD|HUF_|FSE_)/ { bytes += $2 } END { print "zstd in the game: " bytes " bytes" }' <<<"$symbols"
+
       # US-71-A (#1819): the same game from one .pak next to a copy of the host, alone in a folder: no --project, no
       # --config, so nothing of the repository is read. The folder has a name outside the code
       # page of the machine. The pack comes from the cook (US-71-B, #1820).

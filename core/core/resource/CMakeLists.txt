@@ -12,7 +12,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE snk::common PRIVATE snk::engine_lo
 target_link_libraries(${PROJECT_NAME} PUBLIC snk::platform)
 # res::tag, its JSON and the pure part of res_desc_binary.h live in snk_model_codec (#1077).
 target_link_libraries(${PROJECT_NAME} PUBLIC snk::model_codec)
-# Only res_pack_codec.cpp includes zstd.h.
+# Only res_pack_compress.cpp and res_pack_decompress.cpp include zstd.h.
 add_subdirectory(${THIRD_PARTY_PATH}/zstd_lib zstd_lib)
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE "${THIRD_PARTY_PATH}/zstd/lib")
 target_link_libraries(${PROJECT_NAME} PRIVATE zstd)

@@ -1,5 +1,6 @@
 #include "res_pack_codec.h"
 #include <zstd.h>
+#include <cstdint>
 #include <format>
 #include <memory>
 #include <utility>
@@ -14,9 +15,9 @@ namespace
 		void operator()(ZSTD_CCtx* context) const { ZSTD_freeCCtx(context); }
 	};
 
-	bool worth_it(std::size_t packed, std::size_t content)
+	bool worth_it(std::uint64_t packed, std::uint64_t content)
 	{
-		return packed < content - content / 20;
+		return packed < content && (content - packed) * 100 >= content * res::pack_codec::k_least_saving_percent;
 	}
 }
 
@@ -35,13 +36,5 @@ std::string res::pack_codec::compress(std::span<const std::byte> content, std::v
 	if (!worth_it(size, content.size())) return {};
 	packed.resize(size);
 	out = std::move(packed);
-	return {};
-}
-
-std::string res::pack_codec::decompress(std::span<const std::byte> packed, std::span<std::byte> out)
-{
-	const std::size_t size = ZSTD_decompress(out.data(), out.size(), packed.data(), packed.size());
-	if (ZSTD_isError(size)) return std::format("the data is damaged: {}", ZSTD_getErrorName(size));
-	if (size != out.size()) return std::format("the data is damaged: {} bytes instead of {}", size, out.size());
 	return {};
 }

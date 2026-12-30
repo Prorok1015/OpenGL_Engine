@@ -119,15 +119,15 @@ std::string res::pack_file::read(const pack_entry& entry, std::vector<std::byte>
 {
 	std::vector<std::byte> packed;
 	const bool compressed = entry.codec != pack_codec_kind::none;
+	std::vector<std::byte>& stored = compressed ? packed : out;
 	try {
-		if (compressed) packed.resize(static_cast<std::size_t>(entry.size));
-		out.resize(static_cast<std::size_t>(entry.raw_size));
+		stored.resize(static_cast<std::size_t>(entry.size));
 	} catch (const std::exception& e) {
-		return std::format("no memory for {} bytes ({})", entry.raw_size, e.what());
+		return std::format("no memory for {} bytes ({})", entry.size, e.what());
 	}
-	if (!compressed) return m_file.read_at(entry.offset, out);
-	if (std::string error = m_file.read_at(entry.offset, packed); !error.empty()) return error;
-	return pack_codec::decompress(packed, out);
+	std::string error = m_file.read_at(entry.offset, stored);
+	if (!error.empty() || !compressed) return error;
+	return pack_codec::decompress(packed, entry.raw_size, out);
 }
 
 std::string res::pack_file::verify_all() const

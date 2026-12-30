@@ -234,6 +234,11 @@ BOOST_AUTO_TEST_CASE(TheSameEntriesGiveTheSameBytes)
 	const fs::path again = dir.path() / "again.pak";
 	write_sample(again);
 	BOOST_TEST((read_file(path) == read_file(again)));
+
+	write_compressed(repeated_text(), noise_text());
+	const std::string compressed = read_file(path);
+	write_compressed(repeated_text(), noise_text());
+	BOOST_TEST((read_file(path) == compressed));
 }
 
 BOOST_AUTO_TEST_CASE(PathsAreFoldedButCaseIsNot)
@@ -438,6 +443,18 @@ BOOST_AUTO_TEST_CASE(ADamagedCompressedEntryIsAnErrorWhenItIsRead)
 	};
 	with_raw_size(written.raw_size - 1);
 	with_raw_size(written.raw_size + 1);
+	with_raw_size(res::k_pack_max_compressed_content);
+	for (std::uint64_t size = 0; size < written.size; ++size) {
+		BOOST_TEST_CONTEXT("cut to " << size) {
+			refused([&] { rewrite_manifest(path, [&](json::object& m) { asset(m, 0)["size"] = size; }); });
+		}
+	}
+	// Bytes that never were zstd.
+	refused([&] {
+		std::string bad = good;
+		for (std::uint64_t i = 0; i < written.size; ++i) bad[static_cast<std::size_t>(written.offset + i)] = 'x';
+		write_file(path, bad);
+	});
 }
 
 BOOST_AUTO_TEST_CASE(AManifestThatIsNoJsonOrTooDeepIsRefused)
