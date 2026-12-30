@@ -3,6 +3,8 @@
 #include <snk/core_input/inp_keyboard_event.hpp>
 #include <snk/input/inp_events.hpp>
 #include <snk/ecs/ecs_system.h>
+#include <algorithm>
+#include <array>
 
 void inp::register_ecs_input_system(ecs::system_factory& factory, std::shared_ptr<ecs_input_manager> manager)
 {
@@ -12,8 +14,91 @@ void inp::register_ecs_input_system(ecs::system_factory& factory, std::shared_pt
 		{ .phase = ecs::phase::input, .after = { "inp::update_input_state" } });
 }
 
+namespace
+{
+	using inp::KEYBOARD_BUTTONS;
+
+	constexpr std::array k_modifiers{ KEYBOARD_BUTTONS::LEFT_SHIFT, KEYBOARD_BUTTONS::RIGHT_SHIFT, KEYBOARD_BUTTONS::LEFT_CONTROL,
+		KEYBOARD_BUTTONS::RIGHT_CONTROL, KEYBOARD_BUTTONS::LEFT_ALT, KEYBOARD_BUTTONS::RIGHT_ALT };
+
+	bool edits_text(KEYBOARD_BUTTONS key)
+	{
+		switch (key) {
+		case KEYBOARD_BUTTONS::ENTER:
+		case KEYBOARD_BUTTONS::KP_ENTER:
+		case KEYBOARD_BUTTONS::ESCAPE:
+		case KEYBOARD_BUTTONS::BACKSPACE:
+		case KEYBOARD_BUTTONS::DELETE:
+		case KEYBOARD_BUTTONS::LEFT:
+		case KEYBOARD_BUTTONS::RIGHT:
+		case KEYBOARD_BUTTONS::UP:
+		case KEYBOARD_BUTTONS::DOWN:
+		case KEYBOARD_BUTTONS::HOME:
+		case KEYBOARD_BUTTONS::END: return true;
+		default: return false;
+		}
+	}
+
+	bool is_shortcut(KEYBOARD_BUTTONS key)
+	{
+		return key == KEYBOARD_BUTTONS::A || key == KEYBOARD_BUTTONS::C || key == KEYBOARD_BUTTONS::V || key == KEYBOARD_BUTTONS::X;
+	}
+
+	void append_utf8(std::string& out, char32_t c)
+	{
+		if (c < 0x80) {
+			out += static_cast<char>(c);
+		} else if (c < 0x800) {
+			out += static_cast<char>(0xC0 | (c >> 6));
+			out += static_cast<char>(0x80 | (c & 0x3F));
+		} else if (c < 0x10000) {
+			out += static_cast<char>(0xE0 | (c >> 12));
+			out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+			out += static_cast<char>(0x80 | (c & 0x3F));
+		} else {
+			out += static_cast<char>(0xF0 | (c >> 18));
+			out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+			out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+			out += static_cast<char>(0x80 | (c & 0x3F));
+		}
+	}
+}
+
+void inp::ecs_input_manager::hold_modifier(inp::KEYBOARD_BUTTONS key, bool down)
+{
+	const auto found = std::ranges::find(k_modifiers, key);
+	if (found != k_modifiers.end()) m_modifiers.set(static_cast<std::size_t>(found - k_modifiers.begin()), down);
+}
+
+void inp::ecs_input_manager::type(char32_t codepoint)
+{
+	const bool control = codepoint < 0x20 || (codepoint >= 0x7F && codepoint <= 0x9F);
+	const bool no_scalar = (codepoint >= 0xD800 && codepoint <= 0xDFFF) || codepoint > 0x10FFFF;
+	if (control || no_scalar || m_text_bytes + 4 > inp::k_max_text_bytes) return;
+	if (m_text.empty() || m_text.back().what != inp::text_event::kind::characters) {
+		if (m_text.size() >= inp::k_max_text_events) return;
+		m_text.emplace_back();
+	}
+	const std::size_t before = m_text.back().characters.size();
+	append_utf8(m_text.back().characters, codepoint);
+	m_text_bytes += m_text.back().characters.size() - before;
+}
+
+void inp::ecs_input_manager::edit_key(inp::KEYBOARD_BUTTONS key)
+{
+	const bool shift = m_modifiers.test(0) || m_modifiers.test(1);
+	const bool control = m_modifiers.test(2) || m_modifiers.test(3);
+	// AltGr comes as Control with Alt and types characters: no shortcut.
+	const bool alt = m_modifiers.test(4) || m_modifiers.test(5);
+	if (!edits_text(key) && !(control && !alt && is_shortcut(key))) return;
+	if (m_text.size() >= inp::k_max_text_events) return;
+	const auto modifiers = static_cast<std::uint8_t>((shift ? inp::text_modifier::shift : 0) | (control ? inp::text_modifier::control : 0));
+	m_text.push_back({ inp::text_event::kind::key, modifiers, key, {} });
+}
+
 void inp::ecs_input_manager::on_focus_lost(wnd::handle)
 {
+	m_modifiers.reset();
 	// The cursor ends where its last event put it, whatever still waited before it.
 	for (auto event = m_pending.rbegin(); event != m_pending.rend(); ++event) {
 		if (event->what == pending_event::kind::cursor) {
@@ -36,7 +121,14 @@ void inp::ecs_input_manager::on_focus_lost(wnd::handle)
 bool inp::ecs_input_manager::on_handle_event(wnd::handle win, const inp::input_event& evt)
 {
 	if (const auto* payload = evt.get_payload<core::inp::keyboard_event>()) {
-		queue_change(pending_event::kind::key, static_cast<std::uint16_t>(payload->key), payload->action == core::inp::KEY_ACTION::DOWN);
+		const bool down = payload->action == core::inp::KEY_ACTION::DOWN;
+		hold_modifier(payload->key, down);
+		if (down) edit_key(payload->key);
+		queue_change(pending_event::kind::key, static_cast<std::uint16_t>(payload->key), down);
+	} else if (const auto* payload = evt.get_payload<core::inp::key_repeat_event>()) {
+		edit_key(payload->key);
+	} else if (const auto* payload = evt.get_payload<core::inp::char_event>()) {
+		type(payload->codepoint);
 	} else if (const auto* payload = evt.get_payload<core::inp::mouse_click_event>()) {
 		queue_change(pending_event::kind::button, static_cast<std::uint16_t>(payload->key), payload->action == core::inp::KEY_ACTION::DOWN);
 	} else if (const auto* payload = evt.get_payload<core::inp::cursor_move_event>()) {
@@ -55,6 +147,8 @@ void inp::ecs_input_manager::reset_frame_deltas()
 	m_raw.mouse_dir = glm::vec2{};
 	m_keys_changed.reset();
 	m_buttons_changed.reset();
+	m_text.clear();
+	m_text_bytes = 0;
 	apply_pending();
 }
 

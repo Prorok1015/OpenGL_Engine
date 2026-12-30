@@ -4,11 +4,13 @@
 #include <snk/input/inp_input_manager_base.h>
 #include <snk/core_input/inp_input_event.hpp>
 #include <snk/input/inp_events.hpp>
+#include <snk/input/inp_text.h>
 #include <snk/common/snk_api.h>
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace ecs { class system_factory; }
@@ -36,6 +38,8 @@ namespace inp
 		// Raw state. `mouse_prev` is where the cursor was when the frame began and `mouse_dir` the frame's whole step in
 		// pixels (previous - current); the router scales it per binding.
 		const inp::input_state& raw() const { return m_raw; }
+		// What was typed since the end of the last frame, in the order it came.
+		std::span<const inp::text_event> text() const { return m_text; }
 
 		// The router writes `inp::input_state` into every context before the update stage; the
 		// system exists because descs reference it by name and only keeps the state in the ctx.
@@ -58,12 +62,19 @@ namespace inp
 		void merge_at(std::size_t at);
 		void apply_pending();
 		void apply_cursor(glm::vec2 pos);
+		void type(char32_t codepoint);
+		void edit_key(inp::KEYBOARD_BUTTONS key);
+		void hold_modifier(inp::KEYBOARD_BUTTONS key, bool down);
 
 		inp::input_state m_raw;
 		bool m_cursor_seen = false;
 		std::vector<pending_event> m_pending;
 		std::bitset<(std::underlying_type_t<inp::KEYBOARD_BUTTONS>)inp::KEYBOARD_BUTTONS::COUNT> m_keys_changed;
 		std::bitset<(std::underlying_type_t<inp::MOUSE_BUTTONS>)inp::MOUSE_BUTTONS::COUNT> m_buttons_changed;
+		std::vector<inp::text_event> m_text;
+		std::size_t m_text_bytes = 0;
+		// As the events came, not as m_raw takes them: a key typed with Shift has it though the state is a frame behind.
+		std::bitset<6> m_modifiers;
 	};
 
 	// Registers "inp::update_input_state" (phase `input`) for the given manager instance, and "inp::update_actions"
