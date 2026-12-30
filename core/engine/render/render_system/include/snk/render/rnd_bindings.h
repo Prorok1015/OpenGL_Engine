@@ -72,7 +72,10 @@ namespace rnd
 		glm::mat4 world{ 1.0f };
 		std::uint32_t bone_offset = 0;
 		std::uint32_t param_mask = 0;
-		std::uint32_t pad0[2]{};
+		// Matrices of the object's skeleton from bone_offset: a weight past them reads none. 0 names no number, and nothing
+		// is checked: what a module built before the field leaves (#2237).
+		std::uint32_t bone_count = 0;
+		std::uint32_t pad0 = 0;
 		glm::vec4 params[object_param_vectors]{};
 		// The draw's own values (per_draw_params); the defaults change nothing.
 		glm::vec4 uv_rect = whole_uv_rect;
@@ -84,6 +87,7 @@ namespace rnd
 	static_assert(offsetof(object_data, world) == 0);
 	static_assert(offsetof(object_data, bone_offset) == 64);
 	static_assert(offsetof(object_data, param_mask) == 68);
+	static_assert(offsetof(object_data, bone_count) == 72);
 	static_assert(offsetof(object_data, params) == 80);
 	static_assert(offsetof(object_data, uv_rect) == 192);
 	static_assert(offsetof(object_data, tint) == 208);
