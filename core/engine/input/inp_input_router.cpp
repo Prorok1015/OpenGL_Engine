@@ -13,15 +13,14 @@ namespace
 		return pos.x >= rect.x && pos.x <= rect.z && pos.y >= rect.y && pos.y <= rect.w;
 	}
 
-	inp::routed_input full_state(const inp::input_state& raw, const glm::ivec4* rect)
+	// Without a bound rect the view is the window.
+	inp::routed_input full_state(const inp::input_state& raw, const glm::ivec4* rect, glm::ivec2 window)
 	{
 		inp::routed_input out{ raw, true };
 		out.state.mouse_dir = glm::vec2{ 0.f };
-		if (rect) {
-			const glm::vec2 half_size = glm::vec2{ rect->z - rect->x, rect->w - rect->y } * 0.5f;
-			if (half_size.x > 0.f && half_size.y > 0.f) {
-				out.state.mouse_dir = raw.mouse_dir / half_size;
-			}
+		const glm::vec2 half_size = (rect ? glm::vec2{ rect->z - rect->x, rect->w - rect->y } : glm::vec2{ window }) * 0.5f;
+		if (half_size.x > 0.f && half_size.y > 0.f) {
+			out.state.mouse_dir = raw.mouse_dir / half_size;
 		}
 		return out;
 	}
@@ -321,7 +320,7 @@ inp::routed_input inp::input_router::route(std::string_view set, std::string_vie
 		if (feed.from == input_feed::source::none || (!feed.context.empty() && feed.context != context)) {
 			return { neutral(substitute->state), false };
 		}
-		return full_state(substitute->state, feed.from == input_feed::source::binding ? &feed.rect : nullptr);
+		return full_state(substitute->state, feed.from == input_feed::source::binding ? &feed.rect : nullptr, m_window_size);
 	}
 
 	const inp::input_state& raw = m_source->raw();
@@ -340,7 +339,7 @@ inp::routed_input inp::input_router::route(std::string_view set, std::string_vie
 		return { neutral(raw), false };
 	}
 
-	return full_state(raw, rect);
+	return full_state(raw, rect, m_window_size);
 }
 
 std::vector<inp::input_router::dropped_injection> inp::input_router::drop_injected_except(const std::vector<std::string>& sets)

@@ -1253,4 +1253,18 @@ BOOST_AUTO_TEST_CASE(Liveness_EndsWithTheRouter)
 	BOOST_TEST(token.expired());
 }
 
+// #2310: the shipped game binds no rect, and its window is the view.
+BOOST_AUTO_TEST_CASE(TheMouseStepOfTheDefaultTargetIsInHalvesOfTheWindow)
+{
+	router.set_default_target(inp::input_target{ .set = "level" });
+	router.set_window_size({ 400, 200 });
+	move_to({ 100.f, 100.f });
+	source->reset_frame_deltas();
+	move_to({ 120.f, 90.f });
+	const inp::routed_input out = router.route("level", "any");
+	BOOST_TEST(out.focused);
+	BOOST_TEST(out.state.mouse_dir.x == -0.1f);
+	BOOST_TEST(out.state.mouse_dir.y == 0.1f);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

@@ -863,6 +863,7 @@ void gs::route_input(inp::input_router& router, scn::context_manager& contexts, 
 	const bool escape_cancels = escape_pressed && drag_somewhere;
 	const bool escape_takes = escape_pressed && !drag_somewhere && focus_somewhere;
 	router.update_cursor();
+	router.set_window_size(displays.window_size);
 	bool cursor_asked = false;
 	bool cursor_over_ui = false;
 	contexts.for_each_set([&](scn::context_set& set) {
