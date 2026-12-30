@@ -1951,7 +1951,7 @@ jobs:
             -- --project projects/sandbox --set editor/startup_level levels/sound_check.desc editor/ui_probe true \
             editor/show_game_view true editor/user_data_path "${RUNNER_TEMP}/sound_user"
           tools/headless/check_smoke.sh headless_out/sound/final.png headless_out/sound/editor.log 200x200+860+450 0
-          grep -q '"game_is_muted":true' "${RUNNER_TEMP}/sound_user/settings/audio.json"
+          grep -q '"game_is_muted": true' "${RUNNER_TEMP}/sound_user/settings/audio.json"
 
       # #1109: the same tour under every shipped theme preset (engine://themes/<variant>.desc), kept in the artifact
       # (headless_out/themes/<variant>/). No reference: only a crash or an error in the log fails a run.
