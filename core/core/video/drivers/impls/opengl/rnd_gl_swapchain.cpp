@@ -2,6 +2,9 @@
 #include <snk/common/common.h>
 #include <glad/glad.h>
 #include "rnd_gl_driver.h"
+#ifdef __EMSCRIPTEN__
+#include "web_gl_shim.h"
+#endif
 #include <snk/common/logger/engine_log.h>
 
 namespace {
@@ -10,7 +13,11 @@ namespace {
 
 	void* load_gl_proc(const char* name)
 	{
+#ifdef __EMSCRIPTEN__
+		return rnd::driver::gl::web_gl_proc(name);
+#else
 		return s_loading_surface->get_proc_address(name);
+#endif
 	}
 }
 

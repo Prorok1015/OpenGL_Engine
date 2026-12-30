@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>body { margin: 0; background: #444 } canvas { display: block }</style>
+<canvas id="canvas" width="1920" height="1080"></canvas>
+<script>
+const query = new URLSearchParams(location.search);
+const sets = [...query].flatMap(([name, value]) => ['--set', name, value]);
+window.started = performance.now();
+var Module = {
+	canvas: document.getElementById('canvas'),
+	arguments: ['--config', '/w/apps/game/config/game.cfg', '--project', '/w/projects/sandbox', ...sets],
+	// The player's one tab is the only user of the virtual file system; the engine checks a shared temp folder all the same.
+	preRun: [() => FS.chmod('/tmp', 0o1777)],
+	onExit: code => console.log('EXIT ' + code),
+	onAbort: what => console.log('ABORT ' + what),
+};
+</script>
+<script src="game.js"></script>

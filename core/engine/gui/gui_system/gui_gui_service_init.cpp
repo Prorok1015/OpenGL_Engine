@@ -77,7 +77,12 @@ void engine::gui::gui_init(ds::app_data_storage& data)
 	// Without a GL surface (null window, --headless) the render backend is null too: nothing to draw ImGui with.
 	::gui::imgui_backend_interface* backend_ptr = nullptr;
 	::gui::gl::gl_imgui_backend* gl_backend_ptr = nullptr;
-	if (window && window->gl_surface_ptr()) {
+#ifdef __EMSCRIPTEN__
+	const bool draws = false;
+#else
+	const bool draws = window && window->gl_surface_ptr();
+#endif
+	if (draws) {
 		auto& gl_backend = static_cast<::gui::gl::gl_imgui_backend&>(
 			data.construct<::gui::imgui_backend_interface, ::gui::gl::gl_imgui_backend>(*driver));
 		gl_backend.set_ui_font_bytes(load_ui_font_bytes(data.require<res::resource_system>()));
