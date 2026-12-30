@@ -53,13 +53,13 @@ namespace {
 	}
 
 	// tar.exe is part of Windows since 10 1803. Both paths are relative and ASCII: it reads its arguments in the code page.
-	std::string unpack(const std::string& package_name, const fs::path& folder, const std::stop_token& stop)
+	std::string unpack(const fs::path& package, const fs::path& folder, const std::stop_token& stop)
 	{
 		wchar_t system[MAX_PATH];
 		const UINT size = GetSystemDirectoryW(system, MAX_PATH);
 		if (size == 0 || size >= MAX_PATH) return "Windows does not name its system folder";
 		const std::wstring tar = std::wstring(system, size) + L"\\tar.exe";
-		std::wstring command = L"\"" + tar + L"\" -xf \"..\\" + lnc::to_wide(package_name) + L"\"";
+		std::wstring command = L"\"" + tar + L"\" -xf \"..\\" + package.filename().native() + L"\"";
 
 		STARTUPINFOW start{};
 		start.cb = sizeof(start);
@@ -94,7 +94,7 @@ namespace {
 		const auto folder = store.begin_install(tag, error);
 		if (!folder) return error;
 		progress({ "Unpacking", 0, 0 });
-		error = unpack(package.filename().string(), *folder, stop);
+		error = unpack(package, *folder, stop);
 		return error.empty() ? store.finish_install(tag) : error;
 	}
 
