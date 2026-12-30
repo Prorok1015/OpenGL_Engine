@@ -401,6 +401,7 @@ struct play_fixture : test_util::module_env
 	std::vector<std::string> notices;
 	// What reads the worlds of Play a last time.
 	std::function<void(edt::play_reason)> before_worlds_go;
+	std::function<void()> before_start;
 	std::function<void()> paused_by_break;
 	std::function<bool()> breaks_are_off;
 	// What the check before Play finds (#597), and how often it ran.
@@ -410,6 +411,7 @@ struct play_fixture : test_util::module_env
 		.start_blocker = [this] { return start_blocked; }, .forget_runtime_entities = [this] { ++forgotten; },
 		.each_frame = [this](const std::string& id, std::function<bool()> poll) { reload_polls.emplace_back(id, std::move(poll)); },
 		.before_worlds_go = [this](edt::play_reason reason) { if (before_worlds_go) before_worlds_go(reason); },
+		.before_start = [this] { if (before_start) before_start(); },
 		.paused_by_break = [this] { if (paused_by_break) paused_by_break(); },
 		.breaks_are_off = [this] { return breaks_are_off && breaks_are_off(); },
 		.now = [this] { return clock; }, .pending_resources = [this] { return pending_resources; },
@@ -4417,6 +4419,7 @@ struct replay_fixture : play_fixture
 	replay_fixture()
 	{
 		before_worlds_go = [this](edt::play_reason reason) { replay.before_stop(reason); };
+		before_start = [this] { replay.before_play_start(); };
 		paused_by_break = [this] { replay.paused_by_break(); };
 		breaks_are_off = [this] { return replay.replaying(); };
 		open_level();
@@ -4609,6 +4612,32 @@ BOOST_AUTO_TEST_CASE(a_recording_of_play_takes_the_language_from_the_strings_of_
 
 	const std::filesystem::path file = record(5);
 	BOOST_TEST(read(file)->header().language == "en");
+	strings_service = nullptr;
+}
+
+BOOST_AUTO_TEST_CASE(a_recording_started_while_the_tables_load_builds_the_worlds_with_the_strings)
+{
+	put("ui.en.strings.desc", R"({"__type":"string_table_desc","language":"en","strings":{"play":"Play"}})");
+	const res::tag manifest = put("localization.desc", R"({"__type":"localization_desc","base":"en","languages":[
+		{"code":"en","name":"English","tables":["memory://t/ui.en.strings.desc"]}]})");
+	loc::localization service(*rs, manifest, "en");
+	service.update();
+	BOOST_REQUIRE(service.strings_pending());
+	strings_service = &service;
+
+	std::string at_start;
+	before_start = [&] {
+		replay.before_play_start();
+		at_start = service.language();
+	};
+	replay.set_recording(true);
+	BOOST_REQUIRE(play.start());
+	BOOST_TEST(at_start == "en");
+	BOOST_TEST(!service.strings_pending());
+	frames(5);
+	play.stop();
+	replay.set_recording(false);
+	BOOST_TEST(read(replay.recorded_file())->header().language == "en");
 	strings_service = nullptr;
 }
 
