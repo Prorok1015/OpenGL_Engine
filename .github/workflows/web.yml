@@ -14,10 +14,13 @@ on:
       - '.github/workflows/web.yml'
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
+      - 'Editor/data/templates/projects/empty/**'
       - 'apps/game/**'
       - 'cmake/SnkGameHost.cmake'
+      - 'cmake/SnkInstall.cmake'
       - 'cmake/SnkWebPage.cmake'
       - 'cmake/ThirdParty.cmake'
+      - 'cmake/snake_sdkConfig.cmake.in'
       - 'core/core/common/**'
       - 'core/core/core_module.cpp'
       - 'core/core/platform/**'
@@ -46,7 +49,7 @@ jobs:
     timeout-minutes: 60
     env:
       EMSDK: ${{ github.workspace }}/.emsdk
-      BUILD: ${{ github.workspace }}/build/web-release
+      WEB: ${{ github.workspace }}/projects/sandbox/build/web
     steps:
       - uses: actions/checkout@v4
         with:
@@ -74,11 +77,19 @@ jobs:
       - name: Boost tarball
         uses: ./.github/actions/boost-tarball
 
-      - name: Build
+      - name: Build the sandbox's page
         run: |
           source "$EMSDK/emsdk_env.sh"
-          cmake --preset web-release
-          cmake --build "$BUILD" --target sandbox
+          python3 tools/web/build_game.py --project projects/sandbox
+
+      # What docs/guides/publish-web.md promises for a project of one's own.
+      - name: Build the page of a new project
+        run: |
+          source "$EMSDK/emsdk_env.sh"
+          cp -r Editor/data/templates/projects/empty "$RUNNER_TEMP/new_game"
+          version="$(sed -n 's/^set(SNK_SDK_VERSION \(.*\))$/\1/p' cmake/SnkInstall.cmake)"
+          sed -i "s/\"engine_version\": \"0.0.0\"/\"engine_version\": \"$version\"/" "$RUNNER_TEMP/new_game/project.snkproj"
+          python3 tools/web/build_game.py --project "$RUNNER_TEMP/new_game" --id ci.new-game
 
       - name: Save the Emscripten SDK
         if: github.event_name == 'schedule' && steps.emsdk.outputs.cache-hit != 'true'
@@ -92,8 +103,8 @@ jobs:
           {
             echo '| File | Bytes | gzip |'
             echo '|---|---|---|'
-            for file in sandbox.wasm sandbox.js sandbox.data; do
-              echo "| $file | $(stat -c%s "$BUILD/apps/game/$file") | $(gzip -9c "$BUILD/apps/game/$file" | wc -c) |"
+            for file in "$WEB"/site/*.{wasm,js,data}; do
+              echo "| $(basename "$file") | $(stat -c%s "$file") | $(gzip -9c "$file" | wc -c) |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -101,11 +112,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: web-sandbox
-          path: |
-            build/web-release/apps/game/sandbox.html
-            build/web-release/apps/game/sandbox.js
-            build/web-release/apps/game/sandbox.wasm
-            build/web-release/apps/game/sandbox.data
+          path: projects/sandbox/build/web/site
 
       - name: Install the browsers
         run: |
@@ -117,7 +124,9 @@ jobs:
       - name: Open the page
         env:
           NODE_PATH: ${{ runner.temp }}/browsers/node_modules
-        run: node tools/web/check_page.js "$BUILD/apps/game" sandbox_dev.html web_out chromium firefox webkit
+        run: |
+          node tools/web/check_page.js "$WEB/dev" index.html web_out chromium firefox webkit
+          node tools/web/check_page.js --load-only "$RUNNER_TEMP/new_game/build/web/site" index.html web_out/new_game chromium firefox webkit
 
       - name: Upload the pictures and consoles
         if: always()

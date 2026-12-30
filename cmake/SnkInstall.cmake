@@ -576,6 +576,10 @@ function(snk_install_sdk)
 	configure_file("${CMAKE_SOURCE_DIR}/cmake/SnkMsvcCheck.cmake" "${_tree_dir}/SnkMsvcCheck.cmake" COPYONLY)
 	if(NOT SNK_ENGINE_SHARED AND TARGET game_host)
 		configure_file("${CMAKE_SOURCE_DIR}/cmake/SnkGameHost.cmake" "${_tree_dir}/SnkGameHost.cmake" COPYONLY)
+		# Included from where it is: a page takes files of the sources. The package of a browser is only this tree so far.
+		if(EMSCRIPTEN)
+			file(WRITE "${_tree_dir}/SnkWebPage.cmake" "include(\"${CMAKE_SOURCE_DIR}/cmake/SnkWebPage.cmake\")\n")
+		endif()
 	endif()
 
 	# Builds exactly what `cmake --install` copies (INTERFACE libraries have nothing to build).

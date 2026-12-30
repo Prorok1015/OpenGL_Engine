@@ -36,6 +36,9 @@ endfunction()
 # Give each host its own OBJECT library and never link that library into a game.dll as well: built for the host, its
 # objects export no module entry. A second snk_add_game_host on the same library fails.
 function(_snk_shipping_executable target module)
+	if(EMSCRIPTEN)
+		return()
+	endif()
 	if(MSVC)
 		set_target_properties(${target} PROPERTIES WIN32_EXECUTABLE TRUE)
 		# The generated main() stays the entry point of the windowed program; the PDB is named without the build's path.
@@ -128,5 +131,10 @@ int main(int argc, char* argv[])
 	snk_utf8_code_page(${target})
 	if(_arg_SHIPPING)
 		_snk_shipping_executable(${target} ${_arg_MODULE})
+	endif()
+	# Given by tools/web/build_game.py: the CMake code of a project knows nothing of pages (#2281).
+	if(EMSCRIPTEN AND SNK_WEB_ID)
+		snk_web_page(${target} ID "${SNK_WEB_ID}" TITLE "${SNK_WEB_TITLE}" PROJECT "${SNK_WEB_PROJECT}" LEVEL "${SNK_WEB_LEVEL}"
+			PACK "${SNK_WEB_PACK}")
 	endif()
 endfunction()

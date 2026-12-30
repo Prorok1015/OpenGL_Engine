@@ -173,11 +173,13 @@ if("${_snk_entt_flags} ${_snk_dir_defs} ${_snk_entt_defs}" MATCHES "ENTT_STANDAR
 endif()
 
 if(EMSCRIPTEN)
-    # A browser (#2281): the static engine and the game host, no editor, tests, tools or SDK.
+    # A browser (#2281): the static engine, the game host and the SDK a game is built with (tools/web/build_game.py); no
+    # editor, tests or tools.
     add_subdirectory(apps/game)
     snk_isolate_third_party_warnings()
     snk_pch_create_owner()
     snk_apply_target_defaults()
+    snk_install_sdk()
     return()
 endif()
 

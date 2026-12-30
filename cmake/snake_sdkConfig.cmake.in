@@ -44,6 +44,9 @@ if(snake_sdk_HAS_STATIC)
 	# Shipping (#592): snk_add_game_host(<exe> MODULE <OBJECT lib> NAME <module>) links snk::game_host, the static host.
 	if(TARGET snk::game_host)
 		include("${CMAKE_CURRENT_LIST_DIR}/SnkGameHost.cmake")
+		if(EMSCRIPTEN)
+			include("${CMAKE_CURRENT_LIST_DIR}/SnkWebPage.cmake")
+		endif()
 	endif()
 endif()
 

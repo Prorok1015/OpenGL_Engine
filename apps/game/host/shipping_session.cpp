@@ -1,6 +1,7 @@
 #include "shipping_session.h"
 #include "crash_handler.h"
 #include <snk/common/fs_paths.h>
+#include <snk/common/snk_threads.h>
 #include <snk/core/core_log_location.h>
 #include <snk/project/prj_version.h>
 
@@ -56,13 +57,18 @@ namespace snk::game_host::detail
 	engine::console_target shipping_session::console() const
 	{
 		if (m_headless) return engine::console_target::stderr_;
+#ifdef __EMSCRIPTEN__
+		// The console of the browser: a player does not see it, and it is all there is of a run somewhere else.
+		return engine::console_target::stdout_;
+#endif
 		return m_shipping ? engine::console_target::none : engine::console_target::stdout_;
 	}
 
 	void shipping_session::start()
 	{
 		if (!m_shipping) return;
-		engine::set_log_flush_interval(std::chrono::seconds(1));
+		// A thread of the logger does it.
+		if constexpr (core::thread::available) engine::set_log_flush_interval(std::chrono::seconds(1));
 		install_crash_handler(in_user_log_root("crash.log"), m_program, prj::to_string(prj::current_engine_version()).c_str());
 	}
 

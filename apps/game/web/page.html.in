@@ -106,7 +106,7 @@ function start() {
 var Module = {
 	canvas,
 	gameId: '@SNK_WEB_ID@',
-	arguments: ['--config', '/engine/apps/game/config/game.cfg', '--project', '/project', ...settings],
+	arguments: ['--config', '/engine/apps/game/config/game.cfg', @SNK_WEB_PROJECT_ARGUMENTS@...settings],
 	setStatus: text => { if (!ended) state.textContent = text; },
 	onSaves: work => {
 		note.textContent = texts.no_saves;

@@ -1,8 +1,9 @@
-// check_page.js <folder of the build> <page.html> <output folder> <browser>...
+// check_page.js [--load-only] <folder of the build> <page.html> <output folder> <browser>...
 // Opens the sandbox's page in each browser (chromium, firefox, webkit of Playwright), waits for its UI scene, takes a
 // picture, makes the page smaller and clicks a button; then goes through the cases of check_saves.js. Fails on an error of
 // the engine or of WebGL, on a page that does not load its level, on a picture without the texts and the pictures of the
 // scene and on a click without an answer. The pictures and the consoles stay in the output folder.
+// --load-only, for a page of any game: its start level loads without an error of the engine.
 const fs = require('fs');
 const http = require('http');
 const path = require('path');
@@ -61,7 +62,7 @@ async function missing(page, picture) {
 	}, { data: picture.toString('base64'), parts: PARTS });
 }
 
-async function check(name, url, out) {
+async function check(name, url, out, loadOnly) {
 	const args = name === 'chromium' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] : [];
 	const browser = await playwright[name].launch({ args });
 	const lines = [];
@@ -82,11 +83,17 @@ async function check(name, url, out) {
 		});
 		// It may fail while the page still opens; the error is taken below.
 		loaded.catch(() => {});
-		await page.goto(url + LEVEL);
+		await page.goto(loadOnly ? url : url + LEVEL);
 		await loaded;
 		const seconds = (Date.now() - started) / 1000;
 		await page.waitForTimeout(SETTLE_MS);
 		const picture = await page.screenshot({ path: path.join(out, name + '.png') });
+		if (loadOnly) {
+			const error = lines.find(line => /\[(error|critical)\]|^page: /.test(line));
+			if (error) throw new Error(error);
+			console.log(`${name} ${browser.version()}: the level loaded in ${seconds.toFixed(1)} s`);
+			return;
+		}
 		await page.setViewportSize({ width: 1280, height: 720 });
 		await page.waitForTimeout(1000);
 		// The button that opens the dialog, in the scene's 1920 x 1080.
@@ -108,15 +115,17 @@ async function check(name, url, out) {
 }
 
 (async () => {
-	const [build, pageName, out, ...browsers] = process.argv.slice(2);
-	if (browsers.length === 0) throw new Error('usage: check_page.js <build> <page.html> <output> <browser>...');
+	const args = process.argv.slice(2);
+	const loadOnly = args[0] === '--load-only';
+	const [build, pageName, out, ...browsers] = loadOnly ? args.slice(1) : args;
+	if (browsers.length === 0) throw new Error('usage: check_page.js [--load-only] <build> <page.html> <output> <browser>...');
 	fs.mkdirSync(out, { recursive: true });
 	const server = await serve(path.resolve(build));
 	const url = `http://localhost:${server.address().port}/${pageName}`;
 	let failures = 0;
 	for (const name of browsers) {
 		try {
-			await check(name, url, out);
+			await check(name, url, out, loadOnly);
 		} catch (error) {
 			++failures;
 			console.log(`::error title=${name}::${error.message.split('\n')[0]}`);
