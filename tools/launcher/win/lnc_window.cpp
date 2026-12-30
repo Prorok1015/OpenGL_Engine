@@ -1,14 +1,17 @@
 #include "lnc_window.h"
 #include "lnc_net.h"
 #include "lnc_package.h"
+#include "lnc_recycle.h"
 #include "lnc_text.h"
 #include <snk/launcher/lnc_install_store.h>
 #include <snk/launcher/lnc_release_list.h>
 #include <commctrl.h>
+#include <shellapi.h>
 #include <shobjidl.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <fstream>
 #include <iterator>
 #include <memory>
@@ -24,7 +27,7 @@ namespace fs = std::filesystem;
 namespace {
 	constexpr wchar_t k_title[] = L"Snake Launcher";
 
-	enum message : UINT { msg_progress = WM_APP + 1, msg_list, msg_installed };
+	enum message : UINT { msg_progress = WM_APP + 1, msg_list, msg_installed, msg_removed };
 	enum control : int { id_list = 100, id_notes, id_install, id_start, id_project, id_remove, id_refresh, id_progress, id_status };
 	enum group : int { group_releases, group_candidates };
 
@@ -35,6 +38,7 @@ namespace {
 		std::optional<lnc::release_entry> release;
 		std::optional<lnc::installed_version> installed;
 
+		bool runs() const { return installed && !installed->damaged; }
 		bool prerelease() const { return version.candidate.has_value() || (release && release->prerelease); }
 	};
 
@@ -66,6 +70,10 @@ namespace {
 
 		LRESULT handle(HWND window, UINT message, WPARAM wide, LPARAM low);
 
+		// After the window is gone. Ends the process without waiting for a server that does not answer: a start of the launcher
+		// right after this one would find neither a window nor a free place.
+		void leave(int code);
+
 	private:
 		void create(HWND window);
 		void layout();
@@ -76,6 +84,7 @@ namespace {
 		void status(const std::string& text) const { SetWindowTextW(item(id_status), lnc::to_wide(text).c_str()); }
 		bool ask(const std::string& text) const;
 		void complain(const std::string& text) const;
+		void show_what_stays(const lnc::removal& outcome) const;
 
 		void rebuild();
 		void selection_changed();
@@ -86,11 +95,16 @@ namespace {
 		void install();
 		void show_progress();
 		void installed(std::unique_ptr<std::string> error);
-		void remove();
-		void start(const fs::path& project);
-		void open_project();
+		void install_selected();
+		void remove(const std::string& tag, bool then_install);
+		void remove_selected();
+		void removed(std::unique_ptr<lnc::removal> outcome);
+		void start(const lnc::installed_version& version, const fs::path& project) const;
+		void start_selected() const;
+		void open_project() const;
 		std::optional<fs::path> pick_project() const;
-		bool project_may_open(const fs::path& project, const row& with) const;
+		std::optional<std::string> version_to_open(const lnc::release_version& project, const row& chosen) const;
+		bool busy() const { return !m_installing.empty() || !m_removing.empty(); }
 
 		fs::path m_root;
 		lnc::install_store m_store;
@@ -104,10 +118,36 @@ namespace {
 		std::atomic<std::uint64_t> m_done{ 0 };
 		std::atomic<std::uint64_t> m_total{ 0 };
 		std::string m_installing;
+		std::string m_removing;
+		bool m_install_after_removal = false;
+		std::atomic<int> m_working{ 0 };
 		// Last: they stop and join before what they use goes away.
 		std::jthread m_list_worker;
 		std::jthread m_install_worker;
+		std::jthread m_remove_worker;
 	};
+
+	class working_scope
+	{
+	public:
+		explicit working_scope(std::atomic<int>& count) : m_count(count) { ++m_count; }
+		working_scope(const working_scope&) = delete;
+		working_scope& operator=(const working_scope&) = delete;
+		~working_scope() { --m_count; }
+
+	private:
+		std::atomic<int>& m_count;
+	};
+}
+
+void launcher_window::leave(int code)
+{
+	m_install_worker.request_stop();
+	m_list_worker.request_stop();
+	// Enough to stop tar.exe. What is left of an install goes at the next start.
+	const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+	while (m_working != 0 && std::chrono::steady_clock::now() < until) Sleep(50);
+	TerminateProcess(GetCurrentProcess(), static_cast<UINT>(code));
 }
 
 bool launcher_window::ask(const std::string& text) const
@@ -118,6 +158,37 @@ bool launcher_window::ask(const std::string& text) const
 void launcher_window::complain(const std::string& text) const
 {
 	MessageBoxW(m_window, lnc::to_wide(text).c_str(), k_title, MB_OK | MB_ICONWARNING);
+}
+
+void launcher_window::show_what_stays(const lnc::removal& outcome) const
+{
+	constexpr std::size_t k_shown = 8;
+	std::wstring text;
+	for (std::size_t i = 0; i < std::min(outcome.persons.size(), k_shown); ++i) text += outcome.persons[i].native() + L"\n";
+	if (outcome.persons.size() > k_shown) text += L"and " + std::to_wstring(outcome.persons.size() - k_shown) + L" more\n";
+	text += L"\nNothing is removed. Move what you need to another folder, delete the rest and try again.";
+	const std::wstring title = lnc::to_wide(outcome.error);
+
+	constexpr int k_open = 100;
+	const TASKDIALOG_BUTTON open{ k_open, L"Open Folder" };
+	TASKDIALOGCONFIG dialog{};
+	dialog.cbSize = sizeof(dialog);
+	dialog.hwndParent = m_window;
+	dialog.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW | TDF_SIZE_TO_CONTENT;
+	dialog.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+	dialog.pszWindowTitle = k_title;
+	dialog.pszMainIcon = TD_WARNING_ICON;
+	dialog.pszMainInstruction = title.c_str();
+	dialog.pszContent = text.c_str();
+	dialog.cButtons = 1;
+	dialog.pButtons = &open;
+	int pressed = 0;
+	if (FAILED(TaskDialogIndirect(&dialog, &pressed, nullptr, nullptr)) || pressed != k_open) return;
+
+	const fs::path& first = outcome.persons.front();
+	std::error_code error;
+	const fs::path folder = fs::is_directory(first, error) ? first : first.parent_path();
+	ShellExecuteW(m_window, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 void launcher_window::create(HWND window)
@@ -228,7 +299,7 @@ void launcher_window::rebuild()
 	for (int i = 0; i < static_cast<int>(m_rows.size()); ++i) {
 		const row& entry = m_rows[static_cast<std::size_t>(i)];
 		std::wstring name = lnc::to_wide(entry.tag);
-		std::wstring state = entry.installed ? L"Installed" : L"Not installed";
+		std::wstring state = entry.runs() ? L"Installed" : entry.installed ? L"Damaged" : L"Not installed";
 		if (entry.prerelease()) state += L", pre-release";
 		std::wstring date = entry.release ? lnc::to_wide(entry.release->published_at.substr(0, 10)) : std::wstring{};
 
@@ -260,13 +331,13 @@ const row* launcher_window::selected() const
 void launcher_window::selection_changed()
 {
 	const row* entry = selected();
-	const bool busy = !m_installing.empty();
-	const bool installed = entry && entry->installed;
-	EnableWindow(item(id_install), busy || (entry && !installed && entry->release));
-	SetWindowTextW(item(id_install), busy ? L"Cancel" : L"Install");
-	EnableWindow(item(id_start), installed);
-	EnableWindow(item(id_project), installed);
-	EnableWindow(item(id_remove), installed && !busy);
+	const bool installing = !m_installing.empty();
+	const bool runs = entry && entry->runs();
+	EnableWindow(item(id_install), installing || (!busy() && entry && !runs && entry->release));
+	SetWindowTextW(item(id_install), installing ? L"Cancel" : entry && entry->installed && !runs ? L"Reinstall" : L"Install");
+	EnableWindow(item(id_start), runs);
+	EnableWindow(item(id_project), runs);
+	EnableWindow(item(id_remove), entry && entry->installed && !busy());
 
 	std::wstring notes;
 	for (const wchar_t c : entry && entry->release ? lnc::to_wide(entry->release->notes) : std::wstring{}) {
@@ -280,12 +351,13 @@ void launcher_window::selection_changed()
 void launcher_window::refresh()
 {
 	EnableWindow(item(id_refresh), FALSE);
-	if (m_installing.empty()) status("Looking for versions...");
-	m_list_worker = std::jthread([window = m_window](std::stop_token stop) {
+	if (!busy()) status("Looking for versions...");
+	m_list_worker = std::jthread([this, window = m_window](std::stop_token stop) {
+		const working_scope working(m_working);
 		auto answer = std::make_unique<list_answer>();
 		lnc::http_answer got = lnc::http_get(lnc::k_releases_url, stop);
 		if (got.error.empty()) {
-			answer->list = lnc::parse_release_list(got.body);
+			answer->list = lnc::parse_release_answer(got.status, got.body);
 			answer->json = std::move(got.body);
 		} else {
 			answer->list.error = got.error;
@@ -298,7 +370,7 @@ void launcher_window::list_arrived(std::unique_ptr<list_answer> answer)
 {
 	EnableWindow(item(id_refresh), TRUE);
 	if (!answer->list.error.empty()) {
-		if (m_installing.empty()) status("The list is not up to date. " + answer->list.error);
+		if (!busy()) status("The list is not up to date. " + answer->list.error);
 		return;
 	}
 	m_releases = std::move(answer->list.releases);
@@ -306,7 +378,7 @@ void launcher_window::list_arrived(std::unique_ptr<list_answer> answer)
 	fs::create_directories(m_root, error);
 	std::ofstream(m_root / "releases.json", std::ios::binary | std::ios::trunc) << answer->json;
 	rebuild();
-	if (m_installing.empty()) status(m_releases.empty() ? "There are no releases yet" : "");
+	if (!busy()) status(m_releases.empty() ? "There are no releases yet" : "");
 }
 
 void launcher_window::install()
@@ -317,7 +389,7 @@ void launcher_window::install()
 		return;
 	}
 	const row* entry = selected();
-	if (!entry || !entry->release || entry->installed) return;
+	if (!entry || !entry->release || entry->installed || busy()) return;
 
 	m_installing = entry->tag;
 	m_done = 0;
@@ -326,6 +398,7 @@ void launcher_window::install()
 	show_progress();
 	selection_changed();
 	m_install_worker = std::jthread([this, window = m_window, release = *entry->release](std::stop_token stop) {
+		const working_scope working(m_working);
 		std::uint64_t told = 0;
 		const auto progress = [&](const lnc::install_progress& step) {
 			m_stage = step.stage;
@@ -369,24 +442,62 @@ void launcher_window::installed(std::unique_ptr<std::string> error)
 	status(error->empty() ? tag + " is installed" : tag + " is not installed. " + *error);
 }
 
-void launcher_window::remove()
+void launcher_window::install_selected()
 {
 	const row* entry = selected();
-	if (!entry || !entry->installed || !m_installing.empty()) return;
-	const std::string tag = entry->tag;
-	if (!ask("Remove " + tag + " from this computer? Projects stay where they are.")) return;
-	const HCURSOR before = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
-	const std::string error = m_store.remove(tag);
-	SetCursor(before);
-	rebuild();
-	status(error.empty() ? tag + " is removed" : error);
+	if (m_installing.empty() && entry && entry->installed && !entry->runs()) {
+		const std::string tag = entry->tag;
+		if (!busy() && ask(tag + " is damaged: its editor is missing. Move what is left of it to the Recycle Bin and install it again?")) remove(tag, true);
+	} else {
+		install();
+	}
 }
 
-void launcher_window::start(const fs::path& project)
+void launcher_window::remove_selected()
 {
 	const row* entry = selected();
-	if (!entry || !entry->installed) return;
-	if (const std::string error = lnc::start_editor(*entry->installed, project); !error.empty()) complain(error);
+	if (!entry || !entry->installed || busy()) return;
+	const std::string tag = entry->tag;
+	if (ask("Move " + tag + " to the Recycle Bin?")) remove(tag, false);
+}
+
+void launcher_window::remove(const std::string& tag, bool then_install)
+{
+	if (busy()) return;
+	m_removing = tag;
+	m_install_after_removal = then_install;
+	selection_changed();
+	status("Removing " + tag + "...");
+	m_remove_worker = std::jthread([this, window = m_window, tag] {
+		const working_scope working(m_working);
+		const auto recycle = [window](const fs::path& folder) { return lnc::recycle(folder, window); };
+		auto outcome = std::make_unique<lnc::removal>(m_store.remove(tag, recycle, lnc::patience([](const lnc::install_progress&) {}, {})));
+		if (PostMessageW(window, msg_removed, 0, reinterpret_cast<LPARAM>(outcome.get()))) (void)outcome.release();
+	});
+}
+
+void launcher_window::removed(std::unique_ptr<lnc::removal> outcome)
+{
+	const std::string tag = std::exchange(m_removing, {});
+	const bool then_install = std::exchange(m_install_after_removal, false);
+	rebuild();
+	status(outcome->error.empty() ? tag + " is removed" : outcome->error);
+	if (!outcome->persons.empty()) {
+		show_what_stays(*outcome);
+	} else if (const row* entry = selected(); outcome->error.empty() && then_install && entry && entry->tag == tag) {
+		install();
+	}
+}
+
+void launcher_window::start(const lnc::installed_version& version, const fs::path& project) const
+{
+	if (const std::string error = lnc::start_editor(version, project); !error.empty()) complain(error);
+}
+
+void launcher_window::start_selected() const
+{
+	const row* entry = selected();
+	if (entry && entry->runs()) start(lnc::installed_version(*entry->installed), {});
 }
 
 std::optional<fs::path> launcher_window::pick_project() const
@@ -407,34 +518,58 @@ std::optional<fs::path> launcher_window::pick_project() const
 	return out;
 }
 
-bool launcher_window::project_may_open(const fs::path& project, const row& with) const
+// The tag to open the project with; nullopt to leave it.
+std::optional<std::string> launcher_window::version_to_open(const lnc::release_version& project, const row& chosen) const
 {
-	const auto version = lnc::project_version(read_file(project));
-	if (!version) {
-		complain("This file does not say which engine version the project is for.");
-		return false;
+	const auto fit = lnc::compare_project(project, chosen.version);
+	if (fit == lnc::project_fit::same) return chosen.tag;
+
+	std::vector<lnc::known_version> known;
+	for (const row& entry : m_rows) {
+		if (entry.runs() || entry.release) known.push_back({ entry.tag, entry.version, entry.runs(), entry.prerelease() });
 	}
-	switch (lnc::compare_project(*version, with.version)) {
-	case lnc::project_fit::same:
-		return true;
-	case lnc::project_fit::project_older:
-		return ask("The project was made for engine " + shown(*version) + ", you chose " + with.tag
-			+ ".\n\nIf you upgrade it there, the older version will not open it any more. Open it with " + with.tag + "?");
-	case lnc::project_fit::project_newer:
-		break;
+	const auto own = lnc::version_for(project, known);
+	const std::string made = "The project was made for engine " + shown(project);
+	const std::string upgrade = "If you upgrade it in " + chosen.tag + ", the older version will not open it any more.";
+
+	if (fit == lnc::project_fit::project_newer) {
+		const std::string refused = made + ", and " + chosen.tag + " does not open it.";
+		if (own && own->installed) return ask(refused + "\n\nOpen it with " + own->tag + ", which is installed?") ? std::optional(own->tag) : std::nullopt;
+		complain(refused + (own ? "\n\nInstall " + own->tag + " to open it." : ""));
+		return std::nullopt;
 	}
-	const auto fitting = std::ranges::find_if(m_rows,
-		[&](const row& entry) { return !entry.prerelease() && lnc::compare_project(*version, entry.version) == lnc::project_fit::same; });
-	complain("The project was made for engine " + shown(*version) + ", and " + with.tag + " does not open it."
-		+ (fitting == m_rows.end() ? std::string{} : "\n\nUse " + fitting->tag + "."));
-	return false;
+	if (!own || !own->installed) {
+		return ask(made + (own ? ". " + own->tag + " opens it as it is, but is not installed" : "") + ".\n\n" + upgrade + " Open it with " + chosen.tag + "?")
+			? std::optional(chosen.tag) : std::nullopt;
+	}
+	const std::string text = made + ", and " + own->tag + " is installed.\n\nYes: open it with " + own->tag + ".\nNo: open it with " + chosen.tag
+		+ ". " + upgrade;
+	switch (MessageBoxW(m_window, lnc::to_wide(text).c_str(), k_title, MB_YESNOCANCEL | MB_ICONQUESTION)) {
+	case IDYES: return own->tag;
+	case IDNO: return chosen.tag;
+	default: return std::nullopt;
+	}
 }
 
-void launcher_window::open_project()
+void launcher_window::open_project() const
 {
-	const auto project = pick_project();
 	const row* entry = selected();
-	if (project && entry && entry->installed && project_may_open(*project, *entry)) start(*project);
+	if (!entry || !entry->runs()) return;
+	// A copy: the list may be made anew while a dialog is open.
+	const row chosen = *entry;
+	const auto file = pick_project();
+	if (!file) return;
+	const auto project = lnc::project_version(read_file(*file));
+	if (!project) {
+		complain("This file does not say which engine version the project is for.");
+		return;
+	}
+	const auto tag = version_to_open(*project, chosen);
+	if (!tag) return;
+	const auto versions = m_store.installed();
+	const auto version = std::ranges::find(versions, *tag, &lnc::installed_version::tag);
+	if (version == versions.end() || version->damaged) complain(*tag + " is not installed any more.");
+	else start(*version, *file);
 }
 
 LRESULT launcher_window::handle(HWND window, UINT message, WPARAM wide, LPARAM low)
@@ -458,10 +593,10 @@ LRESULT launcher_window::handle(HWND window, UINT message, WPARAM wide, LPARAM l
 	}
 	case WM_COMMAND:
 		switch (LOWORD(wide)) {
-		case id_install: install(); return 0;
-		case id_start: start({}); return 0;
+		case id_install: install_selected(); return 0;
+		case id_start: start_selected(); return 0;
 		case id_project: open_project(); return 0;
-		case id_remove: remove(); return 0;
+		case id_remove: remove_selected(); return 0;
 		case id_refresh: refresh(); return 0;
 		default: break;
 		}
@@ -470,7 +605,7 @@ LRESULT launcher_window::handle(HWND window, UINT message, WPARAM wide, LPARAM l
 		const NMHDR& note = *reinterpret_cast<const NMHDR*>(low);
 		if (note.idFrom != id_list) break;
 		if (note.code == LVN_ITEMCHANGED && (reinterpret_cast<const NMLISTVIEW*>(low)->uChanged & LVIF_STATE)) selection_changed();
-		if (note.code == NM_DBLCLK) start({});
+		if (note.code == NM_DBLCLK) start_selected();
 		return 0;
 	}
 	case msg_progress:
@@ -482,13 +617,18 @@ LRESULT launcher_window::handle(HWND window, UINT message, WPARAM wide, LPARAM l
 	case msg_installed:
 		installed(std::unique_ptr<std::string>(reinterpret_cast<std::string*>(low)));
 		return 0;
+	case msg_removed:
+		removed(std::unique_ptr<lnc::removal>(reinterpret_cast<lnc::removal*>(low)));
+		return 0;
 	case WM_CLOSE:
+		if (!m_removing.empty()) {
+			status("Wait until " + m_removing + " is removed");
+			return 0;
+		}
 		if (!m_installing.empty() && !ask("Stop installing " + m_installing + "?")) return 0;
 		DestroyWindow(window);
 		return 0;
 	case WM_DESTROY:
-		m_install_worker.request_stop();
-		m_list_worker.request_stop();
 		PostQuitMessage(0);
 		return 0;
 	default:
@@ -499,7 +639,7 @@ LRESULT launcher_window::handle(HWND window, UINT message, WPARAM wide, LPARAM l
 
 int lnc::run_window(HINSTANCE instance, int show, const fs::path& root)
 {
-	const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+	if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
 	const INITCOMMONCONTROLSEX controls{ sizeof(INITCOMMONCONTROLSEX), ICC_LISTVIEW_CLASSES | ICC_PROGRESS_CLASS };
 	InitCommonControlsEx(&controls);
 
@@ -532,6 +672,7 @@ int lnc::run_window(HINSTANCE instance, int show, const fs::path& root)
 		TranslateMessage(&message);
 		DispatchMessageW(&message);
 	}
-	if (SUCCEEDED(com)) CoUninitialize();
-	return static_cast<int>(message.wParam);
+	const int code = static_cast<int>(message.wParam);
+	launcher.leave(code);
+	return code;
 }

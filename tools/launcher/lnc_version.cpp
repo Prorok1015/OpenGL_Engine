@@ -74,3 +74,18 @@ std::optional<lnc::release_version> lnc::project_version(std::string_view manife
 	if (!version || !version->is_string()) return std::nullopt;
 	return parse_triple(version->as_string());
 }
+
+std::optional<lnc::known_version> lnc::version_for(const release_version& project, const std::vector<known_version>& known)
+{
+	const known_version* best = nullptr;
+	const auto better = [](const known_version& a, const known_version& b) {
+		if (a.installed != b.installed) return a.installed;
+		if (a.prerelease != b.prerelease) return b.prerelease;
+		return a.version > b.version;
+	};
+	for (const known_version& entry : known) {
+		if (compare_project(project, entry.version) != project_fit::same) continue;
+		if (!best || better(entry, *best)) best = &entry;
+	}
+	return best ? std::optional(*best) : std::nullopt;
+}

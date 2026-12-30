@@ -116,3 +116,30 @@ std::optional<std::string> lnc::find_sum(std::string_view sums, std::string_view
 	}
 	return std::nullopt;
 }
+
+lnc::release_list lnc::parse_release_answer(unsigned status, std::string_view body)
+{
+	release_list out;
+	if (status == 200) return parse_release_list(body);
+	json::error_code error;
+	const json::value root = json::parse(body, error);
+	const std::string message = !error && root.is_object() ? text_of(root.as_object(), "message") : std::string{};
+	out.error = message.empty() ? "The answer is " + std::to_string(status) + ", not a list of releases"
+		: "GitHub: " + message + " (" + std::to_string(status) + ")";
+	return out;
+}
+
+std::string lnc::package_sum(const release_entry& release, const std::optional<std::string>& sums, std::string& error)
+{
+	if (!sums) {
+		if (release.package_sha256.empty()) error = "The release has no checksum, so it is not installed";
+		return release.package_sha256;
+	}
+	const std::string sum = find_sum(*sums, release.package_name).value_or("");
+	if (sum.empty()) {
+		error = "The checksums of the release do not name " + release.package_name + ", so it is not installed";
+	} else if (!release.package_sha256.empty() && release.package_sha256 != sum) {
+		error = "The release and GitHub give different checksums for " + release.package_name + ", so it is not installed";
+	}
+	return error.empty() ? sum : std::string{};
+}

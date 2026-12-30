@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace lnc
 {
@@ -36,4 +37,15 @@ namespace lnc
 
 	// "engine_version" of a project.snkproj; nullopt when the text is not such a manifest.
 	std::optional<release_version> project_version(std::string_view manifest_json);
+
+	struct known_version
+	{
+		std::string tag;
+		release_version version;
+		bool installed = false;
+		bool prerelease = false;
+	};
+
+	// The version that opens the project as it is: an installed one first, then a release before a candidate, then the newest.
+	std::optional<known_version> version_for(const release_version& project, const std::vector<known_version>& known);
 }

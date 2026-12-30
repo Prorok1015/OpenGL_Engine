@@ -1,6 +1,7 @@
 #include "lnc_window.h"
 #include "lnc_net.h"
 #include "lnc_package.h"
+#include "lnc_recycle.h"
 #include "lnc_text.h"
 #include <snk/launcher/lnc_install_store.h>
 #include <snk/launcher/lnc_release_list.h>
@@ -45,16 +46,17 @@ namespace {
 	{
 		const lnc::http_answer answer = lnc::http_get(lnc::k_releases_url, {});
 		if (!answer.error.empty()) return answer.error;
-		const lnc::release_list list = lnc::parse_release_list(answer.body);
+		const lnc::release_list list = lnc::parse_release_answer(answer.status, answer.body);
 		if (!list.error.empty()) return list.error;
 		const auto release = std::ranges::find(list.releases, tag, &lnc::release_entry::tag);
 		return release == list.releases.end() ? "There is no release " + tag : lnc::install_release(*release, store, progress, {});
 	}
 
-	// An install without a window, for scripts and CI:
+	// Without a window, for scripts and CI:
 	//   --install <tag> --root <folder>
 	//   --install-file <zip> --sha256 <hex> --tag <tag> --root <folder>
-	int install_silently(const std::vector<std::wstring>& args)
+	//   --remove <tag> --root <folder>
+	int run_silently(const std::vector<std::wstring>& args)
 	{
 		std::map<std::wstring, std::wstring> named;
 		for (std::size_t i = 0; i + 1 < args.size(); i += 2) named[args[i]] = args[i + 1];
@@ -64,6 +66,13 @@ namespace {
 			return 2;
 		}
 		store.remove_leftovers();
+		if (named.contains(L"--remove")) {
+			const lnc::removal outcome = store.remove(lnc::to_utf8(named[L"--remove"]), [](const std::filesystem::path& folder) { return lnc::recycle(folder, nullptr); },
+				lnc::patience([](const lnc::install_progress&) {}, {}));
+			say(outcome.error.empty() ? "Removed\n" : outcome.error + "\n");
+			for (const std::filesystem::path& file : outcome.persons) say(lnc::to_utf8(file.native()) + "\n");
+			return outcome.error.empty() ? 0 : 1;
+		}
 		std::string said;
 		const auto progress = [&said](const lnc::install_progress& step) {
 			if (said != step.stage) say(std::string(step.stage) + "\n");
@@ -80,15 +89,24 @@ namespace {
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show)
 {
 	const std::vector<std::wstring> args = arguments();
-	if (!args.empty() && args.front().starts_with(L"--install")) return install_silently(args);
+	if (!args.empty() && (args.front().starts_with(L"--install") || args.front() == L"--remove")) return run_silently(args);
 
 	const HANDLE only_one = CreateMutexW(nullptr, TRUE, L"Local\\SnakeLauncher");
 	if (only_one && GetLastError() == ERROR_ALREADY_EXISTS) {
-		if (const HWND window = FindWindowW(lnc::k_window_class, nullptr)) {
-			ShowWindow(window, SW_RESTORE);
-			SetForegroundWindow(window);
+		// Without a window it is starting, or its window is closed and it ends within seconds.
+		DWORD waited = WAIT_TIMEOUT;
+		for (int i = 0; i < 50 && waited == WAIT_TIMEOUT; ++i) {
+			if (const HWND window = FindWindowW(lnc::k_window_class, nullptr)) {
+				ShowWindow(window, SW_RESTORE);
+				SetForegroundWindow(window);
+				return 0;
+			}
+			waited = WaitForSingleObject(only_one, 200);
 		}
-		return 0;
+		if (waited == WAIT_TIMEOUT) {
+			MessageBoxW(nullptr, L"The launcher is still closing. Start it again in a moment.", L"Snake Launcher", MB_ICONINFORMATION);
+			return 0;
+		}
 	}
 	const std::filesystem::path root = versions_folder();
 	if (root.empty()) {
