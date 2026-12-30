@@ -1,5 +1,6 @@
 #pragma once
 #include <snk/window/wnd_gamepad_source.h>
+#include <bitset>
 
 namespace wnd
 {
@@ -15,6 +16,9 @@ namespace wnd
 		bool poll(core::inp::gamepad_state& out) override;
 
 	private:
+		void warn_of_unknown(int joystick);
+
 		const glfw_window_system& m_windows;
+		std::bitset<16> m_warned;
 	};
 }

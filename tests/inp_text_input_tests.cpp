@@ -124,4 +124,12 @@ BOOST_AUTO_TEST_CASE(TheGamepadIsAState_GoneWithTheFocusOfTheWindow_AndRestingNe
 	BOOST_TEST(!keys.raw().gamepad.buttons[static_cast<std::size_t>(core::inp::GAMEPAD_BUTTONS::A)]);
 }
 
+BOOST_AUTO_TEST_CASE(ATriggerWithoutAnAnalogValueIsReleased_NotHalfWay)
+{
+	BOOST_TEST(core::inp::trigger_from_glfw(0.f) == 0.f);
+	BOOST_TEST(core::inp::trigger_from_glfw(-1.f) == 0.f);
+	BOOST_TEST(core::inp::trigger_from_glfw(1.f) == 1.f);
+	BOOST_TEST(core::inp::trigger_from_glfw(0.5f) == 0.75f);
+}
+
 BOOST_AUTO_TEST_SUITE_END()

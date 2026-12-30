@@ -649,6 +649,7 @@ namespace
 			} else if (!e->routed.focused) {
 				e->routed = { inp::input_router::neutral(raw), true };
 				e->routed.state.keyboard = raw.keyboard;
+				e->routed.state.gamepad = raw.gamepad;
 			}
 			const bool pointed = (world.inside || world.held) && world.display->world->get_name() != lost;
 			cursors.push_back({ world.display->world->get_name(), pointed ? std::optional{ world.layout_at } : std::nullopt });
@@ -775,7 +776,7 @@ namespace
 			const auto* request = e.context->state().ctx().find<inp::cursor_request>();
 			cursor_asked = cursor_asked || (request && request->capture && plays && e.routed.focused && !router.substitute_of(set_name));
 			// Not while the host's own UI takes what is typed: it may be driven by the same device.
-			if (router.host_types()) e.context->state().ctx().get<inp::input_state>().gamepad = {};
+			if (router.host_types() && !router.substitute_of(set_name)) e.context->state().ctx().get<inp::input_state>().gamepad = {};
 			if (auto* input = e.context->state().ctx().find<inp::text_input>(); input && !input->copied.empty()) {
 				router.copy(set_name, input->copied);
 				input->copied.clear();

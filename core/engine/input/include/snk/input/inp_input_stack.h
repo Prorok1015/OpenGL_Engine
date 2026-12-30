@@ -49,6 +49,8 @@ namespace inp
 		layer_owner owner = layer_owner::engine;
 		// Declares every action of the map given to resolve, besides `actions` (the default reader of a set, INPUT_STACK.md 6).
 		bool all_actions = false;
+		// For the gamepad buttons a layer takes (#2267): the type is in the module layout key.
+		std::array<std::uint64_t, 2> reserved{};
 	};
 
 	// What game code asks of the stack (INPUT_STACK.md 3.3). Plain data: it waits for the next gs::route_input, which applies it

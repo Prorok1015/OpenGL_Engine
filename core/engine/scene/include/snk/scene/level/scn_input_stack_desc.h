@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -16,6 +18,8 @@ namespace scn
 		std::vector<std::string> keys;
 		std::vector<std::string> actions;
 		std::vector<std::string> listen;
+		// For the gamepad buttons a world's layer takes (#2267): the type is in the module layout key.
+		std::array<std::uint64_t, 2> reserved{};
 
 		bool operator==(const input_stack_desc&) const = default;
 	};
