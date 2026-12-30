@@ -140,7 +140,17 @@ def package(v, project, label, name, reconfigures=None):
     return go
 
 # ---------------------------------------------------------------- two versions side by side
+def cmd(*a):
+    r = subprocess.run(a, capture_output=True, text=True, errors="replace"); return (r.stdout + r.stderr).strip()
+
+def facts(when):
+    local = os.environ["LOCALAPPDATA"]
+    note(f"side: decoder facts {when}", None, "\n".join(["snk: " + str(sorted(tree(os.path.join(local, "snk")))[:12]),
+        "container profile: " + str(os.path.isdir(os.path.join(local, "Packages", "snk.model_decoder"))),
+        *(cmd("icacls", os.path.join(ROOTS[v], "bin")) + "\n" + cmd("icacls", os.path.join(ROOTS[v], "bin", "snk_model_import_assimp.dll")) for v in ROOTS)]))
+
 def side_by_side():
+    facts("before")
     base = {}
     for v in ROOTS:
         base[v] = os.path.join(WORK, "side", v); shutil.copytree(os.path.join(ROOTS[v], "projects", "sandbox"), base[v])
@@ -150,6 +160,7 @@ def side_by_side():
     step("side: 0.4.0 alone opens its sandbox", opens("0.4.0", base["0.4.0"], "side-new", ["smoke_level"]))
     second = tree(SETTINGS); note("side: settings after 0.4.0", None, json.dumps({k: v for k, v in second.items() if first.get(k) != v})); note("side: decoder copies after 0.4.0", None, str(copies()))
     step("side: 0.3.0 again, after 0.4.0", opens("0.3.0", base["0.3.0"], "side-old-again", ["smoke_level"]))
+    facts("after both ran")
     live = {}
     def both():
         for v in ROOTS: live[v] = Live(v, base[v], f"side-live-{v}", "--set", "import/decoder_sandbox", "required")
@@ -175,7 +186,10 @@ def side_by_side():
 # ---------------------------------------------------------------- one project, 0.3.0 -> 0.4.0 -> back
 def upgrade(kind, source, levels, name, has_shipping):
     p = os.path.join(WORK, "up", kind); shutil.copytree(source, p); T = f"{kind}: "
-    git(p, "init", "-q"); commit(p, "from the 0.3.0 package")
+    git(p, "init", "-q")
+    # The sandbox of the package brings no .gitignore: what the template's one leaves out.
+    with open(os.path.join(p, ".git", "info", "exclude"), "a") as f: f.write("build/\n.cache/\n.snk/\n")
+    commit(p, "from the 0.3.0 package")
     if not step(T + "0.3.0: the module is built", cmake_build("0.3.0", p, f"{kind}-01-build-old")): return
     if kind == "template":
         step(T + "0.3.0 gives ids and its version, as New Project does", lambda: f"code {migrate('0.3.0', p, f'{kind}-02-stamp', (0,))[0]}")
