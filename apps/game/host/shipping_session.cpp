@@ -66,10 +66,10 @@ namespace snk::game_host::detail
 		install_crash_handler(in_user_log_root("crash.log"), m_program, prj::to_string(prj::current_engine_version()).c_str());
 	}
 
-	void shipping_session::log_is_chosen(const std::string& project)
+	void shipping_session::log_is_chosen(const std::string& game)
 	{
 		if (!m_shipping) return;
-		set_crash_game(prj::to_string(prj::current_engine_version()).c_str(), project.c_str());
+		set_crash_game(prj::to_string(prj::current_engine_version()).c_str(), game.c_str());
 		const std::string log = engine::log_file_path();
 		if (!log.empty()) move_crash_file(std::filesystem::path(log).parent_path() / "crash.log");
 	}

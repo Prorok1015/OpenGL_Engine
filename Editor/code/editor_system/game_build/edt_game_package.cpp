@@ -312,8 +312,8 @@ std::string edt::package_refusal(const package_request& request, const std::func
 			return std::format("\"package.icon\": '{}' is not an .ico file this takes", utf8_of(*request.icon));
 		}
 	}
-	if (!request.version.empty() && !parse_exe_version(request.version)) {
-		return std::format("\"package.version\" is '{}', not a.b.c or a.b.c.d", request.version);
+	if (!request.version.empty() && !prj::parse_game_version(request.version)) {
+		return std::format("\"package.version\" is '{}', not {}", request.version, prj::k_game_version_form);
 	}
 	if (std::string why = gck::place_problem(request.output, request.content_roots, request.engine_resources); !why.empty()) {
 		return why;

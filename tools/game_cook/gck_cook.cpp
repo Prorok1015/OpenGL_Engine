@@ -297,6 +297,7 @@ namespace
 				return std::nullopt;
 			}
 			m_manifest = std::move(manifest.get_object());
+			m_game_version = opened.context->game_version;
 			return std::move(opened.context);
 		}
 
@@ -1039,11 +1040,13 @@ namespace
 			m_report.pack_size = fs::file_size(m_request.output, ec);
 		}
 
-		// project.snkproj as the game reads it: without the editor's modules and what only the cook reads.
+		// project.snkproj as the game reads it: without the editor's modules and what only the cook reads; of "package" the version is
+		// the game's too (#2131).
 		std::string game_manifest() const
 		{
 			json::object manifest = m_manifest;
 			manifest.erase("package");
+			if (!m_game_version.empty()) manifest["package"] = json::object{ { "version", m_game_version } };
 			if (json::value* modules = manifest.if_contains("modules"); modules && modules->is_array()) {
 				json::array kept;
 				for (const json::value& module : modules->get_array()) {
@@ -1084,6 +1087,7 @@ namespace
 		const gck::cook_context& m_context;
 		gck::cook_report m_report;
 		json::object m_manifest;
+		std::string m_game_version;
 		std::optional<gck::source_files> m_files;
 		std::vector<fs::path> m_layers;
 		std::vector<node> m_nodes;

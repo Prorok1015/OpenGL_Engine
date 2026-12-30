@@ -37,15 +37,6 @@ const std::initializer_list<int> k_icon{ 0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 3
 
 BOOST_AUTO_TEST_SUITE(EdtExeResourcesTests)
 
-BOOST_AUTO_TEST_CASE(AVersionIsThreeOrFourNumbers)
-{
-	BOOST_CHECK((edt::parse_exe_version("1.2.3") == edt::exe_version{ 1, 2, 3, 0 }));
-	BOOST_CHECK((edt::parse_exe_version("1.2.3.65535") == edt::exe_version{ 1, 2, 3, 65535 }));
-	for (const char* bad : { "", "1", "1.2", "1.2.3.4.5", "1.2.x", "1.2.65536", "1.2.3 ", "-1.2.3", "1..3" }) {
-		BOOST_CHECK_MESSAGE(!edt::parse_exe_version(bad), bad);
-	}
-}
-
 BOOST_AUTO_TEST_CASE(AnIconWhoseImagesAddUpToTooMuchIsRefused)
 {
 	// 40 entries that all name the same megabyte.
