@@ -1492,7 +1492,8 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		.frame_control = data.has_value<app::frame_command_registrations>() && data.has_value<app::frame_control>()
 			? &data.require<app::frame_control>() : nullptr,
 		.report_full_snapshot = cfg_hot_reload_dump_snapshot,
-		.start_blocker = [this] {
+		.start_blocker = [this]() -> std::optional<std::string> {
+			if (m_package && m_package->running()) return std::string{ "a game is being packaged: its checks read the data Play may write" };
 			if (auto migrating = migration_blocker()) return migrating;
 			return load_in_progress();
 		},
@@ -1586,7 +1587,7 @@ void edt::editor_system::create_play_session(ds::app_data_storage& data)
 		if (m_context && data.has_value<rnd::text_services>()) m_problems->follow_atlas(data.require<rnd::text_services>());
 		if (m_context) m_problems->follow_texts();
 		if (m_context) m_problems->follow_localization();
-		if (m_context) m_problems->follow_data_documents(m_tasks);
+		if (m_context) m_problems->follow_data_documents(m_tasks, m_package && m_package->running());
 		// A once clip previewed to its end turns its preview off (#1539), so the Inspector shows it.
 		if (scn::context_set* level = m_services.level_set()) end_finished_previews(*level);
 		if (m_particle_preview) m_particle_preview->tick();
@@ -1767,6 +1768,8 @@ void edt::editor_system::create_game_package(ds::app_data_storage& data, edt::ed
 		auto made = make_package_request(*project, res::resource_system::configured_engine_base(), tools.sdk_dir, output);
 		if (const std::string* why = std::get_if<std::string>(&made)) return *why;
 		if (std::string why = load_built_modules(*project); !why.empty()) return why;
+		// The cook runs the module's checks itself, one at a time with the editor's.
+		m_problems->wait_for_data_check();
 		package_request request = std::get<package_request>(std::move(made));
 		request.sources_before = sources;
 		package_ports ports = make_package_ports(request, tools);

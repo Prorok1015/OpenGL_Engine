@@ -38,7 +38,8 @@ namespace edt
 		{
 			const desc::desc_system* descs = nullptr;
 			ds::task_system* tasks = nullptr;
-			// Play's systems may write the documents they read: no check starts meanwhile.
+			// Play's systems may write the documents they read, and a package checks them itself: nothing is loaded or checked
+			// meanwhile. A check that runs already goes on, and in Play may read what a system is writing.
 			bool paused = false;
 		};
 
@@ -53,6 +54,8 @@ namespace edt
 		void clear(problem_list& problems);
 		// As clear(), when the problem list is already gone.
 		void drop_loads();
+		// Returns once no check runs.
+		void wait_for_check();
 		~data_problem_publisher() { drop_loads(); }
 
 		bool reading() const { return !m_loading.empty() || !m_waiting.empty(); }
@@ -95,6 +98,7 @@ namespace edt
 		long long slow_seconds() const;
 		static void wait_for(const running_check& check);
 		void publish(problem_list& problems);
+		void requeue_loads();
 
 		std::uint64_t m_revision = ~std::uint64_t{ 0 };
 		std::uint64_t m_code = 0;

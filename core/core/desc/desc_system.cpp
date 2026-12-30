@@ -336,8 +336,8 @@ void desc::desc_system::unregister_desc(std::string_view type_name)
 
 bool desc::desc_system::add_validator(std::string_view type_name, validator_fn fn)
 {
-	if (!find_schema(type_name)) {
-		egLOG_ERROR("desc/error", "A check of '{}' not registered: no such type", type_name);
+	if (const type_schema* schema = find_schema(type_name); !schema || !schema->is_document) {
+		egLOG_ERROR("desc/error", "A check of '{}' not registered: it is no registered document type", type_name);
 		return false;
 	}
 	std::unique_lock lock(m_registry_mutex);

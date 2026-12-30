@@ -5,6 +5,7 @@
 #include <snk/desc/desc_system.h>
 #include <snk/resource/resolvers/res_control_block.hpp>
 #include <algorithm>
+#include <cctype>
 #include <format>
 #include <unordered_set>
 #include <utility>
@@ -39,7 +40,8 @@ namespace
 			for (const res::child_link& link : block->diagnostics.read().children) {
 				const auto child = link.block.lock();
 				if (!child || !seen.insert(child.get()).second) continue;
-				if (child->status.load(std::memory_order_acquire) == core::res::res_status::pending) out.settled = false;
+				const core::res::res_status status = child->status.load(std::memory_order_acquire);
+				if (status != core::res::res_status::ready && status != core::res::res_status::error) out.settled = false;
 				if (const std::string file = child->diagnostics.read().resource; !file.empty() && !file.starts_with("memory://")) {
 					out.files.emplace_back(file);
 				}
@@ -47,6 +49,22 @@ namespace
 			}
 		}
 		return out;
+	}
+
+	// Tags name files, and some file systems ignore their case.
+	bool same_tag(std::string_view a, std::string_view b)
+	{
+		const auto lower = [](char c) { return std::tolower(static_cast<unsigned char>(c)); };
+		return std::ranges::equal(a, b, {}, lower, lower);
+	}
+
+	// The source "desc" names a res:// file without the protocol.
+	bool shown_by_loads(const std::vector<edt::sourced_problem>& list, const edt::problem& row)
+	{
+		return std::ranges::any_of(list, [&row](const edt::sourced_problem& other) {
+			return other.source == edt::desc_problem_publisher::source && other.item.message == row.message && other.item.notes == row.notes
+				&& (other.item.file == row.file || "res://" + other.item.file == row.file);
+		});
 	}
 
 	bool same_row(const edt::problem& a, const edt::problem& b)
@@ -131,7 +149,7 @@ bool edt::data_problem_publisher::judge(loading& now, const stamper& stamp, cons
 	now.handle.collect_into(collector);
 	for (const res::diagnostic& item : collector.items()) {
 		// What another file says of itself is that file's row.
-		if (item.resource.empty() || item.resource == now.document.view()) out.rows.push_back(row_of(now.document, item));
+		if (item.resource.empty() || same_tag(item.resource, now.document.view())) out.rows.push_back(row_of(now.document, item));
 	}
 	if (now.handle.has_error() && out.rows.empty()) {
 		out.rows.push_back(row_of(now.document, { res::diagnostic_severity::error, std::string{ res::diagnostic_kind::load }, {}, {}, now.handle.error_text() }));
@@ -157,8 +175,9 @@ void edt::data_problem_publisher::follow(problem_list& problems, std::uint64_t r
 	}
 	const bool moved = std::exchange(m_revision, revision) != revision || new_code;
 	if (moved) relist(list, stamp);
+	if (check.paused) requeue_loads();
 	if (!moved && !reading() && m_slow_seconds == 0) return;
-	while (!m_waiting.empty() && m_loading.size() < k_max_at_once) {
+	while (!check.paused && !m_waiting.empty() && m_loading.size() < k_max_at_once) {
 		const res::tag document = m_waiting.back();
 		m_waiting.pop_back();
 		std::string at_load = stamp_of({ document }, stamp);
@@ -178,12 +197,30 @@ void edt::data_problem_publisher::follow(problem_list& problems, std::uint64_t r
 	if (moved || judged > 0 || slower) publish(problems);
 }
 
+void edt::data_problem_publisher::requeue_loads()
+{
+	std::erase_if(m_loading, [this](const loading& now) {
+		if (now.check.task.valid()) return false;
+		// An entry without a stamp: the cached copy may be written by whoever paused, so it is evicted and read again.
+		m_verdicts.try_emplace(std::string(now.document.view()));
+		m_waiting.push_back(now.document);
+		return true;
+	});
+}
+
+void edt::data_problem_publisher::wait_for_check()
+{
+	if (const running_check* check = running()) wait_for(*check);
+}
+
 void edt::data_problem_publisher::publish(problem_list& problems)
 {
+	const std::vector<sourced_problem> others = problems.list();
 	std::vector<problem> rows;
 	std::size_t left_out = 0;
 	for (const auto& [name, known] : m_verdicts) {
 		for (const problem& item : known.rows) {
+			if (shown_by_loads(others, item)) continue;
 			if (rows.size() < k_max_rows) rows.push_back(item);
 			else ++left_out;
 		}
@@ -206,6 +243,7 @@ void edt::data_problem_publisher::publish(problem_list& problems)
 
 void edt::data_problem_publisher::wait_for(const running_check& check)
 {
+	if (!check.task.valid()) return;
 	check.task.cancel();
 	if (check.task.done()) return;
 	egLOG_WARN("editor", "waiting for the check of '{}' of '{}' to finish", check.type, check.document.view());

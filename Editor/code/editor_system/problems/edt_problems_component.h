@@ -117,7 +117,8 @@ namespace edt
 		void follow_sounds(const aud::audio_system* audio);
 		// The load warnings of the game module's data documents are rows of the source "data" (#2256; the frame hook, reads only when
 		// the asset database's revision or the game layer moved, or while documents load). Nothing without a project or a module.
-		void follow_data_documents(ds::task_system* tasks);
+		void follow_data_documents(ds::task_system* tasks, bool packaging);
+		void wait_for_data_check() { m_data.wait_for_check(); }
 		// Drops the rows of "data" and its loads: before the game layer goes. With the context gone only the loads.
 		void forget_data_documents(bool context_alive);
 		// Found by an import.

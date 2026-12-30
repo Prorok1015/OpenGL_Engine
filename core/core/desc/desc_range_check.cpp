@@ -101,7 +101,9 @@ namespace
 					key = field.read_aliases[i];
 					value = member_at(body, key);
 				}
-				if (!value) continue;
+				// A list or map of values that no range bounds is not walked: a mesh of numbers costs nothing.
+				const bool container = field.kind == desc::field_kind::array || field.kind == desc::field_kind::map;
+				if (!value || (container && field.element != desc::field_kind::structure && !field.range)) continue;
 				below_at(key, [&] {
 					if (field.kind == desc::field_kind::array && value->is_array()) {
 						items(value->as_array(), [&](const json::value& item) { value_of(field, field.element, item, depth); });

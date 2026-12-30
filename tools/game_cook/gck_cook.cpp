@@ -27,6 +27,7 @@
 #include <boost/json.hpp>
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <deque>
 #include <exception>
@@ -559,7 +560,10 @@ namespace
 			}
 			std::map<std::string, std::size_t> documents;
 			for (std::size_t i = 0; i < m_nodes.size(); ++i) {
-				if (m_nodes[i].source && std::ranges::binary_search(types, m_nodes[i].type)) documents.emplace(m_nodes[i].paths.front(), i);
+				const node& packed = m_nodes[i];
+				if (packed.source && !m_files->files()[*packed.source].of_engine && std::ranges::binary_search(types, packed.type)) {
+					documents.emplace(packed.paths.front(), i);
+				}
 			}
 			if (documents.empty()) return;
 			if (!m_context.resources) {
@@ -567,6 +571,7 @@ namespace
 					"the data of the game was not checked: the cook has no loaded types", {} });
 				return;
 			}
+			evict_with_references(documents);
 			for (const auto& [path, index] : documents) {
 				check_cancelled();
 				res::res_handle<desc::desc_base> handle;
@@ -582,7 +587,7 @@ namespace
 					throw std::runtime_error("the main thread is going away");
 				}
 				// What another file says of itself is that file's row.
-				std::erase_if(found, [&path](const res::diagnostic& item) { return !item.resource.empty() && item.resource != path; });
+				std::erase_if(found, [&path](const res::diagnostic& item) { return !item.resource.empty() && !same_tag(item.resource, path); });
 				if (handle.has_error() && found.empty()) {
 					found.push_back({ res::diagnostic_severity::error, std::string{ res::diagnostic_kind::load }, {}, {}, handle.error_text() });
 				}
@@ -593,6 +598,34 @@ namespace
 						item.severity == res::diagnostic_severity::error ? gck::severity::error : gck::severity::warning, std::move(item.json_path));
 				}
 			}
+		}
+
+		// A cached document holds what it referred to when it was loaded: the checks judge the files as they are now.
+		void evict_with_references(const std::map<std::string, std::size_t>& documents) const
+		{
+			std::vector<std::size_t> pending;
+			for (const auto& [path, index] : documents) pending.push_back(index);
+			std::set<std::size_t> seen(pending.begin(), pending.end());
+			std::vector<res::tag> files;
+			while (!pending.empty()) {
+				const node& packed = m_nodes[pending.back()];
+				pending.pop_back();
+				if (packed.paths.front().ends_with(".desc")) files.emplace_back(packed.paths.front());
+				for (const std::size_t on : packed.dependencies) {
+					if (seen.insert(on).second) pending.push_back(on);
+				}
+			}
+			if (!run_on_main([&] {
+				for (const res::tag& file : files) m_context.resources->evict_cached(file);
+			})) {
+				throw std::runtime_error("the main thread is going away");
+			}
+		}
+
+		static bool same_tag(std::string_view a, std::string_view b)
+		{
+			const auto lower = [](char c) { return std::tolower(static_cast<unsigned char>(c)); };
+			return std::ranges::equal(a, b, {}, lower, lower);
 		}
 
 		// Loads what the document's fields refer to, at any depth, so a check finds its handles ready.

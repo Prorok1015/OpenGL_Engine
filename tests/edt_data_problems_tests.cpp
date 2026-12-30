@@ -5,6 +5,7 @@
 #include <snk/desc/desc_hints.hpp>
 #include <snk/desc/desc_system.h>
 #include <snk/editor/edt_editor_events.h>
+#include <snk/resource/resolvers/res_control_block.hpp>
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -31,12 +32,23 @@ namespace data_test {
 	{
 	public:
 		static constexpr std::string_view __type = "data_test.catalog";
+		using base_type = desc::desc_base;
 
 		int money = 10;
 		float chance = 0.5f;
 		std::vector<entry> items;
 
 		BOOST_DESCRIBE_CLASS(catalog, (), (money, chance, items), (), ())
+	};
+
+	class shop : public desc::schema_desc<shop>
+	{
+	public:
+		static constexpr std::string_view __type = "data_test.shop";
+
+		res::res_handle<catalog> stock;
+
+		BOOST_DESCRIBE_CLASS(shop, (), (stock), (), ())
 	};
 }
 
@@ -58,6 +70,7 @@ struct data_fixture : test_util::null_engine_fixture
 		auto& descs = storage.require<desc::desc_system>();
 		BOOST_REQUIRE(descs.register_schema(desc::schema_generator<data_test::entry>::make("data_test.entry", 1, desc::schema_kind::structure)));
 		BOOST_REQUIRE(descs.register_document<data_test::catalog>("data_test.catalog"));
+		BOOST_REQUIRE(descs.register_document<data_test::shop>("data_test.shop"));
 	}
 
 	res::resource_system& resources() { return storage.require<res::resource_system>(); }
@@ -79,7 +92,7 @@ struct data_fixture : test_util::null_engine_fixture
 				++loads;
 				return resources().require<desc::desc_base>(tag);
 			},
-			{ .descs = &storage.require<desc::desc_system>(), .tasks = check_tasks });
+			{ .descs = &storage.require<desc::desc_system>(), .tasks = check_tasks, .paused = paused });
 	}
 
 	void follow_to_the_end(std::uint64_t revision = 1, std::uint64_t code = 1)
@@ -115,6 +128,7 @@ struct data_fixture : test_util::null_engine_fixture
 	std::vector<res::tag> listed;
 	std::map<std::string, std::string> stamps;
 	int loads = 0;
+	bool paused = false;
 	ds::task_system* check_tasks = &tasks;
 };
 
@@ -253,6 +267,92 @@ BOOST_AUTO_TEST_CASE(ADocumentChangedDuringItsCheck_IsSaidSlow_AndCheckedAgain)
 	BOOST_TEST(rows().empty());
 	BOOST_TEST(loads == 2);
 	publisher.drop_loads();
+}
+
+BOOST_AUTO_TEST_CASE(TheCheckWaitsForWhatTheDocumentRefersTo_AlsoWhileAnAdapterProcessesIt)
+{
+	int checks_run = 0;
+	storage.require<desc::desc_system>().register_validator<data_test::shop>([&](const data_test::shop& shop, desc::validation_report& report) {
+		++checks_run;
+		if (!shop.stock.get()) report.error("/stock", "no stock");
+	});
+	const res::tag goods{ "memory://data_problems/goods.desc" };
+	BOOST_REQUIRE(resources().store(goods, test_util::to_bytes(R"({"__type":"data_test.catalog"})")));
+	const auto held = resources().require_sync<data_test::catalog>(goods);
+	held.get_control_block()->status = core::res::res_status::processing;
+	const res::tag shop{ "memory://data_problems/shop.desc" };
+	BOOST_REQUIRE(resources().store(shop, test_util::to_bytes(R"({"__type":"data_test.shop","stock":"memory://data_problems/goods.desc"})")));
+	listed.push_back(shop);
+
+	for (int i = 0; i < 20; ++i) {
+		follow();
+		test_util::pump(tasks);
+	}
+	BOOST_TEST(checks_run == 0);
+
+	held.get_control_block()->status = core::res::res_status::ready;
+	follow_to_the_end();
+
+	BOOST_TEST(checks_run == 1);
+	BOOST_TEST(rows().empty());
+}
+
+BOOST_AUTO_TEST_CASE(NothingIsReadWhilePaused_AndItIsReadAfter)
+{
+	file("late.desc", R"("money":-1)");
+	follow();
+	BOOST_TEST(loads == 1);
+
+	paused = true;
+	follow();
+	test_util::pump(tasks);
+	follow();
+	BOOST_TEST(loads == 1);
+	BOOST_TEST(rows().empty());
+
+	paused = false;
+	follow_to_the_end();
+
+	BOOST_TEST(loads == 2);
+	BOOST_TEST(rows().size() == 1u);
+}
+
+BOOST_AUTO_TEST_CASE(DroppingTheLoadsWaitsForTheRunningCheck_AndADeletedDocumentLeavesNoRow)
+{
+	ds::task_system pool;
+	check_tasks = &pool;
+	std::atomic<bool> entered = false;
+	std::atomic<bool> release = false;
+	std::atomic<bool> finished = false;
+	storage.require<desc::desc_system>().register_validator<data_test::catalog>([&](const data_test::catalog&, desc::validation_report& report) {
+		entered = true;
+		while (!release) std::this_thread::yield();
+		report.error("", "checked");
+		finished = true;
+	});
+	file("gone.desc", R"("money":1)");
+	while (!entered) {
+		follow();
+		test_util::pump(tasks);
+	}
+	listed.clear();
+	follow(2);
+
+	std::thread releaser([&] {
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		release = true;
+	});
+	publisher.drop_loads();
+	BOOST_TEST(finished.load());
+	releaser.join();
+	follow(3);
+
+	BOOST_TEST(rows().empty());
+}
+
+BOOST_AUTO_TEST_CASE(ACheckOfATypeThatIsNoDocument_IsRefused)
+{
+	BOOST_TEST(!storage.require<desc::desc_system>().add_validator("data_test.entry", [](const desc::desc_base&, desc::validation_report&) {}));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

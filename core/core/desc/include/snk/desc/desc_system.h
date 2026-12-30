@@ -190,9 +190,10 @@ namespace desc
 		// The documents a game's data is checked in: the types the parent does not have, and those with a check.
 		std::vector<std::string> checked_document_types() const;
 
-		// A check of the data of T (T::__type) that its schema cannot express: fn(const T&, validation_report&). The editor
-		// runs it on a background thread once the document and what it refers to are loaded, so it only reads them. One per
-		// type, the last one wins; it goes with the type and with this layer.
+		// A check of the data of the document T (T::__type) that its schema cannot express: fn(const T&, validation_report&).
+		// It runs off the main thread once the document and the documents it refers to are loaded (other assets, such as
+		// pictures, may not be), so it only reads them and waits for no load and nothing of the main thread. One per type, the
+		// last one wins; it goes with the type and with this layer.
 		template<class T, class Fn>
 		void register_validator(Fn fn)
 		{
@@ -200,7 +201,7 @@ namespace desc
 				if (const T* typed = dynamic_cast<const T*>(&document)) fn(*typed, report);
 			});
 		}
-		// False (logged) for a type that is not registered.
+		// False (logged) for a type that is not a registered document.
 		bool add_validator(std::string_view type_name, validator_fn fn);
 		bool has_validator(std::string_view type_name) const;
 		// What the check of the document's type finds; an exception of the check is an error of the result. Any thread.

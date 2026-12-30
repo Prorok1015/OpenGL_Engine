@@ -57,10 +57,21 @@ namespace cook_data {
 	{
 	public:
 		static constexpr std::string_view __type = "cook_data.stock";
+		using base_type = desc::desc_base;
 
 		int count = 1;
 
 		BOOST_DESCRIBE_CLASS(stock, (), (count), (), ())
+	};
+
+	class shop : public desc::schema_desc<shop>
+	{
+	public:
+		static constexpr std::string_view __type = "cook_data.shop";
+
+		res::res_handle<stock> goods;
+
+		BOOST_DESCRIBE_CLASS(shop, (), (goods), (), ())
 	};
 }
 
@@ -357,6 +368,24 @@ BOOST_AUTO_TEST_CASE(TheModulesCheckOfADocument_IsInTheReport_AndItsErrorStopsTh
 	BOOST_TEST(row->file == "res://stock.desc");
 	BOOST_TEST(row->json_pointer == "/count");
 	BOOST_TEST(gck::exit_code_of(refused) == 4);
+}
+
+BOOST_AUTO_TEST_CASE(TheCheckReadsWhatTheDocumentRefersTo_AsTheFileIsNow)
+{
+	BOOST_REQUIRE(descs->register_document<cook_data::stock>("cook_data.stock"));
+	BOOST_REQUIRE(descs->register_document<cook_data::shop>("cook_data.shop"));
+	descs->register_validator<cook_data::shop>([](const cook_data::shop& shop, desc::validation_report& report) {
+		const auto goods = shop.goods.get();
+		if (!goods || goods->count < 1) report.error("/goods", "the shop is empty");
+	});
+	asset("goods.desc", desc_text("cook_data.stock", R"("count": 1)"));
+	scene_leads_to("shop.desc", "cook_data.shop", R"("goods": "res://goods.desc")");
+	check_ok(cook_cleaning());
+
+	asset("goods.desc", desc_text("cook_data.stock", R"("count": 0)"));
+	const gck::cook_report report = cook_cleaning();
+
+	BOOST_TEST((report.status == gck::cook_status::failed));
 }
 
 BOOST_AUTO_TEST_CASE(AMissingFileIsAnErrorWithTheWayToIt)
