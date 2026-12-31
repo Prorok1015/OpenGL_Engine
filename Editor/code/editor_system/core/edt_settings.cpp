@@ -1,7 +1,11 @@
 #include "edt_settings.h"
 #include "edt_data_protocol.h"
 #include <snk/common/logger/engine_log.h>
+#include <snk/project/prj_json_text.h>
 #include <snk/resource/resources/res_resource_text.h>
+#include <boost/json/object.hpp>
+#include <boost/json/parse.hpp>
+#include <boost/json/value.hpp>
 #include <algorithm>
 #include <cstddef>
 #include <stdexcept>
@@ -31,6 +35,15 @@ bool edt::write_setting(res::resource_system& res, std::string_view name, std::s
 	}
 	res.signal_changed(tag);
 	return true;
+}
+
+bool edt::write_setting_fields(res::resource_system& res, std::string_view name, const boost::json::object& fields)
+{
+	boost::system::error_code error;
+	boost::json::value held = boost::json::parse(read_setting(res, name).value_or("{}"), error);
+	if (error || !held.is_object()) held = boost::json::object{};
+	for (const auto& field : fields) held.get_object()[field.key()] = field.value();
+	return write_setting(res, name, prj::to_indented_json(held));
 }
 
 std::optional<std::string> edt::read_setting(res::resource_system& res, std::string_view name)

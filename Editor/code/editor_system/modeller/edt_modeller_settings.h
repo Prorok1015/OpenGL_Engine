@@ -27,8 +27,8 @@ namespace edt
 		// Not empty: the text was not taken and `settings` are the defaults.
 		std::string error;
 	};
-	// {"move_step": 0.1, "rotate_step_degrees": 15, "scale_step": 0.1}; every key optional. A step outside its range is clamped; an
-	// unknown key or a value that is not a number is an error.
+	// {"move_step": 0.1, "rotate_step_degrees": 15, "scale_step": 0.1}; every key optional. A step outside its range is clamped; a
+	// value that is not a number is an error, an unknown key (of a later version) is passed over.
 	modeller_settings_result parse_modeller_settings(std::string_view text);
 	std::string serialize_modeller_settings(const modeller_settings& settings);
 	modeller_settings clamped(const modeller_settings& settings);
