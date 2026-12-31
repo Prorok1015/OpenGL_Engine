@@ -41,16 +41,31 @@ def includers():
         elif line.strip(): users[os.path.normcase(os.path.abspath(os.path.join(build, line.strip())))].add(obj)
     return users
 
+def pick(top, low, high):
+    """A header below `top` that between `low` and `high` files include."""
+    root = os.path.normcase(os.path.abspath(top)) + os.sep
+    found = sorted((len(o), h) for h, o in users.items() if h.startswith(root) and h.endswith((".h", ".hpp", ".inl")) and low <= len(o) <= high)
+    return found[len(found) // 2]
+
+def change(header):
+    text = open(header, "rb").read()
+    open(header, "wb").write(b"inline constexpr int snk_cache_trial_%d = 1;\n" % abs(hash(header)) + text if b"#pragma once" not in text and b"#ifndef" not in text
+        else text + b"\ninline constexpr int snk_cache_trial_%d = 1;\n" % (abs(hash(header)) % 10**6) if b"#pragma once" in text else text.replace(b"#ifndef", b"#ifndef SNK_CACHE_TRIAL_%d\n#define SNK_CACHE_TRIAL_%d\n#endif\n#ifndef" % ((abs(hash(header)) % 10**6,) * 2), 1))
+    return text
+
 build_once("1-empty")
 users = includers()
-fresh_checkout()
-build_once("2-again")
-root = os.path.normcase(os.path.abspath("core"))
-pick = sorted((len(o), h) for h, o in users.items() if h.startswith(root) and h.endswith(".h") and "include" in h and 25 <= len(o) <= 45)
-count, header = pick[len(pick) // 2]
-text = open(header, "rb").read()
-assert b"#pragma once" in text
-fresh_checkout()
-open(header, "wb").write(text.replace(b"#pragma once", b"#pragma once\ninline constexpr int snk_cache_trial = 1;", 1))
-print(f"\nchanged {header}: {count} files include it")
-build_once(f"3-header-of-{count}")
+fresh_checkout(); build_once("2-again")
+count, header = pick("core", 25, 45)
+before = change(header); fresh_checkout(); print(f"\nchanged {header}: {count} files include it"); build_once(f"3-own-header-of-{count}")
+open(header, "wb").write(before)
+# A system include (/external:I), and of a library the precompiled header holds.
+count, header = pick(os.path.join("lib3dparty", "glm", "glm"), 5, 120)
+before = change(header); fresh_checkout(); print(f"\nchanged {header}: {count} files include it"); build_once(f"4-pch-library-header-of-{count}")
+open(header, "wb").write(before)
+lists = os.path.join("core", "engine", "audio", "CMakeLists.txt"); text = open(lists).read()
+open(lists, "w").write(text + "\ntarget_compile_definitions(${PROJECT_NAME} PRIVATE SNK_CACHE_TRIAL_FLAG=1)\n")
+count = len([f for f in os.listdir(os.path.dirname(lists)) if f.endswith(".cpp")])
+fresh_checkout(); print(f"\na new define for the {count} files of audio"); build_once(f"5-define-for-{count}")
+open(lists, "w").write(text)
+fresh_checkout(); build_once("6-all-as-at-first")
