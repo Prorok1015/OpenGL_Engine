@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -182,64 +183,120 @@ BOOST_AUTO_TEST_CASE(RayTriangle_MissesOutsideParallelBehindAndBeyondTheMax)
 	BOOST_TEST(!ds::ray_triangle({ 1.f, 1.f, 3.f }, { 0.f, 0.f, -1.f }, a, a, a).has_value());
 }
 
-// Rays at the corners and the edges of a closed mesh, where two triangles decide about one ray: none slips between them and
-// comes out at the far side. Compilers that fuse a multiplication and an addition round these numbers in their own way.
-BOOST_AUTO_TEST_CASE(RayTriangle_AtTheSeamsOfAClosedMesh_NeverSlipsThrough)
+// Meshes for the rays at the seams, where two triangles decide about one ray.
+struct seam_mesh
 {
-	constexpr std::uint32_t rings = 13;
-	constexpr std::uint32_t sides = 24;
-	std::vector<glm::vec3> points;
-	for (std::uint32_t ring = 0; ring <= rings; ++ring) {
-		for (std::uint32_t side = 0; side < sides; ++side) {
-			const float down = glm::pi<float>() * static_cast<float>(ring) / static_cast<float>(rings);
-			const float around = glm::two_pi<float>() * static_cast<float>(side) / static_cast<float>(sides);
-			points.push_back(ring == 0 || ring == rings ? glm::vec3{ 0.f, ring == 0 ? 0.5f : -0.5f, 0.f }
-				: 0.5f * glm::vec3{ std::sin(down) * std::cos(around), std::cos(down), std::sin(down) * std::sin(around) });
-		}
-	}
 	using triangle = std::array<glm::vec3, 3>;
 	std::vector<ds::bvh<triangle>::item> items;
-	std::vector<glm::vec3> targets;
-	const auto add = [&](const glm::vec3& a, const glm::vec3& b, const glm::vec3& c) {
+	// The corners of the triangles and the middles of their edges.
+	std::vector<glm::vec3> seams;
+
+	void add(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c)
+	{
 		if (a == b || b == c || c == a) return;
 		ds::aabb3 box;
 		for (const glm::vec3& point : { a, b, c }) ds::expand(box, point);
 		items.push_back({ box, { a, b, c } });
-		targets.insert(targets.end(), { a, (a + b) * 0.5f, (b + c) * 0.5f, (c + a) * 0.5f });
-	};
+		seams.insert(seams.end(), { a, (a + b) * 0.5f, (b + c) * 0.5f, (c + a) * 0.5f });
+	}
+
+	void add_quads(const std::vector<glm::vec3>& points, std::uint32_t rows, std::uint32_t row, bool closed)
+	{
+		for (std::uint32_t y = 0; y + 1 < rows; ++y) {
+			for (std::uint32_t x = 0; x + (closed ? 0u : 1u) < row; ++x) {
+				const std::uint32_t next = (x + 1) % row;
+				add(points[y * row + x], points[y * row + next], points[(y + 1) * row + next]);
+				add(points[y * row + x], points[(y + 1) * row + next], points[(y + 1) * row + x]);
+			}
+		}
+	}
+};
+
+// A ball around the origin; `scale` with a negative side turns its triangles inside out.
+seam_mesh seam_ball(const glm::vec3& scale)
+{
+	constexpr std::uint32_t rings = 14;
+	constexpr std::uint32_t sides = 24;
+	std::vector<glm::vec3> points;
 	for (std::uint32_t ring = 0; ring < rings; ++ring) {
+		const float down = glm::pi<float>() * static_cast<float>(ring) / static_cast<float>(rings - 1);
 		for (std::uint32_t side = 0; side < sides; ++side) {
-			const std::uint32_t next = (side + 1) % sides;
-			const glm::vec3& a = points[ring * sides + side];
-			const glm::vec3& b = points[ring * sides + next];
-			const glm::vec3& c = points[(ring + 1) * sides + next];
-			const glm::vec3& d = points[(ring + 1) * sides + side];
-			add(a, b, c);
-			add(a, c, d);
+			const float around = glm::two_pi<float>() * static_cast<float>(side) / static_cast<float>(sides);
+			const bool pole = ring == 0 || ring + 1 == rings;
+			points.push_back(scale * (pole ? glm::vec3{ 0.f, ring == 0 ? 1.f : -1.f, 0.f }
+				: glm::vec3{ std::sin(down) * std::cos(around), std::cos(down), std::sin(down) * std::sin(around) }));
 		}
 	}
-	const ds::bvh<triangle> tree(items);
-	int rays = 0;
-	int slipped = 0;
-	for (const glm::vec3& target : targets) {
-		for (const glm::vec3& tilt : { glm::vec3{ 0.f }, glm::vec3{ 0.3f, -0.2f, 0.25f }, glm::vec3{ -0.25f, 0.3f, 0.2f }, glm::vec3{ 0.2f, 0.25f, -0.3f } }) {
-			const glm::vec3 direction = glm::normalize(tilt - glm::normalize(target));
-			const ds::ray3 ray{ target - direction * 3.f, direction };
-			float nearest = std::numeric_limits<float>::infinity();
-			bool from_outside = false;
-			tree.traverse_ray(ray, nearest, [&](std::uint32_t, const triangle& face, float) {
-				if (const auto hit = ds::ray_triangle(ray.origin, ray.direction, face[0], face[1], face[2], false, nearest)) {
-					nearest = hit->t;
-					from_outside = !hit->back_face;
-				}
-				return ds::bvh_ray_action{ nearest, false };
-			});
-			++rays;
-			slipped += from_outside ? 0 : 1;
+	seam_mesh out;
+	out.add_quads(points, rings, sides, true);
+	return out;
+}
+
+std::optional<ds::triangle_hit> nearest_hit(const ds::bvh<seam_mesh::triangle>& tree, const ds::ray3& ray)
+{
+	std::optional<ds::triangle_hit> best;
+	const float unlimited = std::numeric_limits<float>::infinity();
+	tree.traverse_ray(ray, unlimited, [&](std::uint32_t, const seam_mesh::triangle& face, float) {
+		if (const auto hit = ds::ray_triangle(ray.origin, ray.direction, face[0], face[1], face[2], false, best ? best->t : unlimited)) best = hit;
+		return ds::bvh_ray_action{ best ? best->t : unlimited, false };
+	});
+	return best;
+}
+
+constexpr std::array k_tilts{ glm::vec3{ 0.f }, glm::vec3{ 0.3f, -0.2f, 0.25f }, glm::vec3{ -0.25f, 0.3f, 0.2f }, glm::vec3{ 0.2f, 0.25f, -0.3f } };
+
+// None slips between two triangles and comes out at the far side. Compilers that fuse a multiplication and an addition round
+// these numbers in their own way.
+BOOST_AUTO_TEST_CASE(RayTriangle_AtTheSeamsOfAClosedMesh_NeverSlipsThrough)
+{
+	for (const glm::vec3& scale : { glm::vec3{ 0.5f }, glm::vec3{ -0.5f, 0.5f, 0.5f }, glm::vec3{ 3.f, -0.7f, 1.3f } }) {
+		const bool inside_out = scale.x * scale.y * scale.z < 0.f;
+		const seam_mesh ball = seam_ball(scale);
+		const ds::bvh<seam_mesh::triangle> tree(ball.items);
+		int from_outside = 0;
+		int from_inside = 0;
+		for (const glm::vec3& target : ball.seams) {
+			for (const glm::vec3& tilt : k_tilts) {
+				const glm::vec3 inwards = glm::normalize(tilt - glm::normalize(target / (scale * scale)));
+				const auto outer = nearest_hit(tree, { target - inwards * 5.f, inwards });
+				if (!outer || outer->back_face != inside_out) ++from_outside;
+				const glm::vec3 within = tilt * scale;
+				const auto inner = nearest_hit(tree, { within, glm::normalize(target - within) });
+				if (!inner || inner->back_face == inside_out) ++from_inside;
+			}
+		}
+		BOOST_TEST_CONTEXT("scale " << scale.x << ' ' << scale.y << ' ' << scale.z << ", " << ball.seams.size() << " seams") {
+			BOOST_TEST(ball.seams.size() > 2000u);
+			BOOST_TEST(from_outside == 0);
+			BOOST_TEST(from_inside == 0);
 		}
 	}
-	BOOST_TEST(rays > 5000);
-	BOOST_TEST(slipped == 0);
+}
+
+BOOST_AUTO_TEST_CASE(RayTriangle_AtTheSeamsOfAGround_NeverFallsThrough)
+{
+	constexpr std::uint32_t side = 25;
+	std::vector<glm::vec3> points;
+	for (std::uint32_t z = 0; z < side; ++z) {
+		for (std::uint32_t x = 0; x < side; ++x) {
+			const glm::vec2 at{ 0.37f * static_cast<float>(x) - 4.44f, 0.37f * static_cast<float>(z) - 4.44f };
+			points.push_back({ at.x, 0.3f * std::sin(at.x) * std::cos(1.7f * at.y), at.y });
+		}
+	}
+	seam_mesh ground;
+	ground.add_quads(points, side, side, false);
+	const ds::bvh<seam_mesh::triangle> tree(ground.items);
+	int fell = 0;
+	for (const glm::vec3& target : ground.seams) {
+		// Past the rim there is nothing to hit.
+		if (std::max(std::abs(target.x), std::abs(target.z)) > 4.3f) continue;
+		for (const glm::vec3& tilt : k_tilts) {
+			const glm::vec3 down = glm::normalize(glm::vec3{ tilt.x, -1.f, tilt.z });
+			const auto hit = nearest_hit(tree, { target - down * 7.f, down });
+			if (!hit || std::abs(hit->t - 7.f) > 1e-3f) ++fell;
+		}
+	}
+	BOOST_TEST(fell == 0);
 }
 
 BOOST_AUTO_TEST_CASE(RayTriangle_OnAnEdgeAndAVertex_Hits)
