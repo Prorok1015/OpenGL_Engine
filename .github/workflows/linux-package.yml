@@ -82,8 +82,7 @@ jobs:
             -- --project "${RUNNER_TEMP}/reference_project"
           git rev-parse HEAD > "${PREFIX}/COMMIT"
           python3 tools/ci/check_third_party_notices.py --installed "${PREFIX}"
-          python3 tools/ci/check_guide_links.py "${PREFIX}/docs/guides"
-          for f in bin/editor README.txt COMMIT docs/guides/linux.md docs/desc-types.md projects/sandbox/project.snkproj lib/cmake/snake_sdk/snake_sdkConfig.cmake; do
+          for f in bin/editor README.txt COMMIT data/help/guides/linux.html docs/desc-types.md projects/sandbox/project.snkproj lib/cmake/snake_sdk/snake_sdkConfig.cmake; do
             [[ -f "${PREFIX}/${f}" ]] || { echo "::error::the package has no ${f}"; exit 1; }
           done
           tar -C out -czf "Snake-${SNK_VERSION}-linux-x64.tar.gz" Snake

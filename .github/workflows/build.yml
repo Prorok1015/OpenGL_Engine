@@ -171,11 +171,6 @@ jobs:
           python3 tools/ci/check_release_night.py --self-test
           python3 tools/ci/check_release_request.py --self-test
           python3 tools/ci/check_release_published.py --self-test
-      # #2247: the guides go into the packages, where nothing of the repository is beside them.
-      - name: Check the links of the guides
-        run: |
-          python3 tools/ci/check_guide_links.py --self-test
-          python3 tools/ci/check_guide_links.py docs/guides
       - name: Check the pinned vtables of the module interfaces
         env:
           EVENT: ${{ github.event_name }}
@@ -258,6 +253,13 @@ jobs:
         run: |
           python3 tools/ci/check_command_schemas.py --self-test
           python3 tools/ci/check_command_schemas.py --repo .
+
+      # #2300: Help of the installed editor. A window without its section, a dead link or a picture that is gone fails here.
+      - name: Check the user guide
+        run: |
+          python3 tools/docs/build_help.py --self-test
+          python3 tools/docs/build_help.py --check
+          python3 tools/docs/build_help.py --out "${RUNNER_TEMP}/help"
 
       # #2023: a tag's path through the code page of a Windows machine is garbled, or the call throws.
       - name: Check no tag's path goes through the code page

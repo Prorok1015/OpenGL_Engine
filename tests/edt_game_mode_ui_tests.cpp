@@ -24,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -75,7 +76,7 @@ struct ui_frames
 
 struct empty_panel : edt::panel_base
 {
-	empty_panel() : panel_base("docked", "Docked") {}
+	explicit empty_panel(std::string_view id = "docked", std::string_view title = "Docked") : panel_base(id, title) {}
 
 protected:
 	void on_render() override {}
@@ -250,6 +251,65 @@ BOOST_AUTO_TEST_CASE(TheDockLayout_SurvivesFramesOfTheGameLayout)
 	for (int i = 0; i < 2; ++i) ui.frame([&] { dock.render(panels, actions); });
 	BOOST_TEST(window->DockId == node_id);
 	BOOST_TEST((window->DockNode == ImGui::DockBuilderGetNode(node_id)));
+}
+
+// #2300: the right button on a docked window's tab, also a tab behind another, and on a floating window's title.
+BOOST_AUTO_TEST_CASE(TheTabOfAWindow_OffersItsHelp_AndItsContentDoesNot)
+{
+	ui_frames ui;
+	ImGui::GetIO().ConfigInputTrickleEventQueue = false;
+	edt::panel_registry panels;
+	edt::action_registry actions;
+	std::vector<edt::registration> registrations;
+	const auto add = [&](const char* id, const char* title, edt::dock_slot slot) {
+		registrations.push_back(panels.add({ .id = id, .title = title, .slot = slot, .open_by_default = true, .panel = std::make_shared<empty_panel>(id, title) }));
+	};
+	add("front", "Front", edt::dock_slot::left);
+	add("behind", "Behind", edt::dock_slot::left);
+	add("floating", "Floating###floating_window", edt::dock_slot::floating);
+	edt::dockspace dock;
+	const auto frames = [&](int count = 3) { for (int i = 0; i < count; ++i) ui.frame([&] { dock.render(panels, actions); }); };
+	const auto press = [&](ImVec2 at, int button) {
+		ImGui::GetIO().AddMousePosEvent(at.x, at.y);
+		frames();
+		ImGui::GetIO().AddMouseButtonEvent(button, true);
+		frames();
+		ImGui::GetIO().AddMouseButtonEvent(button, false);
+		frames();
+	};
+	const auto popup = []() -> ImGuiWindow* {
+		const auto& open = ImGui::GetCurrentContext()->OpenPopupStack;
+		return open.empty() ? nullptr : open.back().Window;
+	};
+	frames();
+	ImGui::SetWindowPos("Floating###floating_window", ImVec2(600.f, 300.f));
+	ImGui::SetWindowSize("Floating###floating_window", ImVec2(300.f, 200.f));
+	frames();
+	ImGuiWindow* floating = ImGui::FindWindowByName("Floating###floating_window");
+	BOOST_REQUIRE(floating);
+
+	press(floating->TitleBarRect().GetCenter(), 1);
+	BOOST_TEST((popup() == nullptr)); // nobody opens a page: no menu
+
+	std::vector<std::string> asked;
+	dock.set_panel_help([&asked](const std::string& panel) { asked.push_back(panel); });
+	press(floating->InnerRect.GetCenter(), 1);
+	BOOST_TEST((popup() == nullptr));
+
+	const auto ask = [&](ImVec2 at) {
+		press(at, 1);
+		BOOST_REQUIRE(popup());
+		press(popup()->Rect().GetCenter(), 0);
+		BOOST_TEST((popup() == nullptr));
+	};
+	ask(floating->TitleBarRect().GetCenter());
+	for (const char* title : { "Front", "Behind" }) {
+		const ImGuiWindow* window = ImGui::FindWindowByName(title);
+		BOOST_REQUIRE(window);
+		BOOST_REQUIRE(window->DockIsActive);
+		ask(window->DockTabItemRect.GetCenter());
+	}
+	BOOST_TEST(asked == (std::vector<std::string>{ "floating", "front", "behind" }), boost::test_tools::per_element());
 }
 
 BOOST_AUTO_TEST_CASE(TheGameWindow_BindsNoInputUnderAPopupOrADialog)

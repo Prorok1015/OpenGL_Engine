@@ -7,6 +7,7 @@
 using ImGuiID = unsigned int;
 #include <functional>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -32,7 +33,11 @@ namespace edt
 		// Reports the menus and their items (headless smoke, editor/ui_probe); null: nothing.
 		void set_ui_probe(std::shared_ptr<ui_probe> probe) { m_ui_probe = std::move(probe); }
 
+		// "Help" in the right-click menu of a window's tab or title: `open` gets the panel's id. Null: no menu.
+		void set_panel_help(std::function<void(const std::string& panel_id)> open) { m_open_help = std::move(open); }
+
 	private:
+		void draw_tab_menu(const panel_registry& panels);
 		void setup_default_layout(ImGuiID dockspace_id, const std::vector<panel_info>& panels);
 
 		bool m_layout_initialized = false;
@@ -41,5 +46,8 @@ namespace edt
 		std::function<void()> m_menu_bar_status;
 		std::function<void()> m_tabs_bar;
 		std::shared_ptr<ui_probe> m_ui_probe;
+		std::function<void(const std::string&)> m_open_help;
+		// The panel whose menu is open.
+		std::string m_menu_panel;
 	};
 }

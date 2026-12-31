@@ -71,6 +71,7 @@ namespace edt {
 	class autosave_component;
 	class autosave_recovery;
 	class file_menu_component;
+	class help_pages;
 	class game_build_component;
 	class game_package_component;
 	class project_upgrade;
@@ -218,6 +219,7 @@ namespace edt {
 		// Stops a running live build through game_builder::stop_background (never the person's build, and a request of
 		// the person's waiting for it stays queued); the outcome reaches live mode, which builds the changes again.
 		void stop_live_build();
+		void create_help();
 		// Crash recovery (#1187): the autosaves of other editor runs, asked about once the start level settled.
 		void install_autosave_recovery(bool headless);
 		// Opens `source`, from `bytes` instead of its file when given; `loaded` gets why it did not, empty when it did.
@@ -298,6 +300,8 @@ namespace edt {
 		// changes and saves, builds, module reloads and quitting (migration_blocker).
 		std::unique_ptr<migration_component> m_migration;
 		std::unique_ptr<edt::file_menu_component> m_file_menu;
+		// Help > Documentation and "Help" of a window's tab (#2300).
+		std::unique_ptr<help_pages> m_help;
 		// Build > Build Game and the reload of the game module (#434, #435, #1004); after the file menu, so it is destroyed first
 		// (its job is stopped in the destructor), and after the swap gate it hands to the host.
 		std::unique_ptr<edt::game_build_component> m_build;

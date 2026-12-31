@@ -12,11 +12,14 @@ The editor reads config/editor.cfg next to bin/ by itself, from any working dire
 Keep the folders side by side: the config refers to the engine's base resources as
 ../res_core/ and to the editor's own icons and templates as ../data/, relative to the
 config file. projects/sandbox is the test project; open another one with --project <folder>.
+Keep your own projects outside this folder: they would be deleted with this version of the editor.
+File > New Project proposes ~/Snake Projects, then the folder of the last project you made.
 Logs are written to .cache/logs/ in the project folder, without a project to ~/.local/state/snake/logs/
 (or $XDG_STATE_HOME/snake/logs/).
 
-docs/guides holds the guides, with pictures (in Russian): start with first-project.md, linux.md is about work on
-Linux, also on a machine without a display.
+Help > Documentation opens the user guide (in Russian). It is data/help, plain HTML without scripts: start with
+data/help/guides/first-project.html; data/help/guides/linux.html is about work on Linux, also on a machine without a
+display.
 
 The SDK (include/, lib/, lib/cmake/snake_sdk) builds game modules: the editor finds it next to
 itself. find_package(snake_sdk) gives snk::engine (libsnk_engine.so, the editor and the game module) and

@@ -16,7 +16,8 @@ Keep your own projects outside this folder: they would be deleted with this vers
 File > New Project proposes Documents\Snake Projects, then the folder of the last project you made.
 Logs are written to .cache\logs\ in the project folder, without a project to %LOCALAPPDATA%\Snake\logs\.
 
-docs\guides holds the guides, with pictures (in Russian): start with first-project.md.
+Help > Documentation opens the user guide (in Russian). It is data\help, plain HTML without scripts: open
+data\help\index.html in any browser, or start with data\help\guides\first-project.html.
 
 The SDK (include/, lib/, lib/cmake/snake_sdk) builds game modules: the editor finds it next to
 itself. find_package(snake_sdk) gives snk::engine (snk_engine.dll, the editor and game.dll) and
