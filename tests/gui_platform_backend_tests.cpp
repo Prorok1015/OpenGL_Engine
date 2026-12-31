@@ -59,6 +59,13 @@ struct platform_fixture
 		send(e);
 	}
 
+	void text(char32_t character)
+	{
+		inp::input_event e;
+		e.construct_payload<core::inp::char_event>(core::inp::char_event{ character });
+		send(e);
+	}
+
 	void cursor(glm::vec2 fb_pos)
 	{
 		inp::input_event e;
@@ -189,6 +196,165 @@ BOOST_AUTO_TEST_CASE(ReleasingOneOfTwoShiftsKeepsShiftHeld)
 
 	key(KEYBOARD_BUTTONS::LEFT_SHIFT, KEY_ACTION::UP);
 	frame([] { BOOST_TEST(ImGui::GetIO().KeyShift); });
+}
+
+// #2325: the key goes down and both go up in one long frame, whichever goes up first.
+BOOST_AUTO_TEST_CASE(AQuickChord_IsPressedWithItsModifier)
+{
+	for (const bool modifier_up_first : { true, false }) {
+		BOOST_TEST_INFO("the modifier goes up first: " << modifier_up_first);
+		key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::DOWN);
+		frame();
+		key(KEYBOARD_BUTTONS::S, KEY_ACTION::DOWN);
+		key(modifier_up_first ? KEYBOARD_BUTTONS::LEFT_CONTROL : KEYBOARD_BUTTONS::S, KEY_ACTION::UP);
+		key(modifier_up_first ? KEYBOARD_BUTTONS::S : KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::UP);
+		int chords = 0;
+		int bare = 0;
+		for (int i = 0; i < 4; ++i) {
+			frame([&] {
+				if (ImGui::IsKeyPressed(ImGuiKey_S, false)) ++(ImGui::GetIO().KeyCtrl ? chords : bare);
+			});
+		}
+		BOOST_TEST(chords == 1);
+		BOOST_TEST(bare == 0);
+		BOOST_TEST(!ImGui::GetIO().KeyCtrl);
+		BOOST_TEST(!ImGui::IsKeyDown(ImGuiKey_S));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AModifierReleasedInTheFrameOfTheKey_IsReleasedInTheNext)
+{
+	key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::LEFT_SHIFT, KEY_ACTION::DOWN);
+	frame();
+
+	// Read without Shift, redo is undo.
+	key(KEYBOARD_BUTTONS::Z, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::LEFT_SHIFT, KEY_ACTION::UP);
+	frame([] {
+		BOOST_TEST(ImGui::IsKeyPressed(ImGuiKey_Z, false));
+		BOOST_TEST(ImGui::GetIO().KeyShift);
+	});
+	frame([] {
+		BOOST_TEST(!ImGui::GetIO().KeyShift);
+		BOOST_TEST(ImGui::GetIO().KeyCtrl);
+	});
+}
+
+BOOST_AUTO_TEST_CASE(AModifierPressedAfterTheKey_DoesNotMakeItAChord)
+{
+	key(KEYBOARD_BUTTONS::S, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::DOWN);
+	frame([] {
+		BOOST_TEST(ImGui::IsKeyPressed(ImGuiKey_S, false));
+		BOOST_TEST(!ImGui::GetIO().KeyCtrl);
+	});
+	frame([] { BOOST_TEST(ImGui::GetIO().KeyCtrl); });
+}
+
+BOOST_AUTO_TEST_CASE(TwoChordsOfOneFrame_AreBothPressed)
+{
+	for (int i = 0; i < 2; ++i) {
+		key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::DOWN);
+		key(KEYBOARD_BUTTONS::Z, KEY_ACTION::DOWN);
+		key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::UP);
+		key(KEYBOARD_BUTTONS::Z, KEY_ACTION::UP);
+	}
+	int chords = 0;
+	for (int i = 0; i < 8; ++i) {
+		frame([&] { chords += ImGui::IsKeyPressed(ImGuiKey_Z, false) && ImGui::GetIO().KeyCtrl; });
+	}
+	BOOST_TEST(chords == 2);
+}
+
+BOOST_AUTO_TEST_CASE(WhatFollowsAReleasedModifier_DoesNotOvertakeIt)
+{
+	key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::DOWN);
+	frame();
+
+	key(KEYBOARD_BUTTONS::S, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::UP);
+	inp::input_event click;
+	click.construct_payload<core::inp::mouse_click_event>(core::inp::mouse_click_event{ MOUSE_BUTTONS::LEFT, KEY_ACTION::DOWN });
+	send(click);
+	int clicks = 0;
+	for (int i = 0; i < 3; ++i) {
+		frame([&] {
+			if (!ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return;
+			++clicks;
+			BOOST_TEST(!ImGui::GetIO().KeyCtrl);
+		});
+	}
+	BOOST_TEST(clicks == 1);
+}
+
+// Windows sends AltGr as Ctrl and Alt.
+BOOST_AUTO_TEST_CASE(ACharacterOfAltGr_ComesWithBothModifiers)
+{
+	key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::RIGHT_ALT, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::Q, KEY_ACTION::DOWN);
+	text(U'@');
+	key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::UP);
+	key(KEYBOARD_BUTTONS::RIGHT_ALT, KEY_ACTION::UP);
+	key(KEYBOARD_BUTTONS::Q, KEY_ACTION::UP);
+	int characters = 0;
+	for (int i = 0; i < 3; ++i) {
+		frame([&] {
+			const ImGuiIO& io = ImGui::GetIO();
+			if (io.InputQueueCharacters.empty()) return;
+			++characters;
+			BOOST_TEST(io.InputQueueCharacters[0] == static_cast<ImWchar>('@'));
+			// A text field drops what is typed with Ctrl alone.
+			BOOST_TEST(io.KeyCtrl);
+			BOOST_TEST(io.KeyAlt);
+		});
+	}
+	BOOST_TEST(characters == 1);
+	BOOST_TEST(!ImGui::GetIO().KeyCtrl);
+	BOOST_TEST(!ImGui::GetIO().KeyAlt);
+}
+
+BOOST_AUTO_TEST_CASE(QuickCyrillicText_KeepsItsLettersAndOrder)
+{
+	key(KEYBOARD_BUTTONS::LEFT_SHIFT, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::B, KEY_ACTION::DOWN);
+	text(U'\u0418');
+	key(KEYBOARD_BUTTONS::LEFT_SHIFT, KEY_ACTION::UP);
+	key(KEYBOARD_BUTTONS::B, KEY_ACTION::UP);
+	key(KEYBOARD_BUTTONS::U, KEY_ACTION::DOWN);
+	text(U'\u0433');
+	key(KEYBOARD_BUTTONS::U, KEY_ACTION::UP);
+	std::vector<ImWchar> typed;
+	for (int i = 0; i < 4; ++i) {
+		frame([&] {
+			for (const ImWchar character : ImGui::GetIO().InputQueueCharacters) typed.push_back(character);
+		});
+	}
+	BOOST_TEST((typed == std::vector<ImWchar>{ 0x418, 0x433 }));
+	BOOST_TEST(!ImGui::GetIO().KeyShift);
+}
+
+BOOST_AUTO_TEST_CASE(KeysWaitingForTheirFrame_AreNotLeftDownByALossOfFocus)
+{
+	key(KEYBOARD_BUTTONS::S, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::LEFT_ALT, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::TAB, KEY_ACTION::DOWN);
+	frame();
+	// Alt+Tab: the releases go to another window.
+	backend.on_window_focus_lost(&window);
+	for (int i = 0; i < 3; ++i) frame();
+	BOOST_TEST(!ImGui::IsKeyDown(ImGuiKey_Tab));
+	BOOST_TEST(!ImGui::GetIO().KeyAlt);
+
+	backend.on_window_focus_gained(&window);
+	key(KEYBOARD_BUTTONS::S, KEY_ACTION::UP);
+	key(KEYBOARD_BUTTONS::S, KEY_ACTION::DOWN);
+	frame();
+	frame([] {
+		BOOST_TEST(ImGui::IsKeyDown(ImGuiKey_S));
+		BOOST_TEST(!ImGui::GetIO().KeyAlt);
+	});
 }
 
 BOOST_AUTO_TEST_CASE(CharEventReachesInputQueue)
