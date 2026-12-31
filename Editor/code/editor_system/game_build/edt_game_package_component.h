@@ -25,10 +25,14 @@ namespace edt
 	// The JSON pointer a row of package_problems starts with, or empty.
 	std::string_view package_pointer(const problem& row);
 	// The node a pointer into a level, world or prefab file passes through: the world's index in a level and the node ids.
+	// For a pointer into a component: its key, the pointer of the field inside it and the id of the node that has it.
 	struct package_node
 	{
 		std::optional<std::size_t> world;
 		std::vector<std::uint64_t> path;
+		std::uint64_t node_id = 0;
+		std::string component;
+		std::string field;
 	};
 	package_node package_node_of(const boost::json::value& document, std::string_view pointer);
 	// Whether `path` lies inside `project`, both as the file system resolves them.

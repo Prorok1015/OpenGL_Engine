@@ -1,4 +1,5 @@
 #include <boost/test/unit_test.hpp>
+#include <snk/project/prj_game_version.h>
 #include <snk/project/prj_manifest.h>
 #include <snk/resource/resolvers/res_vfs_resolver.h>
 #include "test_temp_dir.hpp"
@@ -307,6 +308,24 @@ BOOST_AUTO_TEST_CASE(Parse_DefaultPipelineIsAnOptionalResTag)
 	}
 }
 
+BOOST_AUTO_TEST_CASE(Parse_FirstPictureWaitIsAnOptionalNumberOfSeconds)
+{
+	BOOST_TEST(!prj::parse_manifest(minimal_with("start_scene", R"("res://levels/a.desc")")).first_picture_wait.has_value());
+	for (const auto& [text, seconds] : { std::pair{ "0", 0.f }, std::pair{ "2.5", 2.5f }, std::pair{ "60", 60.f } }) {
+		const auto set = prj::parse_manifest(minimal_with("first_picture_wait", text));
+		BOOST_TEST(set.warnings.empty());
+		BOOST_TEST((set.first_picture_wait == std::optional<float>(seconds)));
+	}
+	for (const char* bad : { "-1", "61", "\"5\"", "null" }) {
+		BOOST_TEST_INFO("first_picture_wait: " << bad);
+		const auto refused = prj::parse_manifest(minimal_with("first_picture_wait", bad));
+		BOOST_REQUIRE(refused.data.has_value());
+		BOOST_TEST(!refused.first_picture_wait.has_value());
+		BOOST_REQUIRE_EQUAL(refused.warnings.size(), 1u);
+		BOOST_TEST(refused.warnings[0].starts_with("$.first_picture_wait"));
+	}
+}
+
 BOOST_AUTO_TEST_CASE(Parse_BloomIsAnOptionalNumber)
 {
 	BOOST_TEST(!prj::parse_manifest(minimal_with("start_scene", R"("res://levels/a.desc")")).bloom.has_value());
@@ -322,6 +341,36 @@ BOOST_AUTO_TEST_CASE(Parse_BloomIsAnOptionalNumber)
 		BOOST_TEST(!refused.bloom.has_value());
 		BOOST_REQUIRE_EQUAL(refused.warnings.size(), 1u);
 		BOOST_TEST(refused.warnings[0].starts_with("$.bloom"));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AGameVersion_IsThreeOrFourNumbers)
+{
+	BOOST_TEST((prj::parse_game_version("1.2.3") == prj::game_version{ 1, 2, 3, 0 }));
+	BOOST_TEST((prj::parse_game_version("1.2.3.65535") == prj::game_version{ 1, 2, 3, 65535 }));
+	for (const char* bad : { "", "1", "1.2", "1.2.3.4.5", "1.2.x", "1.2.65536", "1.2.3 ", "-1.2.3", "1..3" }) {
+		BOOST_TEST(!prj::parse_game_version(bad), bad);
+	}
+}
+
+BOOST_AUTO_TEST_CASE(Parse_AWrongGameVersionIsIgnoredWithAWarning)
+{
+	const auto good = prj::parse_manifest(minimal_with("package", R"({ "icon": "a.ico", "version": "1.2.0" })"));
+	BOOST_REQUIRE(good.data.has_value());
+	BOOST_TEST(good.game_version == "1.2.0");
+	BOOST_TEST(good.warnings.empty());
+	for (const std::string_view none : { R"({})", R"({ "version": "" })", R"({ "include": [] })" }) {
+		const auto without = prj::parse_manifest(minimal_with("package", none));
+		BOOST_TEST(without.game_version.empty());
+		BOOST_TEST(without.warnings.empty());
+	}
+	for (const std::string_view bad : { R"({ "version": "1.2" })", R"({ "version": 1 })" }) {
+		BOOST_TEST_INFO("package: " << bad);
+		const auto ignored = prj::parse_manifest(minimal_with("package", bad));
+		BOOST_REQUIRE(ignored.data.has_value());
+		BOOST_TEST(ignored.game_version.empty());
+		BOOST_REQUIRE_EQUAL(ignored.warnings.size(), 1u);
+		BOOST_TEST(ignored.warnings[0].starts_with("$.package.version"));
 	}
 }
 

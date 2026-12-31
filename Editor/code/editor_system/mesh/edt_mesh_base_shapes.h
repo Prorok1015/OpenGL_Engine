@@ -17,6 +17,8 @@ namespace edt::mesh
 	struct base_shape
 	{
 		std::string_view name;
+		// The stem of its files. Not the name for a shape whose mesh changed: levels keep the range of the old file (#2205).
+		std::string_view file;
 		shape_params params;
 	};
 
@@ -28,7 +30,7 @@ namespace edt::mesh
 	std::span<const base_shape> base_shapes();
 	const base_shape* find_base_shape(std::string_view name);
 
-	// res://shapes/<name>.geom.desc
+	// res://shapes/<file>.geom.desc
 	std::string base_shape_path(const base_shape& shape);
 
 	// A shape as its two files (EPIC-79, #1129): the desc with the ranges, in the form of the repository's descs (pretty JSON,

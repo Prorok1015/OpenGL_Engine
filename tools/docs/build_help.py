@@ -2,7 +2,8 @@
 """The user guide (docs/editor, docs/guides) as the HTML pages the editor opens from Help, without a network (#2300).
 
   build_help.py --out <folder>   write the pages (the install step of the editor, Editor/CMakeLists.txt)
-  build_help.py --check          links, anchors, pictures, and a section of docs/editor/windows.md for every window
+  build_help.py --check          links, anchors, pictures, every page in the contents (docs/editor/README.md), and a section of
+                                 docs/editor/windows.md for every window
   build_help.py --self-test
 
 Python's own library only: packages are built where nothing may be installed. It knows the Markdown the guides use and
@@ -21,7 +22,8 @@ REPO = Path(__file__).resolve().parents[2]
 SECTIONS = ("editor", "guides")
 START = "editor/README.md"
 WINDOWS = "editor/windows.md"
-GITHUB = "https://github.com/Prorok1015/OpenGL_Engine/blob/main/"
+# A page of a branch is of another version than the package.
+OF_A_BRANCH = re.compile(r"https://github\.com/Prorok1015/OpenGL_Engine/(blob|tree)/(?!v[0-9])")
 PICTURES = {".png", ".jpg", ".jpeg"}
 
 STYLE = """
@@ -98,6 +100,8 @@ class Page:
         text = re.sub(r"(`+)(.+?)\1", code, text)
         text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!|<>])", lambda found: keep(html.escape(found.group(1))), text)
         text = re.sub(r"(!?)\[([^\[\]]*)\]\(([^()\s]+)\)", link, text)
+        if "](" in text:
+            self.fail(line, "a link that is not [text](address)")
         if re.search(r"</?[a-zA-Z][^>]*>|<!--", text):
             self.fail(line, "raw HTML is not supported")
         text = html.escape(text, quote=False)
@@ -113,9 +117,6 @@ class Page:
         if re.match(r"[a-z]+:", target) or target.startswith("#"):
             return target
         path, _, anchor = target.partition("#")
-        full = os.path.normpath(os.path.join("docs", os.path.dirname(self.name), path)).replace("\\", "/")
-        if not full.startswith(tuple(f"docs/{section}/" for section in SECTIONS)):
-            return GITHUB + full + (f"#{anchor}" if anchor else "")
         if path.endswith(".md"):
             path = path[:-3] + ".html"
         return path + (f"#{anchor}" if anchor else "")
@@ -262,30 +263,31 @@ def link_problems(docs, pages):
             if re.match(r"[a-z]+:", target):
                 if picture:
                     out.append(f"{where}: the picture {target} needs a network")
+                elif OF_A_BRANCH.match(target):
+                    out.append(f"{where}: {target} is a page of a branch, another version than the package")
                 continue
             path, _, anchor = target.partition("#")
             full = Path(os.path.normpath((docs / page.name).parent / path)) if path else docs / page.name
-            if not full.exists():
+            name = Path(os.path.relpath(full, docs)).as_posix()
+            if not name.startswith(tuple(f"{section}/" for section in SECTIONS)):
+                out.append(f"{where}: {target} leads out of the user guide")
+            elif not full.is_file():
                 out.append(f"{where}: {target} does not exist")
             elif picture and full.suffix.lower() not in PICTURES:
                 out.append(f"{where}: {target} is not a picture ({', '.join(sorted(PICTURES))})")
-            elif anchor and full.suffix == ".md":
-                name = Path(os.path.relpath(full, docs)).as_posix()
-                known = pages[name].anchors if name in pages else Page(name, headings_of(full)).anchors
-                if anchor not in known:
-                    out.append(f"{where}: {target}: no such heading")
+            elif not picture and name not in pages:
+                out.append(f"{where}: {target} is not a page")
+            elif anchor and anchor not in pages[name].anchors:
+                out.append(f"{where}: {target}: no such heading")
     return out
 
 
-def headings_of(file):
-    """Only the headings: a page outside the guides may use any Markdown."""
-    code, out = False, []
-    for line in file.read_text(encoding="utf-8").splitlines():
-        if line.lstrip().startswith("```"):
-            code = not code
-        elif not code and re.match(r"#{1,6} ", line):
-            out.append(re.sub(r"<[^>]*>", "", line))
-    return "\n".join(out)
+def contents_problems(pages):
+    if START not in pages:
+        return [f"docs/{START} is missing: Help opens it"]
+    listed = {os.path.normpath(os.path.join(os.path.dirname(START), target.partition("#")[0])).replace("\\", "/")
+              for _, target, _ in pages[START].links}
+    return [f"docs/{START}: no link to docs/{name}" for name in pages if name != START and name not in listed]
 
 
 def windows_of_the_editor(code):
@@ -366,8 +368,7 @@ def check(repo):
         pages = read_pages(repo / "docs")
         problems = link_problems(repo / "docs", pages)
         problems += window_problems(pages, windows_of_the_editor(repo / "Editor" / "code"))
-        if START not in pages:
-            problems.append(f"docs/{START} is missing: Help opens it")
+        problems += contents_problems(pages)
     except Problem as error:
         problems = [str(error)]
     for problem in problems:
@@ -395,8 +396,8 @@ def self_test():
     assert page("# A\n\n## B\n\n## B").anchors == {"a", "b", "b-1"}
     assert page("a **b** `c<d>` *e* 2*3").body == "<p>a <strong>b</strong> <code>c&lt;d&gt;</code> <em>e</em> 2*3</p>"
     assert page("`**x**` and **`y`**").body == "<p><code>**x**</code> and <strong><code>y</code></strong></p>"
-    assert page("[b](b.md#c) [d](../roadmap/d.md) [e](https://e.org)").body == (
-        '<p><a href="b.html#c">b</a> <a href="' + GITHUB + 'docs/roadmap/d.md">d</a> <a href="https://e.org">e</a></p>')
+    assert page("[b](b.md#c) [e](https://e.org)").body == '<p><a href="b.html#c">b</a> <a href="https://e.org">e</a></p>'
+    assert page("`[x](nowhere.md)`\n\n```cpp\nauto f = [&](int x) {};\n// [y](../out.md)\n```").links == []
     assert page("![p](images/p.jpg)").body == '<p><img src="images/p.jpg" alt="p"></p>'
     assert page("- a\n- b\n  c\n\n  ```\n  x\n  ```\n- d\n\ne").body == (
         "<ul><li>a</li><li>b\nc\n<pre><code>x</code></pre></li><li>d</li></ul>\n<p>e</p>")
@@ -407,6 +408,7 @@ def self_test():
     assert page("### W <!-- window: w -->").windows == {"w": ("W", "w")}
     refused("<b>x</b>", "raw HTML")
     refused("**x", "without its pair")
+    refused('[x](b.md "title")', "a link that is not")
     refused("```\nx", "does not end")
     refused("| x | y |\n|---|---|\n| 1 |", "1 cells under 2")
     refused("### W <!-- window: w -->\n### V <!-- window: w -->", "has a section already")
@@ -425,13 +427,31 @@ def self_test():
         assert "url=../editor/windows.html#game-view" in (out / "window/game_view.html").read_text(encoding="utf-8")
         assert (out / "guides/images/p.png").exists() and (out / "index.html").exists()
         pages = read_pages(docs)
+        assert contents_problems(pages) == []
+        assert contents_problems({**pages, "guides/b.md": page("# B")}) == [f"docs/{START}: no link to docs/guides/b.md"]
+        assert "is missing" in contents_problems({})[0]
         assert window_problems(pages, {"game_view": "Game view"}) == []
         assert "no section for the window 'Git'" in window_problems(pages, {"game_view": "Game view", "git": "Git"})[0]
         assert "is called 'Game'" in window_problems(pages, {"game_view": "Game"})[0]
         assert "has no window 'game_view'" in window_problems(pages, {})[0]
-        (docs / "guides/a.md").write_text("[x](b.md) [y](../editor/windows.md#z) ![p](https://p.org/p.png)", encoding="utf-8")
-        found = link_problems(docs, read_pages(docs))
-        assert len(found) == 3 and "b.md does not exist" in found[0] and "no such heading" in found[1] and "network" in found[2], found
+        of_repository = "https://github.com/Prorok1015/OpenGL_Engine/blob/"
+        for text, expected in (
+            (f"[x](#a) [y](../editor/windows.md#game-view) [z]({of_repository}v0.4.0/docs/x.md)", None),
+            ("[x](b.md)", "b.md does not exist"),
+            ("[x](images/)", "does not exist"),
+            ("![x](images/q.png)", "does not exist"),
+            ("[x](images/p.png)", "is not a page"),
+            ("[x](../editor/windows.md#z)", "no such heading"),
+            ("[x](#z)", "no such heading"),
+            ("![x](https://p.org/p.png)", "network"),
+            ("[x](../releases/)", "leads out"),
+            ("[x](../../README.md)", "leads out"),
+            ("[x](/etc/passwd)", "leads out"),
+            (f"[x]({of_repository}main/docs/x.md)", "page of a branch"),
+        ):
+            (docs / "guides/a.md").write_text(f"# A\n\n{text}", encoding="utf-8")
+            found = link_problems(docs, read_pages(docs))
+            assert len(found) == (1 if expected else 0) and (not expected or expected in found[0]), (text, found)
 
         code = Path(folder) / "code"
         code.mkdir()

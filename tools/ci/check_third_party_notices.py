@@ -12,6 +12,8 @@ check_third_party_notices.py --repo DIR --sources
     `embedded` text is, line by line, the text of its header. A Boost text is checked by the configure (FetchContent).
 check_third_party_notices.py --installed PREFIX [--without assimp,freetype]
     A package: THIRD_PARTY_NOTICES.md and licenses/<id>/<file> of every entry of this configuration are installed.
+check_third_party_notices.py --installed PREFIX --game FOLDER
+    A packaged game (#2296): its THIRD_PARTY_NOTICES.md holds the engine's and every text of PREFIX/licenses.
 check_third_party_notices.py --self-test
 """
 import argparse
@@ -243,6 +245,26 @@ def check_installed(prefix, without):
 	return errors
 
 
+def check_game(prefix, game):
+	def raw(path):
+		with open(path, "rb") as f:
+			return f.read()
+	path = os.path.join(game, NOTICES)
+	if not os.path.isfile(path):
+		return [f"the game has no {NOTICES}"]
+	notices = raw(path)
+	errors = []
+	if not notices.startswith(raw(os.path.join(prefix, NOTICES))):
+		errors.append(f"{NOTICES} of the game does not begin with the engine's")
+	texts = [os.path.join(folder, name) for folder, _, names in os.walk(os.path.join(prefix, "licenses")) for name in names]
+	if not texts:
+		errors.append(f"{prefix} has no licence texts to compare with")
+	for text in texts:
+		if raw(text) not in notices:
+			errors.append(f"{NOTICES} of the game has not the text of {os.path.relpath(text, prefix)}")
+	return errors
+
+
 def self_test():
 	global SCANNED
 	body = "\n".join(f"line number {i} of the licence" for i in range(8))
@@ -305,6 +327,23 @@ def self_test():
 		assert any("without boost" in e for e in check_installed(prefix, {"boost"}))
 		shutil.rmtree(os.path.join(prefix, "licenses", "entt"))
 		assert any("licenses/entt/LICENSE" in e for e in check_installed(prefix, set()))
+	with tempfile.TemporaryDirectory() as work:
+		prefix, game = os.path.join(work, "engine"), os.path.join(work, "game")
+		os.makedirs(os.path.join(prefix, "licenses", "a"))
+		os.makedirs(game)
+		def write(folder, name, text):
+			with open(os.path.join(folder, name), "w", encoding="utf-8", newline="") as f:
+				f.write(text)
+		write(prefix, NOTICES, "notices\n")
+		assert check_game(prefix, game) == [f"the game has no {NOTICES}"]
+		write(game, NOTICES, "notices\n")
+		assert any("no licence texts" in e for e in check_game(prefix, game))
+		write(os.path.join(prefix, "licenses", "a"), "LICENSE", "text\r\nof a\r\n")
+		assert any("licenses/a/LICENSE" in e.replace(os.sep, "/") for e in check_game(prefix, game))
+		write(game, NOTICES, "notices\n## a\ntext\r\nof a\r\n")
+		assert check_game(prefix, game) == []
+		write(game, NOTICES, "text\r\nof a\r\n")
+		assert any("does not begin" in e for e in check_game(prefix, game))
 	print("self-test passed")
 
 
@@ -314,12 +353,15 @@ def main():
 	parser.add_argument("--sources", action="store_true")
 	parser.add_argument("--installed")
 	parser.add_argument("--without", default="")
+	parser.add_argument("--game")
 	parser.add_argument("--self-test", action="store_true")
 	args = parser.parse_args()
 	if args.self_test:
 		self_test()
 		return 0
-	if args.installed:
+	if args.installed and args.game:
+		errors = check_game(args.installed, args.game)
+	elif args.installed:
 		errors = check_installed(args.installed, set(filter(None, args.without.split(","))))
 	elif args.repo and args.sources:
 		errors = check_sources(args.repo)

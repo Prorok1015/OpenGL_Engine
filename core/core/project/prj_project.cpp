@@ -43,6 +43,8 @@ prj::open_result prj::open_project(const fs::path& path)
 	context.prefab_limits = loaded.prefab_limits;
 	context.default_pipeline = std::move(loaded.default_pipeline);
 	context.bloom = loaded.bloom;
+	context.first_picture_wait = loaded.first_picture_wait;
+	context.game_version = std::move(loaded.game_version);
 	context.engine_match = compare_engine_versions(context.data.engine, current_engine_version());
 
 	for (const auto& rel : context.data.content_roots) {
@@ -78,6 +80,8 @@ prj::open_result prj::open_packed_project(std::string_view manifest_json, const 
 	context.prefab_limits = parsed.prefab_limits;
 	context.default_pipeline = std::move(parsed.default_pipeline);
 	context.bloom = parsed.bloom;
+	context.first_picture_wait = parsed.first_picture_wait;
+	context.game_version = std::move(parsed.game_version);
 	context.engine_match = compare_engine_versions(context.data.engine, current_engine_version());
 	result.context = std::move(context);
 	return result;

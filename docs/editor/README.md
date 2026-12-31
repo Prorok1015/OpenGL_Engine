@@ -13,9 +13,11 @@
 | Тема | Страница |
 |---|---|
 | Редактор | [Окна и горячие клавиши](windows.md) |
+| | [Лаунчер: несколько версий рядом](../guides/launcher.md) |
 | | [Первый проект](../guides/first-project.md) |
 | | [Что делать после сбоя](../guides/crash-recovery.md) |
 | | [Обновить проект новым редактором](../guides/upgrade-project.md) |
+| | [Работа в Linux, в том числе без экрана](../guides/linux.md) |
 | Уровень | [Префабы](../guides/prefabs.md) |
 | | [Анимация](../guides/animation.md) |
 | | [Частицы](../guides/particles.md) |

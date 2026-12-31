@@ -109,6 +109,41 @@ namespace
 		std::ofstream(file, std::ios::binary | std::ios::trunc) << text;
 	}
 
+	std::vector<fs::path> licence_files(const fs::path& licenses)
+	{
+		std::vector<fs::path> files;
+		std::error_code ec;
+		for (fs::recursive_directory_iterator it(licenses, ec), end; !ec && it != end; it.increment(ec)) {
+			std::error_code file_ec;
+			if (it->is_regular_file(file_ec)) files.push_back(it->path());
+		}
+		if (ec) files.clear();
+		std::ranges::sort(files);
+		return files;
+	}
+
+	// The reason it failed, or empty.
+	std::string write_notices(const fs::path& notices, const fs::path& licenses, const fs::path& file)
+	{
+		std::ofstream out(file, std::ios::binary | std::ios::trunc);
+		const auto append = [&out](const fs::path& from) {
+			std::ifstream in(from, std::ios::binary);
+			const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+			out << text;
+			if (!text.ends_with('\n')) out << '\n';
+			return in.is_open() && !in.bad() && !text.empty();
+		};
+		if (!append(notices)) return std::format("'{}' cannot be read", edt::utf8_of(notices));
+		out << "\n# Texts of the licences\n";
+		for (const fs::path& text : licence_files(licenses)) {
+			out << std::format("\n## licenses/{}\n\n```text\n", fs_paths::generic_utf8_of(text.lexically_relative(licenses)));
+			if (!append(text)) return std::format("'{}' cannot be read", edt::utf8_of(text));
+			out << "```\n";
+		}
+		out.close();
+		return out ? std::string{} : std::format("'{}' cannot be written", edt::utf8_of(file));
+	}
+
 	// The mark goes last: what an interrupted removal leaves (a kill, a file another program holds) is still known as ours,
 	// and the next run finishes it.
 	std::error_code remove_staging(const fs::path& staging)
@@ -264,6 +299,12 @@ std::string edt::package_refusal(const package_request& request, const std::func
 		}
 		return std::format("'{}', which a package carries, is not there", utf8_of(file));
 	}
+	if (!fs::is_regular_file(request.notices, ec)) {
+		return std::format("'{}', which a package carries, is not there", utf8_of(request.notices));
+	}
+	if (licence_files(request.licenses).empty()) {
+		return std::format("'{}' holds no licence texts, which a package carries", utf8_of(request.licenses));
+	}
 	if (request.icon) {
 		if (!fs::is_regular_file(*request.icon, ec)) return std::format("\"package.icon\": no file '{}'", utf8_of(*request.icon));
 		const std::string bytes = read_start(*request.icon, k_max_icon_file + 1);
@@ -271,8 +312,8 @@ std::string edt::package_refusal(const package_request& request, const std::func
 			return std::format("\"package.icon\": '{}' is not an .ico file this takes", utf8_of(*request.icon));
 		}
 	}
-	if (!request.version.empty() && !parse_exe_version(request.version)) {
-		return std::format("\"package.version\" is '{}', not a.b.c or a.b.c.d", request.version);
+	if (!request.version.empty() && !prj::parse_game_version(request.version)) {
+		return std::format("\"package.version\" is '{}', not {}", request.version, prj::k_game_version_form);
 	}
 	if (std::string why = gck::place_problem(request.output, request.content_roots, request.engine_resources); !why.empty()) {
 		return why;
@@ -399,6 +440,9 @@ edt::package_result edt::package_game(const package_request& request, const pack
 	for (const fs::path& file : request.beside_exe) {
 		fs::copy_file(file, staged / file.filename(), ec);
 		if (ec) return fail(k_package_build, std::format("'{}' cannot be copied: {}", utf8_of(file), ec.message()));
+	}
+	if (const std::string why = write_notices(request.notices, request.licenses, staged / fs::path(k_notices_name)); !why.empty()) {
+		return fail(k_package_build, why);
 	}
 	if (ports.stamp) {
 		if (const std::string why = ports.stamp(exe, request); !why.empty()) return fail(k_package_build, why);

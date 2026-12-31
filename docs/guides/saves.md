@@ -71,7 +71,7 @@ public:
 
 	void run(game::progress& now, const inp::action_state& keys)
 	{
-		// Not in the constructor: see below.
+		// Not in the constructor: the editor makes the systems of an open level too.
 		const bool asked = !std::exchange(m_started, true) || keys.pressed("Load");
 		if (asked && !m_loading.valid()) m_loading = m_saves.load("slot1");
 		if (keys.pressed("Save") && !m_saving.valid()) save(now);
@@ -131,7 +131,7 @@ layer.systems().register_system<&progress_system::run, progress_system>(
 
 Действия `Save` и `Load` добавьте в [файл действий](input.md#действия-и-клавиши).
 
-**Не вызывайте `load` и `save` в конструкторе системы.** В редакторе Play сначала создаёт системы, а потом открывает пустую папку игрока и сбрасывает все билеты. Билет из конструктора ответа не дождётся, и в логе об этом ничего не будет. В готовой игре такой код работает, поэтому ошибку легко не заметить. Просите загрузку в первом вызове системы, как в примере.
+Загрузку просите в первом вызове системы, как в примере, а не в конструкторе. Редактор создаёт системы и для открытого уровня, без Play: `save` из конструктора писал бы тогда в папку редактора.
 
 `game::progress` мир создаёт сам, когда его впервые просит система. Другие системы мира берут его так же, параметром.
 

@@ -1,11 +1,13 @@
 #include "edt_file_menu.h"
 #include "edt_font_import.h"
+#include "edt_projects_folder.h"
 #include "edt_sound_import.h"
 #include <algorithm>
 #include <iterator>
 #include <snk/audio/aud_sound_desc.h>
 #include <snk/desc/desc_describe.h>
 #include "edt_image_import.h"
+#include <snk/common/fs_paths.h>
 #include <snk/common/logger/engine_log.h>
 #include <snk/project/prj_project.h>
 #include <cctype>
@@ -507,18 +509,40 @@ void edt::file_menu::new_project()
 	m_dialogs.ask_path("New Project", "Folder of the new project (it is created; its name names the project):", initial,
 		[this, alive = std::weak_ptr<void>(m_alive)](const std::string& path) {
 			if (!alive.lock()) return;
-			guard_unsaved([this, path](bool discard) {
-				invoke_or_report("file.new_project", json::object{ { "path", path }, { "discard_unsaved", discard } },
-					"The project was not created");
-			});
+			if (!is_in_folder(m_hooks.editor_folder, fs_paths::path_from_utf8(path))) {
+				make_new_project(path);
+				return;
+			}
+			m_dialogs.choose("New Project",
+				std::format("'{}' is inside the folder of the editor.\n\nWhoever deletes this version of the editor deletes the project too.", path),
+				{ "Choose Another", "Create There" }, [this, alive, path](std::optional<std::size_t> choice) {
+					if (!alive.lock() || !choice) return;
+					if (*choice == 0) new_project();
+					else make_new_project(path);
+				});
 		});
+}
+
+void edt::file_menu::make_new_project(const std::string& path)
+{
+	guard_unsaved([this, path](bool discard) {
+		if (!invoke_or_report("file.new_project", json::object{ { "path", path }, { "discard_unsaved", discard } },
+				"The project was not created")) {
+			return;
+		}
+		if (!m_hooks.remember_projects_folder) return;
+		std::error_code ec;
+		const std::filesystem::path folder = std::filesystem::absolute(fs_paths::path_from_utf8(path), ec).lexically_normal();
+		if (ec) return;
+		m_hooks.remember_projects_folder(folder.has_filename() ? folder.parent_path() : folder.parent_path().parent_path());
+	});
 }
 
 void edt::file_menu::open_project()
 {
 	pick_file_options options;
 	options.title = "Open Project";
-	options.start_path = m_hooks.projects_path;
+	options.start_path = existing_folder_at(m_hooks.projects_path);
 	options.extensions = { std::string(prj::k_manifest_file_name.substr(prj::k_manifest_file_name.find('.'))) };
 	m_dialogs.pick_file(std::move(options), [this, alive = std::weak_ptr<void>(m_alive)](const std::filesystem::path& picked) {
 		if (!alive.lock()) return;

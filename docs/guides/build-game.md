@@ -13,7 +13,7 @@
 
 **Почему такая версия.** Движок собран MSVC 14.44. Модуль можно собрать этой же версией или более новой, но не более старой.
 
-**Linux** (редактор, собранный из исходников): CMake и Ninja в `PATH`, компилятор того же семейства (GCC или Clang) и той же основной версии, что у редактора: редактор, собранный Clang 21, не загрузит модуль, собранный Clang 18 или GCC. Clang нужен не старее **18** (он идёт с Ubuntu 24.04); CI собирает движок Clang 21.
+**Linux** (пакет для Linux собран GCC 13, подробнее в [«Игра на Linux»](linux.md)): CMake и Ninja в `PATH`, компилятор того же семейства (GCC или Clang) и той же основной версии, что у редактора: редактор, собранный Clang 21, не загрузит модуль, собранный Clang 18 или GCC. Clang нужен не старее **18** (он идёт с Ubuntu 24.04); CI собирает движок Clang 21.
 
 ## Собрать и запустить
 
@@ -43,7 +43,7 @@
 **Из командной строки** — в `x64 Native Tools Command Prompt for VS 2022`, из папки `code`:
 
 ```bat
-set SNAKE_SDK_DIR=C:\Snake\v0.4.0\lib\cmake\snake_sdk
+set SNAKE_SDK_DIR=C:\Snake\v0.4.1\lib\cmake\snake_sdk
 cmake --preset debuggame
 cmake --build --preset debuggame
 ```
@@ -131,5 +131,3 @@ endif()
 | `the project is not trusted: its build of '…' is not loaded` | Project > Trust Project Modules... |
 
 **Игра без редактора** (`shipping` или упакованная) с отвергнутым модулем не запускается: код выхода 6, в логе `game modules of the project did not load in this game: …`, причина строкой выше, после `module '…' refused`. Чаще всего код и движок собраны в разных конфигурациях: соберите игру заново пресетом `shipping`.
-
-Устройство: [DISTRIBUTION.md](../roadmap/design/DISTRIBUTION.md), [MODULE_LAYER.md](../roadmap/design/MODULE_LAYER.md).

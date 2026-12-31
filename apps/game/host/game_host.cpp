@@ -102,7 +102,7 @@ int snk::game_host::run(int argc, char* argv[], std::map<std::string, app::modul
 		module_loader.register_all_services(app_storage);
 		module_loader.initialize_all_services(app_storage);
 		initialized = true;
-		shipping.log_is_chosen(app_storage.has_value<prj::project_context>() ? app_storage.require<prj::project_context>().data.name : std::string{});
+		shipping.log_is_chosen(app_storage.has_value<prj::project_context>() ? app_storage.require<prj::project_context>().named() : std::string{ "''" });
 		// After the host's own modules: initialize_all_services must not see the loader grow. The game modules are
 		// compiled in (#592); nothing is opened from the project's build output.
 		core::project_modules_options project_modules{ .compiled_in = std::move(compiled_in), .with_editor_modules = false,

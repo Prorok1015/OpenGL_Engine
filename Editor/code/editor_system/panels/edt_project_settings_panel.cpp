@@ -5,6 +5,7 @@
 
 #include <boost/json.hpp>
 #include <imgui.h>
+#include <misc/cpp/imgui_stdlib.h>
 
 namespace
 {
@@ -47,10 +48,30 @@ void edt::project_settings_panel::on_render()
 		ImGui::TextWrapped("%s", state.error.c_str());
 		return;
 	}
+	draw_game_version();
 	draw_start_level();
 	draw_lighting();
 	if (!m_message.empty()) {
 		ImGui::TextColored(colors().warning, "%s", m_message.c_str());
+	}
+}
+
+void edt::project_settings_panel::draw_game_version()
+{
+	const project_settings::state& state = m_model.view();
+	ImGui::SeparatorText("Game");
+	if (!m_version_edited) m_version = state.game_version;
+	ImGui::SetNextItemWidth(em(120.f));
+	ImGui::InputTextWithHint("Version", "none", &m_version);
+	m_version_edited = ImGui::IsItemActive();
+	if (ImGui::IsItemDeactivatedAfterEdit() && m_version != state.game_version) {
+		m_message = m_model.set_game_version(m_version);
+	}
+	if (ImGui::IsItemHovered()) {
+		ImGui::SetTooltip("a.b.c or a.b.c.d, e.g. 1.2.0. It names the release in crash.log, in engine.log\nand in the properties of the .exe on Windows");
+	}
+	if (state.game_version_wrong) {
+		ImGui::TextColored(colors().warning, "The version in project.snkproj is not a.b.c or a.b.c.d and is ignored.");
 	}
 }
 

@@ -86,7 +86,7 @@
 **Этап B (корректность):** планировщик ECS (топологический порядок, системы всех миров при reload), потокобезопасность ресурсов (BL-006), ошибки загрузки desc вместо падений, ассерты на `NDEBUG` + `ENGINE_VERIFY`, периметр исключений (BL-002/004), аллокатор и сброс кадра (BL-005), баги редактора (commit по отпусканию, Save & Continue).
 
 **Инфраструктура качества:**
-- CI: Windows MSVC Debug/Release, Linux GCC/Clang (все блокирующие), ASan+UBSan, TSan, coverage (неблокирующий, HTML-артефакт). Релиз редактора по тегу `v*` (`release.yml`).
+- CI: Windows MSVC Debug/Release, Linux GCC/Clang (все блокирующие), ASan+UBSan, TSan, coverage (неблокирующий, HTML-артефакт). Релиз редактора: `release.yml` вручную по SHA и версии, тег ставит GitHub при публикации черновика (#226).
 - Тесты: `tests/` (было `unittests/`), ~596 кейсов, покрытие строк 16% → 35%.
 - Headless-запуск редактора без GPU: `tools/run_headless.sh` (Xvfb + Mesa llvmpipe, xdotool, скриншоты), сценарии `tools/headless/*.actions`, уровень `projects/sandbox/res/levels/smoke_level.desc`, опция `--set editor/startup_level levels/smoke_level.desc`.
 - Ручной чек-лист рендера после EPIC-49 пройден headless (9/9).

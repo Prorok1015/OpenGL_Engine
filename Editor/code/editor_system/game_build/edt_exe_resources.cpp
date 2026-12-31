@@ -81,25 +81,6 @@ namespace
 	}
 }
 
-std::optional<edt::exe_version> edt::parse_exe_version(std::string_view text)
-{
-	exe_version out{};
-	std::size_t parts = 0;
-	const char* at = text.data();
-	const char* const end = at + text.size();
-	while (parts < out.size()) {
-		const auto [next, error] = std::from_chars(at, end, out[parts]);
-		if (error != std::errc{} || next == at) return std::nullopt;
-		++parts;
-		at = next;
-		if (at == end) break;
-		if (*at != '.' || parts == out.size()) return std::nullopt;
-		++at;
-	}
-	if (parts < 3 || at != end) return std::nullopt;
-	return out;
-}
-
 std::optional<edt::icon_resources> edt::parse_icon(std::span<const std::byte> ico)
 {
 	if (ico.size() > k_max_icon_file || ico.size() < k_ico_header || read_le(ico, 0, 2) != 0 || read_le(ico, 2, 2) != 1) return std::nullopt;

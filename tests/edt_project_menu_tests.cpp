@@ -87,6 +87,8 @@ namespace {
 				return prj::create_project(k_empty_template, folder, name);
 			};
 			hooks.projects_path = dir.path();
+			hooks.editor_folder = dir.path() / "editor";
+			hooks.remember_projects_folder = [this](const fs::path& folder) { remembered.push_back(folder); };
 			hooks.recent_projects = std::move(recent);
 			hooks.exit_blocker = [this] { return exit_blocked; };
 			menu = std::make_unique<edt::file_menu>(dialogs, actions, std::move(hooks));
@@ -123,6 +125,7 @@ namespace {
 		std::vector<std::string> asked_about;
 		int exits = 0;
 		std::vector<fs::path> started;
+		std::vector<fs::path> remembered;
 		bool allowed_mismatch = false;
 		bool open_migration = false;
 		std::optional<std::string> start_error;
@@ -322,6 +325,37 @@ BOOST_AUTO_TEST_CASE(NewProject_FromTheMenu_AsksForTheFolder)
 
 	BOOST_REQUIRE(started.size() == 1u);
 	BOOST_TEST(fs::is_regular_file(dir.path() / "from_menu" / "project.snkproj"));
+	BOOST_REQUIRE(remembered.size() == 1u);
+	BOOST_TEST(fs::equivalent(remembered[0], dir.path()));
+}
+
+// #2316: the folder of the editor is deleted with that version of it.
+BOOST_AUTO_TEST_CASE(NewProject_FromTheMenu_InTheFolderOfTheEditor_WarnsFirst)
+{
+	const fs::path inside = dir.path() / "editor" / "game";
+	menu->new_project();
+	BOOST_TEST(dialogs.answer(dialogs.list()[0].id, json::parse(path_args(inside))).ok);
+	auto shown = dialogs.list();
+	BOOST_REQUIRE(shown.size() == 1u);
+	BOOST_TEST(shown[0].kind == "choice");
+	BOOST_TEST(!fs::exists(inside));
+
+	BOOST_TEST(dialogs.answer(shown[0].id, json::object{ { "index", 0 } }).ok);
+	shown = dialogs.list();
+	BOOST_REQUIRE(shown.size() == 1u);
+	BOOST_TEST(shown[0].kind == "path");
+	BOOST_TEST(started.empty());
+
+	BOOST_TEST(dialogs.answer(shown[0].id, json::parse(path_args(inside))).ok);
+	BOOST_TEST(dialogs.answer(dialogs.list()[0].id, json::object{ { "index", 1 } }).ok);
+	BOOST_TEST(started.size() == 1u);
+	BOOST_TEST(fs::is_regular_file(inside / "project.snkproj"));
+}
+
+BOOST_AUTO_TEST_CASE(NewProject_OfAnAgent_IsNotRememberedForThePerson)
+{
+	BOOST_TEST(invoke("file.new_project", path_args(dir.path() / "of_agent")).ok);
+	BOOST_TEST(remembered.empty());
 }
 
 BOOST_AUTO_TEST_CASE(NewProject_FromTheMenu_AFailureIsShown)
@@ -335,6 +369,7 @@ BOOST_AUTO_TEST_CASE(NewProject_FromTheMenu_AFailureIsShown)
 	BOOST_REQUIRE(shown.size() == 1u);
 	BOOST_TEST(shown[0].kind == "message");
 	BOOST_TEST(exits == 0);
+	BOOST_TEST(remembered.empty());
 }
 
 BOOST_AUTO_TEST_CASE(RecentProjects_AreItemsOfTheFileMenuInTheirOrder)

@@ -47,6 +47,12 @@ namespace edt
 		// The selected node is a node of the prefab that `owner` instantiates, `target` the ids from the instance to it.
 		// Edits then become override records on `owner`; null owner = the selected node is edited itself.
 		void set_override_target(scn::prefab_desc::prefab_node* owner, std::vector<uint64_t> target);
+		// The field a Problems row is about, at `pointer` inside the component: opened, outlined and scrolled to when the
+		// node is shown; forgotten with an edit or another node after that.
+		void reveal_field(std::uint64_t node_id, std::string component, std::string pointer)
+		{
+			m_reveal = field_reveal{ node_id, std::move(component), std::move(pointer) };
+		}
 		scn::prefab_desc::prefab_node* override_owner() const { return m_owner; }
 		const std::vector<uint64_t>& override_target() const { return m_target; }
 		bool is_readonly() const { return m_readonly; }
@@ -85,7 +91,12 @@ namespace edt
 		void set_instance_hooks(instance_overrides_hooks hooks) { m_instance_hooks = std::move(hooks); }
 		// An edit made in the panel waits for its widget to let go before it is committed.
 		bool has_pending_commit() const { return m_pending_commit; }
-		void note_edit() { m_pending_commit = true; }
+		void note_edit()
+		{
+			m_pending_commit = true;
+			// The problem the outline showed is being worked on.
+			m_reveal.reset();
+		}
 		// Hands an edit that waits for its widget to go idle to the owner now (before the selection it belongs to goes away).
 		void flush_pending_commit();
 		component_ui ui_of(const std::string& component_key) const;
@@ -115,6 +126,23 @@ namespace edt
 		// Schema UI over a full effective component of an instance node; the edit lands in `scratch.overrides`.
 		bool render_schema_override(scn::prefab_desc::prefab_comp_node& scratch, const boost::json::object& base_json, const desc::type_schema& schema,
 			const std::string& key);
+
+		struct field_reveal
+		{
+			std::uint64_t node_id = 0;
+			std::string component;
+			std::string pointer;
+			bool shown = false;
+			bool scroll = true;
+		};
+		std::optional<field_reveal> m_reveal;
+		// Set by the field that drew the outline, so that one field of a frame has it.
+		bool m_reveal_outlined = false;
+		std::uint64_t shown_node_id() const;
+		bool reveals(const std::string& component) const;
+		void open_revealed(const std::string& component) const;
+		void mark_revealed(const std::string& component, schema_ui::context& context);
+		void end_reveal(const std::string& component);
 
 		// The text of the map rows (new keys, refused renames) of the node shown; cleared with the selection.
 		schema_ui::map_edit_state      m_map_state;

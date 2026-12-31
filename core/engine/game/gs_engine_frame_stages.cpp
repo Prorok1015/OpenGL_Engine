@@ -5,6 +5,7 @@
 #include <snk/scene/level/scn_world_context.h>
 #include <snk/scene/level/scn_display_resize.h>
 #include <snk/scene/scn_localization.h>
+#include <snk/game/gs_first_picture.h>
 #include <snk/game/gs_input_actions.h>
 #include <snk/game/gs_input_replay.h>
 #include <snk/game/gs_input_routing.h>
@@ -140,7 +141,11 @@ void gs::register_platform_frame_stages(app::frame_stage_registry& registry)
 		PROFILE_SCOPE("SwapBuffers");
 		auto& windows = c.storage.require<wnd::window_system>();
 		windows.process_windows();
-		c.storage.require<rnd::driver::swapchain_interface>().present();
+		if (c.storage.has_value<gs::first_picture>() && c.storage.require<gs::first_picture>().shows() == gs::first_picture::screen::last_picture) {
+			c.storage.require<gs::first_picture>().rest();
+		} else {
+			c.storage.require<rnd::driver::swapchain_interface>().present();
+		}
 		if (windows.is_stop_running()) {
 			c.storage.require<app::app_loop_service_interface>().request_stop();
 		}

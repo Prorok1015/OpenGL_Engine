@@ -3,6 +3,7 @@
 #include <snk/resource/res_save_service.h>
 #include <algorithm>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <string_view>
 #include <type_traits>
@@ -30,6 +31,8 @@ namespace {
 	static_assert(std::is_trivially_copyable_v<gs::load_outcome> && std::is_standard_layout_v<gs::load_outcome>);
 	static_assert(sizeof(gs::save_ticket) == 8 && sizeof(gs::save_outcome) == 8 + 8 + gs::k_save_text_bytes);
 	static_assert(sizeof(gs::load_outcome) == 8 + 8 + 8 + gs::k_save_text_bytes - 8);
+
+	constexpr std::string_view k_dropped_text = "the ticket was dropped when Play started or stopped";
 
 	void copy_text(char (&destination)[gs::k_save_text_bytes], std::string_view text)
 	{
@@ -71,6 +74,13 @@ struct gs::saves::impl {
 		std::optional<res::load_result> loaded;
 	};
 
+	// What drop_all ended and nobody has polled since (#2262): the poll answers once instead of never.
+	struct dropped_ticket {
+		kind what = kind::write;
+		std::optional<save_outcome> written;
+	};
+	static constexpr std::size_t k_max_dropped = 4 * k_max_tickets;
+
 	explicit impl(res::save_service& service_) : service(service_) {}
 
 	bool has_room()
@@ -111,8 +121,53 @@ struct gs::saves::impl {
 		return &*what.loaded;
 	}
 
+	static save_outcome outcome_of(const ds::task_handle<res::save_result>& handle)
+	{
+		save_outcome result;
+		if (handle.status() == ds::task_status::ready) {
+			const res::save_result& made = handle.get();
+			result.status = to_state(made.status);
+			result.backup_made = made.backup_made ? 1 : 0;
+			result.backup_failed = made.backup_error.empty() ? 0 : 1;
+			result.bytes = made.bytes;
+			copy_text(result.error, made.error.empty() ? std::string_view{ made.backup_error } : std::string_view{ made.error });
+		} else {
+			result.status = save_state::io_error;
+			copy_text(result.error, "the write did not finish");
+		}
+		return result;
+	}
+
+	// A write that had finished keeps its result; the rest get k_dropped_text. The oldest go first over k_max_dropped.
+	void drop_all()
+	{
+		for (const auto& [id, what] : tickets) {
+			dropped_ticket gone;
+			gone.what = what.what;
+			if (what.what == kind::write && what.write_handle.done()) gone.written = outcome_of(what.write_handle);
+			dropped.emplace(id, std::move(gone));
+		}
+		tickets.clear();
+		while (dropped.size() > k_max_dropped) dropped.erase(dropped.begin());
+	}
+
+	std::optional<dropped_ticket> take_dropped(save_ticket ticket, kind what)
+	{
+		const auto found = dropped.find(ticket.id);
+		if (found == dropped.end() || found->second.what != what) return std::nullopt;
+		std::optional<dropped_ticket> gone{ std::move(found->second) };
+		dropped.erase(found);
+		if (!gone->written) {
+			egLOG_WARN("save", "a {} asked for before Play started or stopped was dropped then: its result is not known",
+				what == kind::load ? "load" : "save or discard");
+		}
+		return gone;
+	}
+
 	res::save_service& service;
 	std::unordered_map<std::uint64_t, entry> tickets;
+	// By id, so in the order they were given.
+	std::map<std::uint64_t, dropped_ticket> dropped;
 	std::uint64_t next = 1;
 	bool warned_full = false;
 };
@@ -151,29 +206,30 @@ gs::save_ticket gs::saves::discard(const char* slot)
 
 bool gs::saves::poll_save(save_ticket ticket, save_outcome& out)
 {
+	if (const auto gone = m_impl->take_dropped(ticket, impl::kind::write)) {
+		save_outcome result;
+		result.status = save_state::io_error;
+		copy_text(result.error, k_dropped_text);
+		out = gone->written.value_or(result);
+		return true;
+	}
 	const auto found = m_impl->tickets.find(ticket.id);
 	if (found == m_impl->tickets.end() || found->second.what != impl::kind::write) return false;
-	const auto& handle = found->second.write_handle;
-	if (!handle.done()) return false;
-	save_outcome result;
-	if (handle.status() == ds::task_status::ready) {
-		const res::save_result& made = handle.get();
-		result.status = to_state(made.status);
-		result.backup_made = made.backup_made ? 1 : 0;
-		result.backup_failed = made.backup_error.empty() ? 0 : 1;
-		result.bytes = made.bytes;
-		copy_text(result.error, made.error.empty() ? std::string_view{ made.backup_error } : std::string_view{ made.error });
-	} else {
-		result.status = save_state::io_error;
-		copy_text(result.error, "the write did not finish");
-	}
-	out = result;
+	if (!found->second.write_handle.done()) return false;
+	out = impl::outcome_of(found->second.write_handle);
 	m_impl->tickets.erase(found);
 	return true;
 }
 
 bool gs::saves::poll_load(save_ticket ticket, load_outcome& out)
 {
+	if (m_impl->take_dropped(ticket, impl::kind::load)) {
+		load_outcome result;
+		result.status = load_state::io_error;
+		copy_text(result.error, k_dropped_text);
+		out = result;
+		return true;
+	}
 	const auto found = m_impl->tickets.find(ticket.id);
 	if (found == m_impl->tickets.end() || found->second.what != impl::kind::load) return false;
 	const res::load_result* made = m_impl->settled(found->second);
@@ -207,11 +263,12 @@ std::size_t gs::saves::take_loaded(save_ticket ticket, void* destination, std::s
 void gs::saves::drop(save_ticket ticket)
 {
 	m_impl->tickets.erase(ticket.id);
+	m_impl->dropped.erase(ticket.id);
 }
 
 void gs::saves::drop_all()
 {
-	m_impl->tickets.clear();
+	m_impl->drop_all();
 }
 
 std::size_t gs::saves::live() const

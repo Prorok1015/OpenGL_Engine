@@ -270,6 +270,38 @@ BOOST_AUTO_TEST_CASE(AScaledCameraNode_DoesNotChangeTheSizeOfAParticle)
 	});
 }
 
+// #1788: a pass that culls turns the side of every draw of a mirrored camera, so the corners of a particle go the other way too.
+BOOST_AUTO_TEST_CASE(AMirroredCamera_TurnsTheCornersOfItsParticles)
+{
+	load_quads_level();
+	const mesh_ref mesh = first_drawn_mesh();
+	BOOST_REQUIRE(mesh.reg);
+	const entt::entity node = mesh.reg->create();
+	mesh.reg->emplace<scn::world_transform>(node).world[3] = mesh.reg->get<scn::world_transform>(mesh.ent).world[3];
+	auto& emitter = mesh.reg->emplace<scn::particle_emitter>(node);
+	emitter.burst = 1;
+	emitter.rate = 0.f;
+	emitter.speed = { 0.f, 0.f };
+	emitter.lifetime = { 100.f, 100.f };
+	test_util::pump(tasks);
+	for (const float side : { 1.f, -1.f }) {
+		for (const auto camera : mesh.reg->view<scn::camera_component, scn::world_transform>()) {
+			auto& world = mesh.reg->get<scn::world_transform>(camera).world;
+			world[0] = glm::vec4{ glm::cross(glm::vec3{ world[1] }, glm::vec3{ world[2] }) * side, 0.f };
+		}
+		BOOST_REQUIRE(run_frames(2) == 2);
+		in_a_frame([&] {
+			auto& data = storage.require<rnd::frame_context>().data;
+			const auto vertices = data.require<rnd::frame_stream>().vertices();
+			BOOST_REQUIRE(vertices.size() >= 4u);
+			const glm::mat4& view = data.require<std::pmr::vector<rnd::render_packet_t>>().front().camera.view_matrix;
+			const auto seen = [&](std::size_t corner) { return glm::vec3{ view * glm::vec4{ vertices[corner].position, 1.f } }; };
+			const float turn = glm::cross(seen(1) - seen(0), seen(2) - seen(0)).z;
+			BOOST_TEST(turn * side > 0.f, "side " << side << ": " << turn);
+		});
+	}
+}
+
 // #2047: a skeleton moves vertices out of the box of the bind pose, and a shader that does not say "culling" may move them
 // too: neither is left out of view.
 BOOST_AUTO_TEST_CASE(WhatMayLeaveItsBox_IsDrawnOutOfView)

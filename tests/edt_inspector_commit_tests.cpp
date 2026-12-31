@@ -1,11 +1,13 @@
 #include <boost/test/unit_test.hpp>
 #include "edt_inspector_panel.h"
+#include "edt_component_names.h"
 #include <snk/editor/edt_inspector_registry.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_camera_desc.h>
 #include <snk/gui/gui_menu_layout.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <format>
 #include <string>
 #include <utility>
 #include <vector>
@@ -250,6 +252,33 @@ BOOST_AUTO_TEST_CASE(Process_CallbackReturnsFalse_RemovedOnlyThatOne)
 	mgr.process();
 	BOOST_CHECK_EQUAL(once, 1);
 	BOOST_CHECK_EQUAL(always, 2);
+}
+
+BOOST_AUTO_TEST_CASE(ARevealedComponentIsOpenedThoughThePersonClosedIt)
+{
+	imgui_ctx imgui;
+	edt::inspector_registry registry;
+	int drawn = 0;
+	auto reg = registry.add(std::string(scn::camera_desc::__type), [&](scn::prefab_desc::prefab_comp_node&) { ++drawn; return false; });
+
+	auto node = make_node_with_camera();
+	node.node_id = 0x7;
+	edt::inspector_panel panel;
+	panel.set_selected_node(&node);
+	panel.set_inspector_registry(&registry);
+	const auto frame = [&] { imgui.frame([&] { panel.render(); }); };
+	frame();
+	BOOST_TEST(drawn == 1);
+	ImGuiWindow* window = ImGui::GetCurrentContext()->Windows.back();
+	// DefaultOpen stores nothing until a click, so the closed state is written under the header's own id.
+	const std::string header = std::format("{}##{}", edt::component_display_name(scn::camera_desc::__type), scn::camera_desc::__type);
+	window->StateStorage.SetInt(window->GetID(header.c_str()), 0);
+	panel.reveal_field(0x8, std::string(scn::camera_desc::__type), "/fov");
+	frame();
+	BOOST_TEST(drawn == 1);
+	panel.reveal_field(0x7, std::string(scn::camera_desc::__type), "/fov");
+	frame();
+	BOOST_TEST(drawn == 2);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

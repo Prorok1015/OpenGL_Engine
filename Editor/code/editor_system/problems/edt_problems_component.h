@@ -67,6 +67,8 @@ namespace edt
 			std::function<void(const res::tag&, const std::vector<std::uint64_t>& path)> open_prefab_node = {};
 			// Opens a data document and shows the field at `pointer`; false: the file is not one. Late-bound; null: no fields.
 			std::function<bool(const res::tag&, std::string pointer)> open_field = {};
+			// Outlines a field of a component in the Inspector once it shows the node. Late-bound; null: no fields.
+			std::function<void(std::uint64_t node_id, std::string component, std::string pointer)> reveal_field = {};
 			// The fix of a row of the source "modules": builds the project's modules and loads them. Late-bound; null: no fix.
 			std::function<void()> rebuild_modules = {};
 			// The project's code/ folder, where the rows of a build lead. Null or nullopt: no project.
