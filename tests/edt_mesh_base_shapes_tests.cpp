@@ -1,3 +1,6 @@
+#include <cfenv>
+#include <cstdio>
+#include <xmmintrin.h>
 #include <boost/test/unit_test.hpp>
 #include <boost/json.hpp>
 #include "null_engine_fixture.hpp"
@@ -330,6 +333,7 @@ BOOST_AUTO_TEST_CASE(TheAddedSphere_IsHitByRaysOnItsSurface_AndPickedOnce)
 		BOOST_TEST_CONTEXT(point.x << ", " << point.y) {
 			const auto hit = scn::raycast_closest(world, down_z(point.x, point.y));
 			BOOST_REQUIRE(hit);
+			std::printf("PROBE %g %g: back %d t %.9g tri %u bary %.9g %.9g mxcsr %x round %d\n", point.x, point.y, hit->back_face, hit->distance, static_cast<unsigned>(hit->triangle), hit->barycentric.x, hit->barycentric.y, _mm_getcsr(), std::fegetround());
 			BOOST_TEST((hit->entity == ball));
 			BOOST_TEST(!hit->back_face);
 			BOOST_TEST(glm::length(hit->point) == 0.5f, boost::test_tools::tolerance(0.01f));

@@ -1,0 +1,46 @@
+name: Ray probe (#2205)
+on:
+  push:
+    branches: [wip/2205-ray-probe]
+permissions:
+  contents: read
+jobs:
+  small:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - run: |
+          g++-15 --version; lscpu | grep -E 'Model name|Flags' | cut -c1-600
+          CXX=g++-15 tools/dev/syntax_check.sh core/engine/scene/scn_spatial_mesh_backend.cpp </dev/null
+          cd tmp_ray
+          sed -i "s#ROOTDIR#$GITHUB_WORKSPACE#g; s#HOMEDIR#$HOME#g" flags.txt; sed -i "s#\"core/engine#\"$GITHUB_WORKSPACE/core/engine#" t.cpp
+          for o in "-O0" "-O2 -DNDEBUG" "-O3 -DNDEBUG -fPIE -fvisibility=hidden -fvisibility-inlines-hidden" "-O3 -DNDEBUG -fPIC"; do
+            echo "== $o"; eval g++-15 $o -std=c++20 -w $(cat flags.txt) t.cpp a.cpp -o t -Wl,--unresolved-symbols=ignore-all -no-pie; ./t ../core/res/shapes/sphere_smooth.geom.bin
+          done
+          eval g++-15 -O3 -DNDEBUG -std=c++20 -w $(cat flags.txt) b.cpp a.cpp -o b; ./b ../core/res/shapes/sphere_smooth.geom.bin
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      FC_DIR: ${{ github.workspace }}/.fetchcontent-cache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build ccache libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev
+      - uses: ./.github/actions/compiler-cache
+        with:
+          key: cc-ci-linux-gcc-release
+      - uses: ./.github/actions/boost-tarball
+      - run: cmake --preset ci-linux-gcc-release "-DFETCHCONTENT_BASE_DIR=${FC_DIR}"
+      - run: cmake --build build/ci-linux-gcc-release --target unit_tests --parallel
+      - run: |
+          cd build/ci-linux-gcc-release
+          ./unit_tests --run_test=EdtBaseShapesTests/TheAddedSphere_IsHitByRaysOnItsSurface_AndPickedOnce 2>&1 | grep -aE 'PROBE|error: in|detected' || true
+          echo "-- in the whole run"; ./unit_tests 2>&1 | grep -aE 'PROBE|error: in|detected' || true
+          objdump -d --no-show-raw-insn unit_tests | grep -cE 'vfmadd|vfmsub|vfnmadd' || true
