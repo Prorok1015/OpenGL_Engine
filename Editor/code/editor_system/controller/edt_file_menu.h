@@ -141,6 +141,10 @@ namespace edt
 		// Makes a project in `folder` from the editor's template.
 		std::function<prj::create_result(const std::filesystem::path& folder, const std::string& name)> create_project;
 		std::filesystem::path projects_path;   // where "New Project" and "Open Project" start
+		// The editor's own folder: a person who makes a project in it is warned first (#2316). Empty: no warning.
+		std::filesystem::path editor_folder;
+		// Gets the folder a person made a project in, for the next New Project. Null: it is not kept.
+		std::function<void(const std::filesystem::path& folder)> remember_projects_folder;
 		// File > Recent Projects, most recent first (manifest files); the one open now is left out by the caller.
 		std::vector<std::filesystem::path> recent_projects;
 		// Why the editor may not exit or switch projects now (a project migration writes files): file.exit,
@@ -206,6 +210,7 @@ namespace edt
 		bool invoke(std::string_view action_id, boost::json::value args);
 		// invoke() for what a person started from the menu: a failure is also shown to them, after `failure`.
 		bool invoke_or_report(std::string_view action_id, boost::json::value args, std::string_view failure);
+		void make_new_project(const std::string& path);
 		// Checks that `project` (a manifest or its folder) opens, starts another editor on it and exits this one. The
 		// caller already settled the unsaved changes.
 		action_result switch_to_project(const std::filesystem::path& project, bool allow_engine_version_mismatch, bool open_migration = false);

@@ -403,6 +403,15 @@ jobs:
           bash tools/ci/check_windows_deps.sh --deny "$deny" build/${{ matrix.preset }} snk_model_decoder.exe
           bash tools/ci/check_windows_deps.sh --deny "$deny" build/${{ matrix.preset }}/tools/model_decoder snk_model_decoder_selftest.exe
 
+      # #226: the launcher installs made-up packages and opens its window.
+      - name: Launcher
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          bash tools/ci/check_windows_deps.sh --deny vcruntime140.dll,vcruntime140d.dll,msvcp140.dll,msvcp140d.dll build/${{ matrix.preset }}/tools/launcher SnakeLauncher.exe
+          bash tools/ci/check_launcher.sh build/${{ matrix.preset }}/tools/launcher/SnakeLauncher.exe
+
       # NOTE: some suites (edt_*) may touch the resource system; there is no GPU on
       # hosted runners, so this relies on the tests being headless.
       # 20 min on Windows Debug until #898 makes the null-backend suites cheaper (#892): a slow runner took 600 s.
@@ -1944,7 +1953,7 @@ jobs:
             -- --project projects/sandbox --set editor/startup_level levels/sound_check.desc editor/ui_probe true \
             editor/show_game_view true editor/user_data_path "${RUNNER_TEMP}/sound_user"
           tools/headless/check_smoke.sh headless_out/sound/final.png headless_out/sound/editor.log 200x200+860+450 0
-          grep -q '"game_is_muted":true' "${RUNNER_TEMP}/sound_user/settings/audio.json"
+          grep -q '"game_is_muted": true' "${RUNNER_TEMP}/sound_user/settings/audio.json"
 
       # #1109: the same tour under every shipped theme preset (engine://themes/<variant>.desc), kept in the artifact
       # (headless_out/themes/<variant>/). No reference: only a crash or an error in the log fails a run.

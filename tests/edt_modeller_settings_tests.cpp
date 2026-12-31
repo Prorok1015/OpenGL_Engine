@@ -4,6 +4,7 @@
 #include "edt_data_protocol.h"
 #include "edt_settings.h"
 #include "modeller/edt_modeller_settings.h"
+#include <boost/json.hpp>
 #include <filesystem>
 #include <limits>
 
@@ -40,6 +41,22 @@ BOOST_AUTO_TEST_CASE(Load_ACorruptFile_GivesTheDefaults_AndASaveThenLoadRoundTri
 	BOOST_TEST((edt::load_modeller_settings(*rs) == settings));
 }
 
+// #226: every installed version of the editor reads and writes this one file.
+BOOST_AUTO_TEST_CASE(AKeyOfALaterVersion_LeavesTheOthersInForce_AndOutlivesASave)
+{
+	BOOST_REQUIRE(edt::write_setting(*rs, edt::k_modeller_settings_name, R"({"move_step": 0.5, "of_a_later_version": {"a": 1}})"));
+	edt::modeller_settings settings = edt::load_modeller_settings(*rs);
+	BOOST_TEST(settings.move_step == 0.5f);
+
+	settings.move_step = 0.25f;
+	BOOST_REQUIRE(edt::save_modeller_settings(*rs, settings));
+	BOOST_TEST((edt::load_modeller_settings(*rs) == settings));
+	const auto text = edt::read_setting(*rs, edt::k_modeller_settings_name);
+	BOOST_REQUIRE(text.has_value());
+	const boost::json::value held = boost::json::parse(*text);
+	BOOST_TEST(held.at("of_a_later_version").at("a").as_int64() == 1);
+}
+
 BOOST_AUTO_TEST_CASE(Load_AMissingFile_IsTheDefaults)
 {
 	BOOST_TEST((edt::load_modeller_settings(*rs) == edt::modeller_settings{}));
@@ -73,9 +90,8 @@ BOOST_AUTO_TEST_CASE(Parse_TakesEveryKey_AndClampsTheRange)
 	BOOST_TEST(parsed.settings.scale_step == edt::k_modeller_min_step);
 }
 
-BOOST_AUTO_TEST_CASE(Parse_AnUnknownKeyAWrongTypeAndNoObject_AreErrors)
+BOOST_AUTO_TEST_CASE(Parse_AWrongTypeAndNoObject_AreErrors)
 {
-	BOOST_TEST(!edt::parse_modeller_settings(R"({"snap": 1})").error.empty());
 	BOOST_TEST(!edt::parse_modeller_settings(R"({"move_step": "big"})").error.empty());
 	BOOST_TEST(!edt::parse_modeller_settings("[1]").error.empty());
 	BOOST_TEST(!edt::parse_modeller_settings("{").error.empty());

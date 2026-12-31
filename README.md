@@ -85,6 +85,7 @@ build/dev-debug/Editor/editor --config Editor/config/editor.cfg --project projec
 ### Guides for game authors (in Russian)
 
 - [Your first project](docs/guides/first-project.md): from a new project to a packaged game
+- [The launcher](docs/guides/launcher.md): editor versions side by side, on Windows
 - [How to build the game](docs/guides/build-game.md): what to install, configurations, common errors
 - [Animation](docs/guides/animation.md): model clips, your own clips and keys, events, code
 - [Game screens (UI)](docs/guides/ui.md): a card game — anchors, buttons, grids from data, drag and drop, window sizes

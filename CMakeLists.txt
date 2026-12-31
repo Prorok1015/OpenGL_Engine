@@ -180,6 +180,7 @@ add_subdirectory(tools/game_cook)
 add_subdirectory(tools/asset_references)
 add_subdirectory(tools/desc_resave)
 add_subdirectory(tools/model_decoder)
+add_subdirectory(tools/launcher)
 # The editor loads the models descs refer to through the decoder, which it starts from its own folder (#925): so in the
 # build tree too the decoder sits next to it, and building the editor builds it.
 if(TARGET snk_model_decoder AND TARGET editor)
@@ -215,6 +216,7 @@ target_link_libraries(unit_tests PRIVATE snk::editor_system PRIVATE color_text_e
 target_link_libraries(unit_tests PRIVATE snk::project_migration)
 target_link_libraries(unit_tests PRIVATE snk::game_cook)
 target_link_libraries(unit_tests PRIVATE snk::asset_references)
+target_link_libraries(unit_tests PRIVATE snk::launcher_core)
 # The model import library (#1108): the engine's model adapter and the editor's importer run in the tests.
 if(TARGET snk::model_import_assimp)
 	target_link_libraries(unit_tests PRIVATE snk::model_import_assimp)
@@ -251,6 +253,10 @@ target_compile_definitions(unit_tests PRIVATE ENGINE_PROFILE_INTERNAL=1
 if(MSVC)
 	# Test files that describe and register several component schemas exceed the default section count (C1128).
 	target_compile_options(unit_tests PRIVATE /bigobj)
+endif()
+if(TARGET snk_launcher)
+	# So that CI builds it: tools/ci/check_launcher.sh runs it beside the tests.
+	add_dependencies(unit_tests snk_launcher)
 endif()
 # desc_repo_roundtrip_tests loads the descs the repository ships.
 if(SNK_WITH_ASSIMP AND NOT TARGET snk_model_decoder)

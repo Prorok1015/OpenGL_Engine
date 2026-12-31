@@ -38,8 +38,8 @@ edt::timeline_settings edt::load_timeline_settings(res::resource_system& resourc
 
 bool edt::save_timeline_settings(res::resource_system& resources, const timeline_settings& settings)
 {
-	return write_setting(resources, k_settings_name, json::serialize(json::object{ { "snap", settings.snap },
-		{ "names_width", settings.names_width }, { "panel_width", settings.panel_width }, { "panel_height", settings.panel_height } }));
+	return write_setting_fields(resources, k_settings_name, { { "snap", settings.snap },
+		{ "names_width", settings.names_width }, { "panel_width", settings.panel_width }, { "panel_height", settings.panel_height } });
 }
 
 const char* edt::timeline_snap_label(float step)

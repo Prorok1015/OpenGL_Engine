@@ -26,8 +26,8 @@ namespace edt
 		// Not empty: the text was not taken and `settings` are the defaults.
 		std::string error;
 	};
-	// {"enabled": true, "interval_seconds": 60}; both keys optional. An interval outside 5..86400 is clamped; an unknown key
-	// or a wrong type is an error.
+	// {"enabled": true, "interval_seconds": 60}; both keys optional. An interval outside 5..86400 is clamped; a wrong type is
+	// an error, an unknown key (of a later version) is passed over.
 	autosave_settings_result parse_autosave_settings(std::string_view text);
 	std::string serialize_autosave_settings(const autosave_settings& settings);
 

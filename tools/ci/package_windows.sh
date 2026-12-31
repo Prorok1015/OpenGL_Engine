@@ -4,7 +4,8 @@
 #   tools/ci/package_windows.sh <Release|Debug> <output dir> <version>
 #
 # Release -> <out>/Snake-<version>-windows-x64.zip: Snake/<version>/ with the editor, the SDK with both
-#            engines (snk::engine = snk_engine.dll, snk::engine_static), PDBs and the MSVC runtime.
+#            engines (snk::engine = snk_engine.dll, snk::engine_static), PDBs and the MSVC runtime. Beside it
+#            <out>/SnakeLauncher.exe (#226), a download of its own.
 # Debug   -> <out>/Snake-<version>-windows-x64-debug.zip: only what a Debug build adds (snk_engined.dll,
 #            *d.lib, *d.pdb, snake_sdk_*Targets-debug.cmake), in the same layout: it is unpacked over the
 #            Release package and overwrites nothing.
@@ -41,7 +42,7 @@ cmake --preset "$shared_preset" "${extra[@]}" "-DFETCHCONTENT_BASE_DIR=${fc}/${s
 	"-DFETCHCONTENT_SOURCE_DIR_BOOST=${fc}/boost-src"
 cmake --build "build/${static_preset}" --target snk_sdk --parallel
 if [[ "$config" == Release ]]; then
-	cmake --build "build/${shared_preset}" --target snk_sdk editor snk_model_decoder --parallel
+	cmake --build "build/${shared_preset}" --target snk_sdk editor snk_model_decoder snk_launcher --parallel
 else
 	cmake --build "build/${shared_preset}" --target snk_sdk --parallel
 fi
@@ -79,6 +80,7 @@ root="${pkg}/Snake/${ver}"
 rm -rf "$pkg"
 mkdir -p "$root"
 if [[ "$config" == Release ]]; then
+	cp "build/${shared_preset}/tools/launcher/SnakeLauncher.exe" "${out}/"
 	cp -a "${full}/." "${root}/"
 	# The editor leaves its cache in the project it opens, so it opens a copy.
 	reference_project="${out}/reference_project"

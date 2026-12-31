@@ -15,6 +15,12 @@ namespace json = boost::json;
 namespace
 {
 	CFG_VAR_DEF_BOOL(cfg_edt_autosave, "editor/autosave", true);
+
+	json::object fields_of(const edt::autosave_settings& settings)
+	{
+		return { { "enabled", settings.enabled }, { "interval_seconds", static_cast<std::int64_t>(
+			std::clamp(settings.interval_seconds, edt::k_autosave_min_interval, edt::k_autosave_max_interval)) } };
+	}
 }
 
 edt::autosave_settings_result edt::parse_autosave_settings(std::string_view text)
@@ -43,9 +49,6 @@ edt::autosave_settings_result edt::parse_autosave_settings(std::string_view text
 			}
 			const std::int64_t seconds = value.is_int64() ? value.as_int64() : static_cast<std::int64_t>(std::min<std::uint64_t>(value.as_uint64(), k_autosave_max_interval));
 			parsed.interval_seconds = static_cast<int>(std::clamp<std::int64_t>(seconds, k_autosave_min_interval, k_autosave_max_interval));
-		} else {
-			out.error = "unknown key '" + std::string(name) + "'";
-			return out;
 		}
 	}
 	out.settings = parsed;
@@ -54,10 +57,7 @@ edt::autosave_settings_result edt::parse_autosave_settings(std::string_view text
 
 std::string edt::serialize_autosave_settings(const autosave_settings& settings)
 {
-	json::object root;
-	root["enabled"] = settings.enabled;
-	root["interval_seconds"] = static_cast<std::int64_t>(std::clamp(settings.interval_seconds, k_autosave_min_interval, k_autosave_max_interval));
-	return prj::to_indented_json(root);
+	return prj::to_indented_json(fields_of(settings));
 }
 
 edt::autosave_settings edt::load_autosave_settings(res::resource_system& resources)
@@ -76,7 +76,7 @@ edt::autosave_settings edt::load_autosave_settings(res::resource_system& resourc
 
 bool edt::save_autosave_settings(res::resource_system& resources, const autosave_settings& settings)
 {
-	return write_setting(resources, k_autosave_settings_name, serialize_autosave_settings(settings));
+	return write_setting_fields(resources, k_autosave_settings_name, fields_of(settings));
 }
 
 bool edt::autosave_allowed_by_config()
