@@ -196,7 +196,9 @@ struct seam_mesh
 		if (a == b || b == c || c == a) return;
 		ds::aabb3 box;
 		for (const glm::vec3& point : { a, b, c }) ds::expand(box, point);
-		items.push_back({ box, { a, b, c } });
+		// Each starts at another corner than its neighbour, as in a mesh of a person.
+		const std::array<triangle, 3> turned{ triangle{ a, b, c }, triangle{ b, c, a }, triangle{ c, a, b } };
+		items.push_back({ box, turned[items.size() % 3] });
 		seams.insert(seams.end(), { a, (a + b) * 0.5f, (b + c) * 0.5f, (c + a) * 0.5f });
 	}
 
@@ -271,6 +273,27 @@ BOOST_AUTO_TEST_CASE(RayTriangle_AtTheSeamsOfAClosedMesh_NeverSlipsThrough)
 			BOOST_TEST(from_inside == 0);
 		}
 	}
+}
+
+// The t of a hit as the limit of the next ray finds that hit again: a search keeps the nearest one this way.
+BOOST_AUTO_TEST_CASE(RayTriangle_WithItsOwnDistanceAsTheLimit_HitsAgain)
+{
+	const seam_mesh ball = seam_ball({ 3.f, 0.7f, 1.3f });
+	int hits = 0;
+	int lost = 0;
+	for (const auto& [box, face] : ball.items) {
+		const glm::vec3 middle = (face[0] + face[1] + face[2]) / 3.f;
+		for (const glm::vec3& tilt : k_tilts) {
+			const glm::vec3 direction = glm::normalize(tilt - glm::normalize(middle));
+			const glm::vec3 origin = middle - direction * 5.f;
+			const auto hit = ds::ray_triangle(origin, direction, face[0], face[1], face[2]);
+			if (!hit) continue;
+			++hits;
+			if (!ds::ray_triangle(origin, direction, face[0], face[1], face[2], false, hit->t)) ++lost;
+		}
+	}
+	BOOST_TEST(hits > 1000);
+	BOOST_TEST(lost == 0);
 }
 
 BOOST_AUTO_TEST_CASE(RayTriangle_AtTheSeamsOfAGround_NeverFallsThrough)

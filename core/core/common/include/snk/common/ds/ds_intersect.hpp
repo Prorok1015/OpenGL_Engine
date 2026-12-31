@@ -93,12 +93,17 @@ namespace ds {
 		const glm::vec3 to_a = a - origin;
 		const glm::vec3 to_b = b - origin;
 		const glm::vec3 to_c = c - origin;
-		const double ax = to_a[x] - shear_x * to_a[z];
-		const double ay = to_a[y] - shear_y * to_a[z];
-		const double bx = to_b[x] - shear_x * to_b[z];
-		const double by = to_b[y] - shear_y * to_b[z];
-		const double cx = to_c[x] - shear_x * to_c[z];
-		const double cy = to_c[y] - shear_y * to_c[z];
+		// In double and then a float, for a corner to land on the same place in every triangle: a compiler that fuses a
+		// multiplication and a subtraction does it in some of these lines and not in others.
+		const auto shear = [](float value, float slope, float depth) -> double {
+			return static_cast<float>(static_cast<double>(value) - static_cast<double>(slope) * static_cast<double>(depth));
+		};
+		const double ax = shear(to_a[x], shear_x, to_a[z]);
+		const double ay = shear(to_a[y], shear_y, to_a[z]);
+		const double bx = shear(to_b[x], shear_x, to_b[z]);
+		const double by = shear(to_b[y], shear_y, to_b[z]);
+		const double cx = shear(to_c[x], shear_x, to_c[z]);
+		const double cy = shear(to_c[y], shear_y, to_c[z]);
 		// The weights of the corners, times det.
 		const double wa = cx * by - cy * bx;
 		const double wb = ax * cy - ay * cx;
@@ -112,9 +117,10 @@ namespace ds {
 		const float limit = k_parallel * glm::length(edge1) * glm::length(glm::cross(direction, edge2));
 		if (!(std::abs(det * along) > limit)) return std::nullopt;
 		const double divisor = det != 0. ? det : 1.;
-		const double t = (wa * to_a[z] + wb * to_b[z] + wc * to_c[z]) / (divisor * along);
-		if (!(t >= 0. && t <= t_max)) return std::nullopt;
-		return triangle_hit{ static_cast<float>(t), static_cast<float>(wb / divisor), static_cast<float>(wc / divisor), back_face };
+		// A float before it is compared: a caller hands the t of one hit in as the t_max of the next question.
+		const float t = static_cast<float>((wa * to_a[z] + wb * to_b[z] + wc * to_c[z]) / (divisor * along));
+		if (!(t >= 0.f && t <= t_max)) return std::nullopt;
+		return triangle_hit{ t, static_cast<float>(wb / divisor), static_cast<float>(wc / divisor), back_face };
 	}
 
 	// Six planes with normals pointing in; a point is inside when dot(normal, point) + d >= 0 for all of them.
