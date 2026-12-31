@@ -3,6 +3,7 @@
 #include <snk/core_input/inp_keyboard_event.hpp>
 #include <snk/window/wnd_coordinates.h>
 #include <algorithm>
+#include <bitset>
 #include <cfloat>
 #include <imgui.h>
 
@@ -210,6 +211,7 @@ void gui::platform_backend::shutdown()
 		m_window.set_cursor_mode(wnd::CURSOR_MODE::NORMAL);
 		m_cursor_hidden = false;
 	}
+	m_events.clear();
 	m_initialized = false;
 }
 
@@ -228,6 +230,8 @@ void gui::platform_backend::set_clipboard_text(ImGuiContext*, const char* text)
 
 void gui::platform_backend::new_frame()
 {
+	feed_frame();
+
 	ImGuiIO& io = ImGui::GetIO();
 
 	const glm::ivec2 window_size = m_window.get_size();
@@ -288,10 +292,39 @@ void gui::platform_backend::update_modifiers(std::uint8_t previous)
 
 void gui::platform_backend::on_input_event(wnd::handle win, const inp::input_event& evt)
 {
-	if (!m_initialized || (win && win != &m_window)) {
-		return;
+	if (m_initialized && (!win || win == &m_window)) {
+		m_events.push_back(evt);
 	}
+}
 
+void gui::platform_backend::feed_frame()
+{
+	std::bitset<static_cast<std::size_t>(KEYBOARD_BUTTONS::COUNT)> changed;
+	bool pressed = false;
+	while (!m_events.empty()) {
+		if (const auto* key = m_events.front().get_payload<core::inp::keyboard_event>(); key && key->action != KEY_ACTION::NONE) {
+			// ImGui applies Ctrl up in the frame of the S pressed before it, and Ctrl+S is read as S.
+			const bool modifier = modifier_bit(key->key) != 0;
+			const auto index = static_cast<std::size_t>(key->key);
+			if ((modifier && pressed) || changed.test(index)) {
+				return;
+			}
+			changed.set(index);
+			pressed = pressed || (!modifier && key->action == KEY_ACTION::DOWN);
+		}
+		feed(m_events.front());
+		m_events.pop_front();
+	}
+}
+
+void gui::platform_backend::feed_all()
+{
+	for (const inp::input_event& evt : m_events) feed(evt);
+	m_events.clear();
+}
+
+void gui::platform_backend::feed(const inp::input_event& evt)
+{
 	ImGuiIO& io = ImGui::GetIO();
 
 	if (const auto* key = evt.get_payload<core::inp::keyboard_event>()) {
@@ -332,6 +365,7 @@ void gui::platform_backend::on_window_focus_gained(wnd::handle win)
 {
 	if (m_initialized && (!win || win == &m_window)) {
 		egLOG_INFO("gui", "window focus gained");
+		feed_all();
 		ImGui::GetIO().AddFocusEvent(true);
 	}
 }
@@ -339,6 +373,8 @@ void gui::platform_backend::on_window_focus_gained(wnd::handle win)
 void gui::platform_backend::on_window_focus_lost(wnd::handle win)
 {
 	if (m_initialized && (!win || win == &m_window)) {
+		// Before the loss: a key pressed earlier and fed after it would stay down.
+		feed_all();
 		m_modifier_keys = 0;
 		egLOG_INFO("gui", "window focus lost");
 		ImGui::GetIO().AddFocusEvent(false);

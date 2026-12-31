@@ -2,9 +2,11 @@
 #include <snk/window/wnd_window.h>
 #include <snk/window/wnd_window_event_listener_interface.h>
 #include <snk/common/snk_api.h>
+#include <snk/core_input/inp_input_event.hpp>
 #include <snk/core_input/inp_keyboard_event.hpp>
 #include <chrono>
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 
@@ -30,7 +32,7 @@ namespace gui
 		void init();
 		void shutdown();
 
-		// Display size / scale / delta time / mouse cursor. Call before ImGui::NewFrame().
+		// The input since the last frame, display size / scale / delta time / mouse cursor. Call before ImGui::NewFrame().
 		void new_frame();
 		// > 0: ImGui DeltaTime is this constant instead of wall-clock (deterministic headless runs).
 		void set_fixed_delta(float seconds) { m_fixed_delta = seconds; }
@@ -54,8 +56,13 @@ namespace gui
 
 		void update_mouse_cursor();
 		void update_modifiers(std::uint8_t previous);
+		void feed(const inp::input_event& evt);
+		// As much of the input as one frame can tell apart (#2325).
+		void feed_frame();
+		void feed_all();
 
 		wnd::window& m_window;
+		std::deque<inp::input_event> m_events;
 		float m_fixed_delta = 0.f;
 		std::chrono::steady_clock::time_point m_last_frame{};
 		bool m_has_last_frame = false;

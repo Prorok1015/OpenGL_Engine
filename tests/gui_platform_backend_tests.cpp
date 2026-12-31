@@ -191,6 +191,87 @@ BOOST_AUTO_TEST_CASE(ReleasingOneOfTwoShiftsKeepsShiftHeld)
 	frame([] { BOOST_TEST(ImGui::GetIO().KeyShift); });
 }
 
+// #2325: the key goes down and both go up in one long frame, whichever goes up first.
+BOOST_AUTO_TEST_CASE(AQuickChord_IsPressedWithItsModifier)
+{
+	for (const bool modifier_up_first : { true, false }) {
+		BOOST_TEST_INFO("the modifier goes up first: " << modifier_up_first);
+		key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::DOWN);
+		frame();
+		key(KEYBOARD_BUTTONS::S, KEY_ACTION::DOWN);
+		key(modifier_up_first ? KEYBOARD_BUTTONS::LEFT_CONTROL : KEYBOARD_BUTTONS::S, KEY_ACTION::UP);
+		key(modifier_up_first ? KEYBOARD_BUTTONS::S : KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::UP);
+		int chords = 0;
+		int bare = 0;
+		for (int i = 0; i < 4; ++i) {
+			frame([&] {
+				if (ImGui::IsKeyPressed(ImGuiKey_S, false)) ++(ImGui::GetIO().KeyCtrl ? chords : bare);
+			});
+		}
+		BOOST_TEST(chords == 1);
+		BOOST_TEST(bare == 0);
+		BOOST_TEST(!ImGui::GetIO().KeyCtrl);
+		BOOST_TEST(!ImGui::IsKeyDown(ImGuiKey_S));
+	}
+}
+
+BOOST_AUTO_TEST_CASE(AModifierReleasedInTheFrameOfTheKey_IsReleasedInTheNext)
+{
+	key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::LEFT_SHIFT, KEY_ACTION::DOWN);
+	frame();
+
+	// Read without Shift, redo is undo.
+	key(KEYBOARD_BUTTONS::Z, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::LEFT_SHIFT, KEY_ACTION::UP);
+	frame([] {
+		BOOST_TEST(ImGui::IsKeyPressed(ImGuiKey_Z, false));
+		BOOST_TEST(ImGui::GetIO().KeyShift);
+	});
+	frame([] {
+		BOOST_TEST(!ImGui::GetIO().KeyShift);
+		BOOST_TEST(ImGui::GetIO().KeyCtrl);
+	});
+}
+
+BOOST_AUTO_TEST_CASE(AModifierPressedAfterTheKey_DoesNotMakeItAChord)
+{
+	key(KEYBOARD_BUTTONS::S, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::DOWN);
+	frame([] {
+		BOOST_TEST(ImGui::IsKeyPressed(ImGuiKey_S, false));
+		BOOST_TEST(!ImGui::GetIO().KeyCtrl);
+	});
+	frame([] { BOOST_TEST(ImGui::GetIO().KeyCtrl); });
+}
+
+BOOST_AUTO_TEST_CASE(TwoChordsOfOneFrame_AreBothPressed)
+{
+	for (int i = 0; i < 2; ++i) {
+		key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::DOWN);
+		key(KEYBOARD_BUTTONS::Z, KEY_ACTION::DOWN);
+		key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::UP);
+		key(KEYBOARD_BUTTONS::Z, KEY_ACTION::UP);
+	}
+	int chords = 0;
+	for (int i = 0; i < 8; ++i) {
+		frame([&] { chords += ImGui::IsKeyPressed(ImGuiKey_Z, false) && ImGui::GetIO().KeyCtrl; });
+	}
+	BOOST_TEST(chords == 2);
+}
+
+BOOST_AUTO_TEST_CASE(AKeyWaitingForItsFrame_IsNotLeftDownByALossOfFocus)
+{
+	key(KEYBOARD_BUTTONS::S, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::LEFT_CONTROL, KEY_ACTION::DOWN);
+	key(KEYBOARD_BUTTONS::A, KEY_ACTION::DOWN);
+	frame();
+	backend.on_window_focus_lost(&window);
+	for (int i = 0; i < 3; ++i) frame();
+	BOOST_TEST(!ImGui::IsKeyDown(ImGuiKey_A));
+	BOOST_TEST(!ImGui::GetIO().KeyCtrl);
+}
+
 BOOST_AUTO_TEST_CASE(CharEventReachesInputQueue)
 {
 	inp::input_event e;
