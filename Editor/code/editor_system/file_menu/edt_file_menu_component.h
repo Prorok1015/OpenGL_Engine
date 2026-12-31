@@ -48,8 +48,6 @@ namespace edt
 			import_component& import;
 			// The open project's manifest; nullopt without a project.
 			std::optional<std::filesystem::path> project_manifest = std::nullopt;
-			// Where New Project / Open Project start: next to the open project, else where the editor was started.
-			std::filesystem::path projects_path;
 			// Closes the active window (the end of the run).
 			std::function<void()> exit = {};
 			// Late-bound: null until the owner has made what answers them.
