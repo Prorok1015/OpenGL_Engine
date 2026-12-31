@@ -37,7 +37,10 @@
 #   click_item AREA NAME...  left click at the centre of the item; NAME is the rest of the line, spaces allowed
 #                            (click_item menu New Level). Same wait and failure as drag_item. Areas the editor probes:
 #                            asset_browser, asset_browser_search, hierarchy, hierarchy_toggle (the expand arrow of a
-#                            node), hierarchy_tabs (world tabs and "+"), viewport_toolbar, menu (menus and their items)
+#                            node), hierarchy_tabs (world tabs and "+"), hierarchy_menu (+ New Entity and a node's menu),
+#                            inspector (transform/position/x, skybox_desc/ambient value, mesh_node_desc/material pick, the
+#                            row of its list mesh_node_desc/material pick/<file>), console (Clear, Info), viewport_toolbar,
+#                            menu (menus and their items)
 #   dclick_item AREA NAME... the same, double click
 #   scroll_item AREA NAME... wheel down 5 steps over the item (scrolls the list it is in), same wait and failure
 #   move X Y                 move the mouse
@@ -310,7 +313,7 @@ if [[ -n "$ACTIONS" ]]; then
 				xdotool mousemove "$fx" "$fy" sleep 0.4 mousedown 1 sleep 0.2 mousemove "$c" "$d" sleep 0.2 mouseup 1 ;;
 			move) xdotool mousemove "$a" "$b" ;;
 			key) focus_editor "before key $a"; xdotool key --delay 50 "$a" ;;
-			type) focus_editor "before type"; xdotool type --delay 30 "${line#*type }" ;;
+			type) focus_editor "before type"; xdotool type --delay 30 -- "${line#*type }" ;;
 			shot) mkdir -p "$(dirname "$a")"; import -window root "$a" ;;
 			*) echo "unknown action: $cmd" >&2 ;;
 		esac

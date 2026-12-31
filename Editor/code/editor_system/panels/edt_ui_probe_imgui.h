@@ -2,6 +2,7 @@
 #include "edt_ui_probe.h"
 #include <imgui.h>
 #include <algorithm>
+#include <string>
 #include <string_view>
 
 namespace edt
@@ -34,6 +35,22 @@ namespace edt
 	{
 		if (!probe) return;
 		probe_rect(probe, area, name, ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::IsItemVisible());
+	}
+
+	// The boxes of the DragFloat2/3/4 just drawn, as "<name>/x"...: the item is all of them and the label. Before anything
+	// changes the item width.
+	inline void probe_vector_boxes(ui_probe* probe, std::string_view area, std::string_view name, int count)
+	{
+		if (!probe || count < 1) return;
+		static constexpr std::string_view k_axes[] = { "/x", "/y", "/z", "/w" };
+		const ImVec2 min = ImGui::GetItemRectMin();
+		const float bottom = ImGui::GetItemRectMax().y;
+		const float step = (ImGui::CalcItemWidth() + ImGui::GetStyle().ItemInnerSpacing.x) / static_cast<float>(count);
+		for (int i = 0; i < std::min(count, 4); ++i) {
+			const float left = min.x + step * static_cast<float>(i);
+			probe_rect(probe, area, std::string{ name }.append(k_axes[i]), ImVec2(left, min.y),
+				ImVec2(left + step - ImGui::GetStyle().ItemInnerSpacing.x, bottom), ImGui::IsItemVisible());
+		}
 	}
 
 	// The expand arrow of the tree node just drawn, from arrow_x (the cursor x before the node: a SpanFullWidth row's

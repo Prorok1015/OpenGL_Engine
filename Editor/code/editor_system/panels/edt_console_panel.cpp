@@ -1,5 +1,6 @@
 #include "edt_console_panel.h"
 #include "edt_ui_fonts.h"
+#include "edt_ui_probe_imgui.h"
 #include <snk/gui/gui_theme.h>
 #include <imgui.h>
 #include <algorithm>
@@ -41,9 +42,13 @@ namespace edt
 
 	void console_panel::on_render()
 	{
+		const ui_probe::scoped_pass probe_pass(m_ui_probe.get(), { "console" });
 		if (ImGui::Button("Clear")) clear();
+		probe_last_item(m_ui_probe.get(), "console", "Clear");
 		ImGui::SameLine();
-		ImGui::Checkbox("Info", &m_show_info); ImGui::SameLine();
+		ImGui::Checkbox("Info", &m_show_info);
+		probe_last_item(m_ui_probe.get(), "console", "Info");
+		ImGui::SameLine();
 		ImGui::Checkbox("Warn", &m_show_warnings); ImGui::SameLine();
 		ImGui::Checkbox("Error", &m_show_errors);
 		ImGui::Separator();

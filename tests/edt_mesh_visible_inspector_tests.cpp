@@ -1,13 +1,19 @@
 #include <boost/test/unit_test.hpp>
 #include "test_scene_env.hpp"
 #include "edt_component_renderers.h"
+#include "edt_inspector_panel.h"
 #include "edt_schema_inspector.h"
+#include "edt_ui_probe.h"
 #include <snk/desc/desc_json_ops.h>
 #include <snk/editor/edt_inspector_registry.h>
 #include <snk/scene/level/scn_prefab_desc.h>
 #include <snk/scene/scn_mesh_node_desc.h>
 #include <boost/json.hpp>
+#include <imgui.h>
 #include <functional>
+#include <map>
+#include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 
@@ -64,6 +70,57 @@ struct mesh_inspector_fixture : test_util::scene_env
 	}
 };
 
+// The inspector_panel in an ImGui frame without a GPU, driven by the places its probe logs, as the headless scripts do.
+struct probed_panel
+{
+	probed_panel()
+	{
+		ImGuiIO& io = ImGui::GetIO();
+		io.IniFilename = nullptr;
+		io.DisplaySize = ImVec2(800.f, 900.f);
+		io.ConfigInputTrickleEventQueue = false;
+		unsigned char* pixels = nullptr;
+		int width = 0, height = 0;
+		io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+		panel.set_ui_probe(std::make_shared<edt::ui_probe>([this](const std::string& line) {
+			const std::size_t name = line.find('\''), end = line.rfind('\''), center = line.find(" center ");
+			const std::string item = line.substr(name + 1, end - name - 1);
+			places.erase(item);
+			if (center == std::string::npos) return;
+			ImVec2 at{};
+			std::istringstream(line.substr(center + 8)) >> at.x >> at.y;
+			places[item] = at;
+		}));
+	}
+
+	void frames(int count = 3)
+	{
+		for (int i = 0; i < count; ++i) {
+			ImGui::NewFrame();
+			ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+			ImGui::SetNextWindowSize(ImVec2(500.f, 800.f));
+			panel.render();
+			ImGui::EndFrame();
+		}
+	}
+
+	void click(const std::string& item)
+	{
+		BOOST_REQUIRE_MESSAGE(places.contains(item), "no item " << item << " was drawn");
+		ImGuiIO& io = ImGui::GetIO();
+		io.AddMousePosEvent(places[item].x, places[item].y);
+		frames();
+		io.AddMouseButtonEvent(0, true);
+		frames();
+		io.AddMouseButtonEvent(0, false);
+		frames();
+	}
+
+	std::unique_ptr<ImGuiContext, void (*)(ImGuiContext*)> context{ ImGui::CreateContext(), [](ImGuiContext* made) { ImGui::DestroyContext(made); } };
+	std::map<std::string, ImVec2> places;
+	edt::inspector_panel panel;
+};
+
 void set_visible(json::value& shown, bool visible)
 {
 	desc::json_pointer_set(shown, "/visible", json::value(visible));
@@ -91,6 +148,33 @@ BOOST_AUTO_TEST_CASE(TheMeshNode_IsDrawnFromItsSchema_NotByARendererOfItsOwn)
 	BOOST_TEST((field("geometry")->kind == desc::field_kind::desc_ref));
 	BOOST_TEST((field("material")->kind == desc::field_kind::desc_ref));
 	BOOST_TEST((field("visible")->kind == desc::field_kind::boolean));
+}
+
+// The scripts of the user guide's pictures find a field by its type and key, whatever the layout.
+BOOST_AUTO_TEST_CASE(TheProbe_NamesTheFieldsOfTheNode_WhereAClickReachesThem)
+{
+	scn::prefab_desc::prefab_node node;
+	node.name = "box";
+	node.components["mesh"] = mesh_component();
+	probed_panel driver;
+	driver.panel.set_desc_source([this] { return descs.get(); });
+	driver.panel.set_selected_node(&node);
+	driver.frames();
+
+	const auto& places = driver.places;
+	for (const char* axis : { "transform/position/x", "transform/position/y", "transform/position/z", "transform/scale/z" }) {
+		BOOST_REQUIRE_MESSAGE(places.contains(axis), "no item " << axis);
+	}
+	BOOST_TEST(places.at("transform/position/x").x < places.at("transform/position/y").x);
+	BOOST_TEST(places.at("transform/position/y").x < places.at("transform/position/z").x);
+	BOOST_TEST(places.at("transform/position/z").y < places.at("transform/scale/z").y);
+
+	driver.click("mesh_node_desc/visible value");
+	BOOST_TEST((node.components["mesh"].overrides == json::object{ { "visible", false } }));
+
+	driver.panel.set_selected_node(nullptr);
+	driver.frames();
+	BOOST_TEST(places.empty());
 }
 
 BOOST_AUTO_TEST_CASE(HidingAMeshOfItsParent_KeepsOnlyVisibleFalse)

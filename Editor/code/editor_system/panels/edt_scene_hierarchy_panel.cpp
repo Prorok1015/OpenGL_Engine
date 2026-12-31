@@ -617,6 +617,7 @@ namespace edt
 				if (ImGui::MenuItem(t.label)) {
 					if (m_on_create_node) m_on_create_node(std::string(t.type));
 				}
+				probe_last_item(m_ui_probe.get(), "hierarchy_menu", t.label);
 			}
 			const bool effects_open = ImGui::BeginMenu("Effects", static_cast<bool>(m_on_add_effect));
 			// An open menu has drawn its own window by now: the last item is still the row.
@@ -634,7 +635,7 @@ namespace edt
 				ImGui::EndMenu();
 			}
 			ImGui::Separator();
-			m_shape_menu.draw_menu({}, [this](const shape_request& request) { m_pending_shape = request; });
+			m_shape_menu.draw_menu({}, [this](const shape_request& request) { m_pending_shape = request; }, m_ui_probe.get());
 			ImGui::EndPopup();
 		}
 		m_shape_menu.draw_dialog(colors(), [this](const shape_request& request) { m_pending_shape = request; });
@@ -865,7 +866,7 @@ namespace edt
 				probe_last_item(m_ui_probe.get(), "hierarchy_menu", "Rename");
 				std::vector<uint64_t> node_path;
 				if (m_world_desc && find_path(m_world_desc->get_root().children, &node, node_path)) {
-					m_shape_menu.draw_menu(node_path, [this](const shape_request& request) { m_pending_shape = request; });
+					m_shape_menu.draw_menu(node_path, [this](const shape_request& request) { m_pending_shape = request; }, m_ui_probe.get());
 					if (m_create_prefab && ImGui::MenuItem("Create Prefab from Node...")) {
 						m_prefab_window.open("prefabs", node.name, m_check_prefab,
 							[this, node_path](const std::string& folder, const std::string& name) { return m_create_prefab(node_path, folder, name); });

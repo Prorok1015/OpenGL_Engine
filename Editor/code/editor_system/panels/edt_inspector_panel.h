@@ -19,7 +19,7 @@ namespace desc { class desc_system; struct type_schema; }
 namespace edt  { class inspector_registry; }
 namespace edt::override_edit { class view_cache; }
 namespace edt::picker { class catalog; }
-namespace edt { class sound_preview; }
+namespace edt { class sound_preview; class ui_probe; }
 
 namespace edt
 {
@@ -70,6 +70,9 @@ namespace edt
 		void set_font_status_source(std::function<font_status(std::string_view font_tag)> source) { m_font_status = std::move(source); }
 		// Puts a Play button under the fields of an audio_source (#1976); null: none. Outlives the panel or is taken back.
 		void set_sound_preview(sound_preview* preview) { m_sound_preview = preview; }
+		// Reports the fields to the headless scripts (area "inspector"): "transform/position/x", and of a component drawn from
+		// its schema "<type>/<field> value", "... pick" (the button of a reference), "... pick/<file>" (a row of its list).
+		void set_ui_probe(std::shared_ptr<ui_probe> probe) { m_ui_probe = std::move(probe); }
 		// Drawn under each component in the node's own components (never inside an instance), after its fields, given its type;
 		// each section picks the types it draws for. The id takes it out again.
 		using component_section = std::function<void(const std::string& type, const scn::prefab_desc::prefab_comp_node& comp, const gui::theme_semantic_colors& colors)>;
@@ -164,6 +167,7 @@ namespace edt
 		};
 		font_status_memo m_font_status_memo;
 		sound_preview* m_sound_preview = nullptr;
+		std::shared_ptr<ui_probe> m_ui_probe;
 		std::vector<std::pair<int, component_section>> m_component_sections;
 		int m_next_section = 1;
 		desc::desc_system* descs() const { return m_desc_source ? m_desc_source() : nullptr; }
@@ -190,6 +194,8 @@ namespace edt
 		std::function<bool()>          m_edits_locked;
 		std::function<void(std::string_view component, std::string_view pointer)> m_field_menu;
 		void transform_menu(const char* label, const char* pointer);
+		// What report_target of the schema's widgets calls; empty without a probe.
+		std::function<void(std::string_view, float, float)> probe_target(const std::string& type_name) const;
 		instance_overrides_hooks m_instance_hooks;
 		instance_overrides_state m_instance_ui;
 		// Why the last "Edit..." of a material did not open anything; shown under the field.
