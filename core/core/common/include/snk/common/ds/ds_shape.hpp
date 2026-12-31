@@ -214,7 +214,7 @@ namespace ds {
 	inline float segment_triangle_distance_sq(const glm::vec3& p, const glm::vec3& q, const glm::vec3& a, const glm::vec3& b,
 		const glm::vec3& c)
 	{
-		// NaN or infinity: no distance (ray_triangle would call a NaN a hit).
+		// NaN or infinity: no distance.
 		using shape_detail::finite3;
 		if (!(finite3(p) && finite3(q) && finite3(a) && finite3(b) && finite3(c))) return std::numeric_limits<float>::infinity();
 		const closest_pair nearest = closest_points_segment_triangle(p, q, a, b, c);
