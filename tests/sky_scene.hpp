@@ -47,9 +47,10 @@ namespace test_util
 	{
 		const res::raw_image_adapter::raw_image_header header{ { 1, 1 }, channels };
 		const std::array<unsigned char, 4> texel{ color[0], color[1], color[2], 255 };
-		std::vector<std::byte> bytes(sizeof(header) + static_cast<std::size_t>(channels));
+		std::vector<std::byte> bytes(sizeof(header) + texel.size());
 		std::memcpy(bytes.data(), &header, sizeof(header));
-		std::memcpy(bytes.data() + sizeof(header), texel.data(), static_cast<std::size_t>(channels));
+		std::memcpy(bytes.data() + sizeof(header), texel.data(), texel.size());
+		bytes.resize(sizeof(header) + static_cast<std::size_t>(channels));
 		return rs.store(sky_face_tag(sky, face), bytes);
 	}
 
